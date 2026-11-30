@@ -37,6 +37,14 @@ One binary, your data, DSD is first-class.
 
 ## Install
 
+**[tapedeck.cc/install](https://tapedeck.cc/install/)** has every way in: a
+one-line Proxmox VE container, an install script for any supported Linux,
+Unraid and ZimaOS templates, the packages and Docker.
+
+```bash
+bash -c "$(curl -fsSL https://tapedeck.cc/install/proxmox-setup.sh)"   # on a Proxmox VE host
+```
+
 **Linux packages** are on the openSUSE Build Service for openSUSE, Fedora,
 Debian 13, Ubuntu 26.04 and Arch (x86_64, and aarch64 on most):
 **[one-click install page](https://software.opensuse.org/download.html?project=home:abksh:tapedeck&package=tapedeck)**.

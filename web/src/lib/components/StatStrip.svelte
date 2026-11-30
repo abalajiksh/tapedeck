@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { StatCard } from '$lib/api';
+	import type { StatCard } from '#lib/api.js';
 
 	export let stats: StatCard[] = [];
 </script>

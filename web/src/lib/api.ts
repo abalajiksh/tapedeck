@@ -1,5 +1,8 @@
 /** Tapedeck API client — cookie-based session auth for browser, Token header for external clients. */
 
+import { ApiError } from './errors.js';
+export { ApiError } from './errors.js';
+
 const BASE = '';
 
 export interface Scrobble {
@@ -592,7 +595,7 @@ export interface MixdownKey {
 	v: number;
 }
 
-/** How a mixdown layer moves. An absent track is at rest. See `$lib/mixdown`. */
+/** How a mixdown layer moves. An absent track is at rest. See `#lib/mixdown`. */
 export interface MixdownTracks {
 	opacity?: MixdownKey[];
 	dx?: MixdownKey[];
@@ -1942,6 +1945,8 @@ export interface TracklistTrack {
 	 *  record's artist — a compilation, or a guest. */
 	artist: string | null;
 	duration_secs: number | null;
+	/** Which medium of the release, from 1. Null when nobody recorded it. */
+	disc?: number | null;
 }
 
 /**
@@ -2813,8 +2818,14 @@ class TapedeckAPI {
 			credentials: 'same-origin',
 		};
 		if (body) opts.body = JSON.stringify(body);
-		const res = await fetch(`${BASE}${path}`, opts);
-		if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
+		let res: Response;
+		try {
+			res = await fetch(`${BASE}${path}`, opts);
+		} catch (e) {
+			// Nothing answered at all — offline, or the server is down.
+			throw ApiError.unreachable(e);
+		}
+		if (!res.ok) throw await ApiError.from(res);
 		return res.json();
 	}
 
@@ -2841,7 +2852,7 @@ class TapedeckAPI {
 	/** DELETE that tolerates an empty 204 body (the JSON helpers assume a body). */
 	private async delNoBody(path: string): Promise<void> {
 		const res = await fetch(`${BASE}${path}`, { method: 'DELETE', credentials: 'same-origin' });
-		if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
+		if (!res.ok) throw await ApiError.from(res);
 	}
 
 	// ── Auth ──
@@ -2982,7 +2993,7 @@ class TapedeckAPI {
 		const res = await fetch(`${BASE}/api/v1/reports/mixdown/video/${encodeURIComponent(id)}/file`, {
 			credentials: 'same-origin'
 		});
-		if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
+		if (!res.ok) throw await ApiError.from(res);
 		return res.blob();
 	}
 
@@ -3134,13 +3145,13 @@ class TapedeckAPI {
 	// ── Export (returns a Blob to trigger a download) ──
 	async exportBlob(format: 'json' | 'csv'): Promise<Blob> {
 		const res = await fetch(`${BASE}/api/v1/export?format=${format}`, { credentials: 'same-origin' });
-		if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
+		if (!res.ok) throw await ApiError.from(res);
 		return res.blob();
 	}
 
 	async backupBlob(): Promise<Blob> {
 		const res = await fetch(`${BASE}/api/v1/backup`, { credentials: 'same-origin' });
-		if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
+		if (!res.ok) throw await ApiError.from(res);
 		return res.blob();
 	}
 
@@ -3581,7 +3592,7 @@ class TapedeckAPI {
 		const res = await fetch(`${BASE}/api/v1/import/file`, {
 			method: 'POST', credentials: 'same-origin', body: form
 		});
-		if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
+		if (!res.ok) throw await ApiError.from(res);
 		return res.json();
 	}
 	/** Jobs still running for this user — lets the page pick a live import back
@@ -4037,7 +4048,7 @@ class TapedeckAPI {
 		const res = await fetch(`${BASE}/api/v1/physical/${id}/images`, {
 			method: 'POST', credentials: 'same-origin', body: form
 		});
-		if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
+		if (!res.ok) throw await ApiError.from(res);
 		return res.json();
 	}
 	async updatePressingImage(
@@ -4132,7 +4143,7 @@ class TapedeckAPI {
 		const res = await fetch(`${BASE}${path}`, {
 			method: 'POST', credentials: 'same-origin', body: form
 		});
-		if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
+		if (!res.ok) throw await ApiError.from(res);
 		return res.json();
 	}
 
@@ -4497,7 +4508,7 @@ class TapedeckAPI {
 	 *  MusicBrainz has no matching release, which is normal for a great deal of a
 	 *  real library and is not an error worth shouting about. */
 	async getAlbumTracklist(id: number): Promise<AlbumTracklist> { return this.get(`/api/v1/albums/${id}/tracklist`); }
-	/** Name → entity id, creating it on first use. See `$lib/entities`. */
+	/** Name → entity id, creating it on first use. See `#lib/entities`. */
 	async resolveEntity(kind: 'album' | 'artist' | 'track', name: string, artist?: string): Promise<{ id: number; kind: string }> {
 		const q = new URLSearchParams({ kind, name });
 		if (artist) q.set('artist', artist);
@@ -4604,7 +4615,7 @@ class TapedeckAPI {
 		const res = await fetch(`${BASE}/api/v1/notes/export?format=${format}`, {
 			credentials: 'same-origin'
 		});
-		if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
+		if (!res.ok) throw await ApiError.from(res);
 		return res.blob();
 	}
 	async getNote(id: number): Promise<Note> { return this.get(`/api/v1/notes/${id}`); }
@@ -4631,7 +4642,7 @@ class TapedeckAPI {
 		return this.get('/api/v1/loves');
 	}
 	/** Identity keys of everything loved, so rows can render a heart without
-	 *  one request each. See `loveKey()` in `$lib/loves`. */
+	 *  one request each. See `loveKey()` in `#lib/loves`. */
 	async getLoveKeys(): Promise<{ keys: string[] }> {
 		return this.get('/api/v1/loves/keys');
 	}
@@ -4675,7 +4686,7 @@ class TapedeckAPI {
 		const res = await fetch(`${BASE}/api/v1/physical/import`, {
 			method: 'POST', credentials: 'same-origin', body: form
 		});
-		if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
+		if (!res.ok) throw await ApiError.from(res);
 		return res.json();
 	}
 
@@ -4695,14 +4706,10 @@ class TapedeckAPI {
 		if (!res.ok) {
 			// The refusals are sentences for the person who chose the file —
 			// which export to make instead — so the sentence is what is shown.
-			const text = await res.text();
-			let msg = text;
-			try {
-				msg = JSON.parse(text).error ?? text;
-			} catch {
-				// a proxy's own page, or the body limit's plain-text 413
-			}
-			throw new Error(res.status === 413 ? 'That file is larger than 64 MB.' : msg);
+			// `ApiError` reads it out of the JSON, and turns a proxy's own page
+			// into a sentence rather than showing the markup.
+			if (res.status === 413) throw new Error('That file is larger than 64 MB.');
+			throw new Error((await ApiError.from(res)).reason);
 		}
 		return res.json();
 	}
@@ -4768,7 +4775,7 @@ class TapedeckAPI {
 		const res = await fetch(`${BASE}/api/v1/profile/avatar`, {
 			method: 'POST', credentials: 'same-origin', body: form
 		});
-		if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
+		if (!res.ok) throw await ApiError.from(res);
 		return res.json();
 	}
 	async deleteAvatar(): Promise<{ status: string }> {

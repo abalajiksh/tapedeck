@@ -20,8 +20,8 @@
 	 * index), and the length against the track's.
 	 */
 	import { createEventDispatcher, onMount, tick } from 'svelte';
-	import { api } from '$lib/api';
-	import type { LyricMatch } from '$lib/api';
+	import { api } from '#lib/api.js';
+	import type { LyricMatch } from '#lib/api.js';
 
 	/** The track, as it is filed here — what a pick is stored under. */
 	export let artist: string;

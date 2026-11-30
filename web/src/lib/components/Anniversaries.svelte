@@ -10,8 +10,8 @@
 	 * there is nothing to mark.
 	 */
 	import { onMount } from 'svelte';
-	import { api, type Anniversary } from '$lib/api';
-	import { openAlbum, openArtist } from '$lib/entities';
+	import { api, type Anniversary } from '#lib/api.js';
+	import { openAlbum, openArtist } from '#lib/entities.js';
 
 	export let mode: 'card' | 'revisit' | 'year' = 'card';
 	export let year: number | null = null;

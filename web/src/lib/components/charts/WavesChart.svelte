@@ -17,7 +17,7 @@
 	import { area, line, curveMonotoneX } from 'd3-shape';
 	import ChartTip from './ChartTip.svelte';
 	import { SERIES, dayAt, dayTicks, fmtDate, nf, pointerX, rolling, valueTicks } from './graphs';
-	import { openArtist } from '$lib/entities';
+	import { openArtist } from '#lib/entities.js';
 
 	export let start: string;
 	export let waves: { name: string; plays: number; daily: number[] }[] = [];

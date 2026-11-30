@@ -11,7 +11,7 @@
 	import { scaleSqrt, scaleUtc } from 'd3-scale';
 	import ChartTip from './ChartTip.svelte';
 	import { fmtTs, nf } from './graphs';
-	import { openArtist } from '$lib/entities';
+	import { openArtist } from '#lib/entities.js';
 
 	export let artists: { name: string; plays: number; first: number; last: number; loyalty: number }[] = [];
 

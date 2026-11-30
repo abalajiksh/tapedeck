@@ -13,12 +13,12 @@
 	 * page's own components — one drawing of a long tail, not two.
 	 */
 	import { onMount } from 'svelte';
-	import { api, type ReportGraphs } from '$lib/api';
-	import VolumeChart from '$lib/components/charts/VolumeChart.svelte';
-	import WavesChart from '$lib/components/charts/WavesChart.svelte';
-	import LongTailChart from '$lib/components/charts/LongTailChart.svelte';
-	import SessionsChart from '$lib/components/charts/SessionsChart.svelte';
-	import ThroneChart from '$lib/components/charts/ThroneChart.svelte';
+	import { api, type ReportGraphs } from '#lib/api.js';
+	import VolumeChart from '#lib/components/charts/VolumeChart.svelte';
+	import WavesChart from '#lib/components/charts/WavesChart.svelte';
+	import LongTailChart from '#lib/components/charts/LongTailChart.svelte';
+	import SessionsChart from '#lib/components/charts/SessionsChart.svelte';
+	import ThroneChart from '#lib/components/charts/ThroneChart.svelte';
 
 	export let unit: 'week' | 'month' | 'year';
 	export let periodKey: string;

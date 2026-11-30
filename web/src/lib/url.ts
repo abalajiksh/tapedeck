@@ -17,5 +17,5 @@ import { goto } from '$app/navigation';
  * twice, and then it goes two pages back".
  */
 export function syncUrl(url: string): void {
-	void goto(url, { replaceState: true, noScroll: true, keepFocus: true });
+	void goto(url, { replace: true, reset: false });
 }

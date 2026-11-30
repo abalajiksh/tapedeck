@@ -9,13 +9,13 @@
 	 * here to confirm, never moved on a guess.
 	 */
 	import { onMount } from 'svelte';
-	import { syncUrl } from '$lib/url';
-	import { api, humanError, type ChartKind, type ChartRange, type ChartRow, type InsightRow, type ScoresChart } from '$lib/api';
-	import { openAlbum, openArtist } from '$lib/entities';
-	import CoverArt from '$lib/components/CoverArt.svelte';
-	import ArtistLinks from '$lib/components/ArtistLinks.svelte';
-	import Seg from '$lib/components/insights/Seg.svelte';
-	import ToTop from '$lib/components/ToTop.svelte';
+	import { syncUrl } from '#lib/url.js';
+	import { api, humanError, type ChartKind, type ChartRange, type ChartRow, type InsightRow, type ScoresChart } from '#lib/api.js';
+	import { openAlbum, openArtist } from '#lib/entities.js';
+	import CoverArt from '#lib/components/CoverArt.svelte';
+	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
+	import Seg from '#lib/components/insights/Seg.svelte';
+	import ToTop from '#lib/components/ToTop.svelte';
 
 	type Section = 'all' | 'score' | 'ambient';
 	const sections = [

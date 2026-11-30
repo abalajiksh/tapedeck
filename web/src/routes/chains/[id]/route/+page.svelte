@@ -13,7 +13,7 @@
 	// new one. Output changes made here (an output sent to this chain, an
 	// output that puts gear on by itself) are applied after the route saves.
 	import { onMount } from 'svelte';
-	import { page } from '$app/stores';
+	import { page } from '#lib/page.js';
 	import { goto } from '$app/navigation';
 	import { SvelteFlow, Background, Controls, type Node, type Edge, type Connection } from '@xyflow/svelte';
 	import '@xyflow/svelte/dist/style.css';
@@ -26,11 +26,11 @@
 		type Equipment,
 		type SignalChain,
 		type WhatsOn
-	} from '$lib/api';
-	import { formatHours } from '$lib/utils';
-	import RouteNode, { type RouteNodeData } from '$lib/components/chains/nodes/RouteNode.svelte';
-	import FlowBridge from '$lib/components/chains/FlowBridge.svelte';
-	import { BUILT_IN, ICON_FOR_GEAR, ICON_FOR_ROLE } from '$lib/components/chains/layout';
+	} from '#lib/api.js';
+	import { formatHours } from '#lib/utils.js';
+	import RouteNode, { type RouteNodeData } from '#lib/components/chains/nodes/RouteNode.svelte';
+	import FlowBridge from '#lib/components/chains/FlowBridge.svelte';
+	import { BUILT_IN, ICON_FOR_GEAR, ICON_FOR_ROLE } from '#lib/components/chains/layout.js';
 	import {
 		COMP_TYPES,
 		GROUP_TITLE,
@@ -39,8 +39,8 @@
 		groupOf,
 		roleOfGear,
 		type GearGroup
-	} from '$lib/components/chains/gear';
-	import { pickVariant } from '$lib/components/chains/picks';
+	} from '#lib/components/chains/gear.js';
+	import { pickVariant } from '#lib/components/chains/picks.js';
 
 	$: chainId = Number($page.params.id);
 

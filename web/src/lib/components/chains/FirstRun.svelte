@@ -3,8 +3,8 @@
 	// ways to start one. Each opens the new-chain wizard with that start in
 	// mind. When something already reports plays as a box you own (tied in
 	// the inbox), it is offered first: a chain from it files its plays.
-	import type { Device, Equipment } from '$lib/api';
-	import ChainIcon from '$lib/components/ChainIcon.svelte';
+	import type { Device, Equipment } from '#lib/api.js';
+	import ChainIcon from '#lib/components/ChainIcon.svelte';
 	import { groupOf } from './gear';
 
 	export let equipment: Equipment[] = [];

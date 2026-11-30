@@ -1,17 +1,17 @@
 <script lang="ts">
-	import Anniversaries from '$lib/components/Anniversaries.svelte';
+	import Anniversaries from '#lib/components/Anniversaries.svelte';
 	import { onMount } from 'svelte';
-	import { api } from '$lib/api';
-	import type { Scrobble } from '$lib/api';
-	import ScrobbleRow from '$lib/components/ScrobbleRow.svelte';
-	import { deck, watchNowPlaying } from '$lib/nowplaying';
-	import { formatDuration, qualityLabel, tierTagClass, mediumLabel } from '$lib/utils';
-	import { loadLoves, lovedKeys, isLovedNamed, toggleLoveByName } from '$lib/loves';
-	import { openAlbum } from '$lib/entities';
-	import { creditedNames } from '$lib/credits';
-	import ArtistLinks from '$lib/components/ArtistLinks.svelte';
-	import { fidelity, fidelityLabel } from '$lib/fidelity';
-	import LyricStrip from '$lib/components/LyricStrip.svelte';
+	import { api } from '#lib/api.js';
+	import type { Scrobble } from '#lib/api.js';
+	import ScrobbleRow from '#lib/components/ScrobbleRow.svelte';
+	import { deck, watchNowPlaying } from '#lib/nowplaying.js';
+	import { formatDuration, qualityLabel, tierTagClass, mediumLabel } from '#lib/utils.js';
+	import { loadLoves, lovedKeys, isLovedNamed, toggleLoveByName } from '#lib/loves.js';
+	import { openAlbum } from '#lib/entities.js';
+	import { creditedNames } from '#lib/credits.js';
+	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
+	import { fidelity, fidelityLabel } from '#lib/fidelity.js';
+	import LyricStrip from '#lib/components/LyricStrip.svelte';
 
 	let recent: Scrobble[] = [];
 	let loading = true;
@@ -19,7 +19,7 @@
 	let today = 0, thisWeek = 0, losslessPct = 0;
 	// The fidelity card needs both halves: the share, and how much listening it
 	// was computed from. Below a quarter coverage it reports the coverage
-	// instead — see `$lib/fidelity`.
+	// instead — see `#lib/fidelity`.
 	let fidelityKnown = 0, totalPlays = 0;
 	let todayHours = 0, weekHours = 0;
 
@@ -329,7 +329,7 @@
 	.deck-heart.loved { color: #c67139; }
 
 	/* Anchors would be wrong here — the deck knows names, not entity ids, so
-	   opening one is a resolve round-trip (see $lib/entities). Styled to read
+	   opening one is a resolve round-trip (see #lib/entities). Styled to read
 	   as a link anyway, since that is what it behaves like. */
 	.deck-link {
 		border: none;

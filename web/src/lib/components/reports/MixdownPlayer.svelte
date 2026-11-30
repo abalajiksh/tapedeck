@@ -4,7 +4,7 @@
 	 *
 	 * **Nothing is laid out here.** The server draws every layer — fitted text,
 	 * embedded-font metrics, the period's colour — and this component only
-	 * moves them, by evaluating the tracks in `$lib/mixdown` on each animation
+	 * moves them, by evaluating the tracks in `#lib/mixdown` on each animation
 	 * frame. The MP4 is made by the server from the same mixdown with the same
 	 * arithmetic, which is what keeps the two from drifting.
 	 *
@@ -14,8 +14,8 @@
 	 * rather than unknown HTML elements.
 	 */
 	import { onDestroy, tick } from 'svelte';
-	import { api, humanError, type ReportMixdown, type MixdownVideo } from '$lib/api';
-	import { COUNT_TOKEN, countAt, envelope, layerState, thousands } from '$lib/mixdown';
+	import { api, humanError, type ReportMixdown, type MixdownVideo } from '#lib/api.js';
+	import { COUNT_TOKEN, countAt, envelope, layerState, thousands } from '#lib/mixdown.js';
 
 	export let unit: 'week' | 'month' | 'year';
 	/** Periods back from the newest, as the Reports stepper counts. */

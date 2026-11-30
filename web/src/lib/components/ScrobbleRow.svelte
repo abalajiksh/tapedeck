@@ -1,14 +1,14 @@
 <script lang="ts">
-	import type { Scrobble } from '$lib/api';
-	import { qualityLabel, tierTagClass, mediumLabel, formatDuration, timeAgo } from '$lib/utils';
+	import type { Scrobble } from '#lib/api.js';
+	import { qualityLabel, tierTagClass, mediumLabel, formatDuration, timeAgo } from '#lib/utils.js';
 	import CoverArt from './CoverArt.svelte';
 	import SourceIcon from './SourceIcon.svelte';
 	import ChainIcon from './ChainIcon.svelte';
 	import ArtistLinks from './ArtistLinks.svelte';
 	import { createEventDispatcher } from 'svelte';
-	import { lovedKeys, isLoved, toggleLove, albumArtistOf } from '$lib/loves';
-	import { openAlbum } from '$lib/entities';
-	import { creditedNames } from '$lib/credits';
+	import { lovedKeys, isLoved, toggleLove, albumArtistOf } from '#lib/loves.js';
+	import { openAlbum } from '#lib/entities.js';
+	import { creditedNames } from '#lib/credits.js';
 
 	export let scrobble: Scrobble;
 	export let showMenu = false;

@@ -9,9 +9,9 @@
 	// you around — the vision rule is that Tapedeck never *points* at music you
 	// don't own, and recording what somebody else pointed at is a different act.
 	import { onMount } from 'svelte';
-	import { api } from '$lib/api';
-	import type { CrateEntry } from '$lib/api';
-	import { formatDateTime } from '$lib/utils';
+	import { api } from '#lib/api.js';
+	import type { CrateEntry } from '#lib/api.js';
+	import { formatDateTime } from '#lib/utils.js';
 
 	let entries: CrateEntry[] = [];
 	let landed = 0;

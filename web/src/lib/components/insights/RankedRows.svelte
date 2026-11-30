@@ -6,8 +6,8 @@
 	 * ("Not Christmas", "Not classical") that correct the classifier.
 	 */
 	import { createEventDispatcher } from 'svelte';
-	import CoverArt from '$lib/components/CoverArt.svelte';
-	import type { InsightRow } from '$lib/api';
+	import CoverArt from '#lib/components/CoverArt.svelte';
+	import type { InsightRow } from '#lib/api.js';
 
 	export let rows: InsightRow[] = [];
 	export let metric: 'plays' | 'hours' | 'hearings' = 'plays';

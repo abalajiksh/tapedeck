@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, type UserSource, type SourceTestResult } from '$lib/api';
-	import { timeAgo } from '$lib/utils';
+	import { api, type UserSource, type SourceTestResult } from '#lib/api.js';
+	import { timeAgo } from '#lib/utils.js';
 
 	/**
 	 * Where this user's listens come *from*. Several servers of the same kind are

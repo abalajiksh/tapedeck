@@ -7,15 +7,15 @@
 	 * share of each day's listening that was the season's, from just before it
 	 * starts. "Opened" is the day it lifted and stayed lifted.
 	 */
-	import { page } from '$app/stores';
-	import { syncUrl } from '$lib/url';
-	import { api, humanError, type InsightRow, type LensDetail } from '$lib/api';
-	import { openAlbum, openArtist } from '$lib/entities';
-	import Seg from '$lib/components/insights/Seg.svelte';
-	import RankedRows from '$lib/components/insights/RankedRows.svelte';
-	import ShareChapter from '$lib/components/reports/ShareChapter.svelte';
-	import MixdownPlayer from '$lib/components/reports/MixdownPlayer.svelte';
-	import ToTop from '$lib/components/ToTop.svelte';
+	import { page } from '#lib/page.js';
+	import { syncUrl } from '#lib/url.js';
+	import { api, humanError, type InsightRow, type LensDetail } from '#lib/api.js';
+	import { openAlbum, openArtist } from '#lib/entities.js';
+	import Seg from '#lib/components/insights/Seg.svelte';
+	import RankedRows from '#lib/components/insights/RankedRows.svelte';
+	import ShareChapter from '#lib/components/reports/ShareChapter.svelte';
+	import MixdownPlayer from '#lib/components/reports/MixdownPlayer.svelte';
+	import ToTop from '#lib/components/ToTop.svelte';
 
 	type Rank = 'songs' | 'artists' | 'albums';
 	type Range = 'season' | 'year' | 'all';

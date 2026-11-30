@@ -3869,7 +3869,7 @@ mod route;
 pub use route::RouteSaved;
 mod rooms;
 mod sanitise;
-pub use rooms::{Room, RoomRefusal};
+pub use rooms::{Room, RoomRefusal, ROOM_NAME_MAX};
 mod schema;
 mod sources;
 mod stats;

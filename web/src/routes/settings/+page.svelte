@@ -1,18 +1,18 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
-	import { syncUrl } from '$lib/url';
+	import { syncUrl } from '#lib/url.js';
 	import type {
 		McpConnection,
 		McpAuditCall,
 		OpsStatus,
 		LogTail,
 		SourceHealth
-	} from '$lib/api';
-	import { api } from '$lib/api';
-	import type { DvinylImported, TokenInfo } from '$lib/api';
-	import { formatDateTime, formatDuration } from '$lib/utils';
-	import { theme, setTheme, type ThemeMode } from '$lib/theme';
-	import { showArtwork, setShowArtwork } from '$lib/prefs';
+	} from '#lib/api.js';
+	import { api, ApiError } from '#lib/api.js';
+	import type { DvinylImported, TokenInfo } from '#lib/api.js';
+	import { formatDateTime, formatDuration } from '#lib/utils.js';
+	import { theme, setTheme, type ThemeMode } from '#lib/theme.js';
+	import { showArtwork, setShowArtwork } from '#lib/prefs.js';
 	import type {
 		Connection,
 		SignalChain,
@@ -22,9 +22,9 @@
 		RatingsView,
 		RatingSample,
 		RatingApplyResult
-	} from '$lib/api';
-	import SourcesPanel from '$lib/components/SourcesPanel.svelte';
-	import ImportPanel from '$lib/components/ImportPanel.svelte';
+	} from '#lib/api.js';
+	import SourcesPanel from '#lib/components/SourcesPanel.svelte';
+	import ImportPanel from '#lib/components/ImportPanel.svelte';
 
 	const uiVersion = __UI_VERSION__;
 	let backendVersion = '…';
@@ -323,14 +323,14 @@
 	// only when there are any; removing them is a count said back to the server,
 	// so a history that changed since the preview refuses rather than removing
 	// something nobody looked at.
-	let spotifyDupes: import('$lib/api').SpotifyDuplicates | null = null;
+	let spotifyDupes: import('#lib/api.js').SpotifyDuplicates | null = null;
 	let removingDupes = false;
 	let dupesMsg = '';
 
 	// Albums MusicBrainz does not have — a record bought on Qobuz that nobody
 	// has added yet. Listed so it can be added there and looked up again; a
 	// miss is otherwise never asked about twice.
-	let mbMisses: import('$lib/api').MusicBrainzMiss[] = [];
+	let mbMisses: import('#lib/api.js').MusicBrainzMiss[] = [];
 	let mbRetried: Record<string, boolean> = {};
 	const missKey = (m: { artist: string; album: string }) => `${m.artist}\u0000${m.album}`;
 	const mbSearchUrl = (m: { artist: string; album: string }) =>
@@ -372,7 +372,7 @@
 	// Preview first, always. Scrobble metadata that came from a real MusicBrainz
 	// mapping is still data; rewriting it without showing what changes would be
 	// a worse failure than the mismatch being fixed.
-	let sanitize: import('$lib/api').SanitizePreview | null = null;
+	let sanitize: import('#lib/api.js').SanitizePreview | null = null;
 	let sanitizing = false;
 	let sanitizeMsg = '';
 	// Per-edit review: every proposed change is its own row with its own
@@ -444,7 +444,8 @@
 		} catch (e) {
 			// A 409 carries the id of the rebuild already running, so attach to
 			// that one rather than reporting a failure for work in progress.
-			const running = String(e).match(/"job_id"\s*:\s*"([0-9a-f]+)"/);
+			// `ApiError.message` is the sentence; the id is in the raw body.
+			const running = (e instanceof ApiError ? e.body : String(e)).match(/"job_id"\s*:\s*"([0-9a-f]+)"/);
 			if (running) {
 				sessionMsg = 'A rebuild was already running — following it.';
 				await followRebuild(running[1]);
@@ -986,7 +987,7 @@
 	// ── Every Noise genre map (admin) ──
 	// The site has been frozen since December 2023, so this is a one-time
 	// acquisition rather than anything that needs syncing.
-	let enStatus: import('$lib/api').EveryNoiseStatus | null = null;
+	let enStatus: import('#lib/api.js').EveryNoiseStatus | null = null;
 	let enContact = '';
 	let enMsg = '';
 	let enBusy = false;

@@ -50,7 +50,7 @@ FROM rust:${RUST_VERSION}-alpine${ALPINE_VERSION} AS build
 RUN apk add --no-cache build-base libstdc++ libgcc
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 
-# The bundle's version stamp (svelte.config.js); the workflow passes the commit.
+# The bundle's version stamp (vite.config.ts); the workflow passes the commit.
 ARG TAPEDECK_UI_VERSION_NAME=docker
 ENV TAPEDECK_UI_VERSION_NAME=${TAPEDECK_UI_VERSION_NAME}
 

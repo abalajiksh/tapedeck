@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, type PlaylistTarget, type PlaylistPushTrack, type PlaylistPushResult } from '$lib/api';
-	import { playlistTargets, suggestPlaylistName } from '$lib/playlists';
+	import { api, type PlaylistTarget, type PlaylistPushTrack, type PlaylistPushResult } from '#lib/api.js';
+	import { playlistTargets, suggestPlaylistName } from '#lib/playlists.js';
 
 	/**
 	 * Send a generated list of tracks to a media server as a playlist.

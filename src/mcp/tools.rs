@@ -608,7 +608,180 @@ Markdown, and [[track:…]] / [[album:…]] / [[artist:…]] / [[gear:…]] cros
                 &["kind", "name", "body"],
             ),
         },
+        ToolDef {
+            name: "add_gear",
+            title: "Add gear",
+            description:
+                "Add one piece of their equipment — a DAC, an amplifier, headphones, a \
+turntable. CALL `equipment` FIRST: if they already have it under a slightly different \
+name, use that one rather than making a second. An exact (case-insensitive) name or alias \
+match is never duplicated: the existing piece comes back with `existed: true` and is not \
+changed. Only add what they told you they own; do not guess a model they did not name.",
+            scope: scopes::GEAR_WRITE,
+            read_only: false,
+            schema: obj(
+                vec![
+                    ("name", str_arg("What they call it, e.g. \"Topping D90\"")),
+                    ("type", enum_arg("What kind of box it is", GEAR_TYPES)),
+                    ("brand", str_arg("Manufacturer, if they said")),
+                    ("model", str_arg("Model, if they said")),
+                ],
+                &["name", "type"],
+            ),
+        },
+        ToolDef {
+            name: "save_chain",
+            title: "Set up a signal chain",
+            description:
+                "Create a signal chain — the path music takes from where it plays to their ears — \
+from gear they describe. `steps` run IN ORDER FROM SOURCE TO EARS: what it plays from \
+(phone, streamer, turntable), then what is in between (DAC, amp, phono stage), then what \
+they hear it on (headphones, IEMs, speakers). Each step names a piece of gear: their \
+existing gear is matched by name or alias (call `equipment` first), and anything new is \
+added — give its `type` for those. The step's role is worked out from the gear type unless \
+you set `role`.
+
+Organise as their chains page does: put each chain in a room (`rooms`), name chains for \
+where and how (\"Desktop Casual\", \"Vinyl Casual\", \"Commute Phone\"), and when a step \
+has gear they swap in and out — two styli, several IEMs on one phone — make it ONE chain with \
+a slot (`swap_with`) rather than a chain per combination. Call `signal_chains` first to \
+see the rooms and chains they already have.
+
+A chain with this name that already exists is NOT changed unless `replace` is true; then its \
+steps are rewritten and gear new to it is dated from today, so its past listens are not \
+credited to gear that was not there. Confirm the order with them when it is not obvious.",
+            scope: scopes::GEAR_WRITE,
+            read_only: false,
+            schema: obj(
+                vec![
+                    ("name", str_arg("The chain's name, e.g. \"Desk\" or \"Living room vinyl\"")),
+                    (
+                        "steps",
+                        json!({
+                            "type": "array",
+                            "description": "The path, source first and ears last",
+                            "minItems": 1,
+                            "maxItems": MAX_STEPS,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "gear": { "type": "string", "description": "The gear's name — an existing one, or a new one to add" },
+                                    "type": { "type": "string", "description": "Gear type; needed only when this gear is new", "enum": GEAR_TYPES },
+                                    "role": { "type": "string", "description": "Override the step's role; normally left out", "enum": ROLES },
+                                    "detail": { "type": "string", "description": "A note on this step, e.g. \"balanced out\" or \"low gain\"" },
+                                    "swap_with": {
+                                        "type": "array",
+                                        "description": "Other gear that takes this step's place — a second cartridge or stylus, the other IEMs. Makes the step a slot: they flip what is on in Tapedeck, and plays count on whatever was on. New ones are added with this step's gear type.",
+                                        "items": { "type": "string" },
+                                        "maxItems": MAX_SWAPS
+                                    },
+                                    "slot_name": { "type": "string", "description": "What to call the slot on screen, e.g. \"Stylus\" or \"On the go\". Only with swap_with." }
+                                },
+                                "required": ["gear"],
+                                "additionalProperties": false
+                            }
+                        }),
+                    ),
+                    ("description", str_arg("A line about the chain")),
+                    (
+                        "listening_context",
+                        enum_arg(
+                            "How they listen through it: sat down (active), on the move \
+(active-mobile), half-listening (passive) or as background",
+                            &["active", "active-mobile", "passive", "background"],
+                        ),
+                    ),
+                    (
+                        "rooms",
+                        json!({
+                            "type": "array",
+                            "description": "Where the chain lives: \"Study\", \"Living room\", \"Kitchen\"… A room they do not have yet is made. \"On the go\" is built in, for portable chains (a phone into IEMs); \"Elsewhere\" is for someone else's system. A chain can be in several. Left out on a replace, its rooms are kept.",
+                            "items": { "type": "string" },
+                            "maxItems": 8
+                        }),
+                    ),
+                    ("replace", bool_arg("Rewrite an existing chain of this name. Default false.")),
+                ],
+                &["name", "steps"],
+            ),
+        },
     ]
+}
+
+/// Gear types the UI offers (`web/src/lib/components/chains/gear.ts`). Kept in
+/// step by hand, as `COMPONENT_TYPE_FOR_GEAR` is there.
+const GEAR_TYPES: &[&str] = &[
+    "headphones",
+    "iem",
+    "earbuds",
+    "speakers",
+    "builtin-speakers",
+    "subwoofer",
+    "dac",
+    "dac-amp",
+    "interface",
+    "receiver",
+    "amp",
+    "preamp",
+    "phono",
+    "turntable",
+    "cartridge",
+    "headshell",
+    "phone",
+    "computer",
+    "dap",
+    "radio",
+    "source",
+    "transport",
+    "cable",
+    "other",
+];
+
+/// `ComponentType`, as serde spells it.
+const ROLES: &[&str] = &["source", "transport", "dac", "amp", "transducer", "network", "bluetooth"];
+
+const MAX_STEPS: usize = 16;
+const MAX_SWAPS: usize = 8;
+const MAX_NAME: usize = 120;
+
+/// The role a piece of gear usually plays — `roleOfGear` in `gear.ts`. Tables
+/// rather than `match` arms: `drift::dispatched` reads any line opening
+/// `"name" =>` in this file as a tool dispatch arm.
+const ROLE_OF_GEAR: &[(&str, &str)] = &[
+    ("headphones", "transducer"),
+    ("iem", "transducer"),
+    ("speakers", "transducer"),
+    ("subwoofer", "transducer"),
+    ("builtin-speakers", "transducer"),
+    ("earbuds", "bluetooth"),
+    ("dac", "dac"),
+    ("dac-amp", "dac"),
+    ("interface", "dac"),
+    ("receiver", "dac"),
+    ("amp", "amp"),
+    ("preamp", "amp"),
+    ("phono", "amp"),
+    ("transport", "transport"),
+    ("cable", "transport"),
+];
+
+fn role_of_gear(gear_type: &str) -> &'static str {
+    ROLE_OF_GEAR.iter().find(|(g, _)| *g == gear_type).map(|(_, r)| *r).unwrap_or("source")
+}
+
+/// A chain's icon from the gear it plays from — `CHAIN_ICON_FOR_SOURCE`.
+const ICON_FOR_SOURCE: &[(&str, &str)] = &[
+    ("phone", "phone"),
+    ("dap", "dap"),
+    ("computer", "laptop"),
+    ("turntable", "turntable"),
+    ("cartridge", "turntable"),
+    ("radio", "radio"),
+    ("transport", "cdplayer"),
+];
+
+fn icon_for_source(gear_type: &str) -> Option<&'static str> {
+    ICON_FOR_SOURCE.iter().find(|(g, _)| *g == gear_type).map(|(_, i)| *i)
 }
 
 /// The tools this connection may see.
@@ -1055,6 +1228,8 @@ pub async fn call(
         }
 
         "write_note" => return write_note(state, auth, args).await,
+        "add_gear" => return add_gear(state, auth, args).await,
+        "save_chain" => return save_chain(state, auth, args).await,
 
         other => return Err(ToolFailure::Unknown(other.to_string())),
     };
@@ -1402,6 +1577,412 @@ async fn write_note(
     Ok(ToolOutcome::new(value))
 }
 
+// ── Gear and chains ──
+
+fn fold_name(s: &str) -> String {
+    s.trim().to_lowercase()
+}
+
+/// Their gear whose name or alias is `name`, ignoring case. More than one is
+/// an error the model has to resolve, not a pick this makes for it.
+fn find_gear<'a>(
+    gear: &'a [crate::db::EquipmentRow],
+    name: &str,
+) -> Result<Option<&'a crate::db::EquipmentRow>, ToolFailure> {
+    let want = fold_name(name);
+    let hits: Vec<&crate::db::EquipmentRow> = gear
+        .iter()
+        .filter(|g| fold_name(&g.name) == want || g.aliases.iter().any(|a| fold_name(a) == want))
+        .collect();
+    match hits.as_slice() {
+        [] => Ok(None),
+        [one] => Ok(Some(one)),
+        many => Err(ToolFailure::Execution(format!(
+            "'{name}' matches {} pieces of their gear ({}); use the exact name of one",
+            many.len(),
+            many.iter()
+                .map(|g| format!("{} [{}]", g.name, g.equipment_type))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
+}
+
+fn check_gear_type(t: &str) -> Result<(), ToolFailure> {
+    if GEAR_TYPES.contains(&t) {
+        Ok(())
+    } else {
+        Err(ToolFailure::Execution(format!("type must be one of: {}", GEAR_TYPES.join(", "))))
+    }
+}
+
+fn check_name(what: &str, name: &str) -> Result<(), ToolFailure> {
+    if name.chars().count() > MAX_NAME {
+        return Err(ToolFailure::Execution(format!("{what} is longer than {MAX_NAME} characters")));
+    }
+    Ok(())
+}
+
+async fn add_gear(
+    state: &Arc<AppState>,
+    auth: &McpAuth,
+    args: &Value,
+) -> Result<ToolOutcome, ToolFailure> {
+    let uid = auth.user.user_id;
+    let name = require(args, "name")?;
+    let gear_type = require(args, "type")?;
+    check_name("name", &name)?;
+    check_gear_type(&gear_type)?;
+    let gear =
+        state.db.get_equipment(uid).await.map_err(|e| ToolFailure::Execution(e.to_string()))?;
+    if let Some(g) = find_gear(&gear, &name)? {
+        return Ok(ToolOutcome::new(json!({
+            "id": g.id,
+            "name": g.name,
+            "type": g.equipment_type,
+            "existed": true,
+            "note": "Already in their gear; nothing was changed.",
+        })));
+    }
+    let id = state
+        .db
+        .upsert_equipment(
+            uid,
+            &name,
+            &gear_type,
+            arg_str(args, "brand").as_deref(),
+            arg_str(args, "model").as_deref(),
+            0.0,
+            None,
+        )
+        .await
+        .map_err(|e| ToolFailure::Execution(e.to_string()))?;
+    tracing::info!(
+        "🎛️ MCP connection {} added gear '{}' for user {}",
+        auth.connection_id,
+        name,
+        uid
+    );
+    Ok(ToolOutcome::new(json!({ "id": id, "name": name, "type": gear_type, "existed": false })))
+}
+
+/// One step as the model sent it.
+struct StepIn {
+    gear: String,
+    gear_type: Option<String>,
+    role: Option<String>,
+    detail: Option<String>,
+    swap_with: Vec<String>,
+    slot_name: Option<String>,
+}
+
+fn parse_steps(args: &Value) -> Result<Vec<StepIn>, ToolFailure> {
+    let arr = args.get("steps").and_then(Value::as_array).ok_or_else(|| {
+        ToolFailure::Execution("'steps' is required: a list, source first".into())
+    })?;
+    if arr.is_empty() {
+        return Err(ToolFailure::Execution("'steps' needs at least one piece of gear".into()));
+    }
+    if arr.len() > MAX_STEPS {
+        return Err(ToolFailure::Execution(format!("a chain has at most {MAX_STEPS} steps")));
+    }
+    arr.iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let gear = arg_str(v, "gear")
+                .ok_or_else(|| ToolFailure::Execution(format!("step {} has no 'gear'", i + 1)))?;
+            check_name("a gear name", &gear)?;
+            let gear_type = arg_str(v, "type");
+            if let Some(t) = &gear_type {
+                check_gear_type(t)?;
+            }
+            let role = arg_str(v, "role");
+            if let Some(r) = &role {
+                if !ROLES.contains(&r.as_str()) {
+                    return Err(ToolFailure::Execution(format!(
+                        "step {}: role must be one of: {}",
+                        i + 1,
+                        ROLES.join(", ")
+                    )));
+                }
+            }
+            let mut swap_with: Vec<String> = Vec::new();
+            for alt in v.get("swap_with").and_then(Value::as_array).into_iter().flatten() {
+                let Some(a) = alt.as_str().map(str::trim).filter(|a| !a.is_empty()) else {
+                    return Err(ToolFailure::Execution(format!(
+                        "step {}: swap_with takes gear names",
+                        i + 1
+                    )));
+                };
+                check_name("a gear name", a)?;
+                if fold_name(a) != fold_name(&gear)
+                    && !swap_with.iter().any(|s| fold_name(s) == fold_name(a))
+                {
+                    swap_with.push(a.to_string());
+                }
+            }
+            if swap_with.len() > MAX_SWAPS {
+                return Err(ToolFailure::Execution(format!(
+                    "step {}: at most {MAX_SWAPS} pieces of gear can swap in",
+                    i + 1
+                )));
+            }
+            let slot_name = arg_str(v, "slot_name").filter(|_| !swap_with.is_empty());
+            Ok(StepIn { gear, gear_type, role, detail: arg_str(v, "detail"), swap_with, slot_name })
+        })
+        .collect()
+}
+
+/// Their gear called `name`, or a new piece of type `gear_type` made for it.
+/// `(id, name, type, added)`. `gear` is refreshed after an insert so a later
+/// step naming the same new box finds it.
+async fn resolve_gear(
+    state: &Arc<AppState>,
+    uid: i64,
+    gear: &mut Vec<crate::db::EquipmentRow>,
+    name: &str,
+    gear_type: &str,
+) -> Result<(i64, String, String, bool), ToolFailure> {
+    if let Some(g) = find_gear(gear, name)? {
+        return Ok((g.id, g.name.clone(), g.equipment_type.clone(), false));
+    }
+    let db_err = |e: sqlx::Error| ToolFailure::Execution(e.to_string());
+    let id = state
+        .db
+        .upsert_equipment(uid, name, gear_type, None, None, 0.0, None)
+        .await
+        .map_err(db_err)?;
+    *gear = state.db.get_equipment(uid).await.map_err(db_err)?;
+    Ok((id, name.to_string(), gear_type.to_string(), true))
+}
+
+/// Room ids for these names, making any they do not have. Built-in rooms
+/// ("On the go", "Elsewhere") are matched by the name they show.
+async fn resolve_rooms(
+    state: &Arc<AppState>,
+    uid: i64,
+    names: &[String],
+) -> Result<(Vec<i64>, Vec<String>), ToolFailure> {
+    let db_err = |e: sqlx::Error| ToolFailure::Execution(e.to_string());
+    let mut rooms = state.db.list_rooms(uid).await.map_err(db_err)?;
+    let (mut ids, mut made) = (Vec::new(), Vec::new());
+    for n in names {
+        let id = match rooms.iter().find(|r| fold_name(&r.name) == fold_name(n)) {
+            Some(r) => r.id,
+            None => match state.db.create_room(uid, n, None).await.map_err(db_err)? {
+                Ok(id) => {
+                    made.push(n.trim().to_string());
+                    rooms = state.db.list_rooms(uid).await.map_err(db_err)?;
+                    id
+                }
+                Err(_) => {
+                    return Err(ToolFailure::Execution(format!(
+                        "'{n}' cannot be a room name (empty, or longer than {} characters)",
+                        crate::db::ROOM_NAME_MAX
+                    )))
+                }
+            },
+        };
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Ok((ids, made))
+}
+
+async fn save_chain(
+    state: &Arc<AppState>,
+    auth: &McpAuth,
+    args: &Value,
+) -> Result<ToolOutcome, ToolFailure> {
+    use crate::models::{ChainComponent, ComponentType, ListeningContext, SignalChain};
+    let uid = auth.user.user_id;
+    let db_err = |e: sqlx::Error| ToolFailure::Execution(e.to_string());
+
+    let name = require(args, "name")?;
+    check_name("name", &name)?;
+    let steps = parse_steps(args)?;
+    let replace = arg_bool(args, "replace").unwrap_or(false);
+    let rooms: Option<Vec<String>> = args.get("rooms").and_then(Value::as_array).map(|a| {
+        a.iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(str::to_string)
+            .collect()
+    });
+
+    // Settle the existing chain before writing anything, so a refused call
+    // leaves no half-made gear behind.
+    let chains = state.db.get_chains(uid).await.map_err(db_err)?;
+    let existing = chains.iter().find(|c| fold_name(&c.name) == fold_name(&name));
+    if let (Some(c), false) = (existing, replace) {
+        let path: Vec<&str> = c.components.iter().map(|s| s.name.as_str()).collect();
+        return Err(ToolFailure::Execution(format!(
+            "They already have a chain called '{}' ({}). Nothing was changed. Ask whether to \
+rewrite it (replace: true) or use another name.",
+            c.name,
+            if path.is_empty() { "no steps".into() } else { path.join(" → ") }
+        )));
+    }
+
+    // Every step needs either their gear or a type to make it with — checked
+    // for all of them first, for the same reason.
+    let mut gear = state.db.get_equipment(uid).await.map_err(db_err)?;
+    for s in &steps {
+        if find_gear(&gear, &s.gear)?.is_none() && s.gear_type.is_none() {
+            return Err(ToolFailure::Execution(format!(
+                "'{}' is not in their gear yet — give its 'type' so it can be added. Nothing was changed.",
+                s.gear
+            )));
+        }
+    }
+
+    let mut components = Vec::with_capacity(steps.len());
+    let mut out_steps = Vec::with_capacity(steps.len());
+    let mut created = Vec::new();
+    let mut icon: Option<&'static str> = None;
+    for (i, s) in steps.iter().enumerate() {
+        // Checked above: either it is theirs or it has a type.
+        let (id, gname, gtype, made) = resolve_gear(
+            state,
+            uid,
+            &mut gear,
+            &s.gear,
+            s.gear_type.as_deref().unwrap_or_default(),
+        )
+        .await?;
+        if made {
+            created.push(gname.clone());
+        }
+        // A slot: the wired gear first, then what swaps in. `normalise_slots`
+        // drops anything that is not theirs and anything repeated.
+        let mut options = Vec::new();
+        let mut swaps = Vec::new();
+        if !s.swap_with.is_empty() {
+            options.push(id);
+            for alt in &s.swap_with {
+                let (aid, aname, _, amade) =
+                    resolve_gear(state, uid, &mut gear, alt, &gtype).await?;
+                if amade {
+                    created.push(aname.clone());
+                }
+                if !options.contains(&aid) {
+                    options.push(aid);
+                    swaps.push(aname);
+                }
+            }
+        }
+        let role = s.role.clone().unwrap_or_else(|| role_of_gear(&gtype).to_string());
+        let component_type: ComponentType = serde_json::from_value(json!(role))
+            .map_err(|_| ToolFailure::Execution(format!("unknown role '{role}'")))?;
+        if i == 0 {
+            icon = icon_for_source(&gtype);
+        }
+        let is_slot = options.len() >= 2;
+        components.push(ChainComponent {
+            component_type,
+            name: gname.clone(),
+            detail: s.detail.clone(),
+            equipment_id: Some(id),
+            since: None,
+            options: is_slot.then_some(options),
+            slot_name: if is_slot { s.slot_name.clone() } else { None },
+        });
+        out_steps.push(json!({
+            "position": i + 1,
+            "gear": gname,
+            "gear_id": id,
+            "gear_type": gtype,
+            "role": role,
+            "added_to_gear": made,
+            "swaps_with": swaps,
+        }));
+    }
+
+    let context = arg_str(args, "listening_context");
+    let (id, status) = match existing {
+        Some(c) => {
+            let id = c.id.ok_or_else(|| ToolFailure::Execution("chain has no id".into()))?;
+            let ctx = context
+                .as_deref()
+                .map(ListeningContext::from_str_loose)
+                .unwrap_or_else(|| c.listening_context.clone());
+            let description = arg_str(args, "description").or_else(|| c.description.clone());
+            let icon = c.icon.clone().or_else(|| icon.map(str::to_string));
+            let ok = state
+                .db
+                .update_chain(
+                    uid,
+                    id,
+                    &c.name,
+                    description.as_deref(),
+                    &components,
+                    ctx.as_str(),
+                    icon.as_deref(),
+                )
+                .await
+                .map_err(db_err)?;
+            if !ok {
+                return Err(ToolFailure::Execution("That chain could not be found".into()));
+            }
+            (id, "replaced")
+        }
+        None => {
+            let chain = SignalChain {
+                id: None,
+                user_id: uid,
+                name: name.clone(),
+                description: arg_str(args, "description"),
+                components,
+                listening_context: context
+                    .as_deref()
+                    .map(ListeningContext::from_str_loose)
+                    .unwrap_or_default(),
+                icon: icon.map(str::to_string),
+                is_active: true,
+                // Never shared as a side effect — the rule `create_chain` keeps.
+                shared: false,
+                total_hours: 0.0,
+                created_at: 0,
+            };
+            (state.db.create_chain(&chain).await.map_err(db_err)?, "created")
+        }
+    };
+    let mut rooms_out: Option<Vec<String>> = None;
+    let mut rooms_made = Vec::new();
+    if let Some(names) = &rooms {
+        let (ids, made) = resolve_rooms(state, uid, names).await?;
+        rooms_made = made;
+        match state.db.set_chain_rooms(uid, id, &ids).await.map_err(db_err)? {
+            Ok(()) => rooms_out = Some(names.clone()),
+            Err(_) => {
+                return Err(ToolFailure::Execution(
+                    "The chain could not be put in those rooms".into(),
+                ))
+            }
+        }
+    }
+    tracing::info!(
+        "🎛️ MCP connection {} {} chain '{}' for user {} ({} steps, {} new gear)",
+        auth.connection_id,
+        status,
+        name,
+        uid,
+        out_steps.len(),
+        created.len()
+    );
+    Ok(ToolOutcome::new(json!({
+        "chain": { "id": id, "name": existing.map(|c| c.name.clone()).unwrap_or(name), "status": status },
+        "steps": out_steps,
+        "gear_added": created,
+        "rooms": rooms_out,
+        "rooms_added": rooms_made,
+        "note": "Listens are filed to a chain by device binding, token default or by name; \
+    point a player at it from Signal chains in Tapedeck.",
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1455,7 +2036,15 @@ mod tests {
     fn read_grants_never_imply_write_grants() {
         let both = auth("listening:read library:read");
         let names: Vec<&str> = visible(&both).iter().map(|t| t.name).collect();
-        for writer in ["save_playlist", "push_playlist", "set_love", "write_note", "add_to_crate"] {
+        for writer in [
+            "save_playlist",
+            "push_playlist",
+            "set_love",
+            "write_note",
+            "add_to_crate",
+            "add_gear",
+            "save_chain",
+        ] {
             assert!(!names.contains(&writer), "'{writer}' leaked into a read-only grant");
         }
     }
@@ -1475,7 +2064,13 @@ mod tests {
         for t in catalogue() {
             let expected_write = matches!(
                 t.name,
-                "save_playlist" | "push_playlist" | "set_love" | "write_note" | "add_to_crate"
+                "save_playlist"
+                    | "push_playlist"
+                    | "set_love"
+                    | "write_note"
+                    | "add_to_crate"
+                    | "add_gear"
+                    | "save_chain"
             );
             assert_eq!(
                 t.read_only, !expected_write,
@@ -1534,6 +2129,60 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn rewiring_the_rig_needs_its_own_grant() {
+        // Reading the chains is a library read; changing them is not.
+        let names: Vec<&str> = visible(&auth("library:read")).iter().map(|t| t.name).collect();
+        assert!(names.contains(&"signal_chains"));
+        assert!(!names.contains(&"save_chain") && !names.contains(&"add_gear"));
+        let writers: Vec<&str> =
+            catalogue().iter().filter(|t| t.scope == scopes::GEAR_WRITE).map(|t| t.name).collect();
+        assert_eq!(writers, vec!["add_gear", "save_chain"]);
+    }
+
+    #[test]
+    fn every_gear_type_gets_a_role_serde_accepts() {
+        for t in GEAR_TYPES {
+            let role = role_of_gear(t);
+            assert!(ROLES.contains(&role), "{t} → {role}");
+            assert!(
+                serde_json::from_value::<crate::models::ComponentType>(json!(role)).is_ok(),
+                "{role} is not a ComponentType"
+            );
+        }
+        assert_eq!(role_of_gear("iem"), "transducer");
+        assert_eq!(role_of_gear("dac-amp"), "dac");
+        assert_eq!(role_of_gear("phono"), "amp");
+        assert_eq!(role_of_gear("turntable"), "source");
+    }
+
+    #[test]
+    fn steps_are_checked_before_anything_is_written() {
+        assert!(parse_steps(&json!({ "steps": [] })).is_err());
+        assert!(parse_steps(&json!({ "steps": [{ "gear": "D90", "type": "toaster" }] })).is_err());
+        assert!(parse_steps(&json!({ "steps": [{ "gear": "D90", "role": "magic" }] })).is_err());
+        assert!(parse_steps(&json!({ "steps": [{ "type": "dac" }] })).is_err());
+        let many: Vec<Value> =
+            (0..=MAX_STEPS).map(|i| json!({ "gear": format!("g{i}") })).collect();
+        assert!(parse_steps(&json!({ "steps": many })).is_err());
+        let ok = parse_steps(&json!({ "steps": [
+            { "gear": "Pixel 8", "type": "phone" },
+            { "gear": "Topping D90", "type": "dac", "detail": "balanced out" },
+            { "gear": "HD 569", "type": "headphones",
+              "swap_with": ["Hexa", "hexa", "HD 569", "S08"], "slot_name": "On the go" }
+        ] }))
+        .unwrap();
+        assert_eq!(ok.len(), 3);
+        assert_eq!(ok[1].detail.as_deref(), Some("balanced out"));
+        // Repeats and the wired gear itself fold out of the swaps.
+        assert_eq!(ok[2].swap_with, vec!["Hexa".to_string(), "S08".to_string()]);
+        assert_eq!(ok[2].slot_name.as_deref(), Some("On the go"));
+        // A slot name with nothing to swap is dropped rather than stored.
+        let lone = parse_steps(&json!({ "steps": [{ "gear": "MR4", "slot_name": "x" }] })).unwrap();
+        assert!(lone[0].slot_name.is_none());
+        assert!(parse_steps(&json!({ "steps": [{ "gear": "MR4", "swap_with": [3] }] })).is_err());
     }
 
     #[test]

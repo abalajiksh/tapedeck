@@ -2,7 +2,7 @@
 	// The room filter on Signal Chains: "All rooms" and one chip per room. It
 	// scrolls sideways on a phone rather than wrapping into a wall of chips.
 	import { createEventDispatcher } from 'svelte';
-	import type { Room } from '$lib/api';
+	import type { Room } from '#lib/api.js';
 	import RoomIcon from './RoomIcon.svelte';
 	import { roomGlyph } from './layout';
 

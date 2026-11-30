@@ -8,7 +8,7 @@
 	 * The seasons are not a band of their own — a Christmas song is also pop,
 	 * or also classical — so they sit as a strip under each month instead.
 	 */
-	import type { CompositionMonth } from '$lib/api';
+	import type { CompositionMonth } from '#lib/api.js';
 
 	export let months: CompositionMonth[] = [];
 

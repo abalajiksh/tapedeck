@@ -28,7 +28,7 @@
 	 * follows the theme.
 	 */
 	import { onDestroy, onMount } from 'svelte';
-	import { api, humanError } from '$lib/api';
+	import { api, humanError } from '#lib/api.js';
 	import type {
 		AirLogEntry,
 		RadioPreset,
@@ -38,7 +38,7 @@
 		RadioStation,
 		SignalChain,
 		TunerStatus
-	} from '$lib/api';
+	} from '#lib/api.js';
 
 	let presets: RadioPreset[] = [];
 	let stations: RadioStation[] = [];

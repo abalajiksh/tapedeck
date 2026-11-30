@@ -19,9 +19,9 @@
 	 * that line.
 	 */
 	import { createEventDispatcher } from 'svelte';
-	import { api } from '$lib/api';
-	import type { LyricDoc, LyricLine } from '$lib/api';
-	import { gutter, cycleGutter, gutterLabel, gutterTitle } from '$lib/lyricgutter';
+	import { api } from '#lib/api.js';
+	import type { LyricDoc, LyricLine } from '#lib/api.js';
+	import { gutter, cycleGutter, gutterLabel, gutterTitle } from '#lib/lyricgutter.js';
 
 	export let artist = '';
 	/** The track being annotated. A record's note picks one from its tracklist. */

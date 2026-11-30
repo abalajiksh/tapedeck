@@ -33,7 +33,7 @@
 	// on the left, out on the right. Patch cables go from a right socket to a
 	// left one. A slot lists its options, and the one on now.
 	import { Handle, Position } from '@xyflow/svelte';
-	import ChainIcon from '$lib/components/ChainIcon.svelte';
+	import ChainIcon from '#lib/components/ChainIcon.svelte';
 	import { compTypeLabel } from '../gear';
 
 	export let data: RouteNodeData;

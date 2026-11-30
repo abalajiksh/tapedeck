@@ -13,7 +13,7 @@
 	 * placeholder waiting for an image that will never arrive. Same reasoning as
 	 * the lettered cover tile everywhere else.
 	 */
-	import { openArtist } from '$lib/entities';
+	import { openArtist } from '#lib/entities.js';
 	import { nf } from './bits';
 
 	export let artist: {

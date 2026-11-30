@@ -1,18 +1,19 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { page } from '$app/stores';
-	import { api } from '$lib/api';
-	import DubDialog from '$lib/components/DubDialog.svelte';
+	import { page } from '#lib/page.js';
+	import { api } from '#lib/api.js';
+	import DubDialog from '#lib/components/DubDialog.svelte';
 	let dubOpen = false;
-	import type { AlbumView, AlbumTracklist, TracklistTrack } from '$lib/api';
-	import { formatDuration, qualityLabel, tierTagClass } from '$lib/utils';
-	import { openArtist } from '$lib/entities';
-	import ArtistLinks from '$lib/components/ArtistLinks.svelte';
-	import { lovedKeys, isLovedNamed, toggleLoveByName } from '$lib/loves';
-	import CoverArt from '$lib/components/CoverArt.svelte';
-	import StatStrip from '$lib/components/StatStrip.svelte';
-	import BioCard from '$lib/components/BioCard.svelte';
-	import AlbumCard from '$lib/components/AlbumCard.svelte';
+	import type { AlbumView, AlbumTracklist, TracklistTrack } from '#lib/api.js';
+	import { formatDuration, qualityLabel, tierTagClass } from '#lib/utils.js';
+	import { openArtist } from '#lib/entities.js';
+	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
+	import { lovedKeys, isLovedNamed, toggleLoveByName } from '#lib/loves.js';
+	import CoverArt from '#lib/components/CoverArt.svelte';
+	import StatStrip from '#lib/components/StatStrip.svelte';
+	import BioCard from '#lib/components/BioCard.svelte';
+	import AlbumCard from '#lib/components/AlbumCard.svelte';
+	import { ApiError, showError, errorText } from '#lib/errors.js';
 
 	let album: AlbumView | null = null;
 	let loading = true;
@@ -42,7 +43,7 @@
 			coverMsg = 'Cover uploaded.';
 			setTimeout(() => (coverMsg = ''), 2500);
 		} catch (err) {
-			coverMsg = String(err).replace(/^API \d+: /, '');
+			coverMsg = errorText(err);
 		}
 		coverBusy = false;
 		// Cleared so re-picking the same file fires `change` again.
@@ -63,7 +64,7 @@
 			if (!url) await load();
 			setTimeout(() => (coverMsg = ''), 2500);
 		} catch (e) {
-			coverMsg = String(e).replace(/^API \d+: /, '');
+			coverMsg = errorText(e);
 		}
 	}
 
@@ -118,7 +119,13 @@
 			full = await api.getAlbumTracklist(album.id);
 			showFull = true;
 		} catch (e) {
-			fullError = String(e).replace(/^API \d+: /, '');
+			// "MusicBrainz has no release matching this record" is an answer,
+			// not a failure — it stays a line under the button. Anything else
+			// (MusicBrainz down, a proxy timing out on a 150-track box set) is
+			// a failure of the thing just asked for, so it gets the dialog
+			// rather than whatever the proxy sent being printed on the page.
+			if (e instanceof ApiError && e.status === 404) fullError = e.reason;
+			else showError(e, 'Couldn’t pull the whole record');
 		}
 		fullLoading = false;
 	}
@@ -138,6 +145,11 @@
 		side: string | null;
 		duration: number | null;
 		plays: number;
+		/** Which disc of the set, from the lookup. Null for a played track the
+		 *  listing does not have — it shows under All. */
+		disc: number | null;
+		/** Running number within its disc, for media without sides. */
+		n: number | null;
 		/** Present only for tracks you have actually played — it carries the
 		 *  quality columns the badge is built from. */
 		played: AlbumView['tracks'][number] | null;
@@ -162,6 +174,8 @@
 				side: t.side,
 				duration: hit?.duration ?? t.duration_secs ?? null,
 				plays: hit?.plays ?? 0,
+				disc: t.disc ?? null,
+				n: null,
 				played: hit ?? null
 			};
 		});
@@ -175,8 +189,20 @@
 				side: null,
 				duration: t.duration ?? null,
 				plays: t.plays,
+				disc: null,
+				n: null,
 				played: t
 			});
+		}
+		// Numbered per disc, counting rather than trusting `position`: off a
+		// lettered side the lookup restarts it per side, and a digital release
+		// gets sides it does not have (see `showSides`).
+		const perDisc = new Map<number, number>();
+		for (const r of rows) {
+			if (r.disc == null) continue;
+			const k = (perDisc.get(r.disc) ?? 0) + 1;
+			perDisc.set(r.disc, k);
+			r.n = k;
 		}
 		return rows;
 	}
@@ -184,8 +210,95 @@
 	$: fullRows = full && showFull ? mergeTracklist(full.tracks, album?.tracks ?? []) : [];
 	$: unplayedCount = fullRows.filter((r) => !r.plays).length;
 	/** Sides only mean something on a record pressed with them — a CD comes back
-	 *  as one side and labelling every row "A" would be noise. */
-	$: showSides = new Set(fullRows.map((r) => r.side).filter(Boolean)).size > 1;
+	 *  as one side and labelling every row "A" would be noise. Judged by the
+	 *  format too: the lookup splits anything that is not a disc into sides by
+	 *  playing time, which is right for an LP and invents A–F on a three-part
+	 *  digital release. */
+	$: sidedFormat = /vinyl|\blp\b|cassette|shellac|"/i.test(full?.format ?? '');
+	$: showSides = sidedFormat && new Set(fullRows.map((r) => r.side).filter(Boolean)).size > 1;
+
+	// ── Discs ──
+	// A box set or a three-part soundtrack is one long list otherwise; the
+	// lookup already knows which medium each track is on. Tabs only when there
+	// is more than one, and "All" keeps the running order with a heading per
+	// disc. The tab is page state, not URL state: it resets with the record.
+	let discTab: number | 'all' = 1;
+	$: discs = [...new Set(fullRows.map((r) => r.disc).filter((d): d is number => d != null))].sort((a, b) => a - b);
+	$: multiDisc = discs.length > 1;
+	$: if (multiDisc && discTab !== 'all' && !discs.includes(discTab)) discTab = discs[0];
+	$: shownRows = !multiDisc || discTab === 'all' ? fullRows : fullRows.filter((r) => r.disc === discTab);
+	$: shownUnplayed = shownRows.filter((r) => !r.plays).length;
+	$: unlistedPlayed = fullRows.filter((r) => r.disc == null).length;
+	function discCount(d: number): number {
+		return fullRows.filter((r) => r.disc === d).length;
+	}
+	function rowNumber(r: Row): string {
+		if (showSides && r.side) return `${r.side}${r.position ?? ''}`;
+		return String(r.n ?? r.position ?? '—');
+	}
+
+	// ── Where this record is ranked ──
+	// The artist page's switch, one record wide. For the album no rule can
+	// place: a concert suite of film music (*A Symphonic Celebration*), typed a
+	// plain Album in MusicBrainz, with no work data — not classical by any
+	// listed composer, not a soundtrack by its release type, so it ranks in
+	// Top Charts until somebody says otherwise. Keyed the way `album_key` keys
+	// an album: folded name and who it is filed under.
+	type Routing = 'auto' | 'top' | 'classical' | 'scores';
+	const ROUTES: { k: Routing; label: string }[] = [
+		{ k: 'auto', label: 'Automatic' },
+		{ k: 'top', label: 'Top Charts' },
+		{ k: 'classical', label: 'Classical' },
+		{ k: 'scores', label: 'Scores & Ambient' }
+	];
+	let routing: Routing = 'auto';
+	let routingBusy = false;
+	let routingNote = '';
+	$: routeKey = album ? `${album.title.trim().toLowerCase()}\u001f${album.artist.trim().toLowerCase()}` : '';
+
+	async function loadRouting(key: string) {
+		routingNote = '';
+		try {
+			const o = (await api.getFacetOverrides('album', key)).overrides;
+			const v = (f: string) => o.find((x) => x.facet === f)?.value;
+			routing = v('classical') === true ? 'classical'
+				: v('score') === true ? 'scores'
+				: v('classical') === false && v('score') === false ? 'top'
+				: 'auto';
+		} catch {
+			routing = 'auto';
+		}
+	}
+	let routedFor = '';
+	$: if (routeKey && routeKey !== routedFor) {
+		routedFor = routeKey;
+		void loadRouting(routeKey);
+	}
+
+	async function setRouting(r: Routing) {
+		if (!album || r === routing) return;
+		const key = routeKey;
+		const set = (f: 'classical' | 'score' | 'ambient', v: boolean | null) => api.setFacetOverride('album', key, f, v);
+		routingBusy = true;
+		routingNote = '';
+		try {
+			const plan: Record<Routing, [boolean | null, boolean | null, boolean | null]> = {
+				auto: [null, null, null],
+				top: [false, false, false],
+				classical: [true, false, false],
+				scores: [false, true, null]
+			};
+			const [c, sc, am] = plan[r];
+			await set('classical', c);
+			await set('score', sc);
+			const res = await set('ambient', am);
+			routing = r;
+			routingNote = `${res.listens.toLocaleString()} listens moved.`;
+		} catch (e) {
+			showError(e, 'Couldn’t move this record');
+		}
+		routingBusy = false;
+	}
 
 	// The love state lives in the shared store so a heart toggled here matches
 	// the one on the history rows without either refetching.
@@ -219,7 +332,7 @@
 		try {
 			album = await api.getAlbum(id);
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Could not load this album';
+			error = errorText(e) || 'Could not load this album';
 		}
 		loading = false;
 	}
@@ -234,7 +347,7 @@
 
 	onMount(() => {
 		// Populate the loved set if this page was the entry point.
-		import('$lib/loves').then((m) => m.loadLoves());
+		import('#lib/loves.js').then((m) => m.loadLoves());
 	});
 </script>
 
@@ -333,6 +446,21 @@
 
 	<BioCard bio={album.bio} heading="About this release" />
 
+	<div class="panel route">
+		<div style="min-width:0;flex:1;">
+			<div class="route-title">Where this record is ranked</div>
+			<div class="route-sub">
+				{#if routing === 'auto'}Tapedeck decides, track by track.{:else}Your choice, for every track on it. It wins over the artist's setting.{/if}
+				{#if routingNote}<span class="route-done">{routingNote}</span>{/if}
+			</div>
+		</div>
+		<div class="route-seg">
+			{#each ROUTES as o}
+				<button class="seg-btn" class:on={routing === o.k} disabled={routingBusy} on:click={() => setRouting(o.k)}>{o.label}</button>
+			{/each}
+		</div>
+	</div>
+
 	<div class="sec-head">
 		<h3 class="h-display" style="font-size:20px;margin:0;">Tracks</h3>
 		<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -364,12 +492,33 @@
 			{#if unplayedCount} — {unplayedCount} track{unplayedCount === 1 ? '' : 's'} you haven't played{/if}.
 			Nothing here is stored as a listen.
 		</p>
+		{#if multiDisc}
+			<div class="discs" role="tablist" aria-label="Discs">
+				{#each discs as d}
+					<button class="disc-tab" class:on={discTab === d} role="tab" aria-selected={discTab === d} on:click={() => (discTab = d)}>
+						Disc {d}<span class="disc-n">{discCount(d)}</span>
+					</button>
+				{/each}
+				<button class="disc-tab" class:on={discTab === 'all'} role="tab" aria-selected={discTab === 'all'} on:click={() => (discTab = 'all')}>
+					All<span class="disc-n">{fullRows.length}</span>
+				</button>
+			</div>
+			{#if discTab !== 'all' && (shownUnplayed || unlistedPlayed)}
+				<p class="disc-note">
+					{#if shownUnplayed}{shownUnplayed} of {shownRows.length} on this disc you haven't played.{/if}
+					{#if unlistedPlayed}{unlistedPlayed} played track{unlistedPlayed === 1 ? '' : 's'} the listing doesn't have — under All.{/if}
+				</p>
+			{/if}
+		{/if}
 		<div class="panel" style="border-radius:22px;overflow:hidden;">
-			{#each fullRows as r}
+			{#each shownRows as r, i}
+				{#if multiDisc && discTab === 'all' && (i === 0 || shownRows[i - 1].disc !== r.disc)}
+					<div class="disc-head">{r.disc == null ? 'Not on the listing' : `Disc ${r.disc}`}</div>
+				{/if}
 				{@const q = r.played ? qualityLabel(r.played) : null}
 				{@const isLoved = isLovedNamed($lovedKeys, 'track', r.artist, r.title)}
 				<div class="track" class:unplayed={!r.plays}>
-					<span class="n">{showSides && r.side ? `${r.side}${r.position ?? ''}` : (r.position ?? '—')}</span>
+					<span class="n">{rowNumber(r)}</span>
 					<div style="flex:1;min-width:0;">
 						<div class="t-title">{r.title}</div>
 						{#if r.played?.artist_credit?.includes(';')}
@@ -495,6 +644,31 @@
 		font-size: 12.5px; padding: 6px 14px; border-radius: 999px; font-family: inherit;
 	}
 	.seg-btn.on { background: var(--td-accent); color: #fbf5ea; }
+	.route { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; border-radius: 18px; padding: 14px 18px; margin: 0 0 26px; }
+	.route-title { font-size: 14px; font-weight: 600; }
+	.route-sub { font-size: 12.5px; color: var(--td-muted); margin-top: 2px; }
+	.route-done { color: var(--td-good-fg); margin-left: 6px; }
+	.route-seg { display: inline-flex; flex-wrap: wrap; background: var(--td-sidebar); border-radius: 999px; padding: 3px; gap: 2px; }
+	.route-seg .seg-btn:disabled { opacity: 0.5; }
+	.discs {
+		display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 12px;
+		border-bottom: 1px solid var(--td-border); padding-bottom: 10px;
+	}
+	.disc-tab {
+		border: 1px solid var(--td-border); background: transparent; cursor: pointer;
+		color: var(--td-nav-fg); font: inherit; font-size: 13px; font-weight: 600;
+		padding: 6px 14px; border-radius: 999px;
+		display: inline-flex; align-items: center; gap: 8px;
+	}
+	.disc-tab:hover { color: var(--td-text); }
+	.disc-tab.on { background: var(--td-accent); border-color: var(--td-accent); color: #fbf5ea; }
+	.disc-n { font-size: 11.5px; font-weight: 500; opacity: 0.75; font-variant-numeric: tabular-nums; }
+	.disc-note { font-size: 12.5px; color: var(--td-muted); margin: 0 0 10px; }
+	.disc-head {
+		padding: 10px 18px; font-size: 11px; letter-spacing: .14em; text-transform: uppercase;
+		font-weight: 600; color: var(--td-muted); background: var(--td-sidebar);
+		border-bottom: 1px solid var(--td-border);
+	}
 	.track {
 		display: flex; align-items: center; gap: 14px;
 		padding: 12px 18px; border-bottom: 1px solid var(--td-border);

@@ -6,10 +6,10 @@
 	// chain rather than taking it out of its others. Rooms never touch where a
 	// play is attributed; they group chains on Signal Chains and nothing else.
 	import { onMount } from 'svelte';
-	import { api, type Room, type SignalChain } from '$lib/api';
-	import { formatHours } from '$lib/utils';
-	import RoomIcon, { ROOM_ICONS, ROOM_ICON_LABELS } from '$lib/components/chains/RoomIcon.svelte';
-	import { roomGlyph } from '$lib/components/chains/layout';
+	import { api, type Room, type SignalChain } from '#lib/api.js';
+	import { formatHours } from '#lib/utils.js';
+	import RoomIcon, { ROOM_ICONS, ROOM_ICON_LABELS } from '#lib/components/chains/RoomIcon.svelte';
+	import { roomGlyph } from '#lib/components/chains/layout.js';
 
 	let rooms: Room[] = [];
 	let chains: SignalChain[] = [];

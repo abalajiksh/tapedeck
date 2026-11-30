@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { BioBlock } from '$lib/api';
+	import type { BioBlock } from '#lib/api.js';
 
 	export let bio: BioBlock;
 	export let heading = 'About this release';

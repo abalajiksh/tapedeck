@@ -6,8 +6,8 @@
 -->
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
-	import { api, type ImportJob, type ImportRecord } from '$lib/api';
-	import { formatDateTime } from '$lib/utils';
+	import { api, type ImportJob, type ImportRecord } from '#lib/api.js';
+	import { formatDateTime } from '#lib/utils.js';
 
 	type Src = 'listenbrainz' | 'lastfm' | 'file';
 	let src: Src = 'listenbrainz';

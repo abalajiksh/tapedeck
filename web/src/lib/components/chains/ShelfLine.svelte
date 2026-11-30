@@ -6,7 +6,7 @@
 	// collapsed line by default, because on most visits it is not what you came
 	// for. Clicking a card opens the gear editor the page already has.
 	import { createEventDispatcher } from 'svelte';
-	import type { Equipment } from '$lib/api';
+	import type { Equipment } from '#lib/api.js';
 
 	export let equipment: Equipment[] = [];
 	/** Gear a chain or a slot names: everything not on the shelf. */

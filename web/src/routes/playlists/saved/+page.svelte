@@ -11,10 +11,10 @@
 	// list of bare text beside a panel full of sleeves reads as two different
 	// applications, which is what it looked like before v0.64.2.
 	import { onMount, tick } from 'svelte';
-	import { api } from '$lib/api';
-	import type { SavedPlaylist, PlaylistTrackView, PlaylistTarget } from '$lib/api';
-	import { formatDateTime } from '$lib/utils';
-	import CoverArt from '$lib/components/CoverArt.svelte';
+	import { api } from '#lib/api.js';
+	import type { SavedPlaylist, PlaylistTrackView, PlaylistTarget } from '#lib/api.js';
+	import { formatDateTime } from '#lib/utils.js';
+	import CoverArt from '#lib/components/CoverArt.svelte';
 
 	let playlists: SavedPlaylist[] = [];
 	let targets: PlaylistTarget[] = [];

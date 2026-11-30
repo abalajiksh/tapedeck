@@ -7,10 +7,10 @@
 	 * That is the design's own judgement and it is a sound one: seven days of
 	 * listening make a thin hour-of-day distribution and a thinner genre split.
 	 */
-	import type { ReportPeriod } from '$lib/api';
-	import { openAlbum } from '$lib/entities';
-	import { creditedNames } from '$lib/credits';
-	import PeriodBars from '$lib/components/charts/PeriodBars.svelte';
+	import type { ReportPeriod } from '#lib/api.js';
+	import { openAlbum } from '#lib/entities.js';
+	import { creditedNames } from '#lib/credits.js';
+	import PeriodBars from '#lib/components/charts/PeriodBars.svelte';
 	import ChapterHead from './ChapterHead.svelte';
 	import TrendTrio from './TrendTrio.svelte';
 	import ArtistHero from './ArtistHero.svelte';

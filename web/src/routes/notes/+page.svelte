@@ -1,16 +1,16 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { page } from '$app/stores';
+	import { page } from '#lib/page.js';
 	import { goto } from '$app/navigation';
-	import { api } from '$lib/api';
-	import type { Note, NoteTarget, NoteRevision, NotePeriod, Entity, LovedRow, Visibility } from '$lib/api';
-	import { formatDateTime, timeAgo } from '$lib/utils';
-	import type { NoteQuery } from '$lib/api';
-	import ShortcodeLegend from '$lib/components/ShortcodeLegend.svelte';
-	import ToTop from '$lib/components/ToTop.svelte';
-	import LyricPicker from '$lib/components/LyricPicker.svelte';
-	import LyricAnnotate from '$lib/components/LyricAnnotate.svelte';
-	import type { PinnedLine } from '$lib/api';
+	import { api } from '#lib/api.js';
+	import type { Note, NoteTarget, NoteRevision, NotePeriod, Entity, LovedRow, Visibility } from '#lib/api.js';
+	import { formatDateTime, timeAgo } from '#lib/utils.js';
+	import type { NoteQuery } from '#lib/api.js';
+	import ShortcodeLegend from '#lib/components/ShortcodeLegend.svelte';
+	import ToTop from '#lib/components/ToTop.svelte';
+	import LyricPicker from '#lib/components/LyricPicker.svelte';
+	import LyricAnnotate from '#lib/components/LyricAnnotate.svelte';
+	import type { PinnedLine } from '#lib/api.js';
 
 	/**
 	 * Liner notes. A note is a living document about one thing — a track, a
@@ -388,7 +388,7 @@
 				? `/notes?entity=${target.entity_id}`
 				: target.scrobble_id ? `/notes?listen=${target.scrobble_id}` : '/notes';
 			if ($page.url.pathname + $page.url.search !== canonical) {
-				goto(canonical, { replaceState: true, noScroll: true, keepFocus: true });
+				goto(canonical, { replace: true, reset: false });
 			}
 		} catch (e) {
 			error = clean(e);
@@ -439,7 +439,7 @@
 		body = '';
 		previewing = false;
 		dirty = false;
-		goto('/notes', { replaceState: true, noScroll: true, keepFocus: true });
+		goto('/notes', { replace: true, reset: false });
 	}
 
 	async function save() {

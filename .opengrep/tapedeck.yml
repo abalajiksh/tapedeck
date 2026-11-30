@@ -219,7 +219,7 @@ rules:
     languages: [typescript]
     severity: ERROR
     message: >-
-      URL state goes through syncUrl() in $lib/url.ts. history.replaceState
+      URL state goes through syncUrl() in #lib/url.ts. history.replaceState
       wipes the history index SvelteKit keeps in history.state, after which the
       first Back appears to do nothing and the second jumps two pages.
     paths:

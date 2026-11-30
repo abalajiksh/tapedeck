@@ -7,14 +7,14 @@
 	 * the URL through `syncUrl`, so a view can be bookmarked and Back works.
 	 */
 	import { onMount } from 'svelte';
-	import { syncUrl } from '$lib/url';
-	import { api, humanError, type ClassicalChart, type ClassicalMetric, type ClassicalRank, type ChartRange, type InsightRow, type ClassicalStats as Stats, type ClassicalTimeline as TimelineData } from '$lib/api';
-	import ClassicalStats from '$lib/components/insights/ClassicalStats.svelte';
-	import ClassicalTimeline from '$lib/components/insights/ClassicalTimeline.svelte';
-	import { openAlbum } from '$lib/entities';
-	import Seg from '$lib/components/insights/Seg.svelte';
-	import RankedRows from '$lib/components/insights/RankedRows.svelte';
-	import ToTop from '$lib/components/ToTop.svelte';
+	import { syncUrl } from '#lib/url.js';
+	import { api, humanError, type ClassicalChart, type ClassicalMetric, type ClassicalRank, type ChartRange, type InsightRow, type ClassicalStats as Stats, type ClassicalTimeline as TimelineData } from '#lib/api.js';
+	import ClassicalStats from '#lib/components/insights/ClassicalStats.svelte';
+	import ClassicalTimeline from '#lib/components/insights/ClassicalTimeline.svelte';
+	import { openAlbum } from '#lib/entities.js';
+	import Seg from '#lib/components/insights/Seg.svelte';
+	import RankedRows from '#lib/components/insights/RankedRows.svelte';
+	import ToTop from '#lib/components/ToTop.svelte';
 
 	const ranks: { k: ClassicalRank; label: string; noun: string }[] = [
 		{ k: 'pieces', label: 'Pieces', noun: 'pieces' },

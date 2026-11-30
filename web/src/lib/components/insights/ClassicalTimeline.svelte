@@ -9,7 +9,7 @@
 	 * period's colour from the theme's series, not a hand-picked rainbow.
 	 */
 	import { createEventDispatcher } from 'svelte';
-	import type { ClassicalTimeline } from '$lib/api';
+	import type { ClassicalTimeline } from '#lib/api.js';
 
 	export let timeline: ClassicalTimeline;
 

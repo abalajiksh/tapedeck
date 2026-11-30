@@ -1,21 +1,22 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { api } from '$lib/api';
-	import type { DeviceBinding, InboxQuestion, Room, SignalChain, Equipment, ChainComponent, ChainInput, EquipmentInput, Binding, Device, ChainVariant, FoldSuggestion, WhatsOn } from '$lib/api';
-	import { formatHours, timeAgo, toDateInput, fromDateInput, ownedFor, formatDateTime } from '$lib/utils';
-	import ChainIcon, { CHAIN_ICONS, CHAIN_ICON_LABELS } from '$lib/components/ChainIcon.svelte';
-	import ChainGraph from '$lib/components/chains/ChainGraph.svelte';
-	import ChainList from '$lib/components/chains/ChainList.svelte';
-	import ChainDrawer, { type RuleChange } from '$lib/components/chains/ChainDrawer.svelte';
-	import ShelfLine from '$lib/components/chains/ShelfLine.svelte';
-	import RoomChips from '$lib/components/chains/RoomChips.svelte';
-	import RoomSuggest from '$lib/components/chains/RoomSuggest.svelte';
-	import InboxCard from '$lib/components/chains/InboxCard.svelte';
-	import FirstRun from '$lib/components/chains/FirstRun.svelte';
-	import { gearInUse } from '$lib/components/chains/layout';
-	import { lastUsedPhrase } from '$lib/components/chains/format';
-	import { syncUrl } from '$lib/url';
+	import { api } from '#lib/api.js';
+	import type { DeviceBinding, InboxQuestion, Room, SignalChain, Equipment, ChainComponent, ChainInput, EquipmentInput, Binding, Device, ChainVariant, FoldSuggestion, WhatsOn } from '#lib/api.js';
+	import { formatHours, timeAgo, toDateInput, fromDateInput, ownedFor, formatDateTime } from '#lib/utils.js';
+	import ChainIcon, { CHAIN_ICONS, CHAIN_ICON_LABELS } from '#lib/components/ChainIcon.svelte';
+	import ChainGraph from '#lib/components/chains/ChainGraph.svelte';
+	import ChainList from '#lib/components/chains/ChainList.svelte';
+	import ChainDrawer, { type RuleChange } from '#lib/components/chains/ChainDrawer.svelte';
+	import ShelfLine from '#lib/components/chains/ShelfLine.svelte';
+	import GearRack from '#lib/components/chains/GearRack.svelte';
+	import RoomChips from '#lib/components/chains/RoomChips.svelte';
+	import RoomSuggest from '#lib/components/chains/RoomSuggest.svelte';
+	import InboxCard from '#lib/components/chains/InboxCard.svelte';
+	import FirstRun from '#lib/components/chains/FirstRun.svelte';
+	import { gearInUse } from '#lib/components/chains/layout.js';
+	import { lastUsedPhrase } from '#lib/components/chains/format.js';
+	import { syncUrl } from '#lib/url.js';
 
 	let chains: SignalChain[] = [];
 	let variants: ChainVariant[] = [];
@@ -730,8 +731,6 @@
 				_vs.some((v) => v.chain_id === c.id && v.overrides.some((o) => o.equipment_id === e.id))
 		))(chains, variants);
 
-	$: inChainGear = equipment.filter((e) => chainsUsing(e).length > 0);
-	$: spareGear = equipment.filter((e) => chainsUsing(e).length === 0);
 
 	// The secondary panel. Three sections that used to be stacked full-height on
 	// one page — the single biggest source of scrolling on this screen — behind
@@ -743,9 +742,6 @@
 	// than dropping you at the top of a long page with nothing to look at.
 	let highlightGear: number | null = null;
 
-	// Which gear row is showing where its hours came from. One at a time — the
-	// question is "is this number right", asked of one piece at a time.
-	let openGearHours: number | null = null;
 
 	// Where accepted Shared Spool plays land: At a friend's, unless a chain
 	// was named the old way (the "Rooms you sit in" picker, gone in phase 5).
@@ -886,7 +882,7 @@
 
 	<ShelfLine {equipment} inUse={usedGear} onGraph={stepGear} on:edit={(e) => editGear(e.detail)} />
 
-	<!-- The gear table. Outputs and machines used to be two tabs beside it;
+	<!-- The gear, as a rack (GearRack). Outputs and machines used to be two tabs beside it;
 	     they are set from a chain's drawer, the route editor and the inbox
 	     now (phase 4). -->
 	<div class="sechead">
@@ -895,118 +891,17 @@
 	</div>
 
 	{#if equipment.length}
-			{#if inChainGear.length}
-				<div class="panel sectable">
-					<div class="secsub">In your chains</div>
-					<div class="tablewrap">
-					<table class="table">
-						<thead><tr><th>Gear</th><th>Type</th><th>Brand</th><th>In chains</th><th>Owned</th><th style="text-align:right;">Hours</th><th></th></tr></thead>
-						<tbody>
-							{#each inChainGear as e (e.id)}
-								<tr id={`gear-${e.id}`} class:highlight={highlightGear === e.id}>
-									<td style="font-weight:600;">{e.name}</td>
-									<td style="color:var(--td-muted);">{gearTypeLabel(e.equipment_type)}</td>
-									<td style="color:var(--td-muted);">{e.brand ?? '—'}</td>
-									<td style="color:var(--td-muted-2);font-size:12.5px;">{chainsUsing(e).map((c) => c.name).join(', ')}</td>
-									<td style="color:var(--td-muted);font-size:12.5px;" title={e.purchased_at ? formatDateTime(e.purchased_at).split(',')[0] : ''}>
-										{e.purchased_at ? ownedFor(e.purchased_at) : '—'}
-									</td>
-									<td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:600;color:{e.total_hours > 0 ? 'var(--td-good-fg)' : 'var(--td-muted-3)'};">
-										<!-- Derived from listens through possibly several chains, so it is a
-											     claim rather than a reading. Click it to see the addition. -->
-										{#if e.sources?.length}
-											<button class="hrs-btn" aria-expanded={openGearHours === e.id}
-												aria-label="Where {e.name}'s hours came from"
-												on:click={() => (openGearHours = openGearHours === e.id ? null : e.id)}>
-												{formatHours(e.total_hours)}
-												<span class="hrs-caret" class:on={openGearHours === e.id}>▾</span>
-											</button>
-										{:else}
-											{formatHours(e.total_hours)}
-										{/if}
-									</td>
-									<td style="text-align:right;white-space:nowrap;">
-										<button class="icon-btn" title="Edit" on:click={() => editGear(e)} aria-label="Edit gear">
-											<svg viewBox="0 0 24 24" width="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
-										</button>
-										<button class="icon-btn danger" title="Delete" on:click={() => (confirmGear = e)} aria-label="Delete gear">
-											<svg viewBox="0 0 24 24" width="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/></svg>
-										</button>
-									</td>
-								</tr>
-								{#if openGearHours === e.id && e.sources?.length}
-									<tr class="hrs-row">
-										<td colspan="7">
-											<div class="hrs-head">Where these hours came from</div>
-											{#each e.sources as src}
-												<div class="hrs-line">
-													<span class="hrs-what">{src.chain_name}{#if src.variant_name}<span class="hrs-var">· {src.variant_name}</span>{/if}</span>
-													<span class="hrs-amt">{formatHours(src.hours)}</span>
-												</div>
-											{/each}
-											<div class="hrs-line hrs-total">
-												<span class="hrs-what">Total</span>
-												<span class="hrs-amt">{formatHours(e.total_hours)}</span>
-											</div>
-										</td>
-									</tr>
-								{/if}
-							{/each}
-						</tbody>
-					</table>
-					</div>
-				</div>
-			{/if}
-			{#if spareGear.length}
-				<div class="panel sectable">
-					<div class="secsub">
-						Not in a chain yet
-						<span style="font-size:12px;color:var(--td-muted-2);text-transform:none;letter-spacing:0;margin-left:8px;">new, spare, or lent — tag it so you remember why</span>
-					</div>
-					<div class="tablewrap">
-					<table class="table">
-						<thead><tr><th>Gear</th><th>Type</th><th>Brand</th><th>Status</th><th>Owned</th><th style="text-align:right;">Hours</th><th></th></tr></thead>
-						<tbody>
-							{#each spareGear as e (e.id)}
-								<tr id={`gear-${e.id}`} class:highlight={highlightGear === e.id}>
-									<td style="font-weight:600;">{e.name}</td>
-									<td style="color:var(--td-muted);">{gearTypeLabel(e.equipment_type)}</td>
-									<td style="color:var(--td-muted);">{e.brand ?? '—'}</td>
-									<td>
-										<!-- A select rather than the design's popover: it is the same
-										     four choices, and it is reachable from a keyboard without
-										     a layer of positioning and outside-click handling. -->
-										<select
-											class="tagsel"
-											class:tagged={!!gearStatus(e.status)}
-											style={gearStatus(e.status) ? `color:${gearStatus(e.status)?.colour};border-color:${gearStatus(e.status)?.colour};` : ''}
-											value={e.status ?? ''}
-											aria-label="Status of {e.name}"
-											on:change={(ev) => setGearStatus(e, ev.currentTarget.value)}
-										>
-											<option value="">+ Tag</option>
-											{#each gearStatuses as s}<option value={s.v}>{s.label}</option>{/each}
-										</select>
-									</td>
-									<td style="color:var(--td-muted);font-size:12.5px;" title={e.purchased_at ? formatDateTime(e.purchased_at).split(',')[0] : ''}>
-										{e.purchased_at ? ownedFor(e.purchased_at) : '—'}
-									</td>
-									<td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:600;color:{e.total_hours > 0 ? 'var(--td-good-fg)' : 'var(--td-muted-3)'};">{formatHours(e.total_hours)}</td>
-									<td style="text-align:right;white-space:nowrap;">
-										<button class="icon-btn" title="Edit" on:click={() => editGear(e)} aria-label="Edit gear">
-											<svg viewBox="0 0 24 24" width="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
-										</button>
-										<button class="icon-btn danger" title="Delete" on:click={() => (confirmGear = e)} aria-label="Delete gear">
-											<svg viewBox="0 0 24 24" width="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/></svg>
-										</button>
-									</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-					</div>
-				</div>
-			{/if}
+		<GearRack
+			{equipment}
+			{chainsUsing}
+			typeLabel={gearTypeLabel}
+			statuses={gearStatuses}
+			highlight={highlightGear}
+			on:edit={(e) => editGear(e.detail)}
+			on:delete={(e) => (confirmGear = e.detail)}
+			on:status={(e) => setGearStatus(e.detail.gear, e.detail.status)}
+			on:chain={(e) => { selectChain(e.detail); document.querySelector('.wired')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
+		/>
 		{:else}
 			<div class="panel empty">
 				<div class="empty-t">No equipment yet</div>
@@ -1303,68 +1198,13 @@
 	.tile-big { font-family: 'Caprasimo', serif; font-size: 28px; line-height: 1; letter-spacing: -.01em; }
 	.tile-label { font-size: 13px; color: var(--td-muted); margin-top: 7px; }
 	.tile-sub { font-size: 11.5px; color: var(--td-muted-3); margin-top: 2px; }
-	/* — where a gear total came from —
-	   The figure is derived from listens across possibly several chains, so it
-	   reads as a claim. This turns it into an addition you can check. */
-	.hrs-btn {
-		background: none; border: 0; padding: 0; cursor: pointer; font: inherit;
-		color: inherit; display: inline-flex; align-items: center; gap: 5px;
-	}
-	.hrs-btn:hover { text-decoration: underline; }
-	.hrs-caret {
-		font-size: 9px; color: var(--td-muted-3); transition: transform .15s ease;
-	}
-	.hrs-caret.on { transform: rotate(180deg); }
-	.hrs-row td {
-		padding: 10px 14px 14px 14px;
-		background: color-mix(in srgb, var(--td-text) 3%, transparent);
-	}
-	.hrs-head {
-		font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
-		color: var(--td-muted-2); margin-bottom: 7px;
-	}
-	.hrs-line {
-		display: flex; justify-content: space-between; gap: 16px;
-		font-size: 13px; padding: 3px 0;
-	}
-	.hrs-what { color: var(--td-muted); min-width: 0; }
-	/* The gap is a margin, not a leading space in the markup — Svelte trims
-	   whitespace at an element boundary, so the space was silently dropped and
-	   it rendered as "Commute Phone· Summer". */
-	.hrs-var { color: var(--td-accent); margin-left: 5px; }
-	.hrs-amt { font-variant-numeric: tabular-nums; white-space: nowrap; }
-	.hrs-total {
-		margin-top: 5px; padding-top: 7px; font-weight: 600;
-		border-top: 1px solid var(--td-muted-3);
-	}
-
 	/* ── The secondary panel ── */
 	.sechead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
-	.sectable { border-radius: 20px; padding: 4px 20px 12px; margin-bottom: 18px; }
-	.secsub {
-		font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
-		color: var(--td-muted-3); padding: 15px 2px 4px;
-	}
-	/* Seven columns do not fit a phone, and the layout's `<main>` is
-	   `overflow-x: hidden` — so without a scroller of its own the table is not
-	   narrow, it is *cut off*: Owned, Hours and the edit and delete buttons
-	   simply cannot be reached. Nothing errors, and it looks like a table that
-	   happens to end early. */
-	.tablewrap { overflow-x: auto; }
 
 	.empty { border-radius: 20px; padding: 40px 28px; text-align: center; }
 	.empty-t { font-family: 'Caprasimo', serif; font-size: 19px; margin-bottom: 6px; }
 	.empty p { margin: 0 auto 12px; max-width: 46ch; color: var(--td-muted); font-size: 13.5px; line-height: 1.55; }
 
-	/* The gear tag. A select styled as a pill: same four choices as the design's
-	   popover, reachable from a keyboard, and no positioning code. */
-	.tagsel {
-		appearance: none; -webkit-appearance: none;
-		border: 1px solid var(--td-border); background: transparent;
-		color: var(--td-muted-2); border-radius: 999px; padding: 3px 11px;
-		font-size: 12px; font-family: inherit; cursor: pointer;
-	}
-	.tagsel.tagged { font-weight: 600; }
 	/* Svelte scopes styles per component, so this is repeated here rather than
 	   inherited from the four other pages that use it — matching them exactly
 	   matters more than deduplicating, and a class defined nowhere renders as a
@@ -1412,9 +1252,6 @@
 	}
 	.icon-btn:hover { background: var(--td-nav-hover); color: var(--td-text); }
 	.icon-btn.danger:hover { color: #b2622d; }
-	tr.highlight {
-		background: color-mix(in srgb, var(--td-accent) 12%, transparent);
-	}
 
 	/* ── The chain list and the graph, side by side ──
 	   The list keeps a reading width; the graph takes the rest and drops under

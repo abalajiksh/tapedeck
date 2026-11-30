@@ -1,17 +1,17 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { onMount, onDestroy } from 'svelte';
-	import { syncUrl } from '$lib/url';
-	import { api, lyricKey } from '$lib/api';
-	import type { Scrobble, SignalChain , ChainVariant } from '$lib/api';
-	import ScrobbleRow from '$lib/components/ScrobbleRow.svelte';
-	import { variantLabel } from '$lib/components/chains/format';
-	import InspectListen from '$lib/components/InspectListen.svelte';
-	import { loadLoves, lovedKeys, isLoved, toggleLove } from '$lib/loves';
-	import SessionCard from '$lib/components/SessionCard.svelte';
-	import ToTop from '$lib/components/ToTop.svelte';
-	import Pager from '$lib/components/Pager.svelte';
-	import type { Session } from '$lib/api';
+	import { syncUrl } from '#lib/url.js';
+	import { api, lyricKey } from '#lib/api.js';
+	import type { Scrobble, SignalChain , ChainVariant } from '#lib/api.js';
+	import ScrobbleRow from '#lib/components/ScrobbleRow.svelte';
+	import { variantLabel } from '#lib/components/chains/format.js';
+	import InspectListen from '#lib/components/InspectListen.svelte';
+	import { loadLoves, lovedKeys, isLoved, toggleLove } from '#lib/loves.js';
+	import SessionCard from '#lib/components/SessionCard.svelte';
+	import ToTop from '#lib/components/ToTop.svelte';
+	import Pager from '#lib/components/Pager.svelte';
+	import type { Session } from '#lib/api.js';
 
 	let scrobbles: Scrobble[] = [];
 	let chains: SignalChain[] = [];

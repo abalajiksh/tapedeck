@@ -10,7 +10,7 @@
 	// amp, a pair of speakers), because two chains through the same speakers
 	// are in the same room.
 	import { createEventDispatcher, onMount } from 'svelte';
-	import { api, type Equipment, type Room, type SignalChain } from '$lib/api';
+	import { api, type Equipment, type Room, type SignalChain } from '#lib/api.js';
 	import { columnOf, stepKey } from './layout';
 
 	export let chains: SignalChain[] = [];

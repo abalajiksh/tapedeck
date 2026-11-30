@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { api, type Scrobble, type ListenAnnotations } from '$lib/api';
+	import { api, type Scrobble, type ListenAnnotations } from '#lib/api.js';
 	import { createEventDispatcher, onMount } from 'svelte';
 
 	export let scrobble: Scrobble;

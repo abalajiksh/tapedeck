@@ -7,7 +7,7 @@
 	 * reads well once and wrong every time after, so this states the plays and
 	 * the date it started and leaves the verdict to the reader.
 	 */
-	import { openArtist } from '$lib/entities';
+	import { openArtist } from '#lib/entities.js';
 	import { nf } from './bits';
 
 	export let crush: { name: string; plays: number; since: number };

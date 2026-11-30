@@ -28,12 +28,12 @@
 	 *   over data that does not exist is worse than no control.
 	 */
 	import { createEventDispatcher } from 'svelte';
-	import { api } from '$lib/api';
-	import type { LyricDoc } from '$lib/api';
-	import { gutter, cycleGutter, gutterLabel, gutterTitle } from '$lib/lyricgutter';
-	import LyricVersions from '$lib/components/LyricVersions.svelte';
-	import RomanLine from '$lib/components/RomanLine.svelte';
-	import { lyricView } from '$lib/lyricview';
+	import { api } from '#lib/api.js';
+	import type { LyricDoc } from '#lib/api.js';
+	import { gutter, cycleGutter, gutterLabel, gutterTitle } from '#lib/lyricgutter.js';
+	import LyricVersions from '#lib/components/LyricVersions.svelte';
+	import RomanLine from '#lib/components/RomanLine.svelte';
+	import { lyricView } from '#lib/lyricview.js';
 
 	/** What the note is about, which is what a picked line is written against. */
 	export let artist = '';

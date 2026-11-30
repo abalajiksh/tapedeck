@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, type PlaylistLab, type LabTrack } from '$lib/api';
-	import { generate, buildExport, DEFAULTS, SOUND_DIMS, type Mode, type Params, type Result } from '$lib/playlistlab';
-	import { openAlbum, openArtist } from '$lib/entities';
-	import PushPlaylist from '$lib/components/PushPlaylist.svelte';
+	import { api, type PlaylistLab, type LabTrack } from '#lib/api.js';
+	import { generate, buildExport, DEFAULTS, SOUND_DIMS, type Mode, type Params, type Result } from '#lib/playlistlab.js';
+	import { openAlbum, openArtist } from '#lib/entities.js';
+	import PushPlaylist from '#lib/components/PushPlaylist.svelte';
 
 	/**
 	 * Playlist Lab — grow a playlist by moving through the space your listening
@@ -18,7 +18,7 @@
 	 * borrowing the design's copy.
 	 *
 	 * The generators run here rather than on the server because the sliders drive
-	 * them; see `$lib/playlistlab`.
+	 * them; see `#lib/playlistlab`.
 	 */
 
 	let data: PlaylistLab | null = null;

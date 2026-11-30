@@ -6,8 +6,8 @@
 	// over what you were looking at. Each row is one button, so the list works
 	// with a keyboard however the graph is drawn.
 	import { createEventDispatcher } from 'svelte';
-	import type { Equipment, Room, SignalChain } from '$lib/api';
-	import ChainIcon from '$lib/components/ChainIcon.svelte';
+	import type { Equipment, Room, SignalChain } from '#lib/api.js';
+	import ChainIcon from '#lib/components/ChainIcon.svelte';
 	import { lastUsedLabel, slotPositions } from './format';
 
 	export let chains: SignalChain[] = [];

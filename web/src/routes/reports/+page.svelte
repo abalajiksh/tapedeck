@@ -1,5 +1,5 @@
 <script lang="ts">
-	import Anniversaries from '$lib/components/Anniversaries.svelte';
+	import Anniversaries from '#lib/components/Anniversaries.svelte';
 	/**
 	 * Reports — a feed of period cards, newest first.
 	 *
@@ -13,18 +13,18 @@
 	 * nothing here points at music you don't own.
 	 */
 	import { onMount } from 'svelte';
-	import { syncUrl } from '$lib/url';
-	import { api } from '$lib/api';
-	import type { Reports, ReportPeriod } from '$lib/api';
-	import { openArtist, openAlbum } from '$lib/entities';
-	import ToTop from '$lib/components/ToTop.svelte';
-	import WeekChapter from '$lib/components/reports/WeekChapter.svelte';
-	import MonthChapter from '$lib/components/reports/MonthChapter.svelte';
-	import YearChapter from '$lib/components/reports/YearChapter.svelte';
-	import PeriodNote from '$lib/components/reports/PeriodNote.svelte';
-	import ReportGraphs from '$lib/components/reports/ReportGraphs.svelte';
-	import ShareChapter from '$lib/components/reports/ShareChapter.svelte';
-	import MixdownPlayer from '$lib/components/reports/MixdownPlayer.svelte';
+	import { syncUrl } from '#lib/url.js';
+	import { api } from '#lib/api.js';
+	import type { Reports, ReportPeriod } from '#lib/api.js';
+	import { openArtist, openAlbum } from '#lib/entities.js';
+	import ToTop from '#lib/components/ToTop.svelte';
+	import WeekChapter from '#lib/components/reports/WeekChapter.svelte';
+	import MonthChapter from '#lib/components/reports/MonthChapter.svelte';
+	import YearChapter from '#lib/components/reports/YearChapter.svelte';
+	import PeriodNote from '#lib/components/reports/PeriodNote.svelte';
+	import ReportGraphs from '#lib/components/reports/ReportGraphs.svelte';
+	import ShareChapter from '#lib/components/reports/ShareChapter.svelte';
+	import MixdownPlayer from '#lib/components/reports/MixdownPlayer.svelte';
 
 	const UNITS: { k: 'week' | 'month' | 'year'; label: string }[] = [
 		{ k: 'week', label: 'Week' },

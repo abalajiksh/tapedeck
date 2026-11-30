@@ -5,7 +5,7 @@
 // through the variants API and Tapedeck takes it as a pick of its own on the
 // next read (`adopt_setups`), so its name is never shown.
 
-import { api, type ChainComponent, type ChainVariant } from '$lib/api';
+import { api, type ChainComponent, type ChainVariant } from '#lib/api.js';
 
 /** The slot a piece of gear can be on at, and whether it is the wired gear. */
 export function slotFor(components: ChainComponent[], gear: number): { position: number; wired: boolean } | null {

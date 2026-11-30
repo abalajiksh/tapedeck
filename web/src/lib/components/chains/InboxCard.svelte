@@ -6,8 +6,8 @@
 	// grouped without a press here: a name match is a suggestion, ticked by
 	// default and untickable.
 	import { createEventDispatcher } from 'svelte';
-	import { api, type Equipment, type InboxQuestion, type SignalChain } from '$lib/api';
-	import { formatHours } from '$lib/utils';
+	import { api, type Equipment, type InboxQuestion, type SignalChain } from '#lib/api.js';
+	import { formatHours } from '#lib/utils.js';
 
 	export let q: InboxQuestion;
 	export let chains: SignalChain[] = [];

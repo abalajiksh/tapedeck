@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api } from '$lib/api';
-	import TapedeckLogo from '$lib/components/TapedeckLogo.svelte';
+	import { api } from '#lib/api.js';
+	import TapedeckLogo from '#lib/components/TapedeckLogo.svelte';
 
 	let username = '';
 	let password = '';

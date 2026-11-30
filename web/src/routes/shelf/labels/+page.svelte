@@ -13,11 +13,11 @@
 	// this instance is actually reached at — behind a tunnel, a proxy or a
 	// LAN name — which is the address the phone will scan its way to.
 	import { onMount } from 'svelte';
-	import { page } from '$app/stores';
+	import { page } from '#lib/page.js';
 	import { renderSVG } from 'uqr';
-	import { api } from '$lib/api';
-	import type { PhysicalRelease } from '$lib/api';
-	import { syncUrl } from '$lib/url';
+	import { api } from '#lib/api.js';
+	import type { PhysicalRelease } from '#lib/api.js';
+	import { syncUrl } from '#lib/url.js';
 
 	let shelf: PhysicalRelease[] = [];
 	let loading = true;

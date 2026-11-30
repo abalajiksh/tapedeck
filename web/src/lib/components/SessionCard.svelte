@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { api, type Session, type Scrobble, type SignalChain, type ChainVariant } from '$lib/api';
-	import { variantLabel } from '$lib/components/chains/format';
-	import { formatDuration, timeAgo } from '$lib/utils';
+	import { api, type Session, type Scrobble, type SignalChain, type ChainVariant } from '#lib/api.js';
+	import { variantLabel } from '#lib/components/chains/format.js';
+	import { formatDuration, timeAgo } from '#lib/utils.js';
 	import ScrobbleRow from './ScrobbleRow.svelte';
 	import { createEventDispatcher } from 'svelte';
 

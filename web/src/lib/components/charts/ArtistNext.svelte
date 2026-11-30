@@ -6,7 +6,7 @@
 	 * of `total` and need not add up to it.
 	 */
 	import { nf } from './graphs';
-	import { openArtist } from '$lib/entities';
+	import { openArtist } from '#lib/entities.js';
 
 	export let total = 0;
 	export let artists: { name: string; plays: number }[] = [];
