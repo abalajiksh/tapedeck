@@ -503,10 +503,11 @@
 					All<span class="disc-n">{fullRows.length}</span>
 				</button>
 			</div>
-			{#if discTab !== 'all' && shownUnplayed}
-				<p class="disc-note">{shownUnplayed} of {shownRows.length} on this disc you haven't played.</p>
-			{:else if discTab !== 'all' && unlistedPlayed}
-				<p class="disc-note">{unlistedPlayed} played track{unlistedPlayed === 1 ? '' : 's'} the listing doesn't have — under All.</p>
+			{#if discTab !== 'all' && (shownUnplayed || unlistedPlayed)}
+				<p class="disc-note">
+					{#if shownUnplayed}{shownUnplayed} of {shownRows.length} on this disc you haven't played.{/if}
+					{#if unlistedPlayed}{unlistedPlayed} played track{unlistedPlayed === 1 ? '' : 's'} the listing doesn't have — under All.{/if}
+				</p>
 			{/if}
 		{/if}
 		<div class="panel" style="border-radius:22px;overflow:hidden;">
