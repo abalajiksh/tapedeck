@@ -310,6 +310,18 @@ pub struct ImportProvenance {
     /// the old row sits a whole play away, outside the fuzzy window — and add
     /// the listen a second time.
     pub previous_source_id: Option<String>,
+    /// Unix seconds at which the play *ended*, for an export that knows both
+    /// ends of it (Spotify's `ts`; the listen itself is stamped at the start).
+    ///
+    /// A live client relaying Spotify's recently-played endpoint (multi-
+    /// scrobbler, for one) submits `played_at` — the end — as `listened_at`.
+    /// That copy sits a whole play after the export's, far outside the fuzzy
+    /// window, so the import also looks for the listen at this end.
+    pub ended_at: Option<i64>,
+    /// How much of the track was actually heard, in milliseconds — the column
+    /// the live API writes from `additional_info.listened_ms`. Spotify's
+    /// `ms_played`; a Deezer export's listening time. Never the track length.
+    pub listened_ms: Option<i64>,
 }
 
 /// Does this codec string name a DSD stream?

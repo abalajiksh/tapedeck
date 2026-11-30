@@ -54,7 +54,7 @@ const EXEMPT: &[(&str, &str)] = &[
                      re-inserted as a fresh listen",
     ),
     (
-        "fuzzy_existing_id",
+        "fuzzy_candidates",
         "the live/history double-report window; disposition \
                            is a parameter so a skip cannot swallow a real \
                            listen, and neither can erase the other",

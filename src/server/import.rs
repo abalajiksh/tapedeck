@@ -15,7 +15,7 @@ use axum::{
     Router,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::sleep;
@@ -622,6 +622,7 @@ async fn run_listenbrainz(
         .map_err(|e| e.to_string())?;
     let mut max_ts = chrono_now();
     let mut pages = 0u32;
+    let mut claimed = HashSet::new();
     loop {
         let url = format!(
             "https://api.listenbrainz.org/1/user/{}/listens?count=100&max_ts={}",
@@ -645,7 +646,7 @@ async fn run_listenbrainz(
             // objects, Spotify relays and all, and this path used to keep only
             // the names and a recording id.
             let Some(listen) = listen_to_play(l) else { continue };
-            let outcome = import_one(db, uid, &listen).await?;
+            let outcome = import_one(db, uid, &listen, &mut claimed).await?;
             update(reg, id, |j| count(j, outcome, listen.skipped));
         }
         if listens.len() < 100 || min_ts >= max_ts {
@@ -801,13 +802,25 @@ async fn run_file(
         parse_listens(&text)?
     };
     update(reg, id, |j| j.total = Some(listens.len()));
+    let mut claimed = HashSet::new();
+    let (mut skips, mut held) = (0usize, 0usize);
     for listen in &listens {
-        let outcome = import_one(db, uid, listen).await?;
+        let outcome = import_one(db, uid, listen, &mut claimed).await?;
+        match outcome {
+            ImportOutcome::Inserted if listen.skipped => skips += 1,
+            ImportOutcome::Duplicate => held += 1,
+            _ => {}
+        }
         update(reg, id, |j| count(j, outcome, listen.skipped));
     }
     update(reg, id, |j| {
         j.state = "done".into();
-        j.status = imported_line(j.imported, j.enriched, "");
+        let mut parts = vec![imported_line(j.imported, j.enriched, "")];
+        if skips > 0 {
+            parts.push(format!("{skips} skips recorded"));
+        }
+        parts.extend(held_part(held));
+        j.status = parts.join(" · ");
     });
     Ok(())
 }
@@ -883,11 +896,12 @@ async fn run_spotify_archive(
 
     update(reg, id, |j| j.total = Some(parsed.entries.len()));
 
-    let mut skips = 0usize;
+    let (mut skips, mut held) = (0usize, 0usize);
+    let mut claimed = HashSet::new();
     for e in &parsed.entries {
         let mut p = play(e.timestamp, e.title.clone(), e.artist.clone(), e.album.clone(), None);
         p.source_id = crate::spotify::play_source_id(&e.track_id, e.timestamp);
-        p.source_name = "spotify".into();
+        p.source_name = crate::spotify::SOURCE_NAME.into();
         p.duration = e.duration;
 
         let provenance = ImportProvenance {
@@ -899,16 +913,21 @@ async fn run_spotify_archive(
                 None => "Spotify".into(),
             }),
             spotify_track_id: Some(e.track_id.clone()),
+            ended_at: Some(e.ended_at),
+            listened_ms: i64::try_from(e.ms_played).ok(),
             ..Default::default()
         };
 
         let outcome = db
-            .import_listen_detailed(uid, &p, e.skipped, provenance)
+            .import_listen_in_run(uid, &p, e.skipped, provenance, &mut claimed)
             .await
             .map_err(|e| e.to_string())?;
         let inserted = outcome == ImportOutcome::Inserted;
         if inserted && e.skipped {
             skips += 1;
+        }
+        if outcome == ImportOutcome::Duplicate {
+            held += 1;
         }
         update(reg, id, |j| {
             j.fetched += 1;
@@ -931,6 +950,7 @@ async fn run_spotify_archive(
         if skips > 0 {
             parts.push(format!("{skips} skips recorded"));
         }
+        parts.extend(held_part(held));
         if non_music > 0 {
             parts.push(format!("{non_music} podcast/audiobook plays ignored"));
         }
@@ -1009,11 +1029,14 @@ async fn run_listenbrainz_archive(
     listens.sort_by_key(|l| l.play.timestamp);
     update(reg, id, |j| j.total = Some(listens.len()));
 
-    let mut skips = 0usize;
+    let (mut skips, mut held) = (0usize, 0usize);
+    let mut claimed = HashSet::new();
     for listen in &listens {
-        let outcome = import_one(db, uid, listen).await?;
-        if outcome == ImportOutcome::Inserted && listen.skipped {
-            skips += 1;
+        let outcome = import_one(db, uid, listen, &mut claimed).await?;
+        match outcome {
+            ImportOutcome::Inserted if listen.skipped => skips += 1,
+            ImportOutcome::Duplicate => held += 1,
+            _ => {}
         }
         update(reg, id, |j| count(j, outcome, listen.skipped));
     }
@@ -1030,6 +1053,7 @@ async fn run_listenbrainz_archive(
         if skips > 0 {
             parts.push(format!("{skips} skips recorded"));
         }
+        parts.extend(held_part(held));
         if loved > 0 {
             parts.push(format!("{loved} loved tracks"));
         }
@@ -1202,8 +1226,10 @@ fn parse_listens(text: &str) -> Result<Vec<ImportedListen>, String> {
 /// needs beyond the `Play` itself.
 struct ImportedListen {
     play: Play,
-    /// Only ever true for a Spotify play relayed through ListenBrainz, whose
-    /// disposition is recomputed by Spotify's rule — see `listen_to_play`.
+    /// What the listen said (`additional_info.skipped`), what a play-time with
+    /// no track length implies (`imported_skip`), or — for a Spotify play
+    /// relayed through ListenBrainz — Spotify's rule, recomputed; see
+    /// `listen_to_play`.
     skipped: bool,
     provenance: ImportProvenance,
 }
@@ -1214,10 +1240,24 @@ impl From<Play> for ImportedListen {
     }
 }
 
-async fn import_one(db: &Database, uid: i64, l: &ImportedListen) -> Result<ImportOutcome, String> {
-    db.import_listen_detailed(uid, &l.play, l.skipped, l.provenance.clone())
+/// One listen of a run. `claimed` lives as long as the run does — see
+/// `Database::import_listen_in_run`.
+async fn import_one(
+    db: &Database,
+    uid: i64,
+    l: &ImportedListen,
+    claimed: &mut HashSet<i64>,
+) -> Result<ImportOutcome, String> {
+    db.import_listen_in_run(uid, &l.play, l.skipped, l.provenance.clone(), claimed)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// "N already held", for the plays that matched a listen held before and gave
+/// it nothing new — so `fetched` reconciles against the summary line instead
+/// of leaving a remainder that reads like data loss.
+fn held_part(held: usize) -> Option<String> {
+    (held > 0).then(|| format!("{held} already held"))
 }
 
 /// Progress for one listen. Skips are stored but are not listens, so they
@@ -1313,10 +1353,24 @@ fn listen_to_play(l: &serde_json::Value) -> Option<ImportedListen> {
     // one after the fact, and its absence is what made the duplicates this
     // import used to create impossible to separate from real listens.
     let client = str_of(&info["submission_client"]).filter(|c| !c.trim().is_empty());
+    // How much was heard, which is not the track's length: a Deezer export
+    // records the one and not the other, and putting a 40-second partial play
+    // into `duration` would make every hours readout and `listened_fraction`
+    // treat it as a 40-second track. The live API's field, read leniently like
+    // every other number in `additional_info` — a bad value costs the field.
+    // `ms_played` is the same fact under Spotify's name; a relayed Spotify
+    // play reads it again below.
+    let listened_ms = lenient_number(&info["listened_ms"])
+        .or_else(|| lenient_number(&info["ms_played"]))
+        .filter(|ms| *ms >= 0);
     let mut listen = ImportedListen {
+        skipped: imported_skip(info, listened_ms, p.duration),
         play: p,
-        skipped: false,
-        provenance: ImportProvenance { submission_client: client, ..Default::default() },
+        provenance: ImportProvenance {
+            submission_client: client,
+            listened_ms,
+            ..Default::default()
+        },
     };
 
     // **A Spotify play relayed through ListenBrainz is a Spotify play.**
@@ -1335,13 +1389,41 @@ fn listen_to_play(l: &serde_json::Value) -> Option<ImportedListen> {
         let p = &mut listen.play;
         listen.provenance.previous_source_id = Some(std::mem::take(&mut p.source_id));
         p.source_id = crate::spotify::play_source_id(&track_id, start);
-        p.source_name = "spotify".into();
+        p.source_name = crate::spotify::SOURCE_NAME.into();
         p.timestamp = start.max(0) as u64;
         listen.skipped = !crate::spotify::counts_as_listen(ms_played, info["duration_ms"].as_u64());
         listen.provenance.submission_client = Some("Spotify".into());
         listen.provenance.spotify_track_id = Some(track_id);
+        listen.provenance.ended_at = Some(ts);
+        listen.provenance.listened_ms = i64::try_from(ms_played).ok();
     }
     Some(listen)
+}
+
+/// Is an imported listen a skip?
+///
+/// The listen says so itself first: `additional_info.skipped` is the field the
+/// live API honours, so a file of the same listens reads the same. Failing
+/// that, a listen that says how much was heard **and nothing about how long
+/// the track is** — a Deezer export's shape — is judged by the thirty-second
+/// floor the Spotify import falls back on without a length.
+///
+/// With a length, nothing is derived. A live client submits at its own
+/// threshold, so `listened_ms` sits right on half the track, and re-judging it
+/// by ours would turn listens it already counted into skips on the strength of
+/// a rounding difference.
+fn imported_skip(
+    info: &serde_json::Value,
+    listened_ms: Option<i64>,
+    duration: Option<u64>,
+) -> bool {
+    if let Some(said) = info["skipped"].as_bool() {
+        return said;
+    }
+    match (listened_ms, duration) {
+        (Some(ms), None) => !crate::spotify::counts_as_listen(ms.max(0) as u64, None),
+        _ => false,
+    }
 }
 
 /// A number a client may have sent as a number or as text — the rule
@@ -1745,14 +1827,46 @@ mod tests {
     // `Database` is a Postgres pool and a `sqlite:` URL is refused.
     #[cfg(not(feature = "postgres"))]
     async fn scratch_db() -> Database {
+        scratch_db_at().await.0
+    }
+
+    /// A scratch database and its URL, for a test that reads columns
+    /// `ScrobbleRecord` does not carry.
+    #[cfg(not(feature = "postgres"))]
+    async fn scratch_db_at() -> (Database, String) {
         let path =
             std::env::temp_dir().join(format!("td-import-{}-{}.db", std::process::id(), job_id()));
-        Database::new(
-            &format!("sqlite:{}?mode=rwc", path.display()),
-            Arc::new(crate::crypto::SecretBox::test_key()),
-        )
+        let url = format!("sqlite:{}?mode=rwc", path.display());
+        let db = Database::new(&url, Arc::new(crate::crypto::SecretBox::test_key())).await.unwrap();
+        (db, url)
+    }
+
+    /// Every listen, skips included, oldest first: time, title, source,
+    /// skipped, Spotify id, time heard.
+    #[cfg(not(feature = "postgres"))]
+    async fn held_rows(url: &str) -> Vec<HeldRow> {
+        let pool = sqlx::SqlitePool::connect(url).await.unwrap();
+        let rows = sqlx::query_as::<_, HeldRow>(&crate::sql!(
+            "SELECT timestamp, title, source_name, skipped, spotify_track_id, listened_ms, duration
+               FROM scrobbles ORDER BY timestamp, id",
+        ))
+        .fetch_all(&pool)
         .await
-        .unwrap()
+        .unwrap();
+        pool.close().await;
+        rows
+    }
+
+    #[cfg(not(feature = "postgres"))]
+    #[derive(Debug, PartialEq, sqlx::FromRow)]
+    struct HeldRow {
+        timestamp: i64,
+        title: String,
+        source_name: String,
+        skipped: bool,
+        spotify_track_id: Option<String>,
+        listened_ms: Option<i64>,
+        duration: Option<i64>,
     }
 
     #[cfg(not(feature = "postgres"))]
@@ -1901,5 +2015,213 @@ mod tests {
         let p = &parse_listens(line).unwrap()[0].play;
         assert!(p.mbid_recording.is_none() && p.caa_id.is_none());
         assert_eq!(p.title, "T");
+    }
+
+    // ── 0.135.2: the three reports from a Docker user ──
+
+    /// One Spotify export row. `ts` is the end of the play, as the export
+    /// writes it.
+    #[cfg(not(feature = "postgres"))]
+    fn spotify_row(ts: &str, ms_played: u64, title: &str, track: &str, reason_end: &str) -> String {
+        format!(
+            r#"{{"ts": "{ts}", "platform": "android", "ms_played": {ms_played},
+                "master_metadata_track_name": "{title}", "master_metadata_album_artist_name": "Clara Luciani",
+                "master_metadata_album_album_name": "Sainte-Victoire",
+                "spotify_track_uri": "spotify:track:{track}", "spotify_episode_uri": null,
+                "audiobook_uri": null, "reason_start": "clickrow", "reason_end": "{reason_end}", "skipped": false}}"#
+        )
+    }
+
+    #[cfg(not(feature = "postgres"))]
+    fn spotify_export(rows: &[String]) -> Vec<u8> {
+        zipped(
+            "Spotify Extended Streaming History/Streaming_History_Audio_2024.json",
+            &format!("[{}]", rows.join(",")),
+        )
+    }
+
+    /// A listen as a live client relaying Spotify's recently-played endpoint
+    /// submits it: `played_at`, the end of the play, as `listened_at`.
+    #[cfg(not(feature = "postgres"))]
+    async fn live_at_end(db: &Database, uid: i64, end: i64, title: &str) {
+        let mut p = play(end, title.into(), "Clara Luciani".into(), None, None);
+        p.source_id = format!("ingest-{uid}-{end}-{title}");
+        p.source_name = "ingest:multi-scrobbler".into();
+        let provenance = ImportProvenance {
+            submission_client: Some("multi-scrobbler".into()),
+            ..Default::default()
+        };
+        db.import_listen_detailed(uid, &p, false, provenance).await.unwrap();
+    }
+
+    #[cfg(not(feature = "postgres"))]
+    fn job_status(reg: &ImportRegistry, id: &str) -> String {
+        reg.lock().unwrap().get(id).unwrap().status.clone()
+    }
+
+    /// GitHub issue 1. Live copies stamped at the end of each play, then the
+    /// export: every play is held once, and the live rows learn what the
+    /// export knew. A repeat is the hard case — the first play's live copy
+    /// sits on the second play's start — so the second play's own copy is
+    /// left out, and the second play must still be imported rather than
+    /// swallowed by the first's copy.
+    #[cfg(not(feature = "postgres"))]
+    #[tokio::test]
+    async fn a_spotify_export_finds_live_listens_stamped_at_the_end() {
+        let (db, url) = scratch_db_at().await;
+        let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
+        // 2024-04-15T02:30:00Z, and three plays of 200 s back to back: a
+        // track, then another on repeat twice.
+        let t0 = 1713148200;
+        live_at_end(&db, uid, t0 + 200, "La grenade").await;
+        live_at_end(&db, uid, t0 + 400, "Tu et moi").await;
+        // The repeat's live copy is missing: only the first play reached us.
+        let export = spotify_export(&[
+            spotify_row("2024-04-15T02:33:20Z", 200_000, "La grenade", "AAA", "trackdone"),
+            spotify_row("2024-04-15T02:36:40Z", 200_000, "Tu et moi", "BBB", "trackdone"),
+            spotify_row("2024-04-15T02:40:00Z", 200_000, "Tu et moi", "BBB", "trackdone"),
+        ]);
+        let reg: ImportRegistry = Default::default();
+        let id = start(&reg, &db, "file", uid).await;
+        run_file(&reg, &id, &db, uid, &export, "export.zip", None).await.unwrap();
+
+        let rows = held_rows(&url).await;
+        let seen: Vec<(i64, &str, &str)> =
+            rows.iter().map(|r| (r.timestamp, r.title.as_str(), r.source_name.as_str())).collect();
+        assert_eq!(
+            seen,
+            vec![
+                (t0 + 200, "La grenade", "ingest:multi-scrobbler"),
+                (t0 + 400, "Tu et moi", "ingest:multi-scrobbler"),
+                (t0 + 400, "Tu et moi", "spotify"),
+            ],
+            "each play once; the repeat imported, not merged into the first copy"
+        );
+        // Blanks filled on the live rows, never the time they were sent with.
+        assert_eq!(rows[0].spotify_track_id.as_deref(), Some("AAA"));
+        assert_eq!(rows[0].duration, Some(200));
+        assert_eq!(rows[0].listened_ms, Some(200_000));
+        assert_eq!(rows[1].spotify_track_id.as_deref(), Some("BBB"));
+        assert_eq!(
+            job_status(&reg, &id),
+            "Imported 1 new listen from Spotify; filled in metadata on 2 listens already held"
+        );
+
+        // And again: nothing new, nothing re-matched.
+        let id = start(&reg, &db, "file", uid).await;
+        run_file(&reg, &id, &db, uid, &export, "export.zip", None).await.unwrap();
+        assert_eq!(db.get_all_scrobbles(uid).await.unwrap().len(), 3);
+        assert_eq!(job_status(&reg, &id), "Imported 0 new listens from Spotify · 3 already held");
+    }
+
+    /// The other half of the end-of-play match: the old importer's relayed
+    /// copies are `db::relayed`'s to remove, which keeps the play at its
+    /// start. Matched at import instead, the copy would be kept at its end and
+    /// the repair would never see the pair.
+    #[cfg(not(feature = "postgres"))]
+    #[tokio::test]
+    async fn an_old_relayed_copy_is_left_for_the_repair() {
+        let db = scratch_db().await;
+        let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
+        let old = play(1713148240, "La grenade".into(), "Clara Luciani".into(), None, None);
+        db.import_listen(uid, &old).await.unwrap();
+
+        let reg: ImportRegistry = Default::default();
+        let id = start(&reg, &db, "file", uid).await;
+        let spotify = zipped(
+            "Spotify Extended Streaming History/Streaming_History_Audio_2024.json",
+            SPOTIFY_ROW,
+        );
+        run_file(&reg, &id, &db, uid, &spotify, "export.zip", None).await.unwrap();
+        assert_eq!(listens(&db, uid).await.len(), 2);
+        assert_eq!(db.preview_relayed_copies(uid).await.unwrap().copies, 1);
+    }
+
+    /// GitHub issue 2. Back, back, next: three skips of one track a few
+    /// seconds apart are three rows, each with its own key, and the summary
+    /// accounts for every one of them.
+    #[cfg(not(feature = "postgres"))]
+    #[tokio::test]
+    async fn distinct_skips_of_one_track_are_not_merged() {
+        let (db, url) = scratch_db_at().await;
+        let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
+        let export = spotify_export(&[
+            spotify_row("2024-04-15T02:30:00Z", 200_000, "La grenade", "AAA", "trackdone"),
+            spotify_row("2024-04-15T02:30:05Z", 600, "La grenade", "AAA", "backbtn"),
+            spotify_row("2024-04-15T02:30:16Z", 400, "La grenade", "AAA", "backbtn"),
+            spotify_row("2024-04-15T02:30:40Z", 900, "La grenade", "AAA", "fwdbtn"),
+        ]);
+        let reg: ImportRegistry = Default::default();
+        let id = start(&reg, &db, "file", uid).await;
+        run_file(&reg, &id, &db, uid, &export, "export.zip", None).await.unwrap();
+        let rows = held_rows(&url).await;
+        assert_eq!(rows.iter().filter(|r| r.skipped).count(), 3, "{rows:?}");
+        assert_eq!(rows.iter().filter(|r| !r.skipped).count(), 1);
+        assert_eq!(job_status(&reg, &id), "Imported 1 new listen from Spotify · 3 skips recorded");
+    }
+
+    /// GitHub issue 3. A ListenBrainz-shaped file carrying the time heard and
+    /// no track length — a Deezer export's shape: the time is stored apart
+    /// from the length, under half a minute is a skip, an explicit `skipped`
+    /// wins, and re-importing over listens held without it fills it in.
+    #[cfg(not(feature = "postgres"))]
+    #[tokio::test]
+    async fn listened_ms_is_imported_apart_from_the_length() {
+        let line = |ts: i64, title: &str, info: &str| {
+            format!(
+                r#"{{"listened_at": {ts}, "track_metadata": {{"track_name": "{title}", "artist_name": "Angèle", "additional_info": {{{info}}}}}}}"#
+            )
+        };
+        let file = [
+            line(1_700_000_000, "Balance ton quoi", r#""listened_ms": 40000"#),
+            line(1_700_001_000, "Tout oublier", r#""listened_ms": "12000""#),
+            line(1_700_002_000, "Flemme", r#""listened_ms": 200000, "skipped": true"#),
+            line(1_700_003_000, "Ta reine", r#""listened_ms": 150000, "duration_ms": 200000"#),
+        ]
+        .join("\n");
+        let (db, url) = scratch_db_at().await;
+        let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
+        let reg: ImportRegistry = Default::default();
+        let id = start(&reg, &db, "file", uid).await;
+        run_file(&reg, &id, &db, uid, file.as_bytes(), "deezer.jsonl", None).await.unwrap();
+        let rows = held_rows(&url).await;
+        let seen: Vec<(&str, Option<i64>, Option<i64>, bool)> =
+            rows.iter().map(|r| (r.title.as_str(), r.listened_ms, r.duration, r.skipped)).collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("Balance ton quoi", Some(40_000), None, false),
+                ("Tout oublier", Some(12_000), None, true),
+                ("Flemme", Some(200_000), None, true),
+                ("Ta reine", Some(150_000), Some(200), false),
+            ]
+        );
+        assert_eq!(job_status(&reg, &id), "Imported 2 new listens · 2 skips recorded");
+
+        // Held without it, then re-imported with it: filled, not duplicated.
+        let db = scratch_db().await;
+        let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
+        let bare = line(1_700_000_000, "Balance ton quoi", "");
+        let id = start(&reg, &db, "file", uid).await;
+        run_file(&reg, &id, &db, uid, bare.as_bytes(), "lb.jsonl", None).await.unwrap();
+        let with = line(1_700_000_000, "Balance ton quoi", r#""listened_ms": 40000"#);
+        let id = start(&reg, &db, "file", uid).await;
+        run_file(&reg, &id, &db, uid, with.as_bytes(), "deezer.jsonl", None).await.unwrap();
+        let rows = db.get_all_scrobbles(uid).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].listened_ms, Some(40_000));
+        assert_eq!(
+            job_status(&reg, &id),
+            "Imported 0 new listens; filled in metadata on 1 listen already held"
+        );
+    }
+
+    /// A relayed Spotify play carries `ms_played`, which is exactly the time
+    /// heard — kept, along with the end it was stamped at.
+    #[test]
+    fn a_relayed_play_keeps_how_long_it_played() {
+        let l = &parse_listens(RELAYED_LINE).unwrap()[0];
+        assert_eq!(l.provenance.listened_ms, Some(191_430));
+        assert_eq!(l.provenance.ended_at, Some(1713148240));
     }
 }

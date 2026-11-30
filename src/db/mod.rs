@@ -151,9 +151,10 @@ pub struct ScrobbleRecord {
     pub artwork_url: Option<String>,
     /// The `user_sources` row this was polled from.
     pub source_ref: Option<i64>,
-    /// Milliseconds actually heard, paused time excluded. Only a pushing
-    /// client can report this, so it is null for everything polled and
-    /// everything imported. What `skipped` cannot express — "cut short three
+    /// Milliseconds actually heard, paused time excluded. A pushing client
+    /// reports it, and so does an import whose export recorded it (Spotify's
+    /// `ms_played`, a file's `additional_info.listened_ms`); it is null for
+    /// everything polled. What `skipped` cannot express — "cut short three
     /// seconds in" and "cut short with thirty seconds left" are opposite
     /// behaviours.
     pub listened_ms: Option<i64>,
@@ -3071,6 +3072,7 @@ struct SparseColumns {
     track_number: Option<i64>,
     isrc: Option<String>,
     spotify_track_id: Option<String>,
+    listened_ms: Option<i64>,
 }
 
 pub fn normalise_artist(s: &str) -> String {

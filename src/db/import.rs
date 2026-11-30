@@ -258,7 +258,8 @@ impl Database {
             || play.track_number.is_some()
             || play.isrc.is_some()
             || play.artists.as_ref().is_some_and(|a| a.len() > 1)
-            || provenance.spotify_track_id.is_some();
+            || provenance.spotify_track_id.is_some()
+            || provenance.listened_ms.is_some();
         if !has_anything {
             return Ok(false);
         }
@@ -276,6 +277,27 @@ impl Database {
         play: &Play,
         skipped: bool,
         provenance: ImportProvenance,
+    ) -> Result<ImportOutcome, sqlx::Error> {
+        self.import_listen_in_run(user_id, play, skipped, provenance, &mut HashSet::new()).await
+    }
+    /// [`import_listen_detailed`], as one listen of a longer import.
+    ///
+    /// `claimed` is the rows this run has already matched a Spotify play to,
+    /// and the caller keeps it across the run. A Spotify play has one key and
+    /// one copy, so a listen held from elsewhere can be the copy of one play
+    /// only. That matters once the import looks at *both* ends of a play: on
+    /// repeat, a live copy stamped at the end of the first play sits exactly at
+    /// the start of the second, and without this the second play would take it
+    /// too and be lost whenever the second live copy is missing.
+    ///
+    /// [`import_listen_detailed`]: Self::import_listen_detailed
+    pub async fn import_listen_in_run(
+        &self,
+        user_id: i64,
+        play: &Play,
+        skipped: bool,
+        provenance: ImportProvenance,
+        claimed: &mut HashSet<i64>,
     ) -> Result<ImportOutcome, sqlx::Error> {
         // The same rule `save_scrobble` applies, with the fuzzy check again
         // given the play as sent.
@@ -297,7 +319,7 @@ impl Database {
             }
         }
         if held.is_none() {
-            held = self.fuzzy_existing_id(user_id, sent, skipped).await?;
+            held = self.import_fuzzy_match(user_id, sent, skipped, &provenance, claimed).await?;
         }
         if let Some(id) = held {
             return Ok(if self.enrich_existing(id, play, &provenance).await? {
@@ -318,8 +340,8 @@ impl Database {
                 source_name, status, mbid_recording, mbid_release, mbid_release_group, mbid_artist,
                 mbid_release_track, mbid_work, mbid_album_artist, album_artist, album_filed_under,
                 caa_id, caa_release_mbid, isrc, submission_client, track_number, skipped,
-                spotify_track_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'imported', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                spotify_track_id, listened_ms
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'imported', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ))
         .bind(user_id)
         .bind(&play.title)
@@ -347,6 +369,7 @@ impl Database {
         .bind(play.track_number)
         .bind(skipped)
         .bind(&provenance.spotify_track_id)
+        .bind(provenance.listened_ms)
         .execute(&self.pool)
         .await?;
 
@@ -360,6 +383,61 @@ impl Database {
         self.link_scrobble_artists(user_id, &play.source_id, &play.source_name, play).await?;
 
         Ok(ImportOutcome::Inserted)
+    }
+    /// The fuzzy half of an import's duplicate check: is this play already
+    /// held under another key?
+    ///
+    /// For most imports this is exactly `fuzzy_existing_id`. A Spotify play
+    /// differs in two ways, both because its key names one play:
+    ///
+    /// * **Other Spotify rows are never candidates.** Two different keys are
+    ///   two different plays; the exact key match above already caught the
+    ///   same one. Before this, distinct skips of one track a few seconds apart
+    ///   were merged — about a hundred in one export, every one of them a row
+    ///   the job summary could not account for.
+    /// * **Both ends are looked at.** The listen is stamped at its start, but a
+    ///   live client relaying Spotify's recently-played endpoint stamps the
+    ///   same play at its *end*, one whole play later. Measured on one export:
+    ///   39 such pairs over four days, the imported `ts` equal to the live
+    ///   `listened_at` within a second in every one, and only the plays under a
+    ///   minute caught by the window. The start is tried first — it is what
+    ///   the ListenBrainz spec says `listened_at` is — and the end only when
+    ///   nothing is there.
+    ///
+    /// Rows already claimed by an earlier play of this run are passed over;
+    /// see [`import_listen_in_run`](Self::import_listen_in_run).
+    async fn import_fuzzy_match(
+        &self,
+        user_id: i64,
+        play: &Play,
+        skipped: bool,
+        provenance: &ImportProvenance,
+        claimed: &mut HashSet<i64>,
+    ) -> Result<Option<i64>, sqlx::Error> {
+        if play.source_name != crate::spotify::SOURCE_NAME {
+            return self.fuzzy_existing_id(user_id, play, skipped).await;
+        }
+        // A handful is plenty: the window is at most two minutes of one
+        // user's history, and only rows of the same title are in it.
+        const CANDIDATES: i64 = 8;
+        // At the end, the old importer's relayed copies are left alone: they
+        // are `db::relayed`'s to remove, which keeps this play at its start.
+        let mut probes = vec![(play.timestamp as i64, false)];
+        if let Some(end) = provenance.ended_at.filter(|e| *e > play.timestamp as i64) {
+            probes.push((end, true));
+        }
+        for (at, at_end) in probes {
+            let mut probe = play.clone();
+            probe.timestamp = at.max(0) as u64;
+            let source = Some(crate::spotify::SOURCE_NAME);
+            let found =
+                self.fuzzy_candidates(user_id, &probe, skipped, source, at_end, CANDIDATES).await?;
+            if let Some(id) = found.into_iter().find(|id| !claimed.contains(id)) {
+                claimed.insert(id);
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -380,7 +458,7 @@ pub(super) async fn sparse_columns(
         "SELECT artist, artist_credit, album, duration, mbid_recording, mbid_release,
                 mbid_release_group, mbid_release_track, mbid_work, mbid_album_artist,
                 album_artist, mbid_artist, caa_id, caa_release_mbid, track_number, isrc,
-                spotify_track_id
+                spotify_track_id, listened_ms
            FROM scrobbles WHERE id = ?",
     ))
     .bind(id)
@@ -521,6 +599,14 @@ pub(super) fn blanks_to_fill(
     if blank(&held.spotify_track_id) {
         if let Some(v) = given(&provenance.spotify_track_id) {
             fills.push(Fill::Text("spotify_track_id", v));
+        }
+    }
+    // How much of it was heard is a fact about this playing, and every copy
+    // of one play heard the same amount. Filling it is what lets re-importing
+    // an archive backfill a history imported before the field was read.
+    if held.listened_ms.is_none() {
+        if let Some(ms) = provenance.listened_ms.filter(|ms| *ms >= 0) {
+            fills.push(Fill::Int("listened_ms", ms));
         }
     }
 
@@ -666,6 +752,7 @@ mod merge_tests {
             track_number: None,
             isrc: None,
             spotify_track_id: Some("7ixCRBD0FZMRBeOBhTu2KD".into()),
+            listened_ms: None,
         }
     }
 

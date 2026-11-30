@@ -347,6 +347,35 @@ impl Database {
         play: &Play,
         skipped: bool,
     ) -> Result<Option<i64>, sqlx::Error> {
+        Ok(self.fuzzy_candidates(user_id, play, skipped, None, false, 1).await?.into_iter().next())
+    }
+    /// The rows [`fuzzy_existing_id`] would choose from, nearest first, at most
+    /// `limit` of them.
+    ///
+    /// `exclude_source` leaves out every row filed under that `source_name`.
+    /// An import whose keys identify one play each (Spotify: track + start)
+    /// passes its own source: a row under that source with a *different* key is
+    /// by construction a different play, and the exact `source_id` match has
+    /// already made re-runs idempotent. Without it, two skips of one track a
+    /// few seconds apart — back, back, next — were merged into one row.
+    ///
+    /// `spare_relayed_copies` leaves out the rows `db::relayed` repairs: an
+    /// `import` row with no client and no Spotify id, which is what the old
+    /// importer wrote for a Spotify play relayed through ListenBrainz, stamped
+    /// at its end. The repair keeps the Spotify play at its start and removes
+    /// the copy; matched here instead, the copy would be kept at the wrong time
+    /// and the repair would never see the pair.
+    ///
+    /// [`fuzzy_existing_id`]: Self::fuzzy_existing_id
+    pub(super) async fn fuzzy_candidates(
+        &self,
+        user_id: i64,
+        play: &Play,
+        skipped: bool,
+        exclude_source: Option<&str>,
+        spare_relayed_copies: bool,
+        limit: i64,
+    ) -> Result<Vec<i64>, sqlx::Error> {
         // A duplicate is a *reporting lag* phenomenon and is therefore roughly
         // constant: the same play arriving from a second code path lands within
         // seconds (measured across a 21k-listen export: 0-51s, median 3s). A
@@ -440,7 +469,11 @@ impl Database {
                    OR ? IN ({ph})
                    OR (? IS NOT NULL AND mbid_recording = ?)
                 )
-              ORDER BY ABS(timestamp - ?), id LIMIT 1",
+                AND (? IS NULL OR source_name <> ?)
+                AND (? = FALSE OR NOT (source_name = 'import'
+                                       AND spotify_track_id IS NULL
+                                       AND COALESCE(submission_client, 'import') = 'import'))
+              ORDER BY ABS(timestamp - ?), id LIMIT ?",
             ph = placeholders
         );
         let stmt = crate::sql!(&sql);
@@ -463,13 +496,17 @@ impl Database {
         for k in VARIOUS_ARTISTS_KEYS {
             q = q.bind(*k);
         }
-        let hit: Option<(i64,)> = q
+        let hits: Vec<(i64,)> = q
             .bind(&play.mbid_recording)
             .bind(&play.mbid_recording)
+            .bind(exclude_source)
+            .bind(exclude_source)
+            .bind(spare_relayed_copies)
             .bind(timestamp)
-            .fetch_optional(&self.pool)
+            .bind(limit)
+            .fetch_all(&self.pool)
             .await?;
-        Ok(hit.map(|(id,)| id))
+        Ok(hits.into_iter().map(|(id,)| id).collect())
     }
     /// The bool form, for the callers that only need to know *whether*.
     pub async fn fuzzy_exists(

@@ -61,6 +61,10 @@ const SCROBBLE_AFTER_MS: u64 = 240_000;
 /// of a stream. Only ~6.7% of rows need this.
 const MIN_PLAY_MS: u64 = 30_000;
 
+/// The `source_name` a Spotify play is filed under, whichever door it came in
+/// by — the export itself or a ListenBrainz archive relaying it.
+pub const SOURCE_NAME: &str = "spotify";
+
 /// One play, already corrected to a start time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -79,6 +83,10 @@ pub struct Entry {
     pub platform: Option<String>,
     /// Derived from how much played, never from Spotify's own `skipped` field.
     pub skipped: bool,
+    /// Unix seconds at which it stopped: the export's own `ts`.
+    pub ended_at: i64,
+    /// How long it actually played, `ms_played` as the export wrote it.
+    pub ms_played: u64,
 }
 
 #[derive(Debug, Default)]
@@ -285,6 +293,8 @@ pub fn parse<S: AsRef<str>>(files: &[S]) -> Parsed {
             track_id: id,
             platform: row.platform.filter(|p| !p.trim().is_empty() && p != "unknown"),
             skipped: !counts_as_listen(row.ms_played, duration_ms),
+            ended_at: end,
+            ms_played: row.ms_played,
         });
     }
 
