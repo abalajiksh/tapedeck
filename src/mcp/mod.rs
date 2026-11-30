@@ -79,6 +79,10 @@ pub mod scopes {
     pub const LOVES_WRITE: &str = "loves:write";
     pub const NOTES_WRITE: &str = "notes:write";
     pub const CRATE_WRITE: &str = "crate:write";
+    /// *(since v0.135.1)* Add gear and set up signal chains — "I listen on a
+    /// D90 into an Arya" in a chat becomes the chain. Its own grant: being
+    /// able to read the rig is not being able to rewire it.
+    pub const GEAR_WRITE: &str = "gear:write";
 
     /// Every grant, with the sentence the consent screen shows for it. Written
     /// from the user's side of the transaction — what the connection will be
@@ -91,6 +95,7 @@ pub mod scopes {
         (LOVES_WRITE, "Love and unlove tracks, albums and artists"),
         (NOTES_WRITE, "Write liner notes, marked as written by this connection"),
         (CRATE_WRITE, "Add records and artists to your crate for you to look into"),
+        (GEAR_WRITE, "Add gear and set up your signal chains"),
     ];
 
     /// What a connection gets when nothing is chosen: read the listening, and

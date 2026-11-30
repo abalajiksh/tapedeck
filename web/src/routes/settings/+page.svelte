@@ -8,7 +8,7 @@
 		LogTail,
 		SourceHealth
 	} from '#lib/api.js';
-	import { api } from '#lib/api.js';
+	import { api, ApiError } from '#lib/api.js';
 	import type { DvinylImported, TokenInfo } from '#lib/api.js';
 	import { formatDateTime, formatDuration } from '#lib/utils.js';
 	import { theme, setTheme, type ThemeMode } from '#lib/theme.js';
@@ -444,7 +444,8 @@
 		} catch (e) {
 			// A 409 carries the id of the rebuild already running, so attach to
 			// that one rather than reporting a failure for work in progress.
-			const running = String(e).match(/"job_id"\s*:\s*"([0-9a-f]+)"/);
+			// `ApiError.message` is the sentence; the id is in the raw body.
+			const running = (e instanceof ApiError ? e.body : String(e)).match(/"job_id"\s*:\s*"([0-9a-f]+)"/);
 			if (running) {
 				sessionMsg = 'A rebuild was already running — following it.';
 				await followRebuild(running[1]);

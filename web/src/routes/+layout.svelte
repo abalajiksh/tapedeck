@@ -10,6 +10,7 @@
 	import { theme, initTheme, setTheme, type ThemeMode } from '#lib/theme.js';
 	import TapedeckLogo from '#lib/components/TapedeckLogo.svelte';
 	import SectionTabs from '#lib/components/SectionTabs.svelte';
+	import ErrorDialog from '#lib/components/ErrorDialog.svelte';
 
 	let state: 'loading' | 'public' | 'authenticated' | 'error' = 'loading';
 	let errorMsg = '';
@@ -341,6 +342,10 @@
 		</main>
 	</div>
 {/if}
+
+<!-- One dialog for failures a page hands over with `showError()`, outside the
+     state branches so a public page can use it too. -->
+<ErrorDialog />
 
 <style>
 	/* A visible scrollbar in a 250px sidebar is mostly noise, but it must not be
