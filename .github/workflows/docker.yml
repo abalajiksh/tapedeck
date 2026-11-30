@@ -3,7 +3,7 @@
 # This runs on the GitHub mirror only (Actions are off on Codeberg). Codeberg
 # push-mirrors every ref here, so a v* tag pushed to Codeberg arrives on its
 # own and starts this; nothing waits on the result. The Jenkins pipelines —
-# tests, staging, the demo, OBS — are untouched by it and know nothing of it.
+# tests, the demo, OBS — are untouched by it and know nothing of it.
 #
 # Two images per release, one per backend: SQLite (the default) and Postgres.
 # The backend is fixed when the binary is compiled (`--features postgres`), so
