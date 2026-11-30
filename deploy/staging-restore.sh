@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 #
+# RETIRED 2026-11-30 with the staging host. Kept, unused, because the disabled
+# tapedeck-staging-refresh job (td-pipelines jobs/staging-refresh.Jenkinsfile)
+# still calls it.
+#
 # Refresh a staging replica from the authoritative instance.
 #
 # Staging exists so `main` can be exercised against *real* data without four

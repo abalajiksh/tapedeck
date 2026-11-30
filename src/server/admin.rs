@@ -27,8 +27,8 @@ pub struct Health {
     /// The running binary's version.
     pub version: &'static str,
     /// Whether this instance is a **replica** — a full copy that forwards no
-    /// listens, publishes no actor and makes no MusicBrainz request. A staging
-    /// instance restored from a production snapshot is byte-identical on every
+    /// listens, publishes no actor and makes no MusicBrainz request. A replica
+    /// restored from another instance's snapshot is identical to it on every
     /// other screen, so this is the only thing that tells them apart. Always
     /// present; its absence means a binary older than 0.109.0.
     pub replica: bool,
