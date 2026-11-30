@@ -4,12 +4,13 @@
 # first deploy — the pipeline installs a binary and restarts a service, and
 # neither the directory nor the unit exists until this has run.
 #
-#   HOST=abalaji@192.168.178.63 ROLE=staging \
-#   PUBLIC_URL=http://192.168.178.63:8080 \
+#   HOST=abalaji@192.168.178.191 ROLE=demo \
+#   PUBLIC_URL=https://demo.tapedeck.cc \
 #   ./deploy/bootstrap-host.sh
 #
-#   ROLE=staging     TAPEDECK_REPLICA=1 — forwards nothing, publishes no actor,
-#                    asks MusicBrainz nothing. See src/replica.rs.
+#   ROLE=replica     TAPEDECK_REPLICA=1 — forwards nothing, publishes no actor,
+#                    asks MusicBrainz nothing. See src/replica.rs. (This was
+#                    `staging` until the staging host was retired, 2026-11-30.)
 #   ROLE=production  the authoritative instance. No replica flag.
 #   ROLE=demo        public, reset data. No replica flag either — the demo is
 #                    its own instance rather than a copy of one.
@@ -25,18 +26,18 @@
 
 set -euo pipefail
 
-HOST="${HOST:?set HOST, e.g. abalaji@192.168.178.63}"
-ROLE="${ROLE:?set ROLE: staging | production | demo}"
-PUBLIC_URL="${PUBLIC_URL:?set PUBLIC_URL, e.g. http://192.168.178.63:8080}"
+HOST="${HOST:?set HOST, e.g. abalaji@192.168.178.191}"
+ROLE="${ROLE:?set ROLE: replica | production | demo}"
+PUBLIC_URL="${PUBLIC_URL:?set PUBLIC_URL, e.g. https://demo.tapedeck.cc}"
 DIR="${DIR:-tapedeck}"          # relative to the remote user's home
 SERVICE="${SERVICE:-tapedeck}"
 PORT="${PORT:-8080}"
 SSHOPTS="-o StrictHostKeyChecking=accept-new -o ConnectTimeout=10"
 
 case "$ROLE" in
-  staging)            REPLICA_LINE='TAPEDECK_REPLICA=1' ;;
+  replica)            REPLICA_LINE='TAPEDECK_REPLICA=1' ;;
   production|demo)    REPLICA_LINE='# TAPEDECK_REPLICA is unset — this instance acts on the world' ;;
-  *) echo "ROLE must be staging, production or demo (got '$ROLE')"; exit 1 ;;
+  *) echo "ROLE must be replica, production or demo (got '$ROLE')"; exit 1 ;;
 esac
 
 UNIT="$(dirname "$0")/tapedeck-user.service"

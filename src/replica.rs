@@ -1,10 +1,12 @@
 //! Whether this instance holds the data but none of the outward-facing roles.
 //!
 //! A **replica** is a full copy of somebody's Tapedeck that must not act on the
-//! world on their behalf. Two things want to be one: a staging instance running
-//! `main` against a restored production snapshot, and — later — a desktop app
-//! that holds the same history offline. They differ in how they stay current
-//! and not at all in what they are forbidden to do, so there is one switch.
+//! world on their behalf. Today that is the throwaway instances the end-to-end
+//! suite and Schemathesis run, and — later — a desktop app that holds the same
+//! history offline. (It was also the staging host, restored nightly from a
+//! production snapshot, until staging was retired on 2026-11-30.) They differ
+//! in how they stay current and not at all in what they are forbidden to do, so
+//! there is one switch.
 //!
 //! ```text
 //! TAPEDECK_REPLICA=1
@@ -14,8 +16,8 @@
 //!
 //! The restore script can delete `user_connections` and disable every source,
 //! and that is worth doing as well. But a script is a thing somebody forgets on
-//! the one night they restore by hand, and the failure is not a broken staging
-//! instance — it is a listen forwarded a second time onto somebody's permanent
+//! the one night they restore by hand, and the failure is not a broken replica
+//! — it is a listen forwarded a second time onto somebody's permanent
 //! public Last.fm record, which is the failure this codebase treats as cardinal
 //! and which cannot be taken back. A mode is enforced by the binary on every
 //! path, including the ones added next year.
@@ -47,7 +49,7 @@
 //! enrichment from both doubles the request rate against a service that blocks
 //! by IP at the connection level with no status code — which is exactly what
 //! happened on 2026-08-27 and took two days of network archaeology to
-//! diagnose. Staging must read the cache and ask nobody.
+//! diagnose. A replica must read the cache and ask nobody.
 //!
 //! # What it does *not* forbid
 //!

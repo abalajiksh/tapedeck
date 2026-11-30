@@ -1543,8 +1543,8 @@ impl Database {
         // Nothing reads these yet, and that is the point. The argument is the
         // one Phase 6 already made and `sessions.uuid` already acted on:
         // deferring a *feature* is cheap, and retrofitting an id onto rows a
-        // second instance already holds is not. A staging instance restored
-        // from a snapshot needs none of this; a desktop replica that writes
+        // second instance already holds is not. A replica restored from a
+        // snapshot needs none of this; a desktop replica that writes
         // offline and reconciles later needs all of it, and by then these rows
         // exist in two places.
         //
