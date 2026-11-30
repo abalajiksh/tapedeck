@@ -82,7 +82,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.135.3
+  version: 0.135.4
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -3681,12 +3681,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '501':
-          description: This server has no video encoder (ffmpeg with libx264). The mixdown still plays.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
       security:
       - sessionCookie: []
       - apiToken:
@@ -4274,12 +4268,6 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: You already have a video being made.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '501':
-          description: This server has no video encoder.
           content:
             application/json:
               schema:
@@ -21124,9 +21112,9 @@ components:
           video_export:
             type: boolean
             description: |-
-              True when the server has an encoder and `POST
-              /api/v1/reports/mixdown/video` will work. False is not an error: the
-              mixdown still plays, there is just nothing to download.
+              Whether `POST /api/v1/reports/mixdown/video` will work. Always true
+              since v0.135.4, when the encoder moved inside Tapedeck; before that it
+              was false on a server without ffmpeg.
       description: A mixdown, and whether this server can turn it into a video.
     MixdownScene:
       type: object

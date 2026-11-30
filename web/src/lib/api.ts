@@ -639,7 +639,8 @@ export interface ReportMixdown {
 	background: string;
 	scenes: MixdownScene[];
 	fully_covered: boolean;
-	/** Whether the server has an encoder, so a video can be asked for. */
+	/** Whether a video can be asked for: always true since v0.135.4, when the
+	 * encoder moved inside Tapedeck. Older servers said false without ffmpeg. */
 	video_export: boolean;
 }
 

@@ -11,7 +11,6 @@ use crate::db::{InsightFilter, InsightRow, RoleCoverage, SavedPlaylistTrack};
 use crate::logging::OrWarn;
 use crate::report_image::mixdown::{href_ok, Art, Mixdown};
 use crate::report_image::{card::Named, card::Titled, Card, SeasonCard, Size, Theme};
-use crate::report_video;
 use axum::{
     extract::{Path, Query, State},
     http::{header, HeaderMap, StatusCode},
@@ -1576,7 +1575,8 @@ pub async fn lens_mixdown(
         Ok(m) => m,
         Err(r) => return r,
     };
-    let video_export = tokio::task::spawn_blocking(report_video::available).await.unwrap_or(false);
+    // Every instance encodes since v0.135.4; the field stays for clients.
+    let video_export = true;
     (
         StatusCode::OK,
         [(header::CACHE_CONTROL, "private, max-age=60")],
@@ -1600,7 +1600,6 @@ pub async fn lens_mixdown(
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
         (status = 409, description = "You already have a video being made.", body = ErrorResponse),
-        (status = 501, description = "This server has no video encoder.", body = ErrorResponse),
     )
 )]
 pub async fn lens_mixdown_video(
@@ -1611,9 +1610,6 @@ pub async fn lens_mixdown_video(
     Query(q): Query<ShareQuery>,
 ) -> impl IntoResponse {
     let Some(l) = lens(&id) else { return err(404, "No such lens") };
-    if !tokio::task::spawn_blocking(report_video::available).await.unwrap_or(false) {
-        return err(501, "This server cannot make videos: ffmpeg is not installed");
-    }
     if state.video_jobs.active(user.user_id).is_some() {
         return err(409, "You already have a video being made");
     }

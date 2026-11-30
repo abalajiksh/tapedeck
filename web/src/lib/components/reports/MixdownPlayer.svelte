@@ -326,12 +326,6 @@
 				{/if}
 			</div>
 
-			{#if mixdown && !mixdown.video_export}
-				<p class="hint">
-					This server can't make videos: it needs ffmpeg installed. The Mixdown plays here
-					all the same.
-				</p>
-			{/if}
 			{#if mixdown && !mixdown.fully_covered && mixdown.video_export}
 				<p class="hint">
 					Some characters here aren't in Tapedeck's own fonts, so in the video they may

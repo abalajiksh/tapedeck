@@ -52,9 +52,9 @@ pub struct MixdownQuery {
 pub struct MixdownResponse {
     #[serde(flatten)]
     pub mixdown: Mixdown,
-    /// True when the server has an encoder and `POST
-    /// /api/v1/reports/mixdown/video` will work. False is not an error: the
-    /// mixdown still plays, there is just nothing to download.
+    /// Whether `POST /api/v1/reports/mixdown/video` will work. Always true
+    /// since v0.135.4, when the encoder moved inside Tapedeck; before that it
+    /// was false on a server without ffmpeg.
     pub video_export: bool,
 }
 
@@ -366,7 +366,8 @@ pub async fn report_mixdown(
         Ok(s) => s,
         Err(resp) => return resp,
     };
-    let video_export = tokio::task::spawn_blocking(report_video::available).await.unwrap_or(false);
+    // Every instance encodes since v0.135.4; the field stays for clients.
+    let video_export = true;
     (
         StatusCode::OK,
         // One person's listening: out of any shared cache.
@@ -403,7 +404,6 @@ pub async fn report_mixdown(
         (status = 400, description = "An unsupported unit.", body = ErrorResponse),
         (status = 404, description = "No report for that period.", body = ErrorResponse),
         (status = 409, description = "You already have a video being made.", body = ErrorResponse),
-        (status = 501, description = "This server has no video encoder (ffmpeg with libx264). The mixdown still plays.", body = ErrorResponse),
     )
 )]
 pub async fn report_mixdown_video_start(
@@ -414,9 +414,6 @@ pub async fn report_mixdown_video_start(
 ) -> impl IntoResponse {
     let user = auth.user.clone();
     let user_id = user.user_id;
-    if !tokio::task::spawn_blocking(report_video::available).await.unwrap_or(false) {
-        return err(501, "This server cannot make videos: ffmpeg is not installed");
-    }
     if state.video_jobs.active(user_id).is_some() {
         return err(409, "You already have a video being made");
     }
