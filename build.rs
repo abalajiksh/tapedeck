@@ -27,7 +27,6 @@ fn main() {
         "web/static",
         "web/package.json",
         "web/bun.lock",
-        "web/svelte.config.js",
         "web/vite.config.ts",
         "web/tailwind.config.js",
         "web/postcss.config.js",
@@ -36,7 +35,7 @@ fn main() {
         println!("cargo:rerun-if-changed={path}");
     }
     println!("cargo:rerun-if-env-changed=TAPEDECK_SKIP_WEB_BUILD");
-    // The bundle's version stamp (svelte.config.js). CI sets it to the commit
+    // The bundle's version stamp (vite.config.ts). CI sets it to the commit
     // so the amd64 and arm64 builds of one commit embed the same bytes; without
     // a rerun here, a commit touching only Rust would keep the previous
     // commit's bundle in a persistent target dir, stamped with the old sha.

@@ -27,9 +27,9 @@
 	// It owns no state that outlives it: every action goes back to the page,
 	// which holds the dialogs and the data, and `changed` asks it to reload.
 	import { createEventDispatcher } from 'svelte';
-	import type { Binding, ChainVariant, Device, DeviceBinding, Equipment, Room, SignalChain, WhatsOn } from '$lib/api';
-	import ChainIcon from '$lib/components/ChainIcon.svelte';
-	import { formatHours } from '$lib/utils';
+	import type { Binding, ChainVariant, Device, DeviceBinding, Equipment, Room, SignalChain, WhatsOn } from '#lib/api.js';
+	import ChainIcon from '#lib/components/ChainIcon.svelte';
+	import { formatHours } from '#lib/utils.js';
 	import { COLUMNS, columnOf, roomGlyph } from './layout';
 	import RoomIcon from './RoomIcon.svelte';
 	import { lastUsedPhrase, variantLabel } from './format';

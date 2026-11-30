@@ -44,8 +44,7 @@ The resulting `tapedeck` binary serves the UI at `/` — no separate web server 
 ```
 web/
 ├── package.json
-├── svelte.config.js        adapter-static → ../static/
-├── vite.config.ts          Dev proxy to Axum backend
+├── vite.config.ts          SvelteKit 3 config (adapter-static → ../static/), dev proxy
 ├── tailwind.config.js      Rosé Pine palette
 ├── postcss.config.js
 ├── src/

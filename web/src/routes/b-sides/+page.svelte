@@ -7,7 +7,7 @@
 	 * A lens takes nothing out of Top Charts. It only adds a view.
 	 */
 	import { onMount } from 'svelte';
-	import { api, humanError, type LensList } from '$lib/api';
+	import { api, humanError, type LensList } from '#lib/api.js';
 
 	let data: LensList | null = null;
 	let error = '';

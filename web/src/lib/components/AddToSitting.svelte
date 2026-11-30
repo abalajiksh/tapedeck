@@ -16,7 +16,7 @@
 	 * courtesy, not the guard.
 	 */
 	import { createEventDispatcher } from 'svelte';
-	import { api, type PatchPeer, type SpoolMember } from '$lib/api';
+	import { api, type PatchPeer, type SpoolMember } from '#lib/api.js';
 
 	/** The sitting. `members` is only ever read to leave people out of the
 	 *  picker, so the banner's `SpoolView` and the page's `SpoolDetail` both

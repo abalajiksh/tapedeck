@@ -6,8 +6,8 @@
 	// runes: Svelte 5 lets a legacy-mode component be a runes library's custom
 	// node, and Svelte Flow hands its node props over like any parent would.
 	import { Handle, Position } from '@xyflow/svelte';
-	import ChainIcon from '$lib/components/ChainIcon.svelte';
-	import { formatHours } from '$lib/utils';
+	import ChainIcon from '#lib/components/ChainIcon.svelte';
+	import { formatHours } from '#lib/utils.js';
 	import type { GearNodeData } from '../layout';
 
 	export let data: GearNodeData;

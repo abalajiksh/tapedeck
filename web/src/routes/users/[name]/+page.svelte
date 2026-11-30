@@ -10,9 +10,9 @@
 	// without an accepted patch. "No such deck" and "you are not patched into
 	// it" are one answer, the rule the whole of Patch follows.
 	import { onMount } from 'svelte';
-	import { page } from '$app/stores';
-	import { api } from '$lib/api';
-	import type { DeckView } from '$lib/api';
+	import { page } from '#lib/page.js';
+	import { api } from '#lib/api.js';
+	import type { DeckView } from '#lib/api.js';
 
 	let deck: DeckView | null = null;
 	let loading = true;

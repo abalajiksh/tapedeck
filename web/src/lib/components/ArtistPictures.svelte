@@ -17,7 +17,7 @@
 	 * Reports chapter tile.
 	 */
 	import { createEventDispatcher } from 'svelte';
-	import { api, humanError, type PictureCandidate, type PictureChoices, type PictureKind } from '$lib/api';
+	import { api, humanError, type PictureCandidate, type PictureChoices, type PictureKind } from '#lib/api.js';
 	import SourceIcon from './SourceIcon.svelte';
 
 	export let open = false;

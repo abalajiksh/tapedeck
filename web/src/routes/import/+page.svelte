@@ -4,5 +4,5 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 
-	onMount(() => goto('/settings#data', { replaceState: true }));
+	onMount(() => goto('/settings#data', { replace: true }));
 </script>

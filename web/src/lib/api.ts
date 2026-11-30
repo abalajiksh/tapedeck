@@ -592,7 +592,7 @@ export interface MixdownKey {
 	v: number;
 }
 
-/** How a mixdown layer moves. An absent track is at rest. See `$lib/mixdown`. */
+/** How a mixdown layer moves. An absent track is at rest. See `#lib/mixdown`. */
 export interface MixdownTracks {
 	opacity?: MixdownKey[];
 	dx?: MixdownKey[];
@@ -4497,7 +4497,7 @@ class TapedeckAPI {
 	 *  MusicBrainz has no matching release, which is normal for a great deal of a
 	 *  real library and is not an error worth shouting about. */
 	async getAlbumTracklist(id: number): Promise<AlbumTracklist> { return this.get(`/api/v1/albums/${id}/tracklist`); }
-	/** Name → entity id, creating it on first use. See `$lib/entities`. */
+	/** Name → entity id, creating it on first use. See `#lib/entities`. */
 	async resolveEntity(kind: 'album' | 'artist' | 'track', name: string, artist?: string): Promise<{ id: number; kind: string }> {
 		const q = new URLSearchParams({ kind, name });
 		if (artist) q.set('artist', artist);
@@ -4631,7 +4631,7 @@ class TapedeckAPI {
 		return this.get('/api/v1/loves');
 	}
 	/** Identity keys of everything loved, so rows can render a heart without
-	 *  one request each. See `loveKey()` in `$lib/loves`. */
+	 *  one request each. See `loveKey()` in `#lib/loves`. */
 	async getLoveKeys(): Promise<{ keys: string[] }> {
 		return this.get('/api/v1/loves/keys');
 	}

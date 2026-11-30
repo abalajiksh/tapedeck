@@ -1,21 +1,21 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, type RangedStats, type StatsRange, type Personality } from '$lib/api';
-	import CoverArt from '$lib/components/CoverArt.svelte';
-	import BarChart from '$lib/components/BarChart.svelte';
-	import ArtistLinks from '$lib/components/ArtistLinks.svelte';
-	import { openAlbum, openArtist } from '$lib/entities';
-	import { fidelity, fidelityLabel } from '$lib/fidelity';
-	import type { StatsGraphs } from '$lib/api';
-	import VolumeChart from '$lib/components/charts/VolumeChart.svelte';
-	import WavesChart from '$lib/components/charts/WavesChart.svelte';
-	import LongTailChart from '$lib/components/charts/LongTailChart.svelte';
-	import SessionsChart from '$lib/components/charts/SessionsChart.svelte';
-	import FirstListensChart from '$lib/components/charts/FirstListensChart.svelte';
-	import HabitsScatter from '$lib/components/charts/HabitsScatter.svelte';
-	import AlbumSpread from '$lib/components/charts/AlbumSpread.svelte';
-	import CompositionChart from '$lib/components/charts/CompositionChart.svelte';
-	import AnchorSongs from '$lib/components/charts/AnchorSongs.svelte';
+	import { api, type RangedStats, type StatsRange, type Personality } from '#lib/api.js';
+	import CoverArt from '#lib/components/CoverArt.svelte';
+	import BarChart from '#lib/components/BarChart.svelte';
+	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
+	import { openAlbum, openArtist } from '#lib/entities.js';
+	import { fidelity, fidelityLabel } from '#lib/fidelity.js';
+	import type { StatsGraphs } from '#lib/api.js';
+	import VolumeChart from '#lib/components/charts/VolumeChart.svelte';
+	import WavesChart from '#lib/components/charts/WavesChart.svelte';
+	import LongTailChart from '#lib/components/charts/LongTailChart.svelte';
+	import SessionsChart from '#lib/components/charts/SessionsChart.svelte';
+	import FirstListensChart from '#lib/components/charts/FirstListensChart.svelte';
+	import HabitsScatter from '#lib/components/charts/HabitsScatter.svelte';
+	import AlbumSpread from '#lib/components/charts/AlbumSpread.svelte';
+	import CompositionChart from '#lib/components/charts/CompositionChart.svelte';
+	import AnchorSongs from '#lib/components/charts/AnchorSongs.svelte';
 
 	const ranges: { v: StatsRange; label: string }[] = [
 		{ v: 'week', label: 'Week' },
@@ -120,7 +120,7 @@
 
 	/** What the listening is made of — classical, score & ambient, the rest.
 	 *  Monthly, so a range shorter than a year shows the last twelve months. */
-	let composition: import('$lib/api').CompositionMonth[] = [];
+	let composition: import('#lib/api.js').CompositionMonth[] = [];
 	let compositionFor = '';
 	function loadComposition(r: StatsRange) {
 		const want = r === 'all' ? 'all' : 'year';

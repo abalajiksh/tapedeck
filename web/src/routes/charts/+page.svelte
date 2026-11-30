@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { syncUrl } from '$lib/url';
-	import { api } from '$lib/api';
-	import type { ChartRow, ChartKind, ChartRange } from '$lib/api';
-	import { openAlbum, openArtist } from '$lib/entities';
-	import CoverArt from '$lib/components/CoverArt.svelte';
-	import ArtistLinks from '$lib/components/ArtistLinks.svelte';
-	import ToTop from '$lib/components/ToTop.svelte';
+	import { syncUrl } from '#lib/url.js';
+	import { api } from '#lib/api.js';
+	import type { ChartRow, ChartKind, ChartRange } from '#lib/api.js';
+	import { openAlbum, openArtist } from '#lib/entities.js';
+	import CoverArt from '#lib/components/CoverArt.svelte';
+	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
+	import ToTop from '#lib/components/ToTop.svelte';
 
 	const kinds: { k: ChartKind; label: string }[] = [
 		{ k: 'artists', label: 'Artists' },

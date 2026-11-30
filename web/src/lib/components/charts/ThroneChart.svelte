@@ -10,7 +10,7 @@
 	 * never the row.
 	 */
 	import { SERIES, nf } from './graphs';
-	import { openArtist } from '$lib/entities';
+	import { openArtist } from '#lib/entities.js';
 
 	export let parts: { start: string; label: string; artist?: string; plays: number; listens: number }[] = [];
 	/** What one part is: a month's parts are weeks, a year's are months. */

@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { AlbumAggregate } from '$lib/api';
-	import { openAlbum } from '$lib/entities';
+	import type { AlbumAggregate } from '#lib/api.js';
+	import { openAlbum } from '#lib/entities.js';
 	import CoverArt from './CoverArt.svelte';
 
 	export let album: AlbumAggregate;

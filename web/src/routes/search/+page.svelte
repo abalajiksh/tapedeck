@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { syncUrl } from '$lib/url';
-	import { api } from '$lib/api';
-	import type { SearchResults } from '$lib/api';
-	import { openAlbum, openArtist } from '$lib/entities';
-	import ArtistLinks from '$lib/components/ArtistLinks.svelte';
+	import { syncUrl } from '#lib/url.js';
+	import { api } from '#lib/api.js';
+	import type { SearchResults } from '#lib/api.js';
+	import { openAlbum, openArtist } from '#lib/entities.js';
+	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
 
 	let q = '';
 	let results: SearchResults | null = null;

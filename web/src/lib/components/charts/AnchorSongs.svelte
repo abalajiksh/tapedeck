@@ -8,7 +8,7 @@
 	 * as one "Composer, Singer, Singer" artist with one song.
 	 */
 	import { nf } from './graphs';
-	import { openArtist } from '$lib/entities';
+	import { openArtist } from '#lib/entities.js';
 
 	export let anchors: { name: string; plays: number; title: string; title_plays: number; share: number; tracks: number }[] = [];
 	export let minPlays = 20;

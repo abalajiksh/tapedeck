@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api } from '$lib/api';
-	import type { GenreMap, GenreTrajectory, GenreNeighbours } from '$lib/api';
+	import { api } from '#lib/api.js';
+	import type { GenreMap, GenreTrajectory, GenreNeighbours } from '#lib/api.js';
 
 	let data: GenreMap | null = null;
 	let traj: GenreTrajectory | null = null;

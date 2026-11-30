@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { syncUrl } from '$lib/url';
+	import { syncUrl } from '#lib/url.js';
 	import { slide } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import {
@@ -8,10 +8,10 @@
 		type PhysicalRelease, type PhysicalTrack, type ReleaseCandidate,
 		type PhysicalImage, type SignalChain, type Equipment, type Spin, type SidePlays,
 		type DurationPreview, type DurationProposal, type SpoolView
-	} from '$lib/api';
-	import { formatDuration, formatDateTime, timeAgo, toDateInput, fromDateInput, ownedFor, formatHours } from '$lib/utils';
-	import CoverArt from '$lib/components/CoverArt.svelte';
-	import ChainIcon from '$lib/components/ChainIcon.svelte';
+	} from '#lib/api.js';
+	import { formatDuration, formatDateTime, timeAgo, toDateInput, fromDateInput, ownedFor, formatHours } from '#lib/utils.js';
+	import CoverArt from '#lib/components/CoverArt.svelte';
+	import ChainIcon from '#lib/components/ChainIcon.svelte';
 
 	// Records and tapes are one screen, not two: the workflow is identical and
 	// most shelves hold both. The filter is a view, not a mode.

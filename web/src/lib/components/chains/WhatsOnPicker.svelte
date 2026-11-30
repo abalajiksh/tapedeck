@@ -10,8 +10,8 @@
 	// It saves on its own (the switch, and options added or removed) and tells
 	// the page with `changed`, which reloads.
 	import { createEventDispatcher } from 'svelte';
-	import { api, type ChainComponent, type Equipment, type FitOutcome, type SignalChain, type Slot } from '$lib/api';
-	import { formatHours } from '$lib/utils';
+	import { api, type ChainComponent, type Equipment, type FitOutcome, type SignalChain, type Slot } from '#lib/api.js';
+	import { formatHours } from '#lib/utils.js';
 
 	export let chain: SignalChain;
 	export let position: number;

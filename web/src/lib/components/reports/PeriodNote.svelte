@@ -12,7 +12,7 @@
 	 * user's week-start preference precisely so a named period cannot change
 	 * shape under a note written about it.
 	 */
-	import { api, type Note } from '$lib/api';
+	import { api, type Note } from '#lib/api.js';
 
 	/** `week` / `month` / `year`, and the key exactly as Reports names it. */
 	export let unit: 'week' | 'month' | 'year';

@@ -11,7 +11,7 @@
 // A step names its gear by `equipment_id` when it was picked from your gear,
 // and by name otherwise, so two chains that typed "MR4" by hand share a box.
 
-import type { ChainComponent, ChainVariant, Equipment, Room, SignalChain } from '$lib/api';
+import type { ChainComponent, ChainVariant, Equipment, Room, SignalChain } from '#lib/api.js';
 
 export const COLUMNS = ['Plays from', 'Converts', 'Amplifies', 'Heard on'] as const;
 

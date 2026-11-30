@@ -9,8 +9,8 @@
 	import { createEventDispatcher } from 'svelte';
 	import { SvelteFlow, Background, Controls, type Node, type Edge } from '@xyflow/svelte';
 	import '@xyflow/svelte/dist/style.css';
-	import type { Equipment, Room, SignalChain } from '$lib/api';
-	import { formatHours } from '$lib/utils';
+	import type { Equipment, Room, SignalChain } from '#lib/api.js';
+	import { formatHours } from '#lib/utils.js';
 	import GearNode from './nodes/GearNode.svelte';
 	import BandNode from './nodes/BandNode.svelte';
 	import FitOnResize from './FitOnResize.svelte';

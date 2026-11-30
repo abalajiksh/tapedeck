@@ -6,7 +6,7 @@
  * Original is the default: romanization is offered, never imposed.
  */
 import { writable } from 'svelte/store';
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { api } from './api';
 
 export type LyricView = 'original' | 'romanized' | 'both';

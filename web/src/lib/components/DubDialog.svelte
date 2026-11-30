@@ -14,7 +14,7 @@
 	 * with the play count. The third — that you must be patched with them — is
 	 * enforced by the picker having nobody else in it.
 	 */
-	import { api, humanError, type PatchPeer } from '$lib/api';
+	import { api, humanError, type PatchPeer } from '#lib/api.js';
 	import { createEventDispatcher } from 'svelte';
 
 	export let open = false;

@@ -9,7 +9,7 @@
  * written against (ease(0.5) = 0.875, a 0→21,390 count at its midpoint =
  * 18,716).
  */
-import type { MixdownCount, MixdownKey, MixdownLayer, MixdownScene } from '$lib/api';
+import type { MixdownCount, MixdownKey, MixdownLayer, MixdownScene } from '#lib/api.js';
 
 /** The token a counting layer carries where its number goes. */
 export const COUNT_TOKEN = '{{n}}';

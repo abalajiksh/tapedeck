@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { coverArtUrl, coverStyle } from '$lib/utils';
-	import { showArtwork } from '$lib/prefs';
+	import { coverArtUrl, coverStyle } from '#lib/utils.js';
+	import { showArtwork } from '#lib/prefs.js';
 
 	/** Already-resolved image URL from the metadata provider chain. */
 	export let url: string | null | undefined = null;

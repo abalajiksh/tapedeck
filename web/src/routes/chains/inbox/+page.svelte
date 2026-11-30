@@ -3,8 +3,8 @@
 	// chain, in one place. Signal Chains shows the first as a card; this lists
 	// them all. Answers can be changed later from the chain they went to.
 	import { onMount } from 'svelte';
-	import { api, type Equipment, type InboxQuestion, type SignalChain } from '$lib/api';
-	import InboxCard from '$lib/components/chains/InboxCard.svelte';
+	import { api, type Equipment, type InboxQuestion, type SignalChain } from '#lib/api.js';
+	import InboxCard from '#lib/components/chains/InboxCard.svelte';
 
 	let questions: InboxQuestion[] = [];
 	let chains: SignalChain[] = [];

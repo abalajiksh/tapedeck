@@ -9,12 +9,12 @@
 	 * Six columns, spans of 2 and 4. Below 900px it collapses to one, because a
 	 * 2-of-6 tile at phone width is a strip.
 	 */
-	import type { ReportPeriod } from '$lib/api';
-	import { openAlbum, openArtist } from '$lib/entities';
+	import type { ReportPeriod } from '#lib/api.js';
+	import { openAlbum, openArtist } from '#lib/entities.js';
 	import MonthLine from './MonthLine.svelte';
 	import GenreBands from './GenreBands.svelte';
 	import { nf, delta, deltaText, ordinal, barPct } from './bits';
-	import Fingerprint from '$lib/components/charts/Fingerprint.svelte';
+	import Fingerprint from '#lib/components/charts/Fingerprint.svelte';
 
 	export let p: ReportPeriod;
 	export let onShare: (() => void) | null = null;

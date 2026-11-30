@@ -18,10 +18,10 @@
 	 * the words themselves anywhere — a reference is an index.
 	 */
 	import { onMount } from 'svelte';
-	import { api, romanOriginal } from '$lib/api';
-	import type { LyricDoc, LyricLine } from '$lib/api';
-	import { lyricView } from '$lib/lyricview';
-	import RomanLine from '$lib/components/RomanLine.svelte';
+	import { api, romanOriginal } from '#lib/api.js';
+	import type { LyricDoc, LyricLine } from '#lib/api.js';
+	import { lyricView } from '#lib/lyricview.js';
+	import RomanLine from '#lib/components/RomanLine.svelte';
 
 	/** The reader's script choice, shared: Latin letters when chosen and the
 	 *  line has them; "both" draws the romanization with the original small

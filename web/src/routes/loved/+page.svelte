@@ -23,10 +23,10 @@
 	 * for every control on the page.
 	 */
 	import { onMount } from 'svelte';
-	import { api, type LovedRow } from '$lib/api';
-	import { openAlbum, openArtist } from '$lib/entities';
-	import CoverArt from '$lib/components/CoverArt.svelte';
-	import ToTop from '$lib/components/ToTop.svelte';
+	import { api, type LovedRow } from '#lib/api.js';
+	import { openAlbum, openArtist } from '#lib/entities.js';
+	import CoverArt from '#lib/components/CoverArt.svelte';
+	import ToTop from '#lib/components/ToTop.svelte';
 
 	type Sort = 'recent' | 'plays' | 'title' | 'artist';
 	type Filter = 'all' | 'recording' | 'release' | 'artist' | 'notes';

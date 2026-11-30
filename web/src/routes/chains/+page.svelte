@@ -1,21 +1,21 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { api } from '$lib/api';
-	import type { DeviceBinding, InboxQuestion, Room, SignalChain, Equipment, ChainComponent, ChainInput, EquipmentInput, Binding, Device, ChainVariant, FoldSuggestion, WhatsOn } from '$lib/api';
-	import { formatHours, timeAgo, toDateInput, fromDateInput, ownedFor, formatDateTime } from '$lib/utils';
-	import ChainIcon, { CHAIN_ICONS, CHAIN_ICON_LABELS } from '$lib/components/ChainIcon.svelte';
-	import ChainGraph from '$lib/components/chains/ChainGraph.svelte';
-	import ChainList from '$lib/components/chains/ChainList.svelte';
-	import ChainDrawer, { type RuleChange } from '$lib/components/chains/ChainDrawer.svelte';
-	import ShelfLine from '$lib/components/chains/ShelfLine.svelte';
-	import RoomChips from '$lib/components/chains/RoomChips.svelte';
-	import RoomSuggest from '$lib/components/chains/RoomSuggest.svelte';
-	import InboxCard from '$lib/components/chains/InboxCard.svelte';
-	import FirstRun from '$lib/components/chains/FirstRun.svelte';
-	import { gearInUse } from '$lib/components/chains/layout';
-	import { lastUsedPhrase } from '$lib/components/chains/format';
-	import { syncUrl } from '$lib/url';
+	import { api } from '#lib/api.js';
+	import type { DeviceBinding, InboxQuestion, Room, SignalChain, Equipment, ChainComponent, ChainInput, EquipmentInput, Binding, Device, ChainVariant, FoldSuggestion, WhatsOn } from '#lib/api.js';
+	import { formatHours, timeAgo, toDateInput, fromDateInput, ownedFor, formatDateTime } from '#lib/utils.js';
+	import ChainIcon, { CHAIN_ICONS, CHAIN_ICON_LABELS } from '#lib/components/ChainIcon.svelte';
+	import ChainGraph from '#lib/components/chains/ChainGraph.svelte';
+	import ChainList from '#lib/components/chains/ChainList.svelte';
+	import ChainDrawer, { type RuleChange } from '#lib/components/chains/ChainDrawer.svelte';
+	import ShelfLine from '#lib/components/chains/ShelfLine.svelte';
+	import RoomChips from '#lib/components/chains/RoomChips.svelte';
+	import RoomSuggest from '#lib/components/chains/RoomSuggest.svelte';
+	import InboxCard from '#lib/components/chains/InboxCard.svelte';
+	import FirstRun from '#lib/components/chains/FirstRun.svelte';
+	import { gearInUse } from '#lib/components/chains/layout.js';
+	import { lastUsedPhrase } from '#lib/components/chains/format.js';
+	import { syncUrl } from '#lib/url.js';
 
 	let chains: SignalChain[] = [];
 	let variants: ChainVariant[] = [];

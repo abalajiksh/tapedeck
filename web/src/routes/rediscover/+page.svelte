@@ -1,11 +1,11 @@
 <script lang="ts">
-	import Anniversaries from '$lib/components/Anniversaries.svelte';
+	import Anniversaries from '#lib/components/Anniversaries.svelte';
 	import { onMount, tick } from 'svelte';
-	import { api, type Rediscovery, type RediscoveryCollection, type RediscoveryRow } from '$lib/api';
-	import { openAlbum, openArtist } from '$lib/entities';
-	import CoverArt from '$lib/components/CoverArt.svelte';
-	import CollectionIcon from '$lib/components/CollectionIcon.svelte';
-	import PushPlaylist from '$lib/components/PushPlaylist.svelte';
+	import { api, type Rediscovery, type RediscoveryCollection, type RediscoveryRow } from '#lib/api.js';
+	import { openAlbum, openArtist } from '#lib/entities.js';
+	import CoverArt from '#lib/components/CoverArt.svelte';
+	import CollectionIcon from '#lib/components/CollectionIcon.svelte';
+	import PushPlaylist from '#lib/components/PushPlaylist.svelte';
 
 	let data: Rediscovery | null = null;
 	let loading = true;

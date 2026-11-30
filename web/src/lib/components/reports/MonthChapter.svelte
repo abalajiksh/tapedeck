@@ -2,13 +2,13 @@
 	/** A month — the fullest chapter, and the one the design draws in most
 	 *  detail. A month has enough listening to support an hour-of-day clock and
 	 *  a genre split, which a week does not. */
-	import type { ReportPeriod } from '$lib/api';
-	import { openAlbum, openArtist } from '$lib/entities';
-	import { creditedNames } from '$lib/credits';
-	import ArtistLinks from '$lib/components/ArtistLinks.svelte';
-	import PeriodBars from '$lib/components/charts/PeriodBars.svelte';
-	import ListeningClock from '$lib/components/charts/ListeningClock.svelte';
-	import Fingerprint from '$lib/components/charts/Fingerprint.svelte';
+	import type { ReportPeriod } from '#lib/api.js';
+	import { openAlbum, openArtist } from '#lib/entities.js';
+	import { creditedNames } from '#lib/credits.js';
+	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
+	import PeriodBars from '#lib/components/charts/PeriodBars.svelte';
+	import ListeningClock from '#lib/components/charts/ListeningClock.svelte';
+	import Fingerprint from '#lib/components/charts/Fingerprint.svelte';
 	import ChapterHead from './ChapterHead.svelte';
 	import TrendTrio from './TrendTrio.svelte';
 	import ArtistHero from './ArtistHero.svelte';

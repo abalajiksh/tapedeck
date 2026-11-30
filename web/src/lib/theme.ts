@@ -1,6 +1,6 @@
 import { writable } from 'svelte/store';
-import { browser } from '$app/environment';
-import { api } from '$lib/api';
+import { browser } from '$app/env';
+import { api } from '#lib/api.js';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 

@@ -2,14 +2,14 @@
 	import '../fonts.css';
 	import '../app.css';
 	import { onMount } from 'svelte';
-	import { page } from '$app/stores';
-	import { api } from '$lib/api';
-	import { deck, watchNowPlaying } from '$lib/nowplaying';
-	import { creditedNames } from '$lib/credits';
-	import { initPrefs } from '$lib/prefs';
-	import { theme, initTheme, setTheme, type ThemeMode } from '$lib/theme';
-	import TapedeckLogo from '$lib/components/TapedeckLogo.svelte';
-	import SectionTabs from '$lib/components/SectionTabs.svelte';
+	import { page } from '#lib/page.js';
+	import { api } from '#lib/api.js';
+	import { deck, watchNowPlaying } from '#lib/nowplaying.js';
+	import { creditedNames } from '#lib/credits.js';
+	import { initPrefs } from '#lib/prefs.js';
+	import { theme, initTheme, setTheme, type ThemeMode } from '#lib/theme.js';
+	import TapedeckLogo from '#lib/components/TapedeckLogo.svelte';
+	import SectionTabs from '#lib/components/SectionTabs.svelte';
 
 	let state: 'loading' | 'public' | 'authenticated' | 'error' = 'loading';
 	let errorMsg = '';

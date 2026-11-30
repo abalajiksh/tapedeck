@@ -7,8 +7,8 @@
 	 * listens and everyone's over the same skip-free window — so nothing here
 	 * divides two numbers that were counted differently.
 	 */
-	import type { ArtistDossier, StatCard } from '$lib/api';
-	import { formatDateTime } from '$lib/utils';
+	import type { ArtistDossier, StatCard } from '#lib/api.js';
+	import { formatDateTime } from '#lib/utils.js';
 	import StatStrip from './StatStrip.svelte';
 	import ArtistCumulative from './charts/ArtistCumulative.svelte';
 	import ArtistWeeks from './charts/ArtistWeeks.svelte';

@@ -1,22 +1,22 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { page } from '$app/stores';
-	import { api } from '$lib/api';
-	import DubDialog from '$lib/components/DubDialog.svelte';
-	import ArtistPictures from '$lib/components/ArtistPictures.svelte';
-	import type { ArtistDeck } from '$lib/api';
+	import { page } from '#lib/page.js';
+	import { api } from '#lib/api.js';
+	import DubDialog from '#lib/components/DubDialog.svelte';
+	import ArtistPictures from '#lib/components/ArtistPictures.svelte';
+	import type { ArtistDeck } from '#lib/api.js';
 	let dubOpen = false;
-	import type { ArtistView } from '$lib/api';
-	import { formatDuration, qualityLabel, tierTagClass } from '$lib/utils';
-	import { openAlbum } from '$lib/entities';
-	import ArtistLinks from '$lib/components/ArtistLinks.svelte';
-	import { lovedKeys, isLovedNamed } from '$lib/loves';
-	import StatStrip from '$lib/components/StatStrip.svelte';
-	import BioCard from '$lib/components/BioCard.svelte';
-	import BarChart from '$lib/components/BarChart.svelte';
-	import ArtistDossier from '$lib/components/ArtistDossier.svelte';
-	import AlbumCard from '$lib/components/AlbumCard.svelte';
-	import AlbumSpread from '$lib/components/charts/AlbumSpread.svelte';
+	import type { ArtistView } from '#lib/api.js';
+	import { formatDuration, qualityLabel, tierTagClass } from '#lib/utils.js';
+	import { openAlbum } from '#lib/entities.js';
+	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
+	import { lovedKeys, isLovedNamed } from '#lib/loves.js';
+	import StatStrip from '#lib/components/StatStrip.svelte';
+	import BioCard from '#lib/components/BioCard.svelte';
+	import BarChart from '#lib/components/BarChart.svelte';
+	import ArtistDossier from '#lib/components/ArtistDossier.svelte';
+	import AlbumCard from '#lib/components/AlbumCard.svelte';
+	import AlbumSpread from '#lib/components/charts/AlbumSpread.svelte';
 
 	let artist: ArtistView | null = null;
 	let picsOpen = false;
@@ -105,7 +105,7 @@
 	// Your history with them. Loaded after the page rather than with it: it
 	// walks the whole history, and the page should not wait on that to show
 	// the artist's name.
-	let dossier: import('$lib/api').ArtistDossier | null = null;
+	let dossier: import('#lib/api.js').ArtistDossier | null = null;
 	async function loadDossier(forId: number) {
 		try {
 			const d = await api.getArtistDossier(forId);
@@ -190,7 +190,7 @@
 	}
 
 	onMount(() => {
-		import('$lib/loves').then((m) => m.loadLoves());
+		import('#lib/loves.js').then((m) => m.loadLoves());
 	});
 </script>
 

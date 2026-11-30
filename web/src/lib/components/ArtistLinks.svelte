@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { openArtist } from '$lib/entities';
-	import { creditedNames } from '$lib/credits';
+	import { openArtist } from '#lib/entities.js';
+	import { creditedNames } from '#lib/credits.js';
 
 	/** The primary, or the only artist. */
 	export let artist = '';

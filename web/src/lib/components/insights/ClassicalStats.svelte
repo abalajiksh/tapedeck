@@ -6,7 +6,7 @@
 	 * from concerts to listens. Every share is of the classical hours in the
 	 * window, and says so when its population is narrower.
 	 */
-	import type { ClassicalStats } from '$lib/api';
+	import type { ClassicalStats } from '#lib/api.js';
 	import { createEventDispatcher } from 'svelte';
 
 	export let stats: ClassicalStats;

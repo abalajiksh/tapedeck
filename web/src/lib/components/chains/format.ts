@@ -1,6 +1,6 @@
 // Small wording helpers shared by the Signal Chains list, drawer and graph.
 
-import type { ChainVariant, Equipment, SignalChain } from '$lib/api';
+import type { ChainVariant, Equipment, SignalChain } from '#lib/api.js';
 
 /** "Today", a weekday within the week, otherwise "29 Oct" (with the year
  *  when it is not this one). The list is scanned, not read, so this is short. */

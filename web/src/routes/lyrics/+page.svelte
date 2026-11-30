@@ -33,15 +33,15 @@
 	 * be controls over data that does not exist.
 	 */
 	import { onMount, onDestroy } from 'svelte';
-	import { page } from '$app/stores';
-	import { api, lyricKey, romanOriginal } from '$lib/api';
-	import type { LyricDoc, LyricLine } from '$lib/api';
-	import { syncUrl } from '$lib/url';
-	import { deck, watchNowPlaying } from '$lib/nowplaying';
-	import LyricVersions from '$lib/components/LyricVersions.svelte';
-	import RomanLine from '$lib/components/RomanLine.svelte';
-	import { lyricView, setLyricView, VIEW_LABEL } from '$lib/lyricview';
-	import type { LyricView } from '$lib/lyricview';
+	import { page } from '#lib/page.js';
+	import { api, lyricKey, romanOriginal } from '#lib/api.js';
+	import type { LyricDoc, LyricLine } from '#lib/api.js';
+	import { syncUrl } from '#lib/url.js';
+	import { deck, watchNowPlaying } from '#lib/nowplaying.js';
+	import LyricVersions from '#lib/components/LyricVersions.svelte';
+	import RomanLine from '#lib/components/RomanLine.svelte';
+	import { lyricView, setLyricView, VIEW_LABEL } from '#lib/lyricview.js';
+	import type { LyricView } from '#lib/lyricview.js';
 
 	let doc: LyricDoc | null = null;
 	let loading = true;
@@ -588,7 +588,7 @@
 			// Leaving the address is what makes the theatre follow the *music*
 			// rather than a song. `syncUrl` rather than `history.replaceState`,
 			// which breaks the Back button and logs nothing — the standing rule
-			// in `$lib/url`. Replace rather than push: switching mode is not a
+			// in `#lib/url`. Replace rather than push: switching mode is not a
 			// place somebody wants to come back to.
 			syncUrl('/lyrics');
 			return;

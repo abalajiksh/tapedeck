@@ -11,8 +11,8 @@
 	// instead, sending an unauthenticated visitor to the login page with a
 	// `next` that brings them back here with the parameters intact.
 	import { onMount } from 'svelte';
-	import { api } from '$lib/api';
-	import type { AuthorizeInfo } from '$lib/api';
+	import { api } from '#lib/api.js';
+	import type { AuthorizeInfo } from '#lib/api.js';
 
 	let info: AuthorizeInfo | null = null;
 	let error = '';

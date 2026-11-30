@@ -14,7 +14,7 @@
 	import { scaleLinear, scaleSqrt } from 'd3-scale';
 	import ChartTip from './ChartTip.svelte';
 	import { fmtDate, nf, parseDay, pct } from './graphs';
-	import { openArtist } from '$lib/entities';
+	import { openArtist } from '#lib/entities.js';
 
 	export let habits: {
 		name: string;

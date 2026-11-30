@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, type User } from '$lib/api';
-	import { formatDateTime } from '$lib/utils';
+	import { api, type User } from '#lib/api.js';
+	import { formatDateTime } from '#lib/utils.js';
 
 	let users: User[] = [];
 	let meId = 0;

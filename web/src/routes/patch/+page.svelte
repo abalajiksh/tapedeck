@@ -7,7 +7,7 @@
 	// instance, so nothing is signed and nothing is delivered. Outbound delivery
 	// is the whole of what is left of the phase.
 	import { onMount, onDestroy } from 'svelte';
-	import { api, humanError } from '$lib/api';
+	import { api, humanError } from '#lib/api.js';
 	import type {
 		SentSitting,
 		PatchPeer,
@@ -26,15 +26,15 @@
 		SignalChain,
 		LiveDeck,
 		SharedFormat
-	} from '$lib/api';
-	import CoverArt from '$lib/components/CoverArt.svelte';
-	import ToTop from '$lib/components/ToTop.svelte';
-	import AddToSitting from '$lib/components/AddToSitting.svelte';
+	} from '#lib/api.js';
+	import CoverArt from '#lib/components/CoverArt.svelte';
+	import ToTop from '#lib/components/ToTop.svelte';
+	import AddToSitting from '#lib/components/AddToSitting.svelte';
 	import { goto } from '$app/navigation';
-	import { syncUrl } from '$lib/url';
-	import PatchGlossary from '$lib/components/PatchGlossary.svelte';
-	import { openArtist } from '$lib/entities';
-	import { lovedKeys, isLovedNamed, toggleLoveByName, loadLoves } from '$lib/loves';
+	import { syncUrl } from '#lib/url.js';
+	import PatchGlossary from '#lib/components/PatchGlossary.svelte';
+	import { openArtist } from '#lib/entities.js';
+	import { lovedKeys, isLovedNamed, toggleLoveByName, loadLoves } from '#lib/loves.js';
 
 	// A sitting is routinely a hundred plays, and the decision under them —
 	// Accept N — was three thousand pixels below the card's own heading. Past

@@ -10,7 +10,7 @@
 	 * up to everything that artist was played.
 	 */
 	import { nf } from './graphs';
-	import { openAlbum, openArtist } from '$lib/entities';
+	import { openAlbum, openArtist } from '#lib/entities.js';
 
 	export let artists: {
 		name: string;

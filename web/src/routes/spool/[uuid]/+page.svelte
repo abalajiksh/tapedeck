@@ -11,13 +11,13 @@
 	// it ran through (since 2026-11-11), so `withheld` is always 0 now; the
 	// line that reports it stays for a server that still counts some.
 	import { onMount } from 'svelte';
-	import { page } from '$app/stores';
-	import { api, humanError } from '$lib/api';
-	import type { SpoolDetail, SpoolMember, SpoolPlay } from '$lib/api';
-	import AddToSitting from '$lib/components/AddToSitting.svelte';
-	import CoverArt from '$lib/components/CoverArt.svelte';
-	import ShareChapter from '$lib/components/reports/ShareChapter.svelte';
-	import ToTop from '$lib/components/ToTop.svelte';
+	import { page } from '#lib/page.js';
+	import { api, humanError } from '#lib/api.js';
+	import type { SpoolDetail, SpoolMember, SpoolPlay } from '#lib/api.js';
+	import AddToSitting from '#lib/components/AddToSitting.svelte';
+	import CoverArt from '#lib/components/CoverArt.svelte';
+	import ShareChapter from '#lib/components/reports/ShareChapter.svelte';
+	import ToTop from '#lib/components/ToTop.svelte';
 
 	let sitting: SpoolDetail | null = null;
 	let sharing = false;

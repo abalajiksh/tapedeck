@@ -13,7 +13,7 @@
 	 * the slot keeps its shape and says something true about *your own* history
 	 * instead. See the note at the top of `reports.rs`.
 	 */
-	import type { ReportPeriod } from '$lib/api';
+	import type { ReportPeriod } from '#lib/api.js';
 	import { nf, delta, ordinal } from './bits';
 
 	export let p: ReportPeriod;

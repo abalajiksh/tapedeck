@@ -13,7 +13,7 @@
 	 * properties below, because it is drawn on the reader's always-dark stage
 	 * and on themed panels alike.
 	 */
-	import type { RomanLine } from '$lib/api';
+	import type { RomanLine } from '#lib/api.js';
 
 	export let line: RomanLine;
 	export let mode: 'romanized' | 'both' = 'romanized';

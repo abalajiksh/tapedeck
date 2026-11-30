@@ -1,18 +1,18 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { page } from '$app/stores';
-	import { api } from '$lib/api';
-	import DubDialog from '$lib/components/DubDialog.svelte';
+	import { page } from '#lib/page.js';
+	import { api } from '#lib/api.js';
+	import DubDialog from '#lib/components/DubDialog.svelte';
 	let dubOpen = false;
-	import type { AlbumView, AlbumTracklist, TracklistTrack } from '$lib/api';
-	import { formatDuration, qualityLabel, tierTagClass } from '$lib/utils';
-	import { openArtist } from '$lib/entities';
-	import ArtistLinks from '$lib/components/ArtistLinks.svelte';
-	import { lovedKeys, isLovedNamed, toggleLoveByName } from '$lib/loves';
-	import CoverArt from '$lib/components/CoverArt.svelte';
-	import StatStrip from '$lib/components/StatStrip.svelte';
-	import BioCard from '$lib/components/BioCard.svelte';
-	import AlbumCard from '$lib/components/AlbumCard.svelte';
+	import type { AlbumView, AlbumTracklist, TracklistTrack } from '#lib/api.js';
+	import { formatDuration, qualityLabel, tierTagClass } from '#lib/utils.js';
+	import { openArtist } from '#lib/entities.js';
+	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
+	import { lovedKeys, isLovedNamed, toggleLoveByName } from '#lib/loves.js';
+	import CoverArt from '#lib/components/CoverArt.svelte';
+	import StatStrip from '#lib/components/StatStrip.svelte';
+	import BioCard from '#lib/components/BioCard.svelte';
+	import AlbumCard from '#lib/components/AlbumCard.svelte';
 
 	let album: AlbumView | null = null;
 	let loading = true;
@@ -234,7 +234,7 @@
 
 	onMount(() => {
 		// Populate the loved set if this page was the entry point.
-		import('$lib/loves').then((m) => m.loadLoves());
+		import('#lib/loves.js').then((m) => m.loadLoves());
 	});
 </script>
 
