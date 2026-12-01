@@ -109,6 +109,28 @@ Every setting is documented in `.env.example`. Stored credentials are encrypted
 with a key kept outside the database (`tapedeck.key`, or `TAPEDECK_SECRET_KEY`).
 Back it up, but not in the same place as your database backups.
 
+## How it's built
+
+Tapedeck is written with [Claude Code](https://claude.com/claude-code), and
+nothing it writes goes straight in. Every change reaches `main` through a pull
+request and has to pass the same gates:
+
+- **1,100+ Rust tests**, run against both SQLite and Postgres.
+- **A migration check** that fills a database using the last release, upgrades
+  it with the change, and compares every row and column, so nothing stored is
+  lost.
+- **[Opengrep](https://github.com/opengrep/opengrep) house rules** in [`.opengrep/`](.opengrep/).
+  Each one began as a mistake that kept coming back, and a pull request that
+  adds a finding can't merge.
+- **A Playwright end-to-end suite** that a release has to pass before it
+  reaches the demo.
+- **Timings measured on a Raspberry Pi 4B**, the hardware the household
+  instance runs on, not on a laptop.
+
+The architecture, the rules and the trade-offs are written down, and so is the
+reasoning behind them: see [`design/`](design/) and
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Contributing
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it covers how PRs are tested,
@@ -129,16 +151,20 @@ the GitHub copy is a mirror.
 
 ## Acknowledgments
 
-[Pano Scrobbler](https://github.com/kawaiiDango/pano-scrobbler) (inspiration and
-primary client) · [MusicBrainz](https://musicbrainz.org) ·
-[ListenBrainz](https://listenbrainz.org) ·
-[Cover Art Archive](https://coverartarchive.org) ·
-[Deezer](https://developers.deezer.com) · [Discogs](https://www.discogs.com) ·
-[Every Noise at Once](https://everynoise.com) (Glenn McDonald's genre map) ·
-[DVinyl](https://github.com/Kyonew/DVinyl) ·
-[AudioMuse-AI](https://github.com/NeptuneHub/AudioMuse-AI) ·
-[uqr](https://github.com/unjs/uqr) · [Navidrome](https://www.navidrome.org) ·
-[Jellyfin](https://jellyfin.org) · [Rockbox](https://www.rockbox.org).
-Typefaces: [Figtree](https://github.com/erikdkennedy/figtree) and
-[Caprasimo](https://github.com/docrepair-fonts/caprasimo-fonts), OFL 1.1, served by the
-instance itself (licence at `/licenses/fonts.txt`).
+- [Pano Scrobbler](https://github.com/kawaiiDango/pano-scrobbler): the
+  inspiration, and the main client
+- [MusicBrainz](https://musicbrainz.org)
+- [ListenBrainz](https://listenbrainz.org)
+- [Cover Art Archive](https://coverartarchive.org)
+- [Deezer](https://developers.deezer.com)
+- [Discogs](https://www.discogs.com)
+- [Every Noise at Once](https://everynoise.com): Glenn McDonald's genre map
+- [DVinyl](https://github.com/Kyonew/DVinyl)
+- [AudioMuse-AI](https://github.com/NeptuneHub/AudioMuse-AI)
+- [uqr](https://github.com/unjs/uqr)
+- [Navidrome](https://www.navidrome.org)
+- [Jellyfin](https://jellyfin.org)
+- [Rockbox](https://www.rockbox.org)
+- Typefaces: [Figtree](https://github.com/erikdkennedy/figtree) and
+  [Caprasimo](https://github.com/docrepair-fonts/caprasimo-fonts), OFL 1.1,
+  served by the instance itself (licence at `/licenses/fonts.txt`)
