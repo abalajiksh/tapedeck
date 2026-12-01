@@ -10,11 +10,16 @@
 //! What the Pi 4B measurement (2026-11-10) decided, still true:
 //!
 //! * A frame is **redrawn from SVG**, not composited — 62 ms against 93 ms.
-//! * **Drawing is the expensive part**, so the effort here goes into drawing
-//!   less: a frame whose SVG is byte-identical to the one before is handed on
-//!   again without being rasterised, and a mixdown is mostly held frames. A
-//!   held frame is not converted or encoded again either: its sample in the
-//!   MP4 simply lasts longer.
+//! * **Draw less**: a frame whose SVG is byte-identical to the one before is
+//!   handed on again without being rasterised, and a mixdown is mostly held
+//!   frames. A held frame is not converted or encoded again either: its
+//!   sample in the MP4 simply lasts longer.
+//!
+//! What the Pi 4B measurement of 2026-12-01 added: since the encoder moved in
+//! here, **encoding, not drawing, was the expensive part** — 124 ms a frame
+//! at the `Balanced` preset against about 62 ms to draw one. The encoder is
+//! `Fast` now (75 ms); see [`write_mp4`]. AV1 was measured too and is not
+//! worth it on a Pi: rav1e at its fastest took about 1,050 ms a frame.
 //! * The Pi's hardware encoder was no faster and made files three times the
 //!   size, so there is one encoder and no probing for another.
 //!
@@ -309,6 +314,13 @@ pub fn encode(
 ///   own input on the sample year, where x264 at crf 20 measured 55.2 dB, at
 ///   about 1.8× the size (1.5 MB for the year). A video is shared, not
 ///   archived, and quality is the part people see.
+/// * **The `Fast` preset** (integer-pel motion, cheap mode decisions), not the
+///   crate's default `Balanced`. Measured on the Pi 4B on a Cassette mixdown's
+///   496 stored frames (2026-12-01): 75 ms a frame against 124, for a file 15%
+///   larger (2.71 MB against 2.36) at 53.7 dB against 55.6 — well past what
+///   anyone sees, and 40% off the slowest step of a video made on a Pi.
+///   CABAC stays on: turning it off was faster still but grew the file by
+///   half again.
 /// * **A held frame is not coded again.** About half a mixdown's frames are
 ///   the frame before; the MP4 lets one sample last as long as the hold
 ///   (variable frame rate, as a phone's camera writes), which halves the
@@ -335,7 +347,7 @@ fn write_mp4<W: std::io::Write>(
     };
 
     let mut cfg = EncoderConfig::new(w as usize, h as usize);
-    cfg.preset = Preset::Balanced;
+    cfg.preset = Preset::Fast;
     cfg.qp = QP;
     cfg.bitrate = 0;
     cfg.gop_size = GOP;
