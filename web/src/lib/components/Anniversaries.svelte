@@ -42,7 +42,7 @@
 </script>
 
 {#if items.length || today.length}
-	<section class="panel ann" class:inline={mode === 'year'}>
+	<section class="panel ann" class:in-year={mode === 'year'}>
 		<div class="head">
 			<h3 class="h-display">{mode === 'year' ? `${title.year} in ${shownYear}` : title[mode]}</h3>
 			{#if mode === 'revisit'}<p>Albums you loved that have a birthday this year and haven't been on lately.</p>{/if}
@@ -62,7 +62,9 @@
 
 <style>
 	.ann { border-radius: 22px; padding: 18px 20px; margin-bottom: 22px; }
-	.ann.inline { margin-top: 16px; }
+	/* Not `.inline`: that is Tailwind's `display: inline`, which drew this
+	   panel as two stubs of border around rows flush to its edge. */
+	.ann.in-year { margin-top: 16px; }
 	.head h3 { font-size: 19px; }
 	.head p { margin: 4px 0 0; font-size: 12.5px; color: var(--td-muted); }
 	.head { margin-bottom: 8px; }

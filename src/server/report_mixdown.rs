@@ -26,7 +26,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::models::AuthUser;
-use crate::report_image::mixdown::{href_ok, Art, Mixdown};
+use crate::report_image::mixdown::{href_ok, Art, Mixdown, Style};
 use crate::report_image::{Card, Theme, Unit};
 use crate::report_video::{self, Images, Job, Phase};
 use crate::server::auth::ReadAuth;
@@ -45,6 +45,11 @@ pub struct MixdownQuery {
     /// `dark` (default) or `light`. Asked for, not inherited, for the same
     /// reason the share image asks: the result lands on somebody else's feed.
     pub theme: Option<String>,
+    /// `classic` (default), `cassette`, `signal`, `swiss` or `pop`. Anything
+    /// else is `classic`. Only `classic` follows `theme`; the other styles
+    /// carry their own palettes.
+    #[param(pattern = "^(classic|cassette|signal|swiss|pop)$", default = "classic")]
+    pub style: Option<String>,
 }
 
 /// A mixdown, and whether this server can turn it into a video.
@@ -292,21 +297,24 @@ async fn build(
         return Err(err(400, "unit must be week, month or year"));
     };
     let theme = Theme::parse(q.theme.as_deref());
+    let style = Style::parse(q.style.as_deref());
     let user_id = auth.user.user_id;
     let period = load_period(state, auth, unit, q.offset.unwrap_or(0)).await?;
-    let stem = format!(
-        "tapedeck-{}-mixdown",
-        slug(period.get("key").and_then(serde_json::Value::as_str).unwrap_or(unit.as_str()))
-    );
+    let key = slug(period.get("key").and_then(serde_json::Value::as_str).unwrap_or(unit.as_str()));
+    let stem = match style {
+        Style::Classic => format!("tapedeck-{key}-mixdown"),
+        other => format!("tapedeck-{key}-mixdown-{}", other.as_str()),
+    };
     let card = Card::from_period(&period);
     let art = resolve_art(state, user_id, &period).await;
     // Measuring text walks the font tables; cheap, but not free on a Pi.
-    let mixdown = tokio::task::spawn_blocking(move || Mixdown::build(&card, unit, theme, &art))
-        .await
-        .map_err(|e| {
-            tracing::error!("Report mixdown could not be built: {e}");
-            err(500, "Could not build the mixdown")
-        })?;
+    let mixdown =
+        tokio::task::spawn_blocking(move || Mixdown::build_styled(&card, unit, theme, &art, style))
+            .await
+            .map_err(|e| {
+                tracing::error!("Report mixdown could not be built: {e}");
+                err(500, "Could not build the mixdown")
+            })?;
     Ok((mixdown, stem))
 }
 
@@ -323,18 +331,36 @@ async fn build(
 /// layer's `svg` inside a group whose transform and opacity come from its
 /// `tracks` at the scene's elapsed milliseconds.
 ///
-/// * A track is a list of `{t, v}` keys. Before the first key the value is
-///   the first key's, after the last the last key's, and between two keys it
-///   eases out: `a + (b - a) * (1 - (1 - p)^3)`. An absent track is at rest
-///   (opacity 1, offsets 0, scales 1).
+/// * A track is a list of `{t, v, e?}` keys. Before the first key the value
+///   is the first key's, after the last the last key's, and between two keys
+///   it follows the curve `e` of the later key, `p` being the share of the
+///   way between them: `out` (absent) is `1 - (1 - p)^3`, `linear` is `p`,
+///   `in_out` is `4p^3` below one half and `1 - (2 - 2p)^3 / 2` above, and
+///   `back` is `1 + 2.70158(p - 1)^3 + 1.70158(p - 1)^2`. An absent track is
+///   at rest (opacity 1, offsets 0, scales 1, rotation 0, reveal and draw 1).
+/// * With `repeat`, from `from_ms` on the scene time is wrapped to
+///   `from_ms + (t - from_ms) mod period_ms` before **every** track of the
+///   layer is read: what happens before `from_ms` plays once, what happens
+///   after it loops.
 /// * The group's transform is
-///   `translate(dx + ox, dy + oy) scale(scale * scale_x, scale * scale_y) translate(-ox, -oy)`
+///   `translate(dx + ox, dy + oy) rotate(rotate) scale(scale * scale_x, scale * scale_y) translate(-ox, -oy)`
 ///   where `(ox, oy)` is the layer's `origin`.
+/// * A layer with `clip` is shown through a box inside the group, in the
+///   layer's own coordinates: `bounds` is `[x, y, w, h]`, and `reveal` says
+///   how much of it shows, growing from the edge `from`. Draw its `svg` in an
+///   inner group clipped to that rectangle; at `reveal` 0 draw nothing.
+/// * A layer with `draw_len` carries the literal `{{dash}}` as a
+///   `stroke-dashoffset`; replace it with `draw_len * (1 - draw)`.
 /// * A layer with `count` carries the literal `{{n}}` in its `svg`; replace
 ///   it with the eased value between `start_ms` and `end_ms`, rounded and
 ///   written with thousands separators.
 /// * In its last `fade_out_ms` a scene's layers fade out together. The last
-///   scene has none and is held.
+///   scene has none and is held; the styled mixdowns use none at all, since
+///   each scene's ground wipes in over the last one's.
+///
+/// **Styles.** `style` picks the look; `classic` follows `theme`, and the
+/// others are set in faces served at `GET /api/v1/reports/mixdown/fonts/{file}`,
+/// which a browser needs for the text to sit where it was measured.
 ///
 /// **Pictures.** A layer may contain an `<image>` whose `href` is the top
 /// artist's portrait, the record's cover or the track's: either a web URL
@@ -495,9 +521,44 @@ pub async fn report_mixdown_video_file(
     }
 }
 
+/// A typeface a styled mixdown is set in.
+///
+/// No authentication: these are the OFL fonts embedded in the server
+/// (Bebas Neue, Space Mono, Space Grotesk, JetBrains Mono, Inter Tight,
+/// Inter, Archivo Black, Archivo), the same bytes the video is drawn with, so
+/// a browser player lays text out exactly where it was measured. Licences:
+/// `/licenses/fonts.txt`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/reports/mixdown/fonts/{file}",
+    tag = "Statistics",
+    security(),
+    params(("file" = String, Path, description = "The file name, e.g. `BebasNeue-Regular.ttf`.")),
+    responses(
+        (status = 200, description = "The font.", content((crate::openapi::Bytes = "font/ttf"))),
+        (status = 404, description = "No such font.", body = ErrorResponse),
+    )
+)]
+pub async fn report_mixdown_font(Path(file): Path<String>) -> impl IntoResponse {
+    match crate::report_image::fonts::FILES.iter().find(|(name, _, _)| *name == file) {
+        Some((_, _, bytes)) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "font/ttf"),
+                // Named without a version, so not immutable: a day, then ask.
+                (header::CACHE_CONTROL, "public, max-age=86400"),
+            ],
+            *bytes,
+        )
+            .into_response(),
+        None => err(404, "There is no such font"),
+    }
+}
+
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
     report_mixdown,
+    report_mixdown_font,
     report_mixdown_video_start,
     report_mixdown_video_status,
     report_mixdown_video_file
@@ -507,6 +568,7 @@ pub struct Api;
 pub fn create_report_mixdown_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/reports/mixdown", get(report_mixdown))
+        .route("/api/v1/reports/mixdown/fonts/:file", get(report_mixdown_font))
         .route("/api/v1/reports/mixdown/video", post(report_mixdown_video_start))
         .route("/api/v1/reports/mixdown/video/:id", get(report_mixdown_video_status))
         .route("/api/v1/reports/mixdown/video/:id/file", get(report_mixdown_video_file))

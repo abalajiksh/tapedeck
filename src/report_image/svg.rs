@@ -36,6 +36,23 @@ pub fn esc(s: &str) -> String {
     out
 }
 
+/// A path's `d` through `points`, from numbers only.
+fn path_d(points: &[(f32, f32)], close: bool) -> String {
+    let mut d = String::with_capacity(points.len() * 16);
+    for (i, (x, y)) in points.iter().enumerate() {
+        let _ = write!(d, "{}{x:.2},{y:.2}", if i == 0 { "M" } else { " L" });
+    }
+    if close {
+        d.push_str(" Z");
+    }
+    d
+}
+
+/// How long a polyline is.
+pub fn poly_len(points: &[(f32, f32)]) -> f32 {
+    points.windows(2).map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt()).sum()
+}
+
 /// Where a string sits relative to its `x`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Anchor {
@@ -170,7 +187,7 @@ impl Doc {
         // this is the only place that knows what was *actually* drawn. A square
         // holds no repeats list, so asking the card would report a Korean title
         // it never draws and warn about tofu that is not in the picture.
-        self.covered &= fonts::covers(s);
+        self.covered &= fonts::covers_in(s, face);
         let _ = write!(
             self.body,
             r#"<text x="{x:.2}" y="{y:.2}" font-family="{}" font-weight="{}" font-size="{px:.2}" fill="{}" fill-opacity="{opacity:.3}" text-anchor="{}" letter-spacing="{tracking:.2}" xml:space="preserve">{}</text>"#,
@@ -203,6 +220,132 @@ impl Doc {
             r#"<rect x="0" y="0" width="{:.2}" height="{h:.2}" fill="url(#{id})"/>"#,
             self.width
         );
+        self
+    }
+
+    // ── Shapes for the styled mixdowns ──
+    //
+    // Every coordinate is a number formatted here and every colour passes
+    // through `esc`, so nothing a user typed can reach these attributes.
+
+    pub fn circle(&mut self, cx: f32, cy: f32, r: f32, fill: &str) -> &mut Self {
+        let _ = write!(
+            self.body,
+            r#"<circle cx="{cx:.2}" cy="{cy:.2}" r="{r:.2}" fill="{}"/>"#,
+            esc(fill)
+        );
+        self
+    }
+
+    /// A circle's outline only.
+    pub fn ring(&mut self, cx: f32, cy: f32, r: f32, stroke: &str, sw: f32, op: f32) -> &mut Self {
+        let _ = write!(
+            self.body,
+            r#"<circle cx="{cx:.2}" cy="{cy:.2}" r="{r:.2}" fill="none" stroke="{}" stroke-width="{sw:.2}" stroke-opacity="{op:.3}"/>"#,
+            esc(stroke)
+        );
+        self
+    }
+
+    /// A stroked line with round ends.
+    #[allow(clippy::too_many_arguments)]
+    pub fn line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, stroke: &str, sw: f32) -> &mut Self {
+        let _ = write!(
+            self.body,
+            r#"<line x1="{x1:.2}" y1="{y1:.2}" x2="{x2:.2}" y2="{y2:.2}" stroke="{}" stroke-width="{sw:.2}" stroke-linecap="round"/>"#,
+            esc(stroke)
+        );
+        self
+    }
+
+    /// A line that draws itself: its layer carries `draw_len` = the value
+    /// returned, and a `draw` track. See `mixdown::DRAW_TOKEN`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn drawn_line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, stroke: &str, sw: f32) -> f32 {
+        let len = ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt().max(0.01);
+        let _ = write!(
+            self.body,
+            r#"<line x1="{x1:.2}" y1="{y1:.2}" x2="{x2:.2}" y2="{y2:.2}" stroke="{}" stroke-width="{sw:.2}" stroke-linecap="butt" stroke-dasharray="{len:.2} {len:.2}" stroke-dashoffset="{{{{dash}}}}"/>"#,
+            esc(stroke)
+        );
+        len
+    }
+
+    /// A polyline through `points` that draws itself, like
+    /// [`Doc::drawn_line`]; returns its length. `op` is the stroke's opacity,
+    /// for a glow drawn as a wider faint copy under the line.
+    pub fn drawn_poly(&mut self, points: &[(f32, f32)], stroke: &str, sw: f32, op: f32) -> f32 {
+        let len = poly_len(points).max(0.01);
+        let d = path_d(points, false);
+        let _ = write!(
+            self.body,
+            r#"<path d="{d}" fill="none" stroke="{}" stroke-width="{sw:.2}" stroke-opacity="{op:.3}" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="{len:.2} {len:.2}" stroke-dashoffset="{{{{dash}}}}"/>"#,
+            esc(stroke)
+        );
+        len
+    }
+
+    /// Dashes flowing along `points`: `dash` drawn, `gap` blank, moved by
+    /// the layer's `draw` track (loop it). Returns the period, `dash + gap`,
+    /// which is the layer's `draw_len`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn flow_poly(
+        &mut self,
+        points: &[(f32, f32)],
+        stroke: &str,
+        sw: f32,
+        op: f32,
+        dash: f32,
+        gap: f32,
+    ) -> f32 {
+        let d = path_d(points, false);
+        let _ = write!(
+            self.body,
+            r#"<path d="{d}" fill="none" stroke="{}" stroke-width="{sw:.2}" stroke-opacity="{op:.3}" stroke-linecap="butt" stroke-dasharray="{dash:.2} {gap:.2}" stroke-dashoffset="{{{{dash}}}}"/>"#,
+            esc(stroke)
+        );
+        dash + gap
+    }
+
+    /// A path through `points`, filled and/or stroked. `close` joins the
+    /// last point to the first.
+    #[allow(clippy::too_many_arguments)]
+    pub fn poly(
+        &mut self,
+        points: &[(f32, f32)],
+        close: bool,
+        fill: Option<(&str, f32)>,
+        stroke: Option<(&str, f32)>,
+    ) -> &mut Self {
+        if points.is_empty() {
+            return self;
+        }
+        let d = path_d(points, close);
+        let (fc, fo) = fill.unwrap_or(("none", 1.0));
+        let _ = write!(self.body, r#"<path d="{d}" fill="{}" fill-opacity="{fo:.3}""#, esc(fc));
+        if let Some((sc, sw)) = stroke {
+            let _ = write!(
+                self.body,
+                r#" stroke="{}" stroke-width="{sw:.2}" stroke-linejoin="round" stroke-linecap="round""#,
+                esc(sc)
+            );
+        }
+        self.body.push_str("/>");
+        self
+    }
+
+    /// Start a group turned `deg` degrees about `(cx, cy)` and then moved by
+    /// `(dx, dy)`. Close it with [`Doc::end_group`].
+    pub fn group(&mut self, dx: f32, dy: f32, deg: f32, cx: f32, cy: f32) -> &mut Self {
+        let _ = write!(
+            self.body,
+            r#"<g transform="translate({dx:.2} {dy:.2}) rotate({deg:.3} {cx:.2} {cy:.2})">"#
+        );
+        self
+    }
+
+    pub fn end_group(&mut self) -> &mut Self {
+        self.body.push_str("</g>");
         self
     }
 

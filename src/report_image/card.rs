@@ -73,6 +73,76 @@ pub struct Card {
     /// everything nobody has tagged, so a bare share would report how the
     /// listening was *recorded* while appearing to report how it happened.
     pub company: Option<(i64, i64)>,
+
+    // ── What the styled mixdowns draw (`mixdown::styles`) ──
+    /// Unix seconds of the period's first and last listen.
+    pub start: i64,
+    pub end: i64,
+    /// The IANA zone the period was bucketed in, for any date drawn.
+    pub timezone: Option<String>,
+    /// Plays per hour of the day, 0–23, in the user's zone. Empty when absent.
+    pub clock: Vec<i64>,
+    /// The five fingerprint axes, this period and the usual one, and how many
+    /// periods the usual one rests on.
+    pub fingerprint: Option<Fingerprint>,
+    /// Chains by hours, biggest first.
+    pub chains: Vec<Chain>,
+    /// Gear by hours: (name, type, hours).
+    pub gear: Vec<(String, String, f64)>,
+    /// Chained listens whose source reported no length. While it is above
+    /// zero every hour and minute figure is a floor, and is said as one.
+    pub no_duration: i64,
+    /// The most-spun sides: (title, artist, side, spins).
+    pub shelf_rows: Vec<(String, String, String, i64)>,
+    /// Hours of the listens marked as heard with somebody.
+    pub company_hours: f64,
+    /// How many people those listens were with. Their names are not read:
+    /// a mixdown is made to be shared, and they did not agree to be in it.
+    pub company_people: usize,
+    /// The artists played most in those listens, from `company.artists`.
+    pub company_artists: Vec<Named>,
+    /// The period before: its label, plays, hours and sub-buckets.
+    pub prev: Option<Prev>,
+    pub milestones: Vec<String>,
+    /// When the crush was first played (unix seconds), and their most-played
+    /// record and track this period.
+    pub crush_since: Option<i64>,
+    pub crush_album: Option<Named>,
+    pub crush_track: Option<Named>,
+    pub top_artist_hours: f64,
+    /// The five biggest of each, biggest first.
+    pub top_artists: Vec<Named>,
+    pub top_albums: Vec<Titled>,
+    pub top_tracks: Vec<Titled>,
+}
+
+/// The fingerprint: axis names, this period, the usual period.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fingerprint {
+    pub axes: Vec<String>,
+    pub you: Vec<f64>,
+    pub usual: Vec<f64>,
+    pub usual_periods: i64,
+}
+
+/// A signal chain and what went through it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chain {
+    pub name: String,
+    pub icon: String,
+    pub hours: f64,
+    pub plays: i64,
+    /// (name, type), source first.
+    pub components: Vec<(String, String)>,
+}
+
+/// The period before this one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prev {
+    pub label: String,
+    pub plays: i64,
+    pub hours: f64,
+    pub sub: Vec<i64>,
 }
 
 fn s(v: &Value, k: &str) -> Option<String> {
@@ -109,6 +179,34 @@ fn bands(v: Option<&Value>) -> Option<(Vec<String>, Vec<Vec<f64>>)> {
         })
         .collect();
     (!names.is_empty() && shares.len() >= 2).then_some((names, shares))
+}
+
+fn arr(v: Option<&Value>) -> impl Iterator<Item = &Value> {
+    v.and_then(Value::as_array).into_iter().flatten()
+}
+
+/// A crush's record or track: `{title, plays}`.
+fn pick(v: Option<&Value>) -> Option<Named> {
+    let v = v?;
+    Some(Named { name: s(v, "title")?, plays: i(v, "plays") }).filter(|n| n.plays > 0)
+}
+
+/// The fingerprint, refused unless the three lists agree in length — a radar
+/// with five names and four values would draw a spoke to nowhere.
+fn fingerprint(v: Option<&Value>) -> Option<Fingerprint> {
+    let v = v?;
+    let f64s = |k: &str| -> Option<Vec<f64>> {
+        Some(v.get(k)?.as_array()?.iter().filter_map(Value::as_f64).collect())
+    };
+    let axes: Vec<String> =
+        v.get("axes")?.as_array()?.iter().filter_map(|a| a.as_str().map(str::to_string)).collect();
+    let (you, usual) = (f64s("you")?, f64s("usual")?);
+    (!axes.is_empty() && axes.len() == you.len() && you.len() == usual.len()).then(|| Fingerprint {
+        axes,
+        you,
+        usual,
+        usual_periods: i(v, "usual_periods"),
+    })
 }
 
 fn named(v: Option<&Value>) -> Option<Named> {
@@ -177,7 +275,100 @@ impl Card {
                 let marked = i(co, "marked_plays");
                 (marked > 0).then(|| (marked, i(co, "of_plays")))
             }),
+            start: i(p, "start"),
+            end: i(p, "end"),
+            timezone: s(p, "timezone"),
+            clock: {
+                let c = nums(p.get("clock"));
+                if c.len() == 24 {
+                    c
+                } else {
+                    Vec::new()
+                }
+            },
+            fingerprint: fingerprint(p.get("fingerprint")),
+            chains: arr(p.pointer("/gear/chains"))
+                .filter_map(|c| {
+                    Some(Chain {
+                        name: s(c, "name").filter(|n| !n.trim().is_empty())?,
+                        icon: s(c, "icon").unwrap_or_default(),
+                        hours: c.get("hours")?.as_f64()?,
+                        plays: i(c, "plays"),
+                        components: arr(c.get("components"))
+                            .filter_map(|st| {
+                                Some((s(st, "name")?, s(st, "type").unwrap_or_default()))
+                            })
+                            .collect(),
+                    })
+                })
+                .collect(),
+            gear: arr(p.pointer("/gear/items"))
+                .filter_map(|g| {
+                    Some((
+                        s(g, "name")?,
+                        s(g, "type").unwrap_or_default(),
+                        g.get("hours")?.as_f64()?,
+                    ))
+                })
+                .collect(),
+            no_duration: p.get("gear").map(|g| i(g, "no_duration")).unwrap_or(0),
+            shelf_rows: arr(p.pointer("/shelf/rows"))
+                .filter_map(|r| {
+                    Some((
+                        s(r, "title")?,
+                        s(r, "artist").unwrap_or_default(),
+                        s(r, "side").unwrap_or_default(),
+                        i(r, "spins"),
+                    ))
+                })
+                .filter(|r| r.3 > 0)
+                .collect(),
+            company_hours: p
+                .pointer("/company/marked_hours")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
+            company_people: arr(p.pointer("/company/people")).count(),
+            company_artists: arr(p.pointer("/company/artists"))
+                .filter_map(|a| named(Some(a)))
+                .collect(),
+            prev: p.get("prev").filter(|v| v.is_object()).map(|v| Prev {
+                label: s(v, "label").unwrap_or_default(),
+                plays: i(v, "plays"),
+                hours: v.get("hours").and_then(Value::as_f64).unwrap_or(0.0),
+                sub: nums(v.get("sub")),
+            }),
+            milestones: arr(p.get("milestones"))
+                .filter_map(|m| m.as_str().map(str::to_string))
+                .collect(),
+            crush_since: p.pointer("/crush/since").and_then(Value::as_i64).filter(|t| *t > 0),
+            crush_album: pick(p.pointer("/crush/album")),
+            crush_track: pick(p.pointer("/crush/track")),
+            top_artist_hours: p.pointer("/top_artist/hours").and_then(Value::as_f64).unwrap_or(0.0),
+            top_artists: arr(p.get("top_artists")).filter_map(|a| named(Some(a))).collect(),
+            top_albums: arr(p.get("top_albums")).filter_map(|a| titled(Some(a))).collect(),
+            top_tracks: arr(p.get("top_tracks")).filter_map(|t| titled(Some(t))).collect(),
         }
+    }
+
+    /// A moment of the period as the user's calendar has it: "16 November".
+    pub fn day_month(&self, at: i64) -> Option<String> {
+        self.local(at, "%-d %B")
+    }
+
+    /// A moment in the user's zone, formatted with chrono's `fmt`. `None`
+    /// without a zone: a date drawn in UTC would be a day out for every
+    /// late-night listen east of Greenwich.
+    pub fn local(&self, at: i64, fmt: &str) -> Option<String> {
+        use chrono::TimeZone;
+        let tz: chrono_tz::Tz = self.timezone.as_deref()?.parse().ok()?;
+        let dt = tz.timestamp_opt(at, 0).single()?;
+        Some(dt.format(fmt).to_string())
+    }
+
+    /// Every hour and minute figure is a floor while some listen had no
+    /// reported length: it can only be higher.
+    pub fn hours_are_a_floor(&self) -> bool {
+        self.no_duration > 0
     }
 
     /// The letter that stands in for a picture.
@@ -221,6 +412,105 @@ impl Card {
             }),
             crush: Some(Named { name: "Clara Luciani".into(), plays: 63 }),
             top_chain: Some("Desk2 · HD 650".into()),
+            // What the styled mixdowns draw.
+            start: 1_767_222_000,
+            end: 1_796_079_000,
+            timezone: Some("Europe/Berlin".into()),
+            clock: vec![
+                61, 46, 48, 49, 36, 40, 52, 67, 69, 52, 57, 57, 70, 81, 88, 87, 89, 100, 99, 90,
+                89, 85, 77, 64,
+            ],
+            fingerprint: Some(Fingerprint {
+                axes: ["Variety", "Repeat", "Discovery", "Spread", "Runs"]
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+                you: vec![0.03, 0.71, 0.42, 0.95, 0.69],
+                usual: vec![0.02, 0.78, 0.46, 0.97, 0.44],
+                usual_periods: 3,
+            }),
+            chains: vec![
+                Chain {
+                    name: "Desk2 · HD 650".into(),
+                    icon: "headphones".into(),
+                    hours: 412.5,
+                    plays: 7_310,
+                    components: vec![
+                        ("Desk2".into(), "source".into()),
+                        ("Modi+".into(), "dac".into()),
+                        ("Magni".into(), "amp".into()),
+                        ("HD 650".into(), "transducer".into()),
+                    ],
+                },
+                Chain {
+                    name: "Vinyl evenings".into(),
+                    icon: "turntable".into(),
+                    hours: 37.3,
+                    plays: 630,
+                    components: vec![
+                        ("LP60".into(), "source".into()),
+                        ("Sys".into(), "amp".into()),
+                        ("MR4".into(), "transducer".into()),
+                    ],
+                },
+                Chain {
+                    name: "Commute".into(),
+                    icon: "phone".into(),
+                    hours: 26.7,
+                    plays: 512,
+                    components: Vec::new(),
+                },
+            ],
+            gear: vec![
+                ("HD 650".into(), "transducer".into(), 412.5),
+                ("Magni".into(), "amp".into(), 412.5),
+                ("MR4".into(), "transducer".into(), 37.3),
+            ],
+            shelf_rows: vec![
+                ("Blonde".into(), "Cœur de pirate".into(), "B".into(), 12),
+                ("Blonde".into(), "Cœur de pirate".into(), "A".into(), 9),
+                ("Roi & <Reine>".into(), "Clara Luciani".into(), "A".into(), 5),
+            ],
+            company_hours: 21.4,
+            company_people: 3,
+            company_artists: vec![
+                Named { name: "Cœur de pirate".into(), plays: 120 },
+                Named { name: "Clara Luciani".into(), plays: 64 },
+                Named { name: "Simon & Garfunkel".into(), plays: 31 },
+            ],
+            milestones: vec!["20,000th listen".into()],
+            crush_since: Some(1_795_215_000),
+            crush_album: Some(Named { name: "Sainte-Victoire".into(), plays: 41 }),
+            crush_track: Some(Named { name: "La grenade".into(), plays: 17 }),
+            top_artist_hours: 102.4,
+            top_artists: vec![
+                Named { name: "Cœur de pirate".into(), plays: 612 },
+                Named { name: "Clara Luciani".into(), plays: 401 },
+                Named { name: "Simon & Garfunkel".into(), plays: 287 },
+                Named { name: "아이유".into(), plays: 150 },
+            ],
+            top_albums: vec![
+                Titled { title: "Blonde".into(), artist: "Cœur de pirate".into(), plays: 96 },
+                Titled {
+                    title: "en cas de tempête, ce jardin sera fermé.".into(),
+                    artist: "Cœur de pirate".into(),
+                    plays: 71,
+                },
+                Titled {
+                    title: "Sainte-Victoire".into(),
+                    artist: "Clara Luciani".into(),
+                    plays: 41,
+                },
+            ],
+            top_tracks: vec![
+                Titled {
+                    title: "Comme des enfants".into(),
+                    artist: "Cœur de pirate".into(),
+                    plays: 41,
+                },
+                Titled { title: "꽃".into(), artist: "JISOO".into(), plays: 33 },
+                Titled { title: "La grenade".into(), artist: "Clara Luciani".into(), plays: 17 },
+            ],
             ..Default::default()
         };
         match unit {
@@ -244,11 +534,18 @@ impl Card {
                     artist: "Cœur de pirate".into(),
                     plays: 9,
                 }),
+                top_artist_hours: 2.9,
                 // A week's top artist cannot out-play the week. The fixture is
                 // what the pictures are eyeballed against, so an incoherent one
                 // teaches the wrong lesson about the layout.
                 top_artist: Some(Named { name: "Cœur de pirate".into(), plays: 44 }),
                 crush: Some(Named { name: "Clara Luciani".into(), plays: 21 }),
+                prev: Some(Prev {
+                    label: "Week of 10 August".into(),
+                    plays: 280,
+                    hours: 14.2,
+                    sub: vec![30, 51, 40, 22, 60, 41, 36],
+                }),
                 ..base
             },
             Unit::Month => Card {
@@ -286,6 +583,13 @@ impl Card {
                 ],
                 sub: vec![980, 1140, 760, 1002, 300],
                 sub_labels: ["W1", "W2", "W3", "W4", "W5"].iter().map(|s| s.to_string()).collect(),
+                top_artist_hours: 31.0,
+                prev: Some(Prev {
+                    label: "July 2026".into(),
+                    plays: 4_420,
+                    hours: 230.0,
+                    sub: vec![1000, 1100, 900, 1020, 400],
+                }),
                 ..base
             },
             Unit::Year => Card {
@@ -317,6 +621,13 @@ impl Card {
                     plays: 412,
                 }),
                 crush: Some(Named { name: "Clara Luciani".into(), plays: 631 }),
+                prev: Some(Prev {
+                    label: "2025".into(),
+                    plays: 9_870,
+                    hours: 597.0,
+                    sub: vec![900, 850, 870, 760, 700, 690, 810, 200, 180, 840, 790, 780],
+                }),
+                no_duration: 12,
                 ..base
             },
         }

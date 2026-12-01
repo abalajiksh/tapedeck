@@ -391,6 +391,19 @@ impl Database {
             .map(|d| (d as i64 * 4 / 5).clamp(20, DUPLICATE_WINDOW_SECS))
             .unwrap_or(DUPLICATE_WINDOW_SECS);
         let timestamp = play.timestamp as i64;
+        // **A Plex history row is stamped partway through its play**, at
+        // `viewedAt`, where every other source stamps the start. So it is the
+        // same listen as a stored row whose *span* — its start to its start
+        // plus its length, plus the window — contains it, not only one within
+        // the window of it. Measured on the Pi 4B on 2026-12-01: 228 of 333
+        // live Plex listens since 2026-11-21 had a history copy beside them,
+        // half a track later on average, every one forwarded twice.
+        //
+        // A repeat is safe: its own history row is half *its* length past its
+        // start, so past the end of the play before it by more than the
+        // window whenever the track is longer than twice the window.
+        let mid_play = play.source_id.starts_with(super::PLEX_HISTORY_PREFIX);
+        let lookback = if mid_play { super::LONGEST_PLAY_SECS } else { 0 };
         // **The artist is not a reliable join key, and requiring it to match
         // exactly is what let Plex double-scrobble compilations.**
         //
@@ -460,7 +473,8 @@ impl Database {
             "SELECT id FROM scrobbles
               WHERE user_id = ?
                 AND skipped = ?
-                AND timestamp BETWEEN ? - ? AND ? + ?
+                AND timestamp BETWEEN ? - ? - ? AND ? + ?
+                AND (? = FALSE OR timestamp + COALESCE(duration, 0) + ? >= ?)
                 AND LOWER(TRIM(title)) = LOWER(TRIM(?))
                 AND (
                       LOWER(TRIM(artist)) IN (LOWER(TRIM(?)), LOWER(TRIM(?)))
@@ -482,8 +496,12 @@ impl Database {
             .bind(skipped)
             .bind(timestamp)
             .bind(window)
+            .bind(lookback)
             .bind(timestamp)
             .bind(window)
+            .bind(mid_play)
+            .bind(window)
+            .bind(timestamp)
             .bind(&play.title)
             .bind(sent)
             .bind(&primary)

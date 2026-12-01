@@ -1126,6 +1126,22 @@ pub struct TimeEdit {
 /// same play rather than a repeat. See `fuzzy_exists`.
 const DUPLICATE_WINDOW_SECS: i64 = 60;
 
+/// The `source_id` prefix of a listen read off Plex's play history.
+///
+/// Such a row is stamped with Plex's `viewedAt`, the moment Plex marked the
+/// track played — measured on the Pi 4B (2026-12-01) at about halfway through
+/// it, never at its start. The live path stamps the start, so the two copies of
+/// one play sit roughly half a track apart, outside [`DUPLICATE_WINDOW_SECS`],
+/// and `fuzzy_exists` matches a history row against the whole span of a stored
+/// play instead. Written here, not in `sources::plex`, because the duplicate
+/// check is what reads it.
+pub const PLEX_HISTORY_PREFIX: &str = "plex-hist-";
+
+/// The longest play a history row is looked back over: further back than
+/// this, a stored row cannot still have been playing. A bound for the index
+/// range only; each candidate is held to its own length.
+const LONGEST_PLAY_SECS: i64 = 4 * 3600;
+
 /// The silence that ends a session.
 ///
 /// Was written out as a bare `1800` at both call sites. It is named here
@@ -3858,6 +3874,8 @@ mod rediscovery;
 pub use ratings::{IncomingRating, LibraryRatingRow, RatingApply, RatingSourceSummary};
 mod relayed;
 pub use relayed::{RelayedApplied, RelayedPreview};
+mod plex_doubles;
+pub use plex_doubles::{PlexDoublesApplied, PlexDoublesPreview};
 mod inbox;
 pub use inbox::{
     parse_aliases, DeviceBindingRow, InboxQuestion, InboxReporter, ListenOrigin, WhereAnswered,

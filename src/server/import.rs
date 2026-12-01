@@ -1631,6 +1631,111 @@ async fn spotify_duplicates_remove(
     }
 }
 
+// ════════════════════════════════════════════════════════════
+//  Plex plays held twice
+// ════════════════════════════════════════════════════════════
+
+/// Plex plays held twice — preview.
+///
+/// Before v0.136.0, a Plex play banked live was often banked again from
+/// Plex's play history, which stamps a play partway through it rather than
+/// at its start: the two copies landed too far apart to be recognised as one
+/// listen, and both were forwarded. Plex no longer does this; this finds what
+/// it left — each history copy inside a live play of the same track. Nothing
+/// is changed.
+///
+/// `sample` lists every copy. The ones marked `forwarded` were also sent on
+/// to your scrobbling services, and removing them here does not reach those.
+#[utoipa::path(
+    get,
+    path = "/api/v1/import/plex-duplicates",
+    tag = "Maintenance",
+    responses(
+        (status = 200, description = "What would be removed.", body = crate::db::PlexDoublesPreview),
+        (status = 401, response = Unauthorized),
+    )
+)]
+async fn plex_duplicates_preview(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+) -> impl IntoResponse {
+    match state.db.preview_plex_doubles(user.user_id).await {
+        Ok(p) => (StatusCode::OK, Json(p)).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponse { code: 500, error: e.to_string() }),
+        )
+            .into_response(),
+    }
+}
+
+/// What to remove: the preview's count, said back.
+#[derive(Deserialize, ToSchema)]
+pub struct RemovePlexDuplicates {
+    /// `copies` from the preview. **Required** — this deletes listens, so
+    /// an empty body is refused rather than read as "all of them".
+    pub copies: Option<usize>,
+}
+
+/// Plex plays held twice — remove.
+///
+/// Deletes the history copies the preview listed and keeps the live listens,
+/// which carry the audio quality and the track artist. Anything a copy knew
+/// that its live listen did not is filled in first, never overwriting. A
+/// liner note on a copy moves to the kept listen; a pair where both carry one
+/// is left.
+///
+/// **`copies` must equal what a preview would say now.** If the history
+/// changed since the preview, nothing is removed and the answer is `409` with
+/// the current count.
+#[utoipa::path(
+    post,
+    path = "/api/v1/import/plex-duplicates",
+    tag = "Maintenance",
+    request_body = RemovePlexDuplicates,
+    responses(
+        (status = 200, description = "Removed.", body = crate::db::PlexDoublesApplied),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 409, description = "The count no longer matches; preview again.", body = ErrorResponse),
+    )
+)]
+async fn plex_duplicates_remove(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Json(body): Json<RemovePlexDuplicates>,
+) -> impl IntoResponse {
+    let Some(expected) = body.copies else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse {
+                code: 400,
+                error: "`copies` is required: send the count the preview showed".into(),
+            }),
+        )
+            .into_response();
+    };
+    match state.db.apply_plex_doubles(user.user_id, expected).await {
+        Ok(Ok(applied)) => (StatusCode::OK, Json(applied)).into_response(),
+        Ok(Err(now)) => (
+            StatusCode::CONFLICT,
+            Json(ErrorResponse {
+                code: 409,
+                error: format!(
+                    "There are {now} duplicates now, not {expected}; nothing was removed. \
+                     Preview again."
+                ),
+            }),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponse { code: 500, error: e.to_string() }),
+        )
+            .into_response(),
+    }
+}
+
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
     import_listenbrainz,
@@ -1640,7 +1745,9 @@ async fn spotify_duplicates_remove(
     job_status,
     import_history,
     spotify_duplicates_preview,
-    spotify_duplicates_remove
+    spotify_duplicates_remove,
+    plex_duplicates_preview,
+    plex_duplicates_remove
 ))]
 pub struct Api;
 
@@ -1655,6 +1762,10 @@ pub fn create_import_router() -> Router<Arc<AppState>> {
         .route(
             "/api/v1/import/spotify-duplicates",
             get(spotify_duplicates_preview).post(spotify_duplicates_remove),
+        )
+        .route(
+            "/api/v1/import/plex-duplicates",
+            get(plex_duplicates_preview).post(plex_duplicates_remove),
         )
 }
 

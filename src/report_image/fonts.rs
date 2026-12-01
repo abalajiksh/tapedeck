@@ -41,6 +41,39 @@ pub const FIGTREE: &[u8] = include_bytes!("../../assets/fonts/Figtree-Variable.t
 /// The display face — `.h-display` everywhere in the app.
 pub const CAPRASIMO: &[u8] = include_bytes!("../../assets/fonts/Caprasimo-Regular.ttf");
 
+// ── The styled mixdowns' faces (`mixdown::styles`) ──
+//
+// All OFL 1.1, from github.com/google/fonts, unmodified; each family's licence
+// is in `assets/fonts/licenses/`. About 3 MB together. They are registered
+// with the font database as `&'static` slices rather than copies, so a server
+// that never draws a styled mixdown never pages them in.
+//
+// The same bytes are what the browser draws with: `GET
+// /api/v1/reports/mixdown/fonts/{file}` serves them, so the player and the
+// video agree on every advance.
+pub const BEBAS_NEUE: &[u8] = include_bytes!("../../assets/fonts/BebasNeue-Regular.ttf");
+pub const SPACE_MONO: &[u8] = include_bytes!("../../assets/fonts/SpaceMono-Regular.ttf");
+pub const SPACE_MONO_BOLD: &[u8] = include_bytes!("../../assets/fonts/SpaceMono-Bold.ttf");
+pub const SPACE_GROTESK: &[u8] = include_bytes!("../../assets/fonts/SpaceGrotesk-Variable.ttf");
+pub const JETBRAINS_MONO: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Variable.ttf");
+pub const INTER_TIGHT: &[u8] = include_bytes!("../../assets/fonts/InterTight-Variable.ttf");
+pub const INTER: &[u8] = include_bytes!("../../assets/fonts/Inter-Variable.ttf");
+pub const ARCHIVO_BLACK: &[u8] = include_bytes!("../../assets/fonts/ArchivoBlack-Regular.ttf");
+pub const ARCHIVO: &[u8] = include_bytes!("../../assets/fonts/Archivo-Variable.ttf");
+
+/// Every styled file: the name it is served under, its family, its bytes.
+pub const FILES: &[(&str, &str, &[u8])] = &[
+    ("BebasNeue-Regular.ttf", "Bebas Neue", BEBAS_NEUE),
+    ("SpaceMono-Regular.ttf", "Space Mono", SPACE_MONO),
+    ("SpaceMono-Bold.ttf", "Space Mono", SPACE_MONO_BOLD),
+    ("SpaceGrotesk-Variable.ttf", "Space Grotesk", SPACE_GROTESK),
+    ("JetBrainsMono-Variable.ttf", "JetBrains Mono", JETBRAINS_MONO),
+    ("InterTight-Variable.ttf", "Inter Tight", INTER_TIGHT),
+    ("Inter-Variable.ttf", "Inter", INTER),
+    ("ArchivoBlack-Regular.ttf", "Archivo Black", ARCHIVO_BLACK),
+    ("Archivo-Variable.ttf", "Archivo", ARCHIVO),
+];
+
 /// The variable axis carrying weight, and the tag skrifa wants for it.
 const WGHT: &str = "wght";
 
@@ -55,6 +88,23 @@ pub enum Face {
     Regular,
     SemiBold,
     Display,
+    // Cassette
+    Bebas,
+    Mono,
+    MonoBold,
+    // Signal
+    Grotesk,
+    Code,
+    CodeBold,
+    // Swiss
+    TightBlack,
+    TightBold,
+    Inter,
+    InterBold,
+    // Bold pop
+    Black,
+    Archivo,
+    ArchivoBold,
 }
 
 impl Face {
@@ -66,25 +116,59 @@ impl Face {
     /// come out with a hole in it. SVG resolves a family list per glyph, so
     /// naming Figtree behind it costs nothing and closes the gap for every
     /// other character Caprasimo happens to lack.
+    ///
+    /// Every styled face falls back to Figtree the same way, for the
+    /// separators and symbols it lacks.
     pub fn family(self) -> &'static str {
         match self {
+            Face::Regular | Face::SemiBold => BODY,
             Face::Display => "Caprasimo, Figtree",
-            _ => BODY,
+            Face::Bebas => "Bebas Neue, Figtree",
+            Face::Mono | Face::MonoBold => "Space Mono, Figtree",
+            Face::Grotesk => "Space Grotesk, Figtree",
+            Face::Code | Face::CodeBold => "JetBrains Mono, Figtree",
+            Face::TightBlack | Face::TightBold => "Inter Tight, Figtree",
+            Face::Inter | Face::InterBold => "Inter, Figtree",
+            Face::Black => "Archivo Black, Figtree",
+            Face::Archivo | Face::ArchivoBold => "Archivo, Figtree",
         }
     }
 
     /// The CSS weight the SVG carries, so usvg picks the same file we measured.
     pub fn weight(self) -> u16 {
         match self {
-            Face::Regular | Face::Display => 400,
+            Face::Regular
+            | Face::Display
+            | Face::Bebas
+            | Face::Mono
+            | Face::Code
+            | Face::Inter
+            | Face::Black
+            | Face::Archivo => 400,
             Face::SemiBold => 600,
+            Face::MonoBold
+            | Face::Grotesk
+            | Face::CodeBold
+            | Face::ArchivoBold
+            | Face::InterBold => 700,
+            Face::TightBold => 800,
+            Face::TightBlack => 900,
         }
     }
 
     fn bytes(self) -> &'static [u8] {
         match self {
+            Face::Regular | Face::SemiBold => FIGTREE,
             Face::Display => CAPRASIMO,
-            _ => FIGTREE,
+            Face::Bebas => BEBAS_NEUE,
+            Face::Mono => SPACE_MONO,
+            Face::MonoBold => SPACE_MONO_BOLD,
+            Face::Grotesk => SPACE_GROTESK,
+            Face::Code | Face::CodeBold => JETBRAINS_MONO,
+            Face::TightBlack | Face::TightBold => INTER_TIGHT,
+            Face::Inter | Face::InterBold => INTER,
+            Face::Black => ARCHIVO_BLACK,
+            Face::Archivo | Face::ArchivoBold => ARCHIVO,
         }
     }
 }
@@ -101,6 +185,9 @@ pub fn db() -> &'static fontdb::Database {
         let mut db = fontdb::Database::new();
         db.load_font_data(FIGTREE.to_vec());
         db.load_font_data(CAPRASIMO.to_vec());
+        for (_, _, bytes) in FILES {
+            db.load_font_source(fontdb::Source::Binary(std::sync::Arc::new(*bytes)));
+        }
         db.load_system_fonts();
         db.set_sans_serif_family(BODY);
         db.set_serif_family(DISPLAY);
@@ -157,6 +244,20 @@ pub fn covers(text: &str) -> bool {
         .all(|c| bc.map(c).is_some() || dc.map(c).is_some())
 }
 
+/// Whether `face`, or the Figtree its family list falls back to, can draw
+/// every character of `text`. The styled faces' version of [`covers`].
+pub fn covers_in(text: &str, face: Face) -> bool {
+    if matches!(face, Face::Regular | Face::SemiBold | Face::Display) {
+        return covers(text);
+    }
+    let Ok(own) = FontRef::new(face.bytes()) else { return false };
+    let Ok(body) = FontRef::new(FIGTREE) else { return false };
+    let (oc, bc) = (own.charmap(), body.charmap());
+    text.chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .all(|c| oc.map(c).is_some() || bc.map(c).is_some())
+}
+
 /// Shorten `text` so it fits `max` units, appending an ellipsis when it cannot.
 ///
 /// Cuts on **characters**, never bytes — an artist name is routinely not ASCII
@@ -206,7 +307,8 @@ mod tests {
     #[test]
     fn the_embedded_families_are_the_names_the_svg_asks_for() {
         let db = db();
-        for family in [BODY, DISPLAY] {
+        let styled = FILES.iter().map(|(_, family, _)| *family);
+        for family in [BODY, DISPLAY].into_iter().chain(styled) {
             let q =
                 fontdb::Query { families: &[fontdb::Family::Name(family)], ..Default::default() };
             let id = db.query(&q).unwrap_or_else(|| panic!("nothing registered as {family:?}"));
@@ -235,6 +337,49 @@ mod tests {
             b > r,
             "semibold measured {b} against regular {r} — the weight axis is not applied"
         );
+    }
+
+    /// Each styled face is measured in its own file at its own weight: a
+    /// condensed face is narrower than a mono one, and Inter Tight at 900 is
+    /// wider than Inter at 400.
+    #[test]
+    fn each_styled_face_measures_in_its_own_file() {
+        let s = "MIXDOWN 2026";
+        assert!(width(s, Face::Bebas, 100.0) < width(s, Face::Mono, 100.0));
+        assert!(width(s, Face::TightBlack, 100.0) > width(s, Face::Inter, 100.0));
+        assert!(width(s, Face::MonoBold, 100.0) > 0.0);
+        assert!(width(s, Face::Inter, 100.0) < width(s, Face::InterBold, 100.0));
+        // A monospace face: every glyph has one advance.
+        assert_eq!(width("iiii", Face::Code, 40.0), width("WWWW", Face::Code, 40.0));
+    }
+
+    /// The first family in each list is the face that is measured, and the
+    /// first must be the one usvg picks — the Figtree trap again, for nine
+    /// more files.
+    #[test]
+    fn each_face_names_its_own_family_first() {
+        for (_, family, _) in FILES {
+            assert!(
+                [
+                    Face::Bebas,
+                    Face::Mono,
+                    Face::MonoBold,
+                    Face::Grotesk,
+                    Face::Code,
+                    Face::CodeBold,
+                    Face::TightBlack,
+                    Face::TightBold,
+                    Face::Inter,
+                    Face::InterBold,
+                    Face::Black,
+                    Face::Archivo,
+                    Face::ArchivoBold,
+                ]
+                .iter()
+                .any(|f| f.family().split(',').next() == Some(*family)),
+                "no face draws {family}"
+            );
+        }
     }
 
     /// Wider text measures wider, and a bigger size measures bigger. The

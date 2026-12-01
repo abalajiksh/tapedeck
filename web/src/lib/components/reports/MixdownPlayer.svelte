@@ -14,8 +14,24 @@
 	 * rather than unknown HTML elements.
 	 */
 	import { onDestroy, tick } from 'svelte';
-	import { api, humanError, type ReportMixdown, type MixdownVideo } from '#lib/api.js';
-	import { COUNT_TOKEN, countAt, envelope, layerState, thousands } from '#lib/mixdown.js';
+	import {
+		api,
+		humanError,
+		type MixdownStyle,
+		type ReportMixdown,
+		type MixdownVideo
+	} from '#lib/api.js';
+	import {
+		COUNT_TOKEN,
+		DRAW_TOKEN,
+		MIXDOWN_FONTS,
+		STYLE_FAMILIES,
+		countAt,
+		dashOffset,
+		envelope,
+		layerState,
+		thousands
+	} from '#lib/mixdown.js';
 
 	export let unit: 'week' | 'month' | 'year';
 	/** Periods back from the newest, as the Reports stepper counts. */
@@ -34,7 +50,18 @@
 		{ k: 'light', label: 'Light' }
 	];
 
+	const STYLES: { k: MixdownStyle; label: string }[] = [
+		{ k: 'classic', label: 'Classic' },
+		{ k: 'cassette', label: 'Cassette' },
+		{ k: 'signal', label: 'Signal' },
+		{ k: 'swiss', label: 'Swiss' },
+		{ k: 'pop', label: 'Bold pop' }
+	];
+
 	let theme: Theme = 'dark';
+	let style: MixdownStyle = 'classic';
+	/** Clip ids are document-wide, so each player's carry its own prefix. */
+	const uid = Math.random().toString(36).slice(2, 8);
 	let mixdown: ReportMixdown | null = null;
 	let loading = false;
 	let error = '';
@@ -48,8 +75,12 @@
 	let ground: SVGGElement;
 	let stage: SVGGElement;
 	let groups: SVGGElement[] = [];
-	/** The last number written into each counting layer, to skip rewrites. */
-	let shown: (number | null)[] = [];
+	/** The inner group a clipped layer's markup goes in, else the layer's own. */
+	let bodies: SVGGElement[] = [];
+	/** Each clipped layer's clip rectangle, to move as it wipes. */
+	let clips: (SVGRectElement | null)[] = [];
+	/** What was last written into each token-carrying layer, to skip rewrites. */
+	let shown: (string | null)[] = [];
 	let raf = 0;
 	let last = 0;
 
@@ -58,18 +89,64 @@
 	let saving = false;
 	let poll: ReturnType<typeof setTimeout> | null = null;
 
-	$: if (open) void load(unit, offset, theme, lens, season);
+	// A season's mixdown has the classic look only.
+	$: if (open) void load(unit, offset, theme, lens, season, lens ? 'classic' : style);
 	$: if (!open) stop();
 
-	async function load(u: typeof unit, o: number, th: Theme, ln: string | null = null, sn = 0) {
+	/**
+	 * The styled mixdowns' faces, declared once per page from the server's own
+	 * files — the bytes the layers were measured in — and loaded before the
+	 * first frame, so no scene is laid out in a fallback face and then jumps.
+	 */
+	async function loadFaces(st: MixdownStyle) {
+		const wanted = STYLE_FAMILIES[st];
+		if (!wanted) return;
+		if (!document.getElementById('mixdown-faces')) {
+			const css = MIXDOWN_FONTS.map(
+				(f) =>
+					`@font-face{font-family:'${f.family}';src:url('${api.mixdownFontUrl(f.file)}') format('truetype');font-weight:${f.weight};font-style:normal;font-display:block}`
+			).join('');
+			const el = document.createElement('style');
+			el.id = 'mixdown-faces';
+			el.textContent = css;
+			document.head.appendChild(el);
+		}
+		// Bounded: a face that never arrives costs a second, not the mixdown.
+		await Promise.race([
+			Promise.all(wanted.map((f) => document.fonts.load(f).catch(() => []))),
+			new Promise((r) => setTimeout(r, 1500))
+		]);
+	}
+
+	async function load(
+		u: typeof unit,
+		o: number,
+		th: Theme,
+		ln: string | null = null,
+		sn = 0,
+		st: MixdownStyle = 'classic'
+	) {
 		stop();
 		loading = true;
 		error = '';
 		mixdown = null;
 		try {
-			const s = ln ? await api.getLensMixdown(ln, sn, th) : await api.getReportMixdown(u, o, th);
+			const [s] = await Promise.all([
+				ln ? api.getLensMixdown(ln, sn, th) : api.getReportMixdown(u, o, th, st),
+				loadFaces(st)
+			]);
 			// A slower answer for a look that is no longer selected is dropped.
-			if (!open || u !== unit || o !== offset || th !== theme || ln !== lens || sn !== season) return;
+			const wantStyle = lens ? 'classic' : style;
+			if (
+				!open ||
+				u !== unit ||
+				o !== offset ||
+				th !== theme ||
+				ln !== lens ||
+				sn !== season ||
+				st !== wantStyle
+			)
+				return;
 			mixdown = s;
 			await tick();
 			if (ground) ground.innerHTML = s.background;
@@ -96,14 +173,33 @@
 		ended = false;
 		stage.innerHTML = '';
 		groups = [];
+		bodies = [];
+		clips = [];
 		shown = [];
-		for (const layer of mixdown.scenes[i].layers) {
-			const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-			if (!layer.count) g.innerHTML = layer.svg;
+		const NS = 'http://www.w3.org/2000/svg';
+		mixdown.scenes[i].layers.forEach((layer, k) => {
+			const g = document.createElementNS(NS, 'g');
+			let body = g;
+			let rect: SVGRectElement | null = null;
+			if (layer.clip) {
+				// The same shape the server writes: a clipPath read in the
+				// space inside the layer's transform, on an inner group.
+				const cp = document.createElementNS(NS, 'clipPath');
+				cp.setAttribute('id', `mx-${uid}-clip-${k}`);
+				rect = document.createElementNS(NS, 'rect');
+				cp.appendChild(rect);
+				stage.appendChild(cp);
+				body = document.createElementNS(NS, 'g');
+				body.setAttribute('clip-path', `url(#mx-${uid}-clip-${k})`);
+				g.appendChild(body);
+			}
+			if (!layer.count && layer.draw_len == null) body.innerHTML = layer.svg;
 			stage.appendChild(g);
 			groups.push(g);
+			bodies.push(body);
+			clips.push(rect);
 			shown.push(null);
-		}
+		});
 		draw();
 	}
 
@@ -115,14 +211,24 @@
 			const g = groups[k];
 			if (!g) return;
 			const st = layerState(layer, elapsed);
-			g.setAttribute('opacity', String(st.opacity));
+			const hidden = st.clip !== null && (st.clip[2] <= 0.01 || st.clip[3] <= 0.01);
+			g.setAttribute('opacity', hidden ? '0' : String(st.opacity));
 			if (st.transform) g.setAttribute('transform', st.transform);
 			else g.removeAttribute('transform');
-			if (layer.count) {
-				const n = countAt(layer.count, elapsed);
-				if (shown[k] !== n) {
-					g.innerHTML = layer.svg.replace(COUNT_TOKEN, thousands(n));
-					shown[k] = n;
+			const rect = clips[k];
+			if (rect && st.clip) {
+				rect.setAttribute('x', String(st.clip[0]));
+				rect.setAttribute('y', String(st.clip[1]));
+				rect.setAttribute('width', String(Math.max(0, st.clip[2])));
+				rect.setAttribute('height', String(Math.max(0, st.clip[3])));
+			}
+			if (layer.count || layer.draw_len != null) {
+				let svg = layer.svg;
+				if (layer.count) svg = svg.replace(COUNT_TOKEN, thousands(countAt(layer.count, elapsed)));
+				if (layer.draw_len != null) svg = svg.replace(DRAW_TOKEN, dashOffset(layer.draw_len, st.draw));
+				if (shown[k] !== svg) {
+					bodies[k].innerHTML = svg;
+					shown[k] = svg;
 				}
 			}
 		});
@@ -183,7 +289,7 @@
 		try {
 			video = lens
 				? await api.startLensMixdownVideo(lens, season, theme)
-				: await api.startMixdownVideo(unit, offset, theme);
+				: await api.startMixdownVideo(unit, offset, theme, style);
 			watch();
 		} catch (e) {
 			videoError = humanError(e, 'The video could not be started');
@@ -213,7 +319,8 @@
 			const url = URL.createObjectURL(blob);
 			const a = document.createElement('a');
 			a.href = url;
-			a.download = `tapedeck-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-mixdown.mp4`;
+			const look = !lens && style !== 'classic' ? `-${style}` : '';
+			a.download = `tapedeck-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-mixdown${look}.mp4`;
 			a.click();
 			setTimeout(() => URL.revokeObjectURL(url), 60_000);
 		} catch (e) {
@@ -297,11 +404,23 @@
 			{#if error}<p class="bad">{error}</p>{/if}
 
 			<div class="controls">
-				<div class="seg" aria-label="Look">
-					{#each THEMES as t (t.k)}
-						<button class="seg-btn" class:on={theme === t.k} on:click={() => setTheme(t.k)}>{t.label}</button>
-					{/each}
-				</div>
+				{#if !lens}
+					<label class="style">
+						<span class="sr-only">Style</span>
+						<select bind:value={style} aria-label="Style">
+							{#each STYLES as s (s.k)}
+								<option value={s.k}>{s.label}</option>
+							{/each}
+						</select>
+					</label>
+				{/if}
+				{#if lens || style === 'classic'}
+					<div class="seg" aria-label="Look">
+						{#each THEMES as t (t.k)}
+							<button class="seg-btn" class:on={theme === t.k} on:click={() => setTheme(t.k)}>{t.label}</button>
+						{/each}
+					</div>
+				{/if}
 				{#if mixdown}
 					{#if ended}
 						<button class="btn btn-secondary" on:click={replay}>Play again</button>
@@ -461,6 +580,22 @@
 	.seg-btn.on {
 		background: var(--td-accent);
 		color: #fbf5ea;
+	}
+	.style {
+		margin-right: auto;
+	}
+	.style + .seg {
+		margin-right: 0;
+	}
+	.style select {
+		font: inherit;
+		font-size: 13px;
+		color: var(--td-text);
+		background: var(--td-surface2);
+		border: 1px solid var(--td-border);
+		border-radius: 999px;
+		padding: 6px 12px;
+		cursor: pointer;
 	}
 	.hint {
 		font-size: 12px;

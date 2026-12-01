@@ -115,6 +115,13 @@ pub struct Period {
     pub top_artist: Option<PeriodArtist>,
     pub top_album: Option<PeriodAlbum>,
     pub top_track: Option<PeriodTrack>,
+    /// The five most-played artists, `top_artist` first, picked the same way
+    /// and with the same tie-break. For the mixdown's lists.
+    pub top_artists: Vec<PeriodArtist>,
+    /// The five most-played records, `top_album` first.
+    pub top_albums: Vec<PeriodAlbum>,
+    /// The five most-played tracks, `top_track` first.
+    pub top_tracks: Vec<PeriodTrack>,
     /// 24 counts, local hours.
     pub clock: [i64; 24],
     /// One level finer than the period — days across a week, weeks across a
@@ -154,7 +161,7 @@ pub struct Period {
     pub prev: Option<PrevPeriod>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Serialize, ToSchema)]
 pub struct PeriodArtist {
     /// The latest spelling actually submitted.
     pub name: String,
@@ -166,14 +173,14 @@ pub struct PeriodArtist {
     pub landscape_url: Option<String>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Serialize, ToSchema)]
 pub struct PeriodAlbum {
     pub name: String,
     pub artist: String,
     pub plays: i64,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Serialize, ToSchema)]
 pub struct PeriodTrack {
     pub title: String,
     pub artist: String,
@@ -190,6 +197,17 @@ pub struct Crush {
     pub plays: i64,
     /// Unix seconds of the first listen.
     pub since: i64,
+    /// The crush's record you played most, among records filed under them.
+    pub album: Option<CrushPick>,
+    /// The crush's track you played most.
+    pub track: Option<CrushPick>,
+}
+
+/// One record or track of the crush's, and its plays in the period.
+#[derive(Serialize, ToSchema)]
+pub struct CrushPick {
+    pub title: String,
+    pub plays: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -249,6 +267,17 @@ pub struct GearChain {
     pub icon: Option<String>,
     pub plays: i64,
     pub hours: f64,
+    /// The chain's steps in signal order, source first.
+    pub components: Vec<ChainStep>,
+}
+
+/// One step of a chain: what it is called and what kind of thing it is.
+#[derive(Serialize, ToSchema)]
+pub struct ChainStep {
+    pub name: String,
+    /// The component type, lowercased, as `GearItem::kind` writes it.
+    #[serde(rename = "type")]
+    pub kind: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -271,6 +300,10 @@ pub struct PeriodCompany {
     pub of_plays: i64,
     /// The eight people heard with most.
     pub people: Vec<Person>,
+    /// The five artists played most in the marked listens: what was on
+    /// when somebody was there, without saying who. The mixdown draws this
+    /// rather than `people`, because a mixdown is made to be shared.
+    pub artists: Vec<Person>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -579,6 +612,8 @@ struct Bucket {
     company_plays: i64,
     company_seconds: i64,
     company_people: HashMap<String, i64>,
+    /// Folded primary artist -> plays, over the marked listens only.
+    company_artists: HashMap<String, i64>,
     /// Plays that fall inside a run of [`RUN_LEN`] or more consecutive listens
     /// from one album — the "did you put a record on, or shuffle" axis.
     run_plays: i64,
@@ -791,7 +826,7 @@ pub async fn reports(
         // listening and still count towards the totals, the artist tally and
         // everything else; what they cannot do is name the month.
         let real_artists = b.artists.iter().filter(|(k, _)| !crate::db::is_various_artists(k));
-        let top_artist = top_by(real_artists, |v| v.0).map(|(k, v)| {
+        let artist_row = |(k, v): (&String, &(i64, i64))| {
             // Display the spelling actually used, not the lowercased key —
             // the trap `top_album` hit once and shipped as "epitone project".
             //
@@ -807,8 +842,11 @@ pub async fn reports(
                 hours: (v.1 as f64 / 3600.0 * 10.0).round() / 10.0,
                 landscape_url: None,
             }
-        });
-        let top_album = top_by(&b.albums, |v| v.1).map(|(k, v)| {
+        };
+        let top_artists: Vec<PeriodArtist> =
+            top_n(real_artists, |v| v.0, TOP_LIST).into_iter().map(artist_row).collect();
+        let top_artist = top_artists.first().cloned();
+        let album_row = |(k, v): (&String, &(String, i64))| {
             // The key is lowercased for grouping; show the spelling that was
             // actually submitted, or the card reads "epitone project".
             let akey = k.split('|').next().unwrap_or("");
@@ -818,13 +856,20 @@ pub async fn reports(
                 .or_else(|| b.filed_names.get(akey).cloned())
                 .unwrap_or_else(|| akey.to_string());
             PeriodAlbum { name: v.0.clone(), artist, plays: v.1 }
-        });
-        let top_track = top_by(&b.tracks, |v| v.2).map(|(k, v)| PeriodTrack {
-            title: v.0.clone(),
-            artist: v.1.clone(),
-            artist_credit: b.track_credits.get(k).cloned(),
-            plays: v.2,
-        });
+        };
+        let top_albums: Vec<PeriodAlbum> =
+            top_n(&b.albums, |v| v.1, TOP_LIST).into_iter().map(album_row).collect();
+        let top_album = top_albums.first().cloned();
+        let top_tracks: Vec<PeriodTrack> = top_n(&b.tracks, |v| v.2, TOP_LIST)
+            .into_iter()
+            .map(|(k, v)| PeriodTrack {
+                title: v.0.clone(),
+                artist: v.1.clone(),
+                artist_credit: b.track_credits.get(k).cloned(),
+                plays: v.2,
+            })
+            .collect();
+        let top_track = top_tracks.first().cloned();
 
         // "On repeat": the heaviest single day of a single track.
         let mut repeat: Vec<_> = b.per_day.iter().filter(|(_, v)| v.2 >= 3).collect();
@@ -851,10 +896,21 @@ pub async fn reports(
                 // artist first appeared.
                 let display =
                     display.get(k).map(|(first, _)| first.clone()).unwrap_or_else(|| k.clone());
+                // Their record and track: the album and track keys both lead
+                // with the folded primary artist, the same key the crush is.
+                let prefix = format!("{k}|");
+                let album =
+                    top_by(b.albums.iter().filter(|(ak, _)| ak.starts_with(&prefix)), |v| v.1)
+                        .map(|(_, v)| CrushPick { title: v.0.clone(), plays: v.1 });
+                let track =
+                    top_by(b.tracks.iter().filter(|(tk, _)| tk.starts_with(&prefix)), |v| v.2)
+                        .map(|(_, v)| CrushPick { title: v.0.clone(), plays: v.2 });
                 Crush {
                     name: display,
                     plays: *p,
                     since: b.first_seen_at.get(k).copied().unwrap_or(0),
+                    album,
+                    track,
                 }
             });
 
@@ -1000,6 +1056,14 @@ pub async fn reports(
                     icon: c.icon.clone(),
                     plays: *plays,
                     hours: (*secs as f64 / 3600.0 * 10.0).round() / 10.0,
+                    components: c
+                        .components
+                        .iter()
+                        .map(|step| ChainStep {
+                            name: step.name.clone(),
+                            kind: format!("{:?}", step.component_type).to_lowercase(),
+                        })
+                        .collect(),
                 })
                 .collect(),
             items: gear_rows
@@ -1042,6 +1106,17 @@ pub async fn reports(
                 .take(8)
                 .map(|(name, plays)| Person { name: (*name).clone(), plays: **plays })
                 .collect(),
+            artists: top_n(
+                b.company_artists.iter().filter(|(k, _)| !crate::db::is_various_artists(k)),
+                |p| *p,
+                TOP_LIST,
+            )
+            .into_iter()
+            .map(|(k, plays)| Person {
+                name: display.get(k).map(|(_, last)| last.clone()).unwrap_or_else(|| k.clone()),
+                plays: *plays,
+            })
+            .collect(),
         };
 
         // Calendar days, not days you happened to play something. Dividing by
@@ -1081,6 +1156,9 @@ pub async fn reports(
             top_artist,
             top_album,
             top_track,
+            top_artists,
+            top_albums,
+            top_tracks,
             clock: b.clock,
             sub: b.sub.clone(),
             sub_labels: sub_labels(unit),
@@ -1762,6 +1840,22 @@ fn top_by<'a, K: Ord + 'a, V: 'a>(
     entries.into_iter().max_by(|a, z| count(a.1).cmp(&count(z.1)).then_with(|| z.0.cmp(a.0)))
 }
 
+/// How long the period's top lists run.
+const TOP_LIST: usize = 5;
+
+/// The `n` biggest entries, biggest first, with [`top_by`]'s tie-break — so
+/// the first of them is always the one `top_by` would name.
+fn top_n<'a, K: Ord + 'a, V: 'a>(
+    entries: impl IntoIterator<Item = (&'a K, &'a V)>,
+    count: impl Fn(&V) -> i64,
+    n: usize,
+) -> Vec<(&'a K, &'a V)> {
+    let mut all: Vec<_> = entries.into_iter().collect();
+    all.sort_by(|a, z| count(z.1).cmp(&count(a.1)).then_with(|| a.0.cmp(z.0)));
+    all.truncate(n);
+    all
+}
+
 /// What one pass over the history leaves behind.
 struct Folded {
     buckets: HashMap<String, Bucket>,
@@ -1954,6 +2048,7 @@ fn fold_periods(rows: Vec<ReportRow>, tz: Tz, unit: Unit) -> Folded {
             for name in with.split(',').map(str::trim).filter(|n| !n.is_empty()) {
                 *b.company_people.entry(name.to_string()).or_insert(0) += 1;
             }
+            *b.company_artists.entry(akey.clone()).or_insert(0) += 1;
         }
 
         // A track carries several tags; each is counted once. This is a share

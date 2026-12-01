@@ -21,6 +21,7 @@
 //! bitmaps are to move.
 
 mod scenes;
+mod styles;
 pub mod timeline;
 
 use std::fmt::Write;
@@ -30,7 +31,7 @@ use serde::Serialize;
 use super::card::Card;
 use super::layout::Unit;
 use super::theme::Theme;
-pub use timeline::{Count, Tracks};
+pub use timeline::{Clip, Count, Ease, Edge, Key, Repeat, Tracks};
 
 /// The mixdown shape. One size on purpose: a mixdown is a phone held upright.
 pub const WIDTH: u32 = 1080;
@@ -39,6 +40,8 @@ pub const HEIGHT: u32 = 1920;
 pub const FPS: u32 = 30;
 /// The token a counting layer carries where its number goes.
 pub const COUNT_TOKEN: &str = "{{n}}";
+/// The token a drawing layer carries as its `stroke-dashoffset`.
+pub const DRAW_TOKEN: &str = "{{dash}}";
 
 /// The pictures a mixdown may show, as addresses a browser can load: an
 /// `http(s)` URL, or a path under this server's own `/api/v1/`.
@@ -54,6 +57,48 @@ pub struct Art {
     pub album: Option<String>,
     /// The cover of the album the track of the period is from.
     pub track: Option<String>,
+}
+
+/// How a mixdown looks. `Classic` is the card's own design and the only one
+/// the `theme` applies to; the others carry their own palettes and faces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    Classic,
+    /// A tape being wound: reels, VU levels, a turntable and a J-card.
+    Cassette,
+    /// Phosphor traces on a scope: a 24-hour clock, a spectrum, a signal path.
+    Signal,
+    /// A strict grid, giant numerals, red and black.
+    Swiss,
+    /// Saturated blocks, stickers and tumbling pills.
+    Pop,
+}
+
+impl Style {
+    #[cfg(test)]
+    pub const ALL: [Style; 5] =
+        [Style::Classic, Style::Cassette, Style::Signal, Style::Swiss, Style::Pop];
+
+    /// Anything unknown is `Classic`, the way an unknown theme is dark.
+    pub fn parse(s: Option<&str>) -> Style {
+        match s.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+            Some("cassette") => Style::Cassette,
+            Some("signal") => Style::Signal,
+            Some("swiss") => Style::Swiss,
+            Some("pop") => Style::Pop,
+            _ => Style::Classic,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Style::Classic => "classic",
+            Style::Cassette => "cassette",
+            Style::Signal => "signal",
+            Style::Swiss => "swiss",
+            Style::Pop => "pop",
+        }
+    }
 }
 
 /// Whether an address is one a mixdown will put in an `href`.
@@ -83,6 +128,15 @@ pub struct Layer {
     /// Present when `svg` carries the `{{n}}` token.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub count: Option<Count>,
+    /// The box the layer is revealed through by its `reveal` track.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<Clip>,
+    /// The length of the stroke its `draw` track draws, in mixdown pixels.
+    /// Present when `svg` carries the `{{dash}}` token, as the
+    /// `stroke-dashoffset` of a stroke whose `stroke-dasharray` is this
+    /// length twice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draw_len: Option<f32>,
 }
 
 /// A few seconds about one fact.
@@ -112,6 +166,8 @@ pub struct Mixdown {
     /// The period's own name: "2026", "August 2026", "Week of 17 August".
     pub label: String,
     pub theme: String,
+    /// `classic`, `cassette`, `signal`, `swiss` or `pop`.
+    pub style: String,
     /// SVG drawn under every scene and never animated.
     pub background: String,
     pub scenes: Vec<Scene>,
@@ -127,9 +183,19 @@ pub struct Mixdown {
 }
 
 impl Mixdown {
-    /// Build the mixdown of one period.
+    /// Build the mixdown of one period in the classic look.
+    #[cfg(test)]
     pub fn build(c: &Card, unit: Unit, theme: Theme, art: &Art) -> Mixdown {
         scenes::build(c, unit, theme, art)
+    }
+
+    /// Build the mixdown of one period in a style. `theme` applies to
+    /// `Classic` only.
+    pub fn build_styled(c: &Card, unit: Unit, theme: Theme, art: &Art, style: Style) -> Mixdown {
+        match style {
+            Style::Classic => scenes::build(c, unit, theme, art),
+            other => styles::build(c, unit, art, other),
+        }
     }
 
     /// A season — Christmas, Halloween, Easter — told with the year's scenes
@@ -188,12 +254,26 @@ impl Mixdown {
             } else {
                 out.push_str("<g>");
             }
-            for layer in &s.layers {
+            for (li, layer) in s.layers.iter().enumerate() {
                 let st = layer.tracks.at(t);
                 // An invisible layer is left out rather than drawn at zero:
                 // usvg would still lay its text out.
                 if st.opacity <= 0.001 {
                     continue;
+                }
+                // So is one whose wipe has not begun.
+                let clip = layer.clip.as_ref().map(|c| timeline::clip_rect(c, st.reveal));
+                if let Some([x, y, w, h]) = clip {
+                    if w <= 0.01 || h <= 0.01 {
+                        continue;
+                    }
+                    // Read in the user space of the group that refers to it,
+                    // which is inside the layer's transform, so the box is in
+                    // the layer's own coordinates and moves with it.
+                    let _ = write!(
+                        out,
+                        r#"<clipPath id="mx-clip-{li}"><rect x="{x:.2}" y="{y:.2}" width="{w:.2}" height="{h:.2}"/></clipPath>"#
+                    );
                 }
                 out.push_str("<g");
                 if let Some(tf) = timeline::transform(&st, layer.origin) {
@@ -203,11 +283,22 @@ impl Mixdown {
                     let _ = write!(out, r#" opacity="{:.3}""#, st.opacity);
                 }
                 out.push('>');
-                match &layer.count {
-                    Some(c) => {
-                        out.push_str(&layer.svg.replace(COUNT_TOKEN, &super::layout::nf(c.at(t))))
-                    }
-                    None => out.push_str(&layer.svg),
+                // On an inner group, so the outer one keeps exactly the
+                // attributes it always had and a frame without clips is
+                // byte-for-byte what it was.
+                if clip.is_some() {
+                    let _ = write!(out, r#"<g clip-path="url(#mx-clip-{li})">"#);
+                }
+                let mut body = std::borrow::Cow::Borrowed(layer.svg.as_str());
+                if let Some(c) = &layer.count {
+                    body = body.replace(COUNT_TOKEN, &super::layout::nf(c.at(t))).into();
+                }
+                if let Some(len) = layer.draw_len {
+                    body = body.replace(DRAW_TOKEN, &timeline::dash_offset(len, st.draw)).into();
+                }
+                out.push_str(&body);
+                if clip.is_some() {
+                    out.push_str("</g>");
                 }
                 out.push_str("</g>");
             }
@@ -241,11 +332,16 @@ mod tests {
         }
     }
 
+    /// Every unit in every style.
     fn mixdowns() -> Vec<(Unit, Mixdown)> {
-        [Unit::Week, Unit::Month, Unit::Year]
-            .into_iter()
-            .map(|u| (u, Mixdown::build(&Card::sample(u), u, Theme::Dark, &sample_art())))
-            .collect()
+        let mut out = Vec::new();
+        for u in [Unit::Week, Unit::Month, Unit::Year] {
+            for style in Style::ALL {
+                let c = Card::sample(u);
+                out.push((u, Mixdown::build_styled(&c, u, Theme::Dark, &sample_art(), style)));
+            }
+        }
+        out
     }
 
     /// Every frame of every mixdown is a document usvg accepts.
@@ -261,10 +357,11 @@ mod tests {
             assert!(mixdown.scenes.len() >= 3, "{unit:?} tells almost nothing");
             for (i, s) in mixdown.scenes.iter().enumerate() {
                 let fade = s.duration_ms.saturating_sub(s.fade_out_ms / 2);
-                for t in [0, 1, 300, 900, s.duration_ms / 2, fade, s.duration_ms] {
+                for t in [0, 1, 300, 900, 1500, 2500, s.duration_ms / 2, fade, s.duration_ms] {
                     let svg = mixdown.frame_svg(i, t);
-                    usvg::Tree::from_str(&svg, &opt)
-                        .unwrap_or_else(|e| panic!("{unit:?}/{} at {t} ms: {e}", s.id));
+                    usvg::Tree::from_str(&svg, &opt).unwrap_or_else(|e| {
+                        panic!("{}/{unit:?}/{} at {t} ms: {e}", mixdown.style, s.id)
+                    });
                 }
             }
         }
@@ -273,15 +370,27 @@ mod tests {
     /// A name with markup in it cannot break a frame.
     #[test]
     fn a_name_with_markup_in_it_cannot_break_a_frame() {
+        use super::super::card::{Named, Titled};
         let mut c = Card::sample(Unit::Year);
-        c.top_artist =
-            Some(super::super::card::Named { name: "Simon & <Garfunkel>".into(), plays: 12 });
+        let odd = "Simon & <Garfunkel> \"x\"";
+        c.label = "<2026> & \"co\"".into();
+        c.top_artist = Some(Named { name: odd.into(), plays: 12 });
         c.top_chain = Some("\"Desk\" <2>".into());
-        let mixdown = Mixdown::build(&c, Unit::Year, Theme::Light, &sample_art());
+        c.crush = Some(Named { name: odd.into(), plays: 40 });
+        c.crush_album = Some(Named { name: odd.into(), plays: 20 });
+        c.top_tracks = vec![Titled { title: odd.into(), artist: odd.into(), plays: 3 }];
+        c.top_albums = c.top_tracks.clone();
+        c.shelf_rows = vec![(odd.into(), odd.into(), "<B>".into(), 4)];
+        c.chains[1].name = odd.into();
         let opt = options();
-        for (i, s) in mixdown.scenes.iter().enumerate() {
-            usvg::Tree::from_str(&mixdown.frame_svg(i, s.duration_ms / 2), &opt)
-                .unwrap_or_else(|e| panic!("{}: {e}", s.id));
+        for style in Style::ALL {
+            let mixdown = Mixdown::build_styled(&c, Unit::Year, Theme::Light, &sample_art(), style);
+            for (i, s) in mixdown.scenes.iter().enumerate() {
+                for t in [s.duration_ms / 2, s.duration_ms] {
+                    usvg::Tree::from_str(&mixdown.frame_svg(i, t), &opt)
+                        .unwrap_or_else(|e| panic!("{}/{}: {e}", mixdown.style, s.id));
+                }
+            }
         }
     }
 
@@ -292,11 +401,22 @@ mod tests {
         for (unit, mixdown) in mixdowns() {
             for (i, s) in mixdown.scenes.iter().enumerate() {
                 for t in [0, s.duration_ms / 3, s.duration_ms] {
+                    let frame = mixdown.frame_svg(i, t);
                     assert!(
-                        !mixdown.frame_svg(i, t).contains(COUNT_TOKEN),
-                        "{unit:?}/{} at {t} ms draws the raw token",
+                        !frame.contains(COUNT_TOKEN) && !frame.contains(DRAW_TOKEN),
+                        "{}/{unit:?}/{} at {t} ms draws a raw token",
+                        mixdown.style,
                         s.id
                     );
+                }
+                for l in &s.layers {
+                    match l.draw_len {
+                        Some(len) => {
+                            assert!(len > 0.0, "{}", s.id);
+                            assert_eq!(l.svg.matches(DRAW_TOKEN).count(), 1, "{}", s.id);
+                        }
+                        None => assert!(!l.svg.contains(DRAW_TOKEN), "{}", s.id),
+                    }
                 }
                 for l in &s.layers {
                     match &l.count {
@@ -328,9 +448,11 @@ mod tests {
                 let settle = s.duration_ms - s.fade_out_ms;
                 for (k, l) in s.layers.iter().enumerate() {
                     let tr = &l.tracks;
-                    let last = [&tr.opacity, &tr.dx, &tr.dy, &tr.scale, &tr.scale_x, &tr.scale_y]
-                        .iter()
-                        .filter_map(|keys| keys.last().map(|k| k.t))
+                    // A loop never settles by design; its entrance must.
+                    let last = tr
+                        .keys()
+                        .map(|k| k.t)
+                        .filter(|t| tr.repeat.is_none_or(|r| *t <= r.from_ms))
                         .max()
                         .unwrap_or(0);
                     assert!(
@@ -338,7 +460,49 @@ mod tests {
                         "{unit:?}/{} layer {k} arrives at {last} ms of {settle}",
                         s.id
                     );
-                    assert_eq!(tr.at(settle).opacity, 1.0, "{unit:?}/{} layer {k}", s.id);
+                    // A loop (a blinking cursor) is meant to keep moving.
+                    if tr.repeat.is_none() {
+                        assert_eq!(
+                            tr.at(settle).opacity,
+                            1.0,
+                            "{}/{unit:?}/{} layer {k}",
+                            mixdown.style,
+                            s.id
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// A layer whose entrance starts after the scene does is not on screen
+    /// in the scene's first frame — the check that would have caught a
+    /// blinking cursor whose blink track replaced its fade-in.
+    #[test]
+    fn nothing_that_enters_later_is_there_at_the_start() {
+        for (unit, mixdown) in mixdowns() {
+            for s in &mixdown.scenes {
+                for (k, l) in s.layers.iter().enumerate() {
+                    let first = l.tracks.opacity.first();
+                    if let Some(key) = first.filter(|key| key.t > 0 && key.v <= 0.001) {
+                        assert!(
+                            l.tracks.at(0).opacity <= 0.001,
+                            "{}/{unit:?}/{} layer {k} is visible before its entrance at {} ms",
+                            mixdown.style,
+                            s.id,
+                            key.t
+                        );
+                    }
+                    // A blink is always in a loop: its keys before the loop
+                    // must start hidden unless it is meant to be there at once.
+                    if let (Some(r), Some(first)) = (l.tracks.repeat, first) {
+                        if r.from_ms > 0 && first.v > 0.001 && first.t > 0 {
+                            panic!(
+                                "{}/{unit:?}/{} layer {k} loops from {} ms but shows from 0",
+                                mixdown.style, s.id, r.from_ms
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -368,6 +532,34 @@ mod tests {
         let (scene, t) = mixdown.locate(mixdown.duration_ms() + 5000);
         assert_eq!(scene, mixdown.scenes.len() - 1);
         assert_eq!(t, mixdown.scenes[scene].duration_ms);
+    }
+
+    /// A styled mixdown of a period with nothing but a count in it is short,
+    /// not broken: an intro, the count, a close.
+    #[test]
+    fn a_thin_period_is_a_short_styled_mixdown() {
+        let opt = options();
+        let c = Card { label: "March 2019".into(), plays: 3, ..Default::default() };
+        for style in Style::ALL {
+            let m = Mixdown::build_styled(&c, Unit::Month, Theme::Dark, &Art::default(), style);
+            assert!(m.scenes.len() >= 2, "{}", m.style);
+            assert_eq!(m.style, style.as_str());
+            for (i, s) in m.scenes.iter().enumerate() {
+                usvg::Tree::from_str(&m.frame_svg(i, s.duration_ms), &opt)
+                    .unwrap_or_else(|e| panic!("{}/{}: {e}", m.style, s.id));
+            }
+        }
+    }
+
+    /// An unknown style is the classic one, the way an unknown theme is dark.
+    #[test]
+    fn a_style_is_parsed_and_an_unknown_one_is_classic() {
+        for style in Style::ALL {
+            assert_eq!(Style::parse(Some(style.as_str())), style);
+        }
+        assert_eq!(Style::parse(Some(" Cassette ")), Style::Cassette);
+        assert_eq!(Style::parse(Some("vaporwave")), Style::Classic);
+        assert_eq!(Style::parse(None), Style::Classic);
     }
 
     /// A picture is named in the mixdown exactly when a layer draws it, and an
@@ -413,16 +605,31 @@ mod tests {
         let dir = std::env::var("TAPEDECK_CARD_DIR").expect("set TAPEDECK_CARD_DIR");
         std::fs::create_dir_all(&dir).expect("mkdir");
         let opt = options();
+        // `TAPEDECK_MIXDOWN_STYLE=cassette` draws one style only.
+        let only = std::env::var("TAPEDECK_MIXDOWN_STYLE").ok();
         for unit in [Unit::Week, Unit::Month, Unit::Year] {
-            for theme in [Theme::Dark, Theme::Light] {
-                let mixdown = Mixdown::build(&Card::sample(unit), unit, theme, &Art::default());
+            for (style, theme) in Style::ALL
+                .into_iter()
+                .flat_map(|s| {
+                    let themes: &[Theme] = if s == Style::Classic {
+                        &[Theme::Dark, Theme::Light]
+                    } else {
+                        &[Theme::Dark]
+                    };
+                    themes.iter().map(move |t| (s, *t))
+                })
+                .filter(|(s, _)| only.as_deref().is_none_or(|o| o == s.as_str()))
+            {
+                let mixdown =
+                    Mixdown::build_styled(&Card::sample(unit), unit, theme, &Art::default(), style);
                 for (i, s) in mixdown.scenes.iter().enumerate() {
                     let svg = mixdown.frame_svg(i, s.duration_ms - s.fade_out_ms - 1);
                     let tree = usvg::Tree::from_str(&svg, &opt).expect("svg");
                     let mut px = tiny_skia::Pixmap::new(WIDTH, HEIGHT).expect("pixmap");
                     resvg::render(&tree, tiny_skia::Transform::identity(), &mut px.as_mut());
                     let path = format!(
-                        "{dir}/mixdown-{}-{}-{i}-{}.png",
+                        "{dir}/mixdown-{}-{}-{}-{i}-{}.png",
+                        style.as_str(),
                         unit.as_str(),
                         theme.as_str(),
                         s.id
