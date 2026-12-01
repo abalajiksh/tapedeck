@@ -1,98 +1,94 @@
-# Tapedeck Web UI
+# Tapedeck web UI
 
-SvelteKit frontend for Tapedeck, built with TailwindCSS and the Rosé Pine color theme.
+The single-page app Tapedeck serves at `/`. It is SvelteKit 3 with
+`adapter-static`, Tailwind 3 and TypeScript. It builds into `../static/`, and
+`rust-embed` compiles that into the `tapedeck` binary, so a deployed instance
+has exactly one artifact and no separate web server.
 
 ## Prerequisites
 
-- [Bun](https://bun.sh) (v1.0+)
+- [Bun](https://bun.sh). Every `cargo` command needs it too, because `build.rs`
+  builds this app.
 
 ## Development
 
 ```bash
-cd web/
-
-# Install dependencies
-bun install
-
-# Start dev server (port 5173, proxies API to localhost:8080)
-bun run dev
+cargo run                # in the project root: the backend on :8080
 ```
-
-Run the Tapedeck Rust backend alongside:
 
 ```bash
-# In the project root
-cargo run
+cd web && bun install && bun run dev    # the UI on :5173
 ```
 
-The Vite dev server proxies `/1/*`, `/api/*`, `/admin/*`, and `/health` to the
-Rust backend on port 8080, so you get live reload on the frontend with real API
-data.
-
-## Production Build
+Vite proxies `/1`, `/api`, `/admin` and `/health` to the backend on port 8080,
+so the UI reloads live against real data. Set `TAPEDECK_SKIP_WEB_BUILD=1` on
+`cargo` commands when only the frontend is changing, so cargo doesn't rebuild
+the UI.
 
 ```bash
-# From the project root
-./build-web.sh      # Builds SvelteKit → static/
-cargo build --release  # Embeds static/ into the binary via rust-embed
+bun run check            # svelte-check, with type checking
 ```
 
-The resulting `tapedeck` binary serves the UI at `/` — no separate web server needed.
+## Production build
 
-## Structure
+Nothing to do by hand: `cargo build --release` runs `bun install
+--frozen-lockfile` and `bun run build` through `build.rs`, then checks that the
+bundle boots. [`../build-web.sh`](../build-web.sh) runs the same steps without
+cargo, for frontend-only iteration. The bundle check is in both places, so if
+you change one, change the other.
+
+The version shown in the UI (`__UI_VERSION__`) is read from `../Cargo.toml`.
+`package.json` has no version.
+
+## Conventions
+
+- **A pure SPA.** `ssr = false` and `prerender = false`, and that stays so. Routes
+  that work signed out are listed in `isPublic` in `src/routes/+layout.svelte`.
+- **Svelte 4 idiom**: `export let`, `on:click`, `$:`, `<slot />`. No runes,
+  even though the compiler is Svelte 5.
+- **SvelteKit 3 imports.** The config lives in `sveltekit({…})` in
+  `vite.config.ts`, and there is no `svelte.config.js`. Import from `$lib` as
+  `#lib/…` with an explicit extension (`#lib/api.js`). Take `$page` from
+  `#lib/page.js`, which wraps `$app/state` in a store; `$app/stores` throws at
+  runtime in Kit 3.
+- **Every API call goes through `src/lib/api.ts`**, never a direct `fetch`.
+- **URL state goes through `syncUrl()`** in `src/lib/url.ts`. Never call
+  `history.replaceState`, because it breaks Back.
+- **Colours are `--td-*` custom properties** in `src/app.css`. There is a light
+  set and a dark set, switched by `data-theme` on `<html>`, which
+  `src/lib/theme.ts` sets. Never hardcode hex in a component. `--td-panel` is
+  the dark card in both themes.
+- **Typefaces are bundled**: Figtree for text, Caprasimo for display, declared
+  in `src/fonts.css`. No page load fetches a font from anywhere else.
+- **Icons are SVG in `currentColor`**, never a service's logo.
+- **Styles are scoped per component.** Grep for a class before you rely on it,
+  because an undefined one fails silently. `@keyframes` used across components
+  go in `app.css`.
+- **`bun.lock` is committed.** If `onMount` disappears from the bundle, check
+  the peer ranges of svelte, vite and vite-plugin-svelte first.
+
+## Layout
 
 ```
 web/
-├── package.json
-├── vite.config.ts          SvelteKit 3 config (adapter-static → ../static/), dev proxy
-├── tailwind.config.js      Rosé Pine palette
-├── postcss.config.js
-├── src/
-│   ├── app.html            Shell (Roboto font, dark mode)
-│   ├── app.css             Tailwind base + quality badge classes
-│   ├── lib/
-│   │   ├── api.ts          Typed API client
-│   │   ├── utils.ts        Formatters (time, duration, quality)
-│   │   └── components/
-│   │       ├── Nav.svelte          Sidebar navigation
-│   │       ├── NowPlaying.svelte   Now playing hero card
-│   │       ├── ScrobbleRow.svelte  Single scrobble list item
-│   │       ├── StatsCard.svelte    Metric card
-│   │       └── ChainCard.svelte    Signal chain visualizer
-│   └── routes/
-│       ├── +layout.svelte          Root layout (sidebar + main)
-│       ├── +page.svelte            Dashboard
-│       ├── history/+page.svelte    Scrobble timeline
-│       ├── stats/+page.svelte      Statistics overview
-│       ├── chains/+page.svelte     Signal chain management
-│       └── settings/+page.svelte   Token + connection config
+├── vite.config.ts      SvelteKit config, adapter-static → ../static/, dev proxy
+├── tailwind.config.js
+└── src/
+    ├── app.html
+    ├── app.css         theme tokens (light and dark), shared classes
+    ├── fonts.css       bundled Figtree and Caprasimo
+    ├── lib/
+    │   ├── api.ts      the typed API client
+    │   ├── url.ts      syncUrl()
+    │   ├── page.ts     $page for Kit 3
+    │   ├── theme.ts    light / dark / system
+    │   ├── …           loves, credits, mixdown, lyrics, playlists, prefs
+    │   └── components/ shared components, plus chains/, charts/,
+    │                   insights/ and reports/
+    └── routes/         one directory per page: history, charts, reports,
+                        shelf, chains, patch, lyrics, settings and the rest
 ```
 
-## Color Theme
-
-[Rosé Pine](https://rosepinetheme.com/) — the full palette is available via
-Tailwind utilities:
-
-| Token       | Color     | Usage                  |
-|-------------|-----------|------------------------|
-| `rp-base`   | `#191724` | Page background        |
-| `rp-surface` | `#1f1d2e` | Cards, sidebar         |
-| `rp-overlay` | `#26233a` | Elevated surfaces      |
-| `rp-text`   | `#e0def4` | Primary text           |
-| `rp-subtle` | `#908caa` | Secondary text         |
-| `rp-muted`  | `#6e6a86` | Tertiary text          |
-| `rp-love`   | `#eb6f92` | Errors, now playing    |
-| `rp-gold`   | `#f6c177` | Warnings, lossy badge  |
-| `rp-rose`   | `#ebbcba` | Accents                |
-| `rp-pine`   | `#31748f` | Lossless badge         |
-| `rp-foam`   | `#9ccfd8` | Success, lossless text |
-| `rp-iris`   | `#c4a7e7` | Interactive, DSD badge |
-
-## Quality Badges
-
-Four tiers with distinct visual treatment:
-
-- **DSD** — iris/purple (`badge-dsd`)
-- **Lossless** — pine/teal (`badge-lossless`)
-- **Lossy** — gold/amber (`badge-lossy`)
-- **Bluetooth-degraded** — love/red (`badge-bt`)
+Charts use [LayerCake](https://layercake.graphics) with `d3-scale` and
+`d3-shape`. The signal-chain graph uses
+[Svelte Flow](https://svelteflow.dev) (`@xyflow/svelte`).
