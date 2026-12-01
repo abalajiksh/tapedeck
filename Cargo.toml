@@ -1,6 +1,6 @@
 [package]
 name = "tapedeck"
-version = "0.135.3"
+version = "0.135.4"
 edition = "2021"
 # Builds the SvelteKit UI into static/ before rustc runs, so `cargo build` is
 # the whole build and a fresh clone compiles. See build.rs.
@@ -100,6 +100,14 @@ usvg = "0.48"
 fontdb = "0.24"
 tiny-skia = "0.12"
 skrifa = "0.44"
+# A Mixdown's video, encoded in-process (report_video.rs) — pure Rust, no
+# build scripts, SIMD chosen at run time. `default-features = false` on the
+# H.264 crates matters: their default `global-alloc` installs a
+# `#[global_allocator]`, and main.rs already has one.
+rusty_h264-encoder = { version = "0.17.4", default-features = false, features = ["std", "asm"] }
+rusty_h264-common = { version = "0.17.4", default-features = false, features = ["std"] }
+muxide = { version = "0.5.0", default-features = false }
+yuv = "0.8.21"
 
 # The OpenAPI document is derived from the handlers and their body types rather
 # than written beside them. `preserve_order` keeps a schema's properties in the

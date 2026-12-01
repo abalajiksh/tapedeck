@@ -64,8 +64,7 @@ Everything is written to `/data`, including the credential key, so keep that
 volume. [`compose.yaml`](compose.yaml) is a starting point, and
 [`compose.postgres.yaml`](compose.postgres.yaml) runs the Postgres image beside
 a database. Pick the backend at install time: nothing moves a SQLite history
-into Postgres yet. Both images include ffmpeg (since 0.135.3), so a report
-Mixdown can be exported as video.
+into Postgres yet.
 
 **From source** you need Rust 1.88+ and [Bun](https://bun.sh); `build.rs`
 builds the web UI into the binary.

@@ -1,31 +1,35 @@
-//! A report mixdown as an MP4: the frames drawn here, the encoding done by
-//! `ffmpeg`.
+//! A report mixdown as an MP4: the frames drawn here, encoded to H.264 by
+//! `rusty_h264` and wrapped by `muxide`, all inside this binary.
 //!
-//! **ffmpeg is optional and found at run time.** Tapedeck stays one binary
-//! with no C in it; a host that has `ffmpeg` with libx264 on its `PATH` (or at
-//! `TAPEDECK_FFMPEG`) can export a video, and one that does not still plays
-//! the mixdown in the browser and simply does not offer the export.
+//! **Every instance can export a video.** Until v0.135.3 the encoding was an
+//! `ffmpeg` with libx264 found at run time, and a host without one played the
+//! mixdown but offered no download. Both crates are pure Rust with no build
+//! script, so the arm64 cross-build and the glibc floor are untouched, and
+//! the encoder picks its SIMD path (SSE2/AVX2/NEON) at run time.
 //!
-//! What the Pi 4B measurement (2026-11-10) decided:
+//! What the Pi 4B measurement (2026-11-10) decided, still true:
 //!
 //! * A frame is **redrawn from SVG**, not composited — 62 ms against 93 ms.
-//! * **Drawing is the bottleneck, not encoding.** x264 `veryfast` took every
-//!   frame as fast as it was offered, so the effort here goes into drawing
-//!   less: a frame whose SVG is byte-identical to the one before is written
-//!   again without being rasterised, and a mixdown is mostly held frames.
+//! * **Drawing is the expensive part**, so the effort here goes into drawing
+//!   less: a frame whose SVG is byte-identical to the one before is handed on
+//!   again without being rasterised, and a mixdown is mostly held frames. A
+//!   held frame is not converted or encoded again either: its sample in the
+//!   MP4 simply lasts longer.
 //! * The Pi's hardware encoder was no faster and made files three times the
 //!   size, so there is one encoder and no probing for another.
 //!
-//! One render runs at a time on the whole instance, on two drawing threads at
-//! most with ffmpeg capped to two of its own, so a household Pi keeps cores
-//! for the engine tick while somebody exports their year.
+//! One render runs at a time on the whole instance: two drawing threads at
+//! most and one encoding thread, so a household Pi keeps a core for the
+//! engine tick while somebody exports their year.
+//!
+//! The video has no sound yet. `muxide` already writes AAC and Opus tracks,
+//! so a soundtrack is a second track here, not a new container.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::report_image::mixdown::Mixdown;
@@ -35,38 +39,16 @@ const KEEP: Duration = Duration::from_secs(60 * 60);
 /// Finished videos kept per user; the oldest goes first.
 const KEEP_PER_USER: usize = 3;
 
-fn ffmpeg_bin() -> String {
-    std::env::var("TAPEDECK_FFMPEG")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or("ffmpeg".into())
-}
-
-/// Whether this host can encode: an `ffmpeg` that runs and has libx264.
-///
-/// Asked once and remembered. **Blocking** — it runs a process — so call it
-/// from `spawn_blocking`. Installing ffmpeg later needs a restart to be
-/// noticed, which is the price of not spawning a process per page view.
-pub fn available() -> bool {
-    static FOUND: OnceLock<bool> = OnceLock::new();
-    *FOUND.get_or_init(|| {
-        let found = Command::new(ffmpeg_bin())
-            .args(["-hide_banner", "-encoders"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("libx264"))
-            .unwrap_or(false);
-        if found {
-            tracing::info!(
-                "🎞️ ffmpeg with libx264 found: report mixdowns can be exported as video"
-            );
-        } else {
-            tracing::info!("🎞️ No ffmpeg with libx264: report mixdowns play in the browser only");
-        }
-        found
-    })
-}
+/// The constant quantiser every frame is coded at: lower is sharper and
+/// larger. Chosen against the libx264 `-crf 20` output it replaced; see
+/// [`write_mp4`].
+const QP: u8 = 22;
+/// An IDR at most this many frames apart, as x264's default keyint. A
+/// mixdown is short and mostly held frames, so a closer one only adds size.
+const GOP: u32 = 250;
+/// Frames drawn but not yet encoded. Bounds the memory a slow encoder can
+/// make the drawing threads pile up: 1080×1920 RGBA is 8 MB a frame.
+const IN_FLIGHT: usize = 4;
 
 /// The pictures a mixdown's frames may draw: each `href` in the mixdown mapped to
 /// a small PNG already cropped and sized for it.
@@ -234,6 +216,9 @@ fn draw(
 ///
 /// **Blocking and long** (tens of seconds on a Pi): run it on
 /// `spawn_blocking`. `done` is advanced as frames are handed to the encoder.
+///
+/// Drawing and encoding overlap: frames go to an encoding thread through a
+/// channel [`IN_FLIGHT`] deep. A held frame is the same `Arc` sent again.
 pub fn encode(
     mixdown: &Mixdown,
     images: &Arc<Images>,
@@ -246,18 +231,12 @@ pub fn encode(
         return Err("the mixdown has no frames".into());
     }
 
-    let mut child = Command::new(ffmpeg_bin())
-        .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pixel_format", "rgba"])
-        .args(["-video_size", &format!("{w}x{h}"), "-framerate", &fps.to_string(), "-i", "pipe:0"])
-        .args(["-an", "-c:v", "libx264", "-preset", "veryfast", "-tune", "animation", "-crf", "20"])
-        .args(["-threads", "2", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4"])
-        .arg(out)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("could not start ffmpeg: {e}"))?;
-    let mut stdin = child.stdin.take().ok_or("ffmpeg has no stdin")?;
+    let file = std::fs::File::create(out).map_err(|e| format!("could not write the video: {e}"))?;
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Arc<Vec<u8>>>(IN_FLIGHT);
+    let encoder = std::thread::Builder::new()
+        .name("mixdown-encode".into())
+        .spawn(move || write_mp4(rx, BufWriter::new(file), w, h, fps))
+        .map_err(|e| format!("could not start the encoder: {e}"))?;
 
     let fontdb = Arc::new(crate::report_image::fonts::db().clone());
     let workers = std::thread::available_parallelism()
@@ -268,7 +247,7 @@ pub fn encode(
 
     let fed = (|| -> Result<(), String> {
         let mut prev_svg = String::new();
-        let mut prev_px: Vec<u8> = Vec::new();
+        let mut prev_px: Option<Arc<Vec<u8>>> = None;
         let mut f = 0u32;
         while f < total {
             let n = (workers as u32).min(total - f);
@@ -303,9 +282,10 @@ pub fn encode(
 
             for px in drawn {
                 if let Some(px) = px {
-                    prev_px = px?.take();
+                    prev_px = Some(Arc::new(px?.take()));
                 }
-                stdin.write_all(&prev_px).map_err(|e| format!("ffmpeg stopped reading: {e}"))?;
+                let frame = prev_px.clone().ok_or("the first frame was not drawn")?;
+                tx.send(frame).map_err(|_| "the encoder stopped".to_string())?;
                 done.fetch_add(1, Ordering::Relaxed);
             }
             prev_svg = svgs.into_iter().next_back().unwrap_or_default();
@@ -313,19 +293,133 @@ pub fn encode(
         }
         Ok(())
     })();
-    drop(stdin);
+    drop(tx);
 
-    let mut stderr = String::new();
-    if let Some(mut e) = child.stderr.take() {
-        let _ = e.read_to_string(&mut stderr);
-    }
-    let status = child.wait().map_err(|e| format!("ffmpeg did not finish: {e}"))?;
+    // The encoder's own error explains a refused send better than the send.
+    encoder.join().unwrap_or_else(|_| Err("the encoder panicked".into()))?;
     fed?;
-    if !status.success() {
-        let tail: String = stderr.lines().rev().take(3).collect::<Vec<_>>().join(" | ");
-        return Err(format!("ffmpeg failed ({status}): {tail}"));
-    }
     std::fs::metadata(out).map(|m| m.len()).map_err(|e| format!("no video was written: {e}"))
+}
+
+/// The encoding thread: RGBA frames in, an MP4 out.
+///
+/// Settings, against the libx264 `veryfast -crf 20` this replaced:
+///
+/// * **Constant QP**, not a bitrate: QP 22 measured 55.6 dB PSNR against its
+///   own input on the sample year, where x264 at crf 20 measured 55.2 dB, at
+///   about 1.8× the size (1.5 MB for the year). A video is shared, not
+///   archived, and quality is the part people see.
+/// * **A held frame is not coded again.** About half a mixdown's frames are
+///   the frame before; the MP4 lets one sample last as long as the hold
+///   (variable frame rate, as a phone's camera writes), which halves the
+///   encoding — the one step here that grows with the length.
+/// * **One frame in, one access unit out.** Lookahead, mb-tree, scene-cut
+///   detection and B-frames all hold frames back and then hand out several
+///   access units in one buffer; with them off, each frame's bytes are that
+///   frame's sample in the MP4.
+/// * **BT.601, limited range**, untagged: what ffmpeg's `rgba → yuv420p`
+///   conversion wrote, so a video looks as the old ones did.
+/// * Level 4.0: 1080×1920 is 8,160 macroblocks a frame, at 30 a second.
+fn write_mp4<W: std::io::Write>(
+    rx: std::sync::mpsc::Receiver<Arc<Vec<u8>>>,
+    sink: W,
+    w: u32,
+    h: u32,
+    fps: u32,
+) -> Result<(), String> {
+    use muxide::api::{MuxerBuilder, VideoCodec};
+    use rusty_h264_common::YuvPlanes;
+    use rusty_h264_encoder::{Encoder, EncoderConfig, Preset};
+    use yuv::{
+        YuvChromaSubsampling, YuvConversionMode, YuvPlanarImageMut, YuvRange, YuvStandardMatrix,
+    };
+
+    let mut cfg = EncoderConfig::new(w as usize, h as usize);
+    cfg.preset = Preset::Balanced;
+    cfg.qp = QP;
+    cfg.bitrate = 0;
+    cfg.gop_size = GOP;
+    cfg.framerate = fps as f32;
+    cfg.level_idc = 40;
+    cfg.mbtree = false;
+    cfg.lookahead = 0;
+    cfg.scenecut = 0;
+    cfg.bframes = 0;
+    let mut enc =
+        Encoder::new(cfg).map_err(|e| format!("the encoder refused its settings: {e}"))?;
+    let mut mux = MuxerBuilder::new(sink)
+        .video(VideoCodec::H264, w, h, fps as f64)
+        .with_fast_start(true)
+        .build()
+        .map_err(|e| format!("could not start the MP4: {e}"))?;
+
+    let mut yuv = YuvPlanarImageMut::<u8>::alloc(w, h, YuvChromaSubsampling::Yuv420);
+    // Codes what is in `yuv` as frame `n`'s sample.
+    let mut put = |yuv: &YuvPlanarImageMut<u8>, n: u64| -> Result<(), String> {
+        let planes = YuvPlanes::new(
+            w as usize,
+            h as usize,
+            yuv.y_plane.borrow(),
+            yuv.u_plane.borrow(),
+            yuv.v_plane.borrow(),
+            yuv.y_stride as usize,
+            yuv.u_stride as usize,
+        )
+        .ok_or("a frame's planes do not fit its size")?;
+        let au = enc.encode_planes(&planes).map_err(|e| format!("a frame did not encode: {e}"))?;
+        if au.is_empty() {
+            return Err("the encoder held a frame back".into());
+        }
+        mux.write_video(n as f64 / fps as f64, &au, is_idr(&au))
+            .map_err(|e| format!("the MP4 refused frame {n}: {e}"))
+    };
+
+    // Kept alive so its address cannot be reused: `ptr_eq` against it is then
+    // exactly "the drawing side sent the held frame again".
+    let mut last: Option<Arc<Vec<u8>>> = None;
+    // The index of the last frame written as a sample, and of the last frame.
+    let (mut written, mut n) = (None::<u64>, 0u64);
+    for rgba in rx {
+        if !last.as_ref().is_some_and(|l| Arc::ptr_eq(l, &rgba)) {
+            yuv::rgba_to_yuv420(
+                &mut yuv,
+                &rgba,
+                w * 4,
+                YuvRange::Limited,
+                YuvStandardMatrix::Bt601,
+                YuvConversionMode::Balanced,
+            )
+            .map_err(|e| format!("a frame did not convert: {e}"))?;
+            last = Some(rgba);
+            put(&yuv, n)?;
+            written = Some(n);
+        }
+        n += 1;
+    }
+    // A sample lasts until the next one starts, and the last one as long as
+    // the gap before it. So the stream ends on two adjacent frames of the
+    // final hold, which puts the end exactly at `n` frames.
+    if let Some(at) = written {
+        let end = n - 1;
+        if at < end {
+            if at < end - 1 {
+                put(&yuv, end - 1)?;
+            }
+            put(&yuv, end)?;
+        }
+    }
+    let tail = enc.try_flush().map_err(|e| format!("the encoder did not finish: {e}"))?;
+    if !tail.is_empty() {
+        return Err("the encoder held frames back to the end".into());
+    }
+    mux.finish().map_err(|e| format!("the MP4 did not finish: {e}"))
+}
+
+/// Whether an Annex-B access unit holds an IDR slice (NAL type 5). Emulation
+/// prevention keeps `00 00 01` out of NAL payloads, so a start code is a
+/// start code.
+fn is_idr(au: &[u8]) -> bool {
+    au.windows(4).any(|b| b[..3] == [0, 0, 1] && b[3] & 0x1F == 5)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -630,13 +724,72 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// Encodes the sample year for real and checks ffmpeg was fed every frame.
-    /// Ignored: it needs ffmpeg and takes seconds.
-    /// `TAPEDECK_CARD_DIR=/tmp/mixdown cargo test -- --ignored encode_the_sample`
+    /// Frames become a fast-start MP4: `moov` before `mdat`, so a browser
+    /// plays it before it has all arrived, and the first frame is an IDR. A
+    /// held frame (the same `Arc` again) is no sample of its own, but the
+    /// video still lasts exactly as many frames as were sent.
+    #[test]
+    fn frames_become_a_fast_start_mp4() {
+        let (w, h) = (64u32, 48u32);
+        let (tx, rx) = std::sync::mpsc::sync_channel(16);
+        let mut first: Option<Arc<Vec<u8>>> = None;
+        for i in 0..12u8 {
+            let frame = match (&first, i % 3) {
+                (Some(f), 1 | 2) => f.clone(),
+                _ => {
+                    let px: Vec<u8> =
+                        (0..w * h).flat_map(|p| [i * 20, (p % 256) as u8, 90, 255]).collect();
+                    let f = Arc::new(px);
+                    first = Some(f.clone());
+                    f
+                }
+            };
+            tx.send(frame).unwrap();
+        }
+        drop(tx);
+        let mut mp4 = Vec::new();
+        write_mp4(rx, &mut mp4, w, h, 30).expect("encode");
+
+        // Top-level boxes, in order.
+        let mut boxes = Vec::new();
+        let mut at = 0;
+        while at + 8 <= mp4.len() {
+            let size = u32::from_be_bytes(mp4[at..at + 4].try_into().unwrap()) as usize;
+            boxes.push(String::from_utf8_lossy(&mp4[at + 4..at + 8]).into_owned());
+            assert!(size >= 8, "a box of size {size}");
+            at += size;
+        }
+        assert_eq!(at, mp4.len(), "the boxes add up to the file");
+        let pos = |b: &str| boxes.iter().position(|x| x == b).unwrap_or_else(|| panic!("no {b}"));
+        assert_eq!(pos("ftyp"), 0);
+        assert!(pos("moov") < pos("mdat"), "fast start: {boxes:?}");
+
+        // Frames 0, 3, 6 and 9 are drawn and 10 and 11 hold 9: six samples,
+        // the last two adjacent so the video ends at twelve frames.
+        let find = |tag: &[u8]| mp4.windows(4).position(|x| x == tag).expect("box");
+        let be = |at: usize| u32::from_be_bytes(mp4[at..at + 4].try_into().unwrap());
+        let stsz = find(b"stsz");
+        assert_eq!(be(stsz + 12), 6, "samples");
+        let mdhd = find(b"mdhd");
+        let (scale, length) = (be(mdhd + 16), be(mdhd + 20));
+        assert_eq!(length, scale / 30 * 12, "twelve frames long");
+        let stss = find(b"stss");
+        assert_eq!(be(stss + 12), 1, "the first sample is a sync sample");
+    }
+
+    #[test]
+    fn an_idr_is_found_by_its_nal_type() {
+        assert!(is_idr(&[0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x65, 9]));
+        assert!(!is_idr(&[0, 0, 0, 1, 0x41, 1, 2, 3]));
+        assert!(!is_idr(&[]));
+    }
+
+    /// Encodes the sample year for real and checks every frame was encoded.
+    /// Ignored: a 1080×1920 export takes a while.
+    /// `TAPEDECK_CARD_DIR=/tmp/mixdown cargo test --release -- --ignored encode_the_sample`
     #[test]
     #[ignore]
     fn encode_the_sample_year() {
-        assert!(available(), "this needs an ffmpeg with libx264");
         let dir = std::env::var("TAPEDECK_CARD_DIR").expect("set TAPEDECK_CARD_DIR");
         std::fs::create_dir_all(&dir).expect("mkdir");
         let mixdown =

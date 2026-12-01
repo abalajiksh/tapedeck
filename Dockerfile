@@ -26,14 +26,9 @@
 # What the runtime image deliberately lacks:
 #   * ca-certificates — the roots are compiled in (webpki-roots).
 #   * tzdata — time zones are compiled in (chrono-tz).
-#
-# What it does carry beyond Alpine itself:
-#   * ffmpeg — since 0.135.3, so a report Mixdown can be exported as video
-#     (report_video.rs asks once at startup for an ffmpeg with libx264;
-#     Alpine's links x264). It was left out before to keep the image small;
-#     Ashwin's call (2026-11-30) is that the export matters more, since GHCR
-#     stores the image, not us. It is most of the image's size and most of
-#     what a vulnerability scan of it reports.
+#   * ffmpeg — 0.135.3 carried it for the Mixdown video export; since
+#     0.135.4 the binary encodes H.264 itself (report_video.rs), so the image
+#     is back to Alpine and the binary.
 
 # Pinned to the CI agents' toolchain (td-pipelines: rust:1.98.1-bookworm,
 # BUN_VERSION 1.4.2). The bun version is part of the UI fingerprint, so a
@@ -91,7 +86,6 @@ LABEL org.opencontainers.image.title="Tapedeck" \
 # fixes Alpine shipped since (a scan of the first build found libssl3,
 # libcrypto3 and zlib fixes the 3.24 tag did not have yet).
 RUN apk upgrade --no-cache \
- && apk add --no-cache ffmpeg \
  && addgroup -S -g 10001 tapedeck \
  && adduser -S -D -H -u 10001 -G tapedeck -h /data tapedeck \
  && mkdir -p /data \
