@@ -53,8 +53,8 @@ The service is installed but not enabled; set `MUSICBRAINZ_CONTACT` in
 `/etc/tapedeck/tapedeck.env`, then run `sudo systemctl enable --now tapedeck`.
 
 **Docker** images are multi-arch (amd64, arm64) and published for every
-release, for SQLite (`latest`, `0.136`, `0.136.0`) and for Postgres
-(`postgres`, `0.136-postgres`, `0.136.0-postgres`).
+release, for SQLite (`latest`, `0.136`, `0.136.1`) and for Postgres
+(`postgres`, `0.136-postgres`, `0.136.1-postgres`).
 
 ```bash
 docker run -d --name tapedeck -p 8080:8080 -v tapedeck-data:/data \

@@ -1,6 +1,6 @@
 [package]
 name = "tapedeck"
-version = "0.136.0"
+version = "0.136.1"
 edition = "2021"
 # Builds the SvelteKit UI into static/ before rustc runs, so `cargo build` is
 # the whole build and a fresh clone compiles. See build.rs.
@@ -125,3 +125,51 @@ mimalloc = { version = "0.1.52", default-features = false }
 
 [dev-dependencies]
 yaml-rust2 = "0.13.0"
+
+# Debug builds optimise the crates that draw and encode a frame, and nothing
+# else. Unoptimised, they made a Mixdown video export run at about a frame a
+# second (2026-12-01): a styled year took ten minutes and more in the e2e
+# suite, whose binary is a `dev` build, so its export test could never finish
+# and the release gate held v0.136.0 back. Tapedeck's own code stays
+# unoptimised and debuggable; only these dependencies change, and each is
+# compiled once and cached.
+[profile.dev.package.resvg]
+opt-level = 3
+[profile.dev.package.usvg]
+opt-level = 3
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+[profile.dev.package.rusty_h264-encoder]
+opt-level = 3
+[profile.dev.package.rusty_h264-common]
+opt-level = 3
+[profile.dev.package.rusty_h264-accel]
+opt-level = 3
+[profile.dev.package.yuv]
+opt-level = 3
+[profile.dev.package.muxide]
+opt-level = 3
+[profile.dev.package.skrifa]
+opt-level = 3
+[profile.dev.package.read-fonts]
+opt-level = 3
+[profile.dev.package.fontdb]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.roxmltree]
+opt-level = 3
+[profile.dev.package.svgtypes]
+opt-level = 3
+[profile.dev.package.kurbo]
+opt-level = 3
