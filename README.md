@@ -26,7 +26,8 @@ One binary, your data, DSD is first-class.
   log a side as you play it, pauses and skips included.
 - **Lets you write about it.** Liner notes, loves, and star ratings read from
   your media server.
-- **Shows you your listening.** Reports by week, month and year, Rediscovery,
+- **Shows you your listening.** Reports by week, month and year, each playable
+  as an animated Mixdown in five looks and saved as a video; Rediscovery,
   Playlist Lab, a musical-personality profile, and lyrics with romanization.
 - **Shares, if you want it to.** Patch lets you follow the other decks on your
   instance, and a now-playing widget can go on your own site.
@@ -52,8 +53,8 @@ The service is installed but not enabled; set `MUSICBRAINZ_CONTACT` in
 `/etc/tapedeck/tapedeck.env`, then run `sudo systemctl enable --now tapedeck`.
 
 **Docker** images are multi-arch (amd64, arm64) and published for every
-release, for SQLite (`latest`, `0.135`, `0.135.0`) and for Postgres
-(`postgres`, `0.135-postgres`, `0.135.0-postgres`).
+release, for SQLite (`latest`, `0.136`, `0.136.0`) and for Postgres
+(`postgres`, `0.136-postgres`, `0.136.0-postgres`).
 
 ```bash
 docker run -d --name tapedeck -p 8080:8080 -v tapedeck-data:/data \

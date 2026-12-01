@@ -58,7 +58,7 @@ impl B<'_> {
         let mut d = Doc::new(self.m.w, self.m.h);
         draw(&mut d, self);
         self.covered &= d.fully_covered();
-        Layer { svg: d.into_fragment(), origin, tracks, count: None }
+        Layer { svg: d.into_fragment(), origin, tracks, count: None, clip: None, draw_len: None }
     }
 
     /// A picture this mixdown may draw, noted with the size it is drawn at. An
@@ -572,6 +572,7 @@ pub(super) fn build_named(
         unit: if season.is_some() { "season".to_string() } else { unit.as_str().to_string() },
         label: c.label.clone(),
         theme: theme.as_str().to_string(),
+        style: super::Style::Classic.as_str().to_string(),
         background,
         scenes,
         fully_covered: b.covered,

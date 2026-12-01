@@ -82,7 +82,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.135.4
+  version: 0.136.0
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -3541,18 +3541,36 @@ paths:
         layer's `svg` inside a group whose transform and opacity come from its
         `tracks` at the scene's elapsed milliseconds.
 
-        * A track is a list of `{t, v}` keys. Before the first key the value is
-          the first key's, after the last the last key's, and between two keys it
-          eases out: `a + (b - a) * (1 - (1 - p)^3)`. An absent track is at rest
-          (opacity 1, offsets 0, scales 1).
+        * A track is a list of `{t, v, e?}` keys. Before the first key the value
+          is the first key's, after the last the last key's, and between two keys
+          it follows the curve `e` of the later key, `p` being the share of the
+          way between them: `out` (absent) is `1 - (1 - p)^3`, `linear` is `p`,
+          `in_out` is `4p^3` below one half and `1 - (2 - 2p)^3 / 2` above, and
+          `back` is `1 + 2.70158(p - 1)^3 + 1.70158(p - 1)^2`. An absent track is
+          at rest (opacity 1, offsets 0, scales 1, rotation 0, reveal and draw 1).
+        * With `repeat`, from `from_ms` on the scene time is wrapped to
+          `from_ms + (t - from_ms) mod period_ms` before **every** track of the
+          layer is read: what happens before `from_ms` plays once, what happens
+          after it loops.
         * The group's transform is
-          `translate(dx + ox, dy + oy) scale(scale * scale_x, scale * scale_y) translate(-ox, -oy)`
+          `translate(dx + ox, dy + oy) rotate(rotate) scale(scale * scale_x, scale * scale_y) translate(-ox, -oy)`
           where `(ox, oy)` is the layer's `origin`.
+        * A layer with `clip` is shown through a box inside the group, in the
+          layer's own coordinates: `bounds` is `[x, y, w, h]`, and `reveal` says
+          how much of it shows, growing from the edge `from`. Draw its `svg` in an
+          inner group clipped to that rectangle; at `reveal` 0 draw nothing.
+        * A layer with `draw_len` carries the literal `{{dash}}` as a
+          `stroke-dashoffset`; replace it with `draw_len * (1 - draw)`.
         * A layer with `count` carries the literal `{{n}}` in its `svg`; replace
           it with the eased value between `start_ms` and `end_ms`, rounded and
           written with thousands separators.
         * In its last `fade_out_ms` a scene's layers fade out together. The last
-          scene has none and is held.
+          scene has none and is held; the styled mixdowns use none at all, since
+          each scene's ground wipes in over the last one's.
+
+        **Styles.** `style` picks the look; `classic` follows `theme`, and the
+        others are set in faces served at `GET /api/v1/reports/mixdown/fonts/{file}`,
+        which a browser needs for the text to sit where it was measured.
 
         **Pictures.** A layer may contain an `<image>` whose `href` is the top
         artist's portrait, the record's cover or the track's: either a web URL
@@ -3588,6 +3606,17 @@ paths:
         required: false
         schema:
           type: string
+      - name: style
+        in: query
+        description: |-
+          `classic` (default), `cassette`, `signal`, `swiss` or `pop`. Anything
+          else is `classic`. Only `classic` follows `theme`; the other styles
+          carry their own palettes.
+        required: false
+        schema:
+          type: string
+          default: classic
+          pattern: ^(classic|cassette|signal|swiss|pop)$
       responses:
         '200':
           description: The mixdown.
@@ -3611,6 +3640,39 @@ paths:
       - sessionCookie: []
       - apiToken:
         - read
+  /api/v1/reports/mixdown/fonts/{file}:
+    get:
+      tags:
+      - Statistics
+      summary: A typeface a styled mixdown is set in.
+      description: |-
+        No authentication: these are the OFL fonts embedded in the server
+        (Bebas Neue, Space Mono, Space Grotesk, JetBrains Mono, Inter Tight,
+        Inter, Archivo Black, Archivo), the same bytes the video is drawn with, so
+        a browser player lays text out exactly where it was measured. Licences:
+        `/licenses/fonts.txt`.
+      operationId: report_mixdown_font
+      parameters:
+      - name: file
+        in: path
+        description: The file name, e.g. `BebasNeue-Regular.ttf`.
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The font.
+          content:
+            font/ttf:
+              schema:
+                $ref: '#/components/schemas/Bytes'
+        '404':
+          description: No such font.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
   /api/v1/reports/mixdown/video:
     post:
       tags:
@@ -3656,6 +3718,17 @@ paths:
         required: false
         schema:
           type: string
+      - name: style
+        in: query
+        description: |-
+          `classic` (default), `cassette`, `signal`, `swiss` or `pop`. Anything
+          else is `classic`. Only `classic` follows `theme`; the other styles
+          carry their own palettes.
+        required: false
+        schema:
+          type: string
+          default: classic
+          pattern: ^(classic|cassette|signal|swiss|pop)$
       responses:
         '202':
           description: The export was queued.
@@ -15272,6 +15345,18 @@ components:
       properties:
         shared:
           type: boolean
+    ChainStep:
+      type: object
+      description: 'One step of a chain: what it is called and what kind of thing it is.'
+      required:
+      - name
+      - type
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+          description: The component type, lowercased, as `GearItem::kind` writes it.
     ChainTally:
       type: object
       required:
@@ -16086,6 +16171,28 @@ components:
           type: integer
           format: int64
           description: Unix seconds of the first listen.
+        album:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/CrushPick'
+            description: The crush's record you played most, among records filed under them.
+        track:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/CrushPick'
+            description: The crush's track you played most.
+    CrushPick:
+      type: object
+      description: One record or track of the crush's, and its plays in the period.
+      required:
+      - title
+      - plays
+      properties:
+        title:
+          type: string
+        plays:
+          type: integer
+          format: int64
     CurveDay:
       type: object
       required:
@@ -17766,6 +17873,7 @@ components:
       - name
       - plays
       - hours
+      - components
       properties:
         name:
           type: string
@@ -17779,6 +17887,11 @@ components:
         hours:
           type: number
           format: double
+        components:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChainStep'
+          description: The chain's steps in signal order, source first.
     GearChoice:
       type: object
       required:
@@ -20998,6 +21111,7 @@ components:
       - unit
       - label
       - theme
+      - style
       - background
       - scenes
       - fully_covered
@@ -21022,6 +21136,9 @@ components:
           description: 'The period''s own name: "2026", "August 2026", "Week of 17 August".'
         theme:
           type: string
+        style:
+          type: string
+          description: '`classic`, `cassette`, `signal`, `swiss` or `pop`.'
         background:
           type: string
           description: SVG drawn under every scene and never animated.
@@ -21035,6 +21152,25 @@ components:
             False when a string that is drawn contains a character the embedded
             fonts cannot draw. The video may then show boxes for it; a browser,
             which has its own fonts, usually will not.
+    MixdownClip:
+      type: object
+      description: |-
+        A box a layer is revealed through, in the layer's own coordinates.
+
+        Drawn as a `clipPath` rectangle on the layer's group, so it moves with the
+        layer's transform — a headline can rise and wipe at once.
+      required:
+      - bounds
+      - from
+      properties:
+        bounds:
+          type: array
+          items:
+            type: number
+            format: float
+          description: '`[x, y, width, height]` in mixdown pixels.'
+        from:
+          $ref: '#/components/schemas/MixdownEdge'
     MixdownCount:
       type: object
       description: |-
@@ -21062,6 +21198,26 @@ components:
           type: integer
           format: int32
           minimum: 0
+    MixdownEase:
+      type: string
+      description: |-
+        How a track approaches a key from the one before it.
+
+        `out` is the only curve the first mixdowns used and stays the default, so
+        a key written without `e` moves exactly as it always did.
+      enum:
+      - out
+      - linear
+      - in_out
+      - back
+    MixdownEdge:
+      type: string
+      description: The edge a wipe starts from.
+      enum:
+      - left
+      - right
+      - top
+      - bottom
     MixdownKey:
       type: object
       description: 'One point on a track: at `t` milliseconds into the scene the value is `v`.'
@@ -21076,6 +21232,9 @@ components:
         v:
           type: number
           format: float
+        e:
+          $ref: '#/components/schemas/MixdownEase'
+          description: The curve from the previous key to this one. Absent means `out`.
     MixdownLayer:
       type: object
       description: 'One thing on screen: a piece of SVG and how it moves.'
@@ -21102,6 +21261,41 @@ components:
           - type: 'null'
           - $ref: '#/components/schemas/MixdownCount'
             description: Present when `svg` carries the `{{n}}` token.
+        clip:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/MixdownClip'
+            description: The box the layer is revealed through by its `reveal` track.
+        draw_len:
+          type:
+          - number
+          - 'null'
+          format: float
+          description: |-
+            The length of the stroke its `draw` track draws, in mixdown pixels.
+            Present when `svg` carries the `{{dash}}` token, as the
+            `stroke-dashoffset` of a stroke whose `stroke-dasharray` is this
+            length twice.
+    MixdownRepeat:
+      type: object
+      description: |-
+        A stretch of a track that plays over and over.
+
+        Before `from_ms` the track is evaluated as written, which is where an
+        entrance goes; from `from_ms` on, time wraps every `period_ms`, so the keys
+        between `from_ms` and `from_ms + period_ms` loop for the rest of the scene.
+      required:
+      - from_ms
+      - period_ms
+      properties:
+        from_ms:
+          type: integer
+          format: int32
+          minimum: 0
+        period_ms:
+          type: integer
+          format: int32
+          minimum: 0
     MixdownResponse:
       allOf:
       - $ref: '#/components/schemas/Mixdown'
@@ -21161,31 +21355,64 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MixdownKey'
+          default: []
         dx:
           type: array
           items:
             $ref: '#/components/schemas/MixdownKey'
           description: Horizontal offset in mixdown pixels.
+          default: []
         dy:
           type: array
           items:
             $ref: '#/components/schemas/MixdownKey'
           description: Vertical offset in mixdown pixels; positive is down.
+          default: []
         scale:
           type: array
           items:
             $ref: '#/components/schemas/MixdownKey'
           description: Uniform scale about the layer's `origin`.
+          default: []
         scale_x:
           type: array
           items:
             $ref: '#/components/schemas/MixdownKey'
           description: Horizontal scale about the `origin`, multiplied with `scale`.
+          default: []
         scale_y:
           type: array
           items:
             $ref: '#/components/schemas/MixdownKey'
           description: Vertical scale about the `origin`, multiplied with `scale`.
+          default: []
+        rotate:
+          type: array
+          items:
+            $ref: '#/components/schemas/MixdownKey'
+          description: Rotation about the `origin` in degrees, clockwise.
+          default: []
+        reveal:
+          type: array
+          items:
+            $ref: '#/components/schemas/MixdownKey'
+          description: |-
+            How much of the layer's `clip` box is shown, 0 to 1. Ignored on a
+            layer without a `clip`.
+          default: []
+        draw:
+          type: array
+          items:
+            $ref: '#/components/schemas/MixdownKey'
+          description: |-
+            How much of the layer's stroke is drawn, 0 to 1. Ignored on a layer
+            without a `draw_len`.
+          default: []
+        repeat:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/MixdownRepeat'
+          default: null
     MixdownVideo:
       type: object
       description: Where a video export has got to.
@@ -22653,6 +22880,9 @@ components:
       - albums
       - tracks
       - new_artists
+      - top_artists
+      - top_albums
+      - top_tracks
       - clock
       - sub
       - sub_labels
@@ -22720,6 +22950,23 @@ components:
           oneOf:
           - type: 'null'
           - $ref: '#/components/schemas/PeriodTrack'
+        top_artists:
+          type: array
+          items:
+            $ref: '#/components/schemas/PeriodArtist'
+          description: |-
+            The five most-played artists, `top_artist` first, picked the same way
+            and with the same tie-break. For the mixdown's lists.
+        top_albums:
+          type: array
+          items:
+            $ref: '#/components/schemas/PeriodAlbum'
+          description: The five most-played records, `top_album` first.
+        top_tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/PeriodTrack'
+          description: The five most-played tracks, `top_track` first.
         clock:
           type: array
           items:
@@ -22850,6 +23097,7 @@ components:
       - marked_hours
       - of_plays
       - people
+      - artists
       properties:
         marked_plays:
           type: integer
@@ -22865,6 +23113,14 @@ components:
           items:
             $ref: '#/components/schemas/Person'
           description: The eight people heard with most.
+        artists:
+          type: array
+          items:
+            $ref: '#/components/schemas/Person'
+          description: |-
+            The five artists played most in the marked listens: what was on
+            when somebody was there, without saying who. The mixdown draws this
+            rather than `people`, because a mixdown is made to be shared.
     PeriodGear:
       type: object
       description: |-

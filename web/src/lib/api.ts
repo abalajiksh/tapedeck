@@ -589,10 +589,20 @@ export interface StatsGraphs {
 	anchors: { name: string; plays: number; title: string; title_plays: number; share: number; tracks: number }[];
 }
 
+/** The curve a track takes into a key. Absent means `out`. */
+export type MixdownEase = 'out' | 'linear' | 'in_out' | 'back';
+
 /** One point on a mixdown track: at `t` ms into the scene the value is `v`. */
 export interface MixdownKey {
 	t: number;
 	v: number;
+	e?: MixdownEase;
+}
+
+/** A stretch of a track that loops from `from_ms` on, every `period_ms`. */
+export interface MixdownRepeat {
+	from_ms: number;
+	period_ms: number;
 }
 
 /** How a mixdown layer moves. An absent track is at rest. See `#lib/mixdown`. */
@@ -603,6 +613,19 @@ export interface MixdownTracks {
 	scale?: MixdownKey[];
 	scale_x?: MixdownKey[];
 	scale_y?: MixdownKey[];
+	/** Degrees, clockwise, about the origin. */
+	rotate?: MixdownKey[];
+	/** Share of the layer's `clip` box shown, 0–1. */
+	reveal?: MixdownKey[];
+	/** Share of the layer's stroke drawn, 0–1. */
+	draw?: MixdownKey[];
+	repeat?: MixdownRepeat;
+}
+
+/** The box a layer is wiped into view through, in its own coordinates. */
+export interface MixdownClip {
+	bounds: [number, number, number, number];
+	from: 'left' | 'right' | 'top' | 'bottom';
 }
 
 /** A number that counts up; the layer's `svg` carries `{{n}}` in its place. */
@@ -619,6 +642,9 @@ export interface MixdownLayer {
 	origin: [number, number];
 	tracks: MixdownTracks;
 	count?: MixdownCount;
+	clip?: MixdownClip;
+	/** Present when `svg` carries `{{dash}}`: the length of the stroke drawn. */
+	draw_len?: number;
 }
 
 export interface MixdownScene {
@@ -629,6 +655,9 @@ export interface MixdownScene {
 }
 
 /** `GET /api/v1/reports/mixdown` — a report period as a short animated mixdown. */
+/** How a mixdown looks. Only `classic` follows the light/dark theme. */
+export type MixdownStyle = 'classic' | 'cassette' | 'signal' | 'swiss' | 'pop';
+
 export interface ReportMixdown {
 	width: number;
 	height: number;
@@ -636,6 +665,7 @@ export interface ReportMixdown {
 	unit: string;
 	label: string;
 	theme: string;
+	style: MixdownStyle;
 	background: string;
 	scenes: MixdownScene[];
 	fully_covered: boolean;
@@ -2969,18 +2999,30 @@ class TapedeckAPI {
 	async getReportMixdown(
 		unit: 'week' | 'month' | 'year',
 		offset: number,
-		theme: 'dark' | 'light'
+		theme: 'dark' | 'light',
+		style: MixdownStyle = 'classic'
 	): Promise<ReportMixdown> {
-		return this.get(`/api/v1/reports/mixdown?unit=${unit}&offset=${offset}&theme=${theme}`);
+		return this.get(
+			`/api/v1/reports/mixdown?unit=${unit}&offset=${offset}&theme=${theme}&style=${style}`
+		);
 	}
 
 	/** Ask the server to make a video of a mixdown. Poll the job it returns. */
 	async startMixdownVideo(
 		unit: 'week' | 'month' | 'year',
 		offset: number,
-		theme: 'dark' | 'light'
+		theme: 'dark' | 'light',
+		style: MixdownStyle = 'classic'
 	): Promise<MixdownVideo> {
-		return this.post(`/api/v1/reports/mixdown/video?unit=${unit}&offset=${offset}&theme=${theme}`);
+		return this.post(
+			`/api/v1/reports/mixdown/video?unit=${unit}&offset=${offset}&theme=${theme}&style=${style}`
+		);
+	}
+
+	/** Where one of the styled mixdowns' typefaces is served: the server's
+	 *  own embedded file, so the browser draws text where it was measured. */
+	mixdownFontUrl(file: string): string {
+		return `/api/v1/reports/mixdown/fonts/${encodeURIComponent(file)}`;
 	}
 
 	async getMixdownVideo(id: string): Promise<MixdownVideo> {

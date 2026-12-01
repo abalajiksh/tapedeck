@@ -76,10 +76,17 @@ pub(crate) async fn load_period(
     };
     // A real answer, not a failure: an offset past the end of a history, or
     // an instance with nothing in it yet.
-    page.get("periods")
+    let mut period = page
+        .get("periods")
         .and_then(|p| p.get(0))
         .cloned()
-        .ok_or_else(|| err(404, "There is no report for that period yet"))
+        .ok_or_else(|| err(404, "There is no report for that period yet"))?;
+    // The zone the period was bucketed in rides along, so a date drawn from
+    // one of its timestamps is the day the user saw, not UTC's.
+    if let (Some(obj), Some(tz)) = (period.as_object_mut(), page.get("timezone")) {
+        obj.insert("timezone".into(), tz.clone());
+    }
+    Ok(period)
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
