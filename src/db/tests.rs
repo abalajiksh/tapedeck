@@ -1953,6 +1953,80 @@ async fn a_compilation_reported_under_two_names_is_still_one_listen() {
     assert_eq!(db.listen_count_and_latest(1).await.unwrap().0, 1);
 }
 
+/// Save `p` as user 1's live listen; whether a row was written.
+async fn bank(db: &Database, p: &Play) -> bool {
+    db.save_scrobble(1, p, None, None, None, None, None, None, None, ListenDisposition::LIVE)
+        .await
+        .unwrap()
+}
+
+/// The Plex history double, as it was on the Pi 4B on 2026-11-30.
+///
+/// The live path stamps a play's start; Plex's history stamps `viewedAt`,
+/// about halfway through it. "Reprise (from 'Spirited Away')" was banked live
+/// at its start, and the history walk offered it again 106 s later — the
+/// same title and, once filled in from the library, the same artist, but
+/// outside the 60 s window, so it was stored and forwarded a second time.
+/// 228 Plex listens in nine days went that way.
+#[tokio::test]
+async fn a_plex_history_row_stamped_mid_play_is_the_live_listen() {
+    let db = testdb().await;
+    let artist = "久石譲, Royal Philharmonic Orchestra";
+    let start = 1_796_165_000;
+    let mut live = play("Reprise (from ‘Spirited Away’)", artist, start);
+    live.duration = Some(212);
+    live.source_id = "plex-155345-scrobble-1796165000".into();
+    assert!(bank(&db, &live).await);
+
+    let mut hist = play("Reprise (from ‘Spirited Away’)", artist, start + 106);
+    hist.duration = Some(212);
+    hist.source_id = format!("{}14747", crate::db::PLEX_HISTORY_PREFIX);
+    assert!(!bank(&db, &hist).await, "half a track after the live start is the same play");
+
+    // Anywhere inside the play, and a little past its end, is still it.
+    let mut late = hist.clone();
+    late.timestamp = start + 212 + 30;
+    late.source_id = format!("{}14748", crate::db::PLEX_HISTORY_PREFIX);
+    assert!(!bank(&db, &late).await, "anywhere inside the play is the same play");
+    assert_eq!(db.listen_count_and_latest(1).await.unwrap().0, 1);
+}
+
+/// The span is a Plex-history rule, not a wider window for everyone: the same
+/// title half a track later from any other source is still a second listen.
+#[tokio::test]
+async fn only_a_plex_history_row_is_matched_across_the_play() {
+    let db = testdb().await;
+    let mut live = play("Let Down", "Radiohead", 1_700_000_000);
+    live.duration = Some(299);
+    assert!(bank(&db, &live).await);
+
+    let mut other = play("Let Down", "Radiohead", 1_700_000_150);
+    other.duration = Some(299);
+    other.source_id = "navidrome-tr-1-1700000150".into();
+    assert!(bank(&db, &other).await, "a non-history row keeps the 60 s window");
+    assert_eq!(db.listen_count_and_latest(1).await.unwrap().0, 2);
+}
+
+/// A repeat the live path missed is still a listen. Played twice back to
+/// back, the second time between polls: its history row is half a track past
+/// its own start, which is past the end of the first play by more than the
+/// window, so it is not taken for the first play's echo.
+#[tokio::test]
+async fn a_back_to_back_repeat_from_plex_history_is_its_own_listen() {
+    let db = testdb().await;
+    let mut first = play("Let Down", "Radiohead", 1_700_000_000);
+    first.duration = Some(299);
+    first.source_id = "plex-109501-scrobble-1700000000".into();
+    assert!(bank(&db, &first).await);
+
+    // The second play starts at +299 and is marked played half way, at +448.
+    let mut again = play("Let Down", "Radiohead", 1_700_000_000 + 299 + 149);
+    again.duration = Some(299);
+    again.source_id = format!("{}14800", crate::db::PLEX_HISTORY_PREFIX);
+    assert!(bank(&db, &again).await, "the play after this one is not its echo");
+    assert_eq!(db.listen_count_and_latest(1).await.unwrap().0, 2);
+}
+
 /// The placeholder is treated as *unknown*, never as a wildcard that
 /// swallows anything nearby. Two genuinely different songs sharing a title
 /// inside the window — two covers back to back — are two listens, and

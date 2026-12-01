@@ -317,7 +317,7 @@ impl PlexTrack {
         // A history row carries Plex's own play-event id, which is stable
         // across walks; a live row has only the caller's suffix.
         let source_id = match &self.history_key {
-            Some(hk) => format!("plex-hist-{}", hk),
+            Some(hk) => format!("{}{}", crate::db::PLEX_HISTORY_PREFIX, hk),
             None => format!("plex-{}-{}", self.rating_key, source_id_suffix),
         };
 
@@ -856,7 +856,16 @@ const REPEAT_REWIND_MS: u64 = 20_000;
 /// endpoint. History is walked every 60s and returns the last 50 plays, so a
 /// track the live path already banked shows up there for the rest of the
 /// session — see `recent_scrobbles`.
-const HISTORY_SUPPRESS_SECS: u64 = 30 * 60;
+///
+/// **Longer than the hour each walk re-reads** ([`HISTORY_SLACK_SECS`]). It was
+/// thirty minutes, so for the second half of that hour every play the live
+/// path had banked came back as "new" and only `fuzzy_exists` stood between it
+/// and a second listen — which it then failed to catch, because a history row
+/// is stamped half a track after the live one (see `db::PLEX_HISTORY_PREFIX`).
+/// Both are fixed; this one keeps the common case from reaching the database
+/// at all. The span match is what holds after a restart, when this map starts
+/// empty, and when no newer play moves the walk's resume point along.
+const HISTORY_SUPPRESS_SECS: u64 = HISTORY_SLACK_SECS + 30 * 60;
 
 #[derive(Debug, Default)]
 pub struct SessionResult {

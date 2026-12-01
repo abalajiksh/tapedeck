@@ -8564,6 +8564,69 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/import/plex-duplicates:
+    get:
+      tags:
+      - Maintenance
+      summary: Plex plays held twice — preview.
+      description: |-
+        Before v0.136.0, a Plex play banked live was often banked again from
+        Plex's play history, which stamps a play partway through it rather than
+        at its start: the two copies landed too far apart to be recognised as one
+        listen, and both were forwarded. Plex no longer does this; this finds what
+        it left — each history copy inside a live play of the same track. Nothing
+        is changed.
+
+        `sample` lists every copy. The ones marked `forwarded` were also sent on
+        to your scrobbling services, and removing them here does not reach those.
+      operationId: plex_duplicates_preview
+      responses:
+        '200':
+          description: What would be removed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlexDoublesPreview'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Maintenance
+      summary: Plex plays held twice — remove.
+      description: |-
+        Deletes the history copies the preview listed and keeps the live listens,
+        which carry the audio quality and the track artist. Anything a copy knew
+        that its live listen did not is filled in first, never overwriting. A
+        liner note on a copy moves to the kept listen; a pair where both carry one
+        is left.
+
+        **`copies` must equal what a preview would say now.** If the history
+        changed since the preview, nothing is removed and the answer is `409` with
+        the current count.
+      operationId: plex_duplicates_remove
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemovePlexDuplicates'
+        required: true
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlexDoublesApplied'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: The count no longer matches; preview again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/playlist-targets:
     get:
       tags:
@@ -23430,6 +23493,108 @@ components:
           format: int64
         name:
           type: string
+    PlexDouble:
+      type: object
+      description: One copy and the live play it duplicates.
+      required:
+      - copy_id
+      - kept_id
+      - title
+      - artist
+      - copy_at
+      - kept_at
+      - forwarded
+      properties:
+        copy_id:
+          type: integer
+          format: int64
+          description: The history row that would be removed.
+        kept_id:
+          type: integer
+          format: int64
+          description: The live listen it duplicates, which stays.
+        title:
+          type: string
+        artist:
+          type: string
+        copy_at:
+          type: integer
+          format: int64
+          description: |-
+            When the history row says the play happened — partway through it.
+            Unix seconds.
+        kept_at:
+          type: integer
+          format: int64
+          description: When the play started. Unix seconds.
+        forwarded:
+          type: boolean
+          description: |-
+            Whether the copy was already sent on to Last.fm, Libre.fm or
+            ListenBrainz. Removing it here does not reach them.
+    PlexDoublesApplied:
+      type: object
+      description: What the repair did.
+      required:
+      - removed
+      - kept_for_notes
+      - notes_moved
+      properties:
+        removed:
+          type: integer
+          description: Copies deleted.
+          minimum: 0
+        kept_for_notes:
+          type: integer
+          description: |-
+            Copies left in place because both they and the play they duplicate
+            carry a liner note, and a note cannot be merged.
+          minimum: 0
+        notes_moved:
+          type: integer
+          description: Liner notes moved from a copy onto the play it duplicated.
+          minimum: 0
+    PlexDoublesDay:
+      type: object
+      description: Copies per day, by the live play's day in UTC.
+      required:
+      - day
+      - copies
+      properties:
+        day:
+          type: string
+          description: '`YYYY-MM-DD`.'
+        copies:
+          type: integer
+          minimum: 0
+    PlexDoublesPreview:
+      type: object
+      description: What the repair would remove. Nothing has been changed.
+      required:
+      - copies
+      - forwarded
+      - by_day
+      - sample
+      properties:
+        copies:
+          type: integer
+          description: History rows that duplicate a live listen. Pass this back to apply.
+          minimum: 0
+        forwarded:
+          type: integer
+          description: Of those, how many were already forwarded to a scrobbling service.
+          minimum: 0
+        by_day:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlexDoublesDay'
+        sample:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlexDouble'
+          description: |-
+            Every copy, oldest first: the forwarded ones are what has to be
+            removed from the services by hand.
     PluginLink:
       type: object
       description: A source's plugin token, without the token.
@@ -25056,6 +25221,18 @@ components:
         plays:
           type: integer
           format: int64
+    RemovePlexDuplicates:
+      type: object
+      description: 'What to remove: the preview''s count, said back.'
+      properties:
+        copies:
+          type:
+          - integer
+          - 'null'
+          description: |-
+            `copies` from the preview. **Required** — this deletes listens, so
+            an empty body is refused rather than read as "all of them".
+          minimum: 0
     RemoveSpotifyDuplicates:
       type: object
       description: 'What to remove: the preview''s count, said back.'
