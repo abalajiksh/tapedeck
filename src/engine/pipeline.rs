@@ -8,13 +8,17 @@ use tracing::{debug, error, info, warn};
 use crate::db::Database;
 use crate::models::{ListenDisposition, Play, PlaybackReport};
 use crate::musicbrainz::MusicBrainzClient;
-use crate::server::now_playing::{NowPlaying, NowPlayingRegistry, Progress};
+use crate::server::now_playing::{NowPlayingRegistry, Progress};
 use crate::sinks;
+use crate::sources::mediabrowser::MediaBrowserSessions;
+use crate::sources::plex::SessionResult;
+use crate::sources::roon::RoonZones;
 use crate::sources::{
     MediaBrowserSource, MusicSource, NavidromeSource, PlexFilters, PlexSource, RoonSource,
 };
 
 use super::enrichment::enrich_play;
+use super::live::{self, LiveEntry, LiveReading};
 
 /// How long a displaced ingest track waits before it is written off as a skip.
 ///
@@ -212,6 +216,187 @@ struct ActiveSource {
     /// Set after reporting a failure, so a source that stays down doesn't fill
     /// the log at every interval.
     error_logged: bool,
+}
+
+/// One source's answer, held for the slow half of the tick once its live
+/// reading has gone on the deck. Errors are strings by then: a boxed error is
+/// not `Send` and the reads run side by side.
+enum Fetched {
+    Plex(Result<SessionResult, String>),
+    MediaBrowser(Result<MediaBrowserSessions, String>),
+    /// Only the live read's outcome; the history walk happens afterwards.
+    Navidrome(Result<(), String>),
+    Roon(Result<RoonZones, String>),
+    Nothing,
+}
+
+/// Ask one source what is playing, and turn the answer into the shared
+/// [`LiveReading`]. This is the only per-source step of the live path: what
+/// happens to a reading is [`live::apply`], for every source alike.
+///
+/// `None` for the reading when the read failed, which is never an absence.
+async fn read_source(slot: &mut ActiveSource, db: &Database) -> (Fetched, Option<LiveReading>) {
+    let user_id = slot.user_id;
+    let sent = live::now_ms();
+    let kind = slot.kind.as_str();
+    let reading = |label: &'static str, entries: Vec<LiveEntry>| LiveReading {
+        user_id,
+        label,
+        measured_at_ms: sent,
+        entries,
+    };
+    // Read-only (`device_chain_by_key`, not `upsert_device`): the chain this
+    // listen *will* get, so Patch's live strip applies the same shared-chain
+    // rule the Reel does. Creating a device row is right once per banked
+    // listen and wrong every five seconds for something still playing.
+    let chain = |key: Option<String>| async move {
+        match key {
+            Some(k) => db
+                .device_chain_by_key(user_id, &k)
+                .await
+                .or_warn("read_source: device_chain_by_key")
+                .flatten(),
+            None => None,
+        }
+    };
+
+    if matches!(kind, "jellyfin" | "emby") {
+        let Some(jf) = slot.source.as_any_mut().downcast_mut::<MediaBrowserSource>() else {
+            return (Fetched::Nothing, None);
+        };
+        let label = jf.flavour().label();
+        let got = jf.fetch_sessions().await.map_err(|e| e.to_string());
+        let Ok(sessions) = &got else { return (Fetched::MediaBrowser(got), None) };
+        let mut entries = Vec::with_capacity(sessions.now_playing.len());
+        for t in &sessions.now_playing {
+            entries.push(LiveEntry {
+                play: t.play.clone(),
+                quality: t.quality.clone(),
+                progress: Progress::Reported { ms: t.position_ms },
+                paused: t.paused,
+                chain_id: chain(t.player.as_ref().map(|p| p.machine_id.clone())).await,
+            });
+        }
+        return (Fetched::MediaBrowser(got), Some(reading(label, entries)));
+    }
+    if kind == "navidrome" {
+        let Some(nd) = slot.source.as_any_mut().downcast_mut::<NavidromeSource>() else {
+            return (Fetched::Nothing, None);
+        };
+        // Only this source's own account counts — a shared Navidrome reports
+        // every user's playback, same as Plex.
+        let account = nd.username_owned();
+        return match nd.fetch_now_playing().await.map_err(|e| e.to_string()) {
+            Ok(all) => {
+                let entries = all
+                    .into_iter()
+                    .filter(|e| {
+                        e.username
+                            .as_deref()
+                            .map(|u| u.eq_ignore_ascii_case(&account))
+                            .unwrap_or(true)
+                    })
+                    .map(|e| LiveEntry {
+                        play: e.play,
+                        quality: None,
+                        // Subsonic's `getNowPlaying` answers `minutesAgo`, not
+                        // a playhead, and says nothing about a pause.
+                        progress: Progress::Unknown,
+                        paused: false,
+                        chain_id: None,
+                    })
+                    .collect();
+                (Fetched::Navidrome(Ok(())), Some(reading("Navidrome", entries)))
+            }
+            Err(e) => (Fetched::Navidrome(Err(e)), None),
+        };
+    }
+    if kind == "roon" {
+        let Some(roon) = slot.source.as_any_mut().downcast_mut::<RoonSource>() else {
+            return (Fetched::Nothing, None);
+        };
+        let got = roon.fetch_zones().await.map_err(|e| e.to_string());
+        let Ok(zones) = &got else { return (Fetched::Roon(got), None) };
+        let mut entries = Vec::with_capacity(zones.now_playing.len());
+        for t in &zones.now_playing {
+            entries.push(LiveEntry {
+                play: t.play.clone(),
+                quality: None,
+                // Roon's `seek_position` is whole seconds; that is all there is.
+                progress: Progress::Reported { ms: t.position * 1000 },
+                paused: t.paused,
+                // Roon's endpoint is the device — the only rung of the ladder a
+                // Roon listen ever reaches.
+                chain_id: chain(t.output.as_ref().map(|o| o.machine_id.clone())).await,
+            });
+        }
+        return (Fetched::Roon(got), Some(reading("Roon", entries)));
+    }
+
+    let Some(plex) = slot.source.as_any_mut().downcast_mut::<PlexSource>() else {
+        return (Fetched::Nothing, None);
+    };
+    let got = plex.fetch_sessions_extended(None).await.map_err(|e| e.to_string());
+    // A live read that failed inside an otherwise good poll is no reading:
+    // "Plex answered 401" must not clear the deck as though it said "stopped".
+    let Ok(result) =
+        got.as_ref().map_err(|_| ()).and_then(
+            |r| {
+                if r.live_error.is_none() {
+                    Ok(r)
+                } else {
+                    Err(())
+                }
+            },
+        )
+    else {
+        return (Fetched::Plex(got), None);
+    };
+    let mut entries = Vec::with_capacity(result.now_playing.len());
+    for t in &result.now_playing {
+        // Milliseconds, as Plex sends them: the hold rule compares reports a
+        // few hundred milliseconds apart.
+        let progress = Progress::Reported { ms: t.view_offset.unwrap_or(0) };
+        entries.push(LiveEntry {
+            play: t.to_play("np"),
+            quality: t.audio_quality.clone(),
+            progress,
+            paused: t.paused,
+            chain_id: chain(t.player.as_ref().map(|p| p.machine_id.clone())).await,
+        });
+    }
+    (Fetched::Plex(got), Some(reading("Plex", entries)))
+}
+
+/// Tell a user's own sinks about the tracks that just started on their deck.
+///
+/// Only on a change of track: Last.fm's and ListenBrainz's now-playing is a
+/// one-shot that expires on its own, so re-sending every poll is noise aimed
+/// at someone else's servers. `always_enrich` keeps each source's habit —
+/// Plex and Navidrome look every new track up, Jellyfin, Emby and Roon only
+/// one that came with no recording MBID.
+async fn forward_new_tracks(
+    db: &Arc<Database>,
+    mb_client: &Arc<MusicBrainzClient>,
+    lb_url: &str,
+    user_id: i64,
+    plays: Vec<Play>,
+    always_enrich: bool,
+) {
+    if plays.is_empty() {
+        return;
+    }
+    let user_sinks = sinks::sinks_for_user(db, user_id, lb_url)
+        .await
+        .or_warn("forward_new_tracks: sinks_for_user")
+        .unwrap_or_default();
+    for mut play in plays {
+        if always_enrich || play.mbid_recording.is_none() {
+            let album = play.album.clone();
+            enrich_play(mb_client, &mut play, album.as_deref()).await;
+        }
+        sinks::submit_now_playing(&user_sinks, &play).await;
+    }
 }
 
 /// Default per-source cadence, by kind. This is what the deck's latency is
@@ -648,65 +833,27 @@ impl ScrobbleEngine {
         info!("🛑 Scrobble engine stopped cleanly");
     }
 
-    /// Poll one Navidrome source: new scrobbles from its own history, plus
-    /// whatever the account is playing right now.
+    /// The rest of a Navidrome poll once its live reading reached the deck:
+    /// forwarding a new track, then new scrobbles from its own history.
     #[allow(clippy::too_many_arguments)]
-    async fn poll_navidrome(
+    async fn finish_navidrome(
         &mut self,
         i: usize,
+        live: Result<(), String>,
+        changed: Vec<Play>,
         db: &Arc<Database>,
         mb_client: &Arc<MusicBrainzClient>,
         lb_url: &str,
-        now_playing: &NowPlayingRegistry,
     ) {
         let (row_id, user_id) = (self.sources[i].row_id, self.sources[i].user_id);
+        if let Err(e) = live {
+            debug!("Navidrome now-playing failed for user {}: {}", user_id, e);
+        }
+        forward_new_tracks(db, mb_client, lb_url, user_id, changed, true).await;
+
         let Some(nd) = self.sources[i].source.as_any_mut().downcast_mut::<NavidromeSource>() else {
             return;
         };
-
-        // Only this source's own account counts — a shared Navidrome reports
-        // every user's playback, same as Plex.
-        let account = nd.username_owned();
-
-        match nd.fetch_now_playing().await {
-            Ok(entries) => {
-                let mine: Vec<_> = entries
-                    .into_iter()
-                    .filter(|e| {
-                        e.username
-                            .as_deref()
-                            .map(|u| u.eq_ignore_ascii_case(&account))
-                            .unwrap_or(true)
-                    })
-                    .collect();
-                if mine.is_empty() {
-                    now_playing.clear_user_source(user_id, "Navidrome");
-                }
-                for entry in mine {
-                    let mut play = entry.play.clone();
-                    // Deck first, network second: the registry needs nothing
-                    // from MusicBrainz, so enriching before writing it just
-                    // spent a rate-limited round trip on the user's latency.
-                    let changed = now_playing.set(
-                        user_id,
-                        // Subsonic's `getNowPlaying` answers `minutesAgo`,
-                        // not a playhead — there is nothing here to report.
-                        NowPlaying::from_play(&play, "Navidrome", None, Progress::Unknown),
-                    );
-                    if changed {
-                        let album = play.album.clone();
-                        enrich_play(mb_client, &mut play, album.as_deref()).await;
-                        let sinks = sinks::sinks_for_user(db, user_id, lb_url)
-                            .await
-                            .or_warn("poll_navidrome: sinks_for_user")
-                            .unwrap_or_default();
-                        sinks::submit_now_playing(&sinks, &play).await;
-                    }
-                }
-            }
-            Err(e) => debug!("Navidrome now-playing failed for user {}: {}", user_id, e),
-        }
-
         let from = nd.last_submission();
         match nd.fetch_scrobbles(from).await {
             Ok(plays) => {
@@ -784,13 +931,14 @@ impl ScrobbleEngine {
     /// the now-playing registry key and every log line name the server actually
     /// being polled — otherwise an Emby tick would clear a Jellyfin deck entry.
     #[allow(clippy::too_many_arguments)]
-    async fn poll_media_browser(
+    async fn finish_media_browser(
         &mut self,
         i: usize,
+        fetched: Result<MediaBrowserSessions, String>,
+        changed: Vec<Play>,
         db: &Arc<Database>,
         mb_client: &Arc<MusicBrainzClient>,
         lb_url: &str,
-        now_playing: &NowPlayingRegistry,
     ) {
         let (row_id, user_id) = (self.sources[i].row_id, self.sources[i].user_id);
         let Some(jf) = self.sources[i].source.as_any_mut().downcast_mut::<MediaBrowserSource>()
@@ -799,7 +947,7 @@ impl ScrobbleEngine {
         };
         let label = jf.flavour().label();
 
-        let sessions = match jf.fetch_sessions().await {
+        let sessions = match fetched {
             Ok(s) => {
                 if self.sources[i].error_logged {
                     info!("✅ {} recovered for user {}", label, user_id);
@@ -808,8 +956,7 @@ impl ScrobbleEngine {
                 let _ = db.record_source_poll(row_id, None).await;
                 s
             }
-            Err(e) => {
-                let msg = e.to_string();
+            Err(msg) => {
                 if !self.sources[i].error_logged {
                     error!("{} fetch failed for user {}: {}", label, user_id, msg);
                     self.sources[i].error_logged = true;
@@ -820,48 +967,7 @@ impl ScrobbleEngine {
                 return;
             }
         };
-
-        if sessions.now_playing.is_empty() {
-            now_playing.clear_user_source(user_id, label);
-        }
-
-        for track in &sessions.now_playing {
-            let mut play = track.play.clone();
-            let mut np = NowPlaying::from_play(
-                &play,
-                label,
-                track.quality.as_ref(),
-                Progress::Reported { ms: track.position_ms },
-            );
-            // The chain this listen *will* be attributed to, resolved the way
-            // the scrobble branch below resolves it — so Patch's live strip can
-            // apply the same shared-chain rule the Reel does, rather than a
-            // second rule invented for live entries.
-            //
-            // Read-only (`device_chain_by_key`, not `upsert_device`): creating
-            // a device row is right once per banked listen and wrong every five
-            // seconds for something still playing.
-            np.chain_id = match &track.player {
-                Some(p) => db
-                    .device_chain_by_key(user_id, &p.machine_id)
-                    .await
-                    .or_warn("poll_media_browser: device_chain_by_key")
-                    .flatten(),
-                None => None,
-            };
-            let changed = now_playing.set(user_id, np);
-            if changed {
-                if play.mbid_recording.is_none() {
-                    let album = play.album.clone();
-                    enrich_play(mb_client, &mut play, album.as_deref()).await;
-                }
-                let sinks = sinks::sinks_for_user(db, user_id, lb_url)
-                    .await
-                    .or_warn("poll_media_browser: sinks_for_user")
-                    .unwrap_or_default();
-                sinks::submit_now_playing(&sinks, &play).await;
-            }
-        }
+        forward_new_tracks(db, mb_client, lb_url, user_id, changed, false).await;
 
         for track in sessions.ready_to_scrobble {
             let mut play = track.play;
@@ -1021,20 +1127,17 @@ impl ScrobbleEngine {
     /// * **A Roon listen has no MBIDs at all**, so enrichment always runs. That
     ///   is the honest cost of the source, not something to work around.
     #[allow(clippy::too_many_arguments)]
-    async fn poll_roon(
+    async fn finish_roon(
         &mut self,
         i: usize,
+        fetched: Result<RoonZones, String>,
+        changed: Vec<Play>,
         db: &Arc<Database>,
         mb_client: &Arc<MusicBrainzClient>,
         lb_url: &str,
-        now_playing: &NowPlayingRegistry,
     ) {
         let (row_id, user_id) = (self.sources[i].row_id, self.sources[i].user_id);
-        let Some(roon) = self.sources[i].source.as_any_mut().downcast_mut::<RoonSource>() else {
-            return;
-        };
-
-        let zones = match roon.fetch_zones().await {
+        let zones = match fetched {
             Ok(z) => {
                 if self.sources[i].error_logged {
                     info!("✅ Roon recovered for user {}", user_id);
@@ -1043,8 +1146,7 @@ impl ScrobbleEngine {
                 let _ = db.record_source_poll(row_id, None).await;
                 z
             }
-            Err(e) => {
-                let msg = e.to_string();
+            Err(msg) => {
                 if !self.sources[i].error_logged {
                     error!("Roon fetch failed for user {}: {}", user_id, msg);
                     self.sources[i].error_logged = true;
@@ -1068,42 +1170,7 @@ impl ScrobbleEngine {
             }
         }
 
-        if zones.now_playing.is_empty() {
-            now_playing.clear_user_source(user_id, "Roon");
-        }
-
-        for track in &zones.now_playing {
-            let mut play = track.play.clone();
-            let mut np = NowPlaying::from_play(
-                &play,
-                "Roon",
-                None,
-                // Roon's `seek_position` is whole seconds; that is all there is.
-                Progress::Reported { ms: track.position * 1000 },
-            );
-            // Roon's endpoint is the device — the only rung of the ladder a
-            // Roon listen ever reaches.
-            np.chain_id = match &track.output {
-                Some(o) => db
-                    .device_chain_by_key(user_id, &o.machine_id)
-                    .await
-                    .or_warn("poll_roon: device_chain_by_key")
-                    .flatten(),
-                None => None,
-            };
-            let changed = now_playing.set(user_id, np);
-            if changed {
-                if play.mbid_recording.is_none() {
-                    let album = play.album.clone();
-                    enrich_play(mb_client, &mut play, album.as_deref()).await;
-                }
-                let sinks = sinks::sinks_for_user(db, user_id, lb_url)
-                    .await
-                    .or_warn("poll_roon: sinks_for_user")
-                    .unwrap_or_default();
-                sinks::submit_now_playing(&sinks, &play).await;
-            }
-        }
+        forward_new_tracks(db, mb_client, lb_url, user_id, changed, false).await;
 
         for track in zones.ready_to_scrobble {
             // A Core has several zones and the listen only says which endpoint
@@ -1241,6 +1308,7 @@ impl ScrobbleEngine {
         let now_playing = self.now_playing.clone();
         let now = now_secs();
 
+        let mut due = Vec::new();
         for i in 0..self.sources.len() {
             // A push-shaped source that has been told something changed is
             // polled now; everything else waits for its interval. `take_wakeup`
@@ -1250,324 +1318,48 @@ impl ScrobbleEngine {
                 continue;
             }
             self.sources[i].next_poll_at = now + self.sources[i].poll_interval;
+            due.push(i);
+        }
 
-            let (row_id, user_id) = (self.sources[i].row_id, self.sources[i].user_id);
-
-            if matches!(self.sources[i].kind.as_str(), "jellyfin" | "emby") {
-                self.poll_media_browser(i, &db, &mb_client, &lb_url, &now_playing).await;
-                continue;
-            }
-            if self.sources[i].kind == "navidrome" {
-                self.poll_navidrome(i, &db, &mb_client, &lb_url, &now_playing).await;
-                continue;
-            }
-            if self.sources[i].kind == "roon" {
-                self.poll_roon(i, &db, &mb_client, &lb_url, &now_playing).await;
-                continue;
-            }
-
-            let Some(plex) = self.sources[i].source.as_any_mut().downcast_mut::<PlexSource>()
-            else {
-                continue;
-            };
-
-            let session_result = match plex.fetch_sessions_extended(None).await {
-                Ok(r) => {
-                    // A poll can come back `Ok` and still have failed at one
-                    // half — the live read and the history walk fail
-                    // independently, and each reports rather than cancelling
-                    // the other. Treated exactly like a whole-poll failure from
-                    // here down, because to the operator it is one: the deck
-                    // goes dark either way, and `last_error` is what Operations
-                    // reads. Before this, a 401 on the live read was recorded
-                    // as a clean poll.
-                    match r.trouble() {
-                        None => {
-                            if self.sources[i].error_logged {
-                                info!("✅ Plex recovered for user {}", user_id);
-                                self.sources[i].error_logged = false;
-                            }
-                            let _ = db.record_source_poll(row_id, None).await;
-                        }
-                        Some(msg) => {
-                            if !self.sources[i].error_logged {
-                                error!("Plex trouble for user {}: {}", user_id, msg);
-                                self.sources[i].error_logged = true;
-                            } else {
-                                debug!("Plex still troubled for user {}: {}", user_id, msg);
-                            }
-                            let _ = db.record_source_poll(row_id, Some(&msg)).await;
-                        }
+        // Every due source is asked at once, and each answer goes on the deck
+        // the moment it lands (#60). Asked one after another, a stop on one
+        // server waited for every server asked before it — a history walk, a
+        // timeout — and the reading was stamped with the time it was written
+        // rather than the time it was true.
+        let mut fetched: Vec<(usize, Fetched, Vec<Play>)> = Vec::with_capacity(due.len());
+        {
+            let reads: Vec<_> = self
+                .sources
+                .iter_mut()
+                .enumerate()
+                .filter(|(i, _)| due.contains(i))
+                .map(|(i, slot)| {
+                    let db = db.clone();
+                    async move {
+                        let (f, reading) = read_source(slot, &db).await;
+                        (i, f, reading)
                     }
-                    r
+                })
+                .collect();
+            live::each_as_it_lands(reads, |(i, f, reading)| {
+                let changed = reading.map(|r| live::apply(&now_playing, r)).unwrap_or_default();
+                fetched.push((i, f, changed));
+            })
+            .await;
+        }
+        // The slow half — forwarding, banking, history — in the old order.
+        fetched.sort_by_key(|(i, ..)| *i);
+        for (i, f, changed) in fetched {
+            match f {
+                Fetched::Plex(r) => self.finish_plex(i, r, changed, &db, &mb_client, &lb_url).await,
+                Fetched::MediaBrowser(r) => {
+                    self.finish_media_browser(i, r, changed, &db, &mb_client, &lb_url).await
                 }
-                Err(e) => {
-                    // Logged once per outage, then quietly, so a server that is
-                    // off overnight doesn't produce hundreds of identical lines.
-                    let msg = e.to_string();
-                    if !self.sources[i].error_logged {
-                        error!("Error fetching Plex for user {}: {}", user_id, msg);
-                        self.sources[i].error_logged = true;
-                    } else {
-                        debug!("Plex still failing for user {}: {}", user_id, msg);
-                    }
-                    let _ = db.record_source_poll(row_id, Some(&msg)).await;
-                    continue;
+                Fetched::Navidrome(r) => {
+                    self.finish_navidrome(i, r, changed, &db, &mb_client, &lb_url).await
                 }
-            };
-
-            if session_result.now_playing.is_empty() {
-                // Authoritative "stopped" for this user's Plex — but only for
-                // Plex, so an ingest client reporting for the same user survives.
-                now_playing.clear_user_source(user_id, "Plex");
-            } else {
-                // Debug, not info: a track is now reported every tick for its
-                // whole length, so this fires once per poll while music plays.
-                debug!(
-                    "🎧 {} active Plex session(s) for user {}",
-                    session_result.now_playing.len(),
-                    user_id
-                );
-            }
-
-            for plex_track in &session_result.now_playing {
-                let mut play = plex_track.to_play("np");
-
-                // The owning user comes from the source row, not from matching
-                // the Plex account name against Tapedeck usernames.
-                // Milliseconds, as Plex sends them: the hold rule compares
-                // reports a few hundred milliseconds apart.
-                let progress = plex_track.view_offset.unwrap_or(0);
-                // Deck first. Enrichment is a rate-limited MusicBrainz round
-                // trip that the registry has no use for — only the sink payload
-                // does — so doing it first put a network wait between the user
-                // pressing play and the deck showing anything.
-                let mut np = NowPlaying::from_play(
-                    &play,
-                    "Plex",
-                    plex_track.audio_quality.as_ref(),
-                    Progress::Reported { ms: progress },
-                );
-                // See the note on the Jellyfin/Emby writer: the live entry
-                // carries the chain its eventual listen will get, resolved
-                // read-only, so Patch can apply one sharing rule rather than
-                // two.
-                np.chain_id = match &plex_track.player {
-                    Some(p) => db
-                        .device_chain_by_key(user_id, &p.machine_id)
-                        .await
-                        .or_warn("run_tick: device_chain_by_key")
-                        .flatten(),
-                    None => None,
-                };
-                let changed = now_playing.set(user_id, np);
-
-                if changed {
-                    enrich_play(&mb_client, &mut play, plex_track.album.as_deref()).await;
-                    let user_sinks = sinks::sinks_for_user(&db, user_id, &lb_url)
-                        .await
-                        .or_warn("run_tick: sinks_for_user")
-                        .unwrap_or_default();
-                    sinks::submit_now_playing(&user_sinks, &play).await;
-                }
-            }
-
-            if session_result.ready_to_scrobble.is_empty() {
-                continue;
-            }
-            info!(
-                "📀 Processing {} ready-to-scrobble track(s) for user {}",
-                session_result.ready_to_scrobble.len(),
-                user_id
-            );
-
-            // Borrowed again: the one from the fetch cannot live across the
-            // `self.sources[i]` writes above.
-            let Some(plex) = self.sources[i].source.as_any_mut().downcast_mut::<PlexSource>()
-            else {
-                continue;
-            };
-            let current_time = now_secs() as u64;
-            for mut plex_track in session_result.ready_to_scrobble {
-                let mut play = plex_track.to_play(&format!("scrobble-{}", current_time));
-
-                // A history row needs a library lookup for its duration and
-                // quality, but most rows of a catch-up walk are already stored
-                // under their own `plex-hist-` key. Ask that first, so only a
-                // row that might be new costs a request to Plex — then hydrate
-                // and dedup in full, since the fuzzy window reads the duration.
-                if plex_track.history_key.is_some() {
-                    match db.exists(user_id, &play.source_id, &play.source_name).await {
-                        Ok(true) => {
-                            debug!("Skipping already-scrobbled: {} - {}", play.artist, play.title);
-                            continue;
-                        }
-                        Ok(false) => {}
-                        Err(e) => {
-                            warn!(
-                                "Could not check for a duplicate ({}) — leaving it for the next tick",
-                                e
-                            );
-                            continue;
-                        }
-                    }
-                    plex.hydrate_from_library(&mut plex_track).await;
-                    play = plex_track.to_play(&format!("scrobble-{}", current_time));
-                }
-
-                // Dedup before enrichment, so a duplicate doesn't cost a
-                // MusicBrainz call.
-                let already_exists = match already_banked(&db, user_id, &play, false).await {
-                    Ok(d) => d,
-                    Err(e) => {
-                        warn!(
-                            "Could not check for a duplicate ({}) — leaving it for the next tick",
-                            e
-                        );
-                        continue;
-                    }
-                };
-                if already_exists {
-                    debug!("Skipping already-scrobbled: {} - {}", play.artist, play.title);
-                    continue;
-                }
-
-                // Plex's own MusicBrainz match, off the user's server: before
-                // enrichment, so a release id it already knows is one lookup
-                // not made.
-                plex.musicbrainz_ids(&plex_track).await.apply(&mut play);
-                enrich_play(&mb_client, &mut play, plex_track.album.as_deref()).await;
-
-                let quality_ref = plex_track.audio_quality.as_ref();
-                let quality_log = quality_ref
-                    .and_then(|q| q.quality_score)
-                    .map(|s| format!("{:.0}", s))
-                    .unwrap_or_else(|| "n/a".into());
-
-                // Register the player and let it carry the chain. A Plex listen
-                // has no token, so the ladder's first three rungs can never
-                // match; without a device it fell through all four and every
-                // Plex listen was stored with no signal chain at all. Binding a
-                // chain to "Plexamp on fedora" in the UI now attributes every
-                // listen from it, with nothing to configure per listen.
-                let (device_id, chain_id) = match &plex_track.player {
-                    Some(p) => {
-                        match db
-                            .upsert_device(
-                                user_id,
-                                &p.machine_id,
-                                p.name.as_deref(),
-                                p.platform.as_deref(),
-                                p.product.as_deref(),
-                            )
-                            .await
-                        {
-                            Ok(dev) => {
-                                let chain = db
-                                    .get_device_default_chain(user_id, dev)
-                                    .await
-                                    .or_warn("run_tick: get_device_default_chain")
-                                    .flatten();
-                                (Some(dev), chain)
-                            }
-                            Err(e) => {
-                                warn!("Could not record Plex player as a device: {}", e);
-                                (None, None)
-                            }
-                        }
-                    }
-                    // History rows have no player — nothing is playing by then.
-                    None => (None, None),
-                };
-
-                let listening_context = match chain_id {
-                    Some(cid) => db
-                        .get_chain(user_id, cid)
-                        .await
-                        .or_warn("run_tick: get_chain")
-                        .flatten()
-                        .map(|c| c.listening_context.as_str().to_string()),
-                    None => None,
-                };
-
-                match db
-                    .save_scrobble(
-                        user_id,
-                        &play,
-                        quality_ref,
-                        device_id,
-                        chain_id,
-                        None,
-                        listening_context.as_deref(),
-                        Some("Plex"),
-                        Some(row_id),
-                        ListenDisposition::LIVE,
-                    )
-                    .await
-                {
-                    Ok(true) => info!(
-                        "📥 Queued for user {}: {} - {} [quality: {}]",
-                        user_id, play.artist, play.title, quality_log
-                    ),
-                    Ok(false) => {}
-                    Err(e) => error!("Database error: {}", e),
-                }
-            }
-
-            // Tracks the listener moved on from before they ever counted.
-            // Plex keeps its own copy of the session state machine, so this
-            // mirrors the Jellyfin and Roon loops rather than sharing one.
-            for plex_track in session_result.skipped {
-                let listened_secs = plex_track.view_offset.unwrap_or(0) / 1000;
-                // The suffix carries the time, or skipping the same track
-                // twice would produce one `plex-<rk>-skip` both times and
-                // `exists` would drop the second permanently — the constant
-                // `source_id` bug Jellyfin repeats had before v0.30.0.
-                let play = plex_track.to_play(&format!("skip-{}", now_secs()));
-                let (device_id, chain_id) = match &plex_track.player {
-                    Some(p) => match db
-                        .upsert_device(
-                            user_id,
-                            &p.machine_id,
-                            p.name.as_deref(),
-                            p.platform.as_deref(),
-                            p.product.as_deref(),
-                        )
-                        .await
-                    {
-                        Ok(dev) => {
-                            let chain = db
-                                .get_device_default_chain(user_id, dev)
-                                .await
-                                .or_warn("run_tick: get_device_default_chain")
-                                .flatten();
-                            (Some(dev), chain)
-                        }
-                        Err(_) => (None, None),
-                    },
-                    None => (None, None),
-                };
-                let listening_context = match chain_id {
-                    Some(cid) => db
-                        .get_chain(user_id, cid)
-                        .await
-                        .or_warn("run_tick: get_chain")
-                        .flatten()
-                        .map(|c| c.listening_context.as_str().to_string()),
-                    None => None,
-                };
-                bank_skip(
-                    &db,
-                    user_id,
-                    &play,
-                    Some(listened_secs),
-                    device_id,
-                    chain_id,
-                    listening_context.as_deref(),
-                    "Plex",
-                    row_id,
-                )
-                .await;
+                Fetched::Roon(r) => self.finish_roon(i, r, changed, &db, &mb_client, &lb_url).await,
+                Fetched::Nothing => {}
             }
         }
 
@@ -1597,6 +1389,262 @@ impl ScrobbleEngine {
         if now >= self.next_backfill_at {
             self.next_backfill_at = now_secs() + BACKFILL_INTERVAL_SECS;
             self.run_backfills().await;
+        }
+    }
+
+    /// Everything a Plex poll does after its live reading reached the deck:
+    /// the poll outcome, forwarding a new track, and banking.
+    #[allow(clippy::too_many_arguments)]
+    async fn finish_plex(
+        &mut self,
+        i: usize,
+        fetched: Result<SessionResult, String>,
+        changed: Vec<Play>,
+        db: &Arc<Database>,
+        mb_client: &Arc<MusicBrainzClient>,
+        lb_url: &str,
+    ) {
+        let (row_id, user_id) = (self.sources[i].row_id, self.sources[i].user_id);
+        let session_result = match fetched {
+            Ok(r) => {
+                // A poll can come back `Ok` and still have failed at one
+                // half — the live read and the history walk fail
+                // independently, and each reports rather than cancelling
+                // the other. Treated exactly like a whole-poll failure from
+                // here down, because to the operator it is one: the deck
+                // goes dark either way, and `last_error` is what Operations
+                // reads. Before this, a 401 on the live read was recorded
+                // as a clean poll.
+                match r.trouble() {
+                    None => {
+                        if self.sources[i].error_logged {
+                            info!("✅ Plex recovered for user {}", user_id);
+                            self.sources[i].error_logged = false;
+                        }
+                        let _ = db.record_source_poll(row_id, None).await;
+                    }
+                    Some(msg) => {
+                        if !self.sources[i].error_logged {
+                            error!("Plex trouble for user {}: {}", user_id, msg);
+                            self.sources[i].error_logged = true;
+                        } else {
+                            debug!("Plex still troubled for user {}: {}", user_id, msg);
+                        }
+                        let _ = db.record_source_poll(row_id, Some(&msg)).await;
+                    }
+                }
+                r
+            }
+            Err(msg) => {
+                // Logged once per outage, then quietly, so a server that is
+                // off overnight doesn't produce hundreds of identical lines.
+                if !self.sources[i].error_logged {
+                    error!("Error fetching Plex for user {}: {}", user_id, msg);
+                    self.sources[i].error_logged = true;
+                } else {
+                    debug!("Plex still failing for user {}: {}", user_id, msg);
+                }
+                let _ = db.record_source_poll(row_id, Some(&msg)).await;
+                return;
+            }
+        };
+
+        // The deck already has this reading (`live::apply`); what is left is
+        // telling the user's sinks about a new track.
+        forward_new_tracks(db, mb_client, lb_url, user_id, changed, true).await;
+
+        if session_result.ready_to_scrobble.is_empty() {
+            return;
+        }
+        info!(
+            "📀 Processing {} ready-to-scrobble track(s) for user {}",
+            session_result.ready_to_scrobble.len(),
+            user_id
+        );
+
+        // The fetch's borrow ended with the read; this one is for hydration
+        // and Plex's own MusicBrainz ids.
+        let Some(plex) = self.sources[i].source.as_any_mut().downcast_mut::<PlexSource>() else {
+            return;
+        };
+        let current_time = now_secs() as u64;
+        for mut plex_track in session_result.ready_to_scrobble {
+            let mut play = plex_track.to_play(&format!("scrobble-{}", current_time));
+
+            // A history row needs a library lookup for its duration and
+            // quality, but most rows of a catch-up walk are already stored
+            // under their own `plex-hist-` key. Ask that first, so only a
+            // row that might be new costs a request to Plex — then hydrate
+            // and dedup in full, since the fuzzy window reads the duration.
+            if plex_track.history_key.is_some() {
+                match db.exists(user_id, &play.source_id, &play.source_name).await {
+                    Ok(true) => {
+                        debug!("Skipping already-scrobbled: {} - {}", play.artist, play.title);
+                        continue;
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        warn!(
+                            "Could not check for a duplicate ({}) — leaving it for the next tick",
+                            e
+                        );
+                        continue;
+                    }
+                }
+                plex.hydrate_from_library(&mut plex_track).await;
+                play = plex_track.to_play(&format!("scrobble-{}", current_time));
+            }
+
+            // Dedup before enrichment, so a duplicate doesn't cost a
+            // MusicBrainz call.
+            let already_exists = match already_banked(db, user_id, &play, false).await {
+                Ok(d) => d,
+                Err(e) => {
+                    warn!("Could not check for a duplicate ({}) — leaving it for the next tick", e);
+                    continue;
+                }
+            };
+            if already_exists {
+                debug!("Skipping already-scrobbled: {} - {}", play.artist, play.title);
+                continue;
+            }
+
+            // Plex's own MusicBrainz match, off the user's server: before
+            // enrichment, so a release id it already knows is one lookup
+            // not made.
+            plex.musicbrainz_ids(&plex_track).await.apply(&mut play);
+            enrich_play(mb_client, &mut play, plex_track.album.as_deref()).await;
+
+            let quality_ref = plex_track.audio_quality.as_ref();
+            let quality_log = quality_ref
+                .and_then(|q| q.quality_score)
+                .map(|s| format!("{:.0}", s))
+                .unwrap_or_else(|| "n/a".into());
+
+            // Register the player and let it carry the chain. A Plex listen
+            // has no token, so the ladder's first three rungs can never
+            // match; without a device it fell through all four and every
+            // Plex listen was stored with no signal chain at all. Binding a
+            // chain to "Plexamp on fedora" in the UI now attributes every
+            // listen from it, with nothing to configure per listen.
+            let (device_id, chain_id) = match &plex_track.player {
+                Some(p) => {
+                    match db
+                        .upsert_device(
+                            user_id,
+                            &p.machine_id,
+                            p.name.as_deref(),
+                            p.platform.as_deref(),
+                            p.product.as_deref(),
+                        )
+                        .await
+                    {
+                        Ok(dev) => {
+                            let chain = db
+                                .get_device_default_chain(user_id, dev)
+                                .await
+                                .or_warn("run_tick: get_device_default_chain")
+                                .flatten();
+                            (Some(dev), chain)
+                        }
+                        Err(e) => {
+                            warn!("Could not record Plex player as a device: {}", e);
+                            (None, None)
+                        }
+                    }
+                }
+                // History rows have no player — nothing is playing by then.
+                None => (None, None),
+            };
+
+            let listening_context = match chain_id {
+                Some(cid) => db
+                    .get_chain(user_id, cid)
+                    .await
+                    .or_warn("run_tick: get_chain")
+                    .flatten()
+                    .map(|c| c.listening_context.as_str().to_string()),
+                None => None,
+            };
+
+            match db
+                .save_scrobble(
+                    user_id,
+                    &play,
+                    quality_ref,
+                    device_id,
+                    chain_id,
+                    None,
+                    listening_context.as_deref(),
+                    Some("Plex"),
+                    Some(row_id),
+                    ListenDisposition::LIVE,
+                )
+                .await
+            {
+                Ok(true) => info!(
+                    "📥 Queued for user {}: {} - {} [quality: {}]",
+                    user_id, play.artist, play.title, quality_log
+                ),
+                Ok(false) => {}
+                Err(e) => error!("Database error: {}", e),
+            }
+        }
+
+        // Tracks the listener moved on from before they ever counted.
+        // Plex keeps its own copy of the session state machine, so this
+        // mirrors the Jellyfin and Roon loops rather than sharing one.
+        for plex_track in session_result.skipped {
+            let listened_secs = plex_track.view_offset.unwrap_or(0) / 1000;
+            // The suffix carries the time, or skipping the same track
+            // twice would produce one `plex-<rk>-skip` both times and
+            // `exists` would drop the second permanently — the constant
+            // `source_id` bug Jellyfin repeats had before v0.30.0.
+            let play = plex_track.to_play(&format!("skip-{}", now_secs()));
+            let (device_id, chain_id) = match &plex_track.player {
+                Some(p) => match db
+                    .upsert_device(
+                        user_id,
+                        &p.machine_id,
+                        p.name.as_deref(),
+                        p.platform.as_deref(),
+                        p.product.as_deref(),
+                    )
+                    .await
+                {
+                    Ok(dev) => {
+                        let chain = db
+                            .get_device_default_chain(user_id, dev)
+                            .await
+                            .or_warn("run_tick: get_device_default_chain")
+                            .flatten();
+                        (Some(dev), chain)
+                    }
+                    Err(_) => (None, None),
+                },
+                None => (None, None),
+            };
+            let listening_context = match chain_id {
+                Some(cid) => db
+                    .get_chain(user_id, cid)
+                    .await
+                    .or_warn("run_tick: get_chain")
+                    .flatten()
+                    .map(|c| c.listening_context.as_str().to_string()),
+                None => None,
+            };
+            bank_skip(
+                db,
+                user_id,
+                &play,
+                Some(listened_secs),
+                device_id,
+                chain_id,
+                listening_context.as_deref(),
+                "Plex",
+                row_id,
+            )
+            .await;
         }
     }
 

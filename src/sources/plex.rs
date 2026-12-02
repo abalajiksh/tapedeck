@@ -145,6 +145,10 @@ pub struct PlexTrack {
     /// maps onto `devices` exactly, which makes the device rung reachable.
     /// History rows have no player — nothing is playing by then.
     pub player: Option<PlexPlayer>,
+    /// Whether the player said it was anything but `playing` (paused or
+    /// buffering) when this was read. Live sessions only; the deck holds its
+    /// clock while it is set. History rows are never paused.
+    pub paused: bool,
 }
 
 /// An account on the Plex server — the server owner plus any managed or shared
@@ -226,6 +230,7 @@ impl PlexTrack {
                     product: p.product.clone(),
                 })
             }),
+            paused: false,
         })
     }
 
@@ -248,6 +253,7 @@ impl PlexTrack {
             plex_user: None,
             plex_account_id: h.account_id,
             player: None,
+            paused: false,
         })
     }
 
@@ -2049,8 +2055,12 @@ impl PlexSource {
             // mark, and the pipeline reads an empty session list as
             // "stopped" — so the deck went blank for the back half of every
             // track and fell back to the last listen.
-            let np = is_playing;
-            (ready, np)
+            //
+            // Paused and buffering sessions are reported too, marked as such.
+            // Leaving them out made a pause read as "nothing is playing", so
+            // the deck went blank on every pause and a paused track's clock
+            // was never held (#60).
+            (ready, true)
         };
 
         if should_scrobble {
@@ -2067,6 +2077,8 @@ impl PlexSource {
         }
         if needs_np {
             debug!("Track now playing: '{}' by '{}'", track.title, track.artist);
+            let mut track = track;
+            track.paused = !is_playing;
             result.now_playing.push(track);
         }
     }
@@ -2706,6 +2718,7 @@ mod tests {
             plex_account_id: None,
             history_key: None,
             player: None,
+            paused: false,
         }
     }
 
@@ -3171,10 +3184,14 @@ mod tests {
         assert!(r.ready_to_scrobble.is_empty());
         assert_eq!(r.now_playing.len(), 1);
 
-        // Paused stays off the deck — an idle session is a stopped one.
+        // Paused is reported, marked paused. Leaving it out made every pause
+        // read as a stop (#60); how long a pause may hold the deck is the
+        // registry's rule (`PAUSE_KEEP_SECS`), not this state machine's.
         let mut r = SessionResult::default();
         src.process_live_track(track(270_000), false, &mut r).await;
-        assert!(r.now_playing.is_empty());
+        assert_eq!(r.now_playing.len(), 1);
+        assert!(r.now_playing[0].paused);
+        assert!(r.ready_to_scrobble.is_empty(), "a pause never banks anything");
     }
 
     /// A track on repeat keeps the same `sessionKey` *and* `ratingKey`, so the

@@ -500,6 +500,9 @@ pub struct MediaBrowserTrack {
     /// therefore a signal chain. `None` only when the server reported no
     /// `DeviceId` at all.
     pub player: Option<MediaBrowserPlayer>,
+    /// Whether the server says the session is paused. The deck holds its clock
+    /// while it is set; the tracker already refuses to count a paused track.
+    pub paused: bool,
 }
 
 #[derive(Debug, Default)]
@@ -738,7 +741,12 @@ impl MediaBrowserSource {
             let position_ms = ticks / (TICKS_PER_SECOND / 1000);
             let duration = item.run_time_ticks.map(|t| t / TICKS_PER_SECOND);
 
+            // A paused track is still "now playing" for the deck, but its
+            // position isn't advancing, so it shouldn't cross the threshold.
+            let paused = session.play_state.as_ref().and_then(|p| p.is_paused).unwrap_or(false);
+
             let track = MediaBrowserTrack {
+                paused,
                 quality: Self::extract_quality(
                     item,
                     session.transcoding_info.as_ref(),
@@ -751,10 +759,6 @@ impl MediaBrowserSource {
                 player: Self::to_player(&session),
             };
             live_sessions.push(session.id.clone());
-
-            // A paused track is still "now playing" for the deck, but its
-            // position isn't advancing, so it shouldn't cross the threshold.
-            let paused = session.play_state.as_ref().and_then(|p| p.is_paused).unwrap_or(false);
 
             let observed = self.tracker.observe(
                 &session.id,
