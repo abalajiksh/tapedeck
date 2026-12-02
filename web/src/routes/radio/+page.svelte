@@ -72,6 +72,11 @@
 
 	// Preset editor
 	let editing = false;
+	// The preset the editor was opened for. Save writes to it and nothing
+	// else, and the editor closes if the selection moves on: adding a
+	// station selects it, and used to leave A's edits pointed at B (#64).
+	let editId: number | null = null;
+	let editBand = '';
 	let editDial = '';
 	let editCity = '';
 	let editName = '';
@@ -495,9 +500,13 @@
 		}
 	}
 
+	$: if (editing && sel?.id !== editId) editing = false;
+
 	function openEditor() {
 		if (!sel) return;
 		editing = !editing;
+		editId = sel.id;
+		editBand = sel.band;
 		editDial = sel.dial ?? '';
 		editCity = sel.city ?? '';
 		editName = sel.name;
@@ -505,12 +514,12 @@
 		editLogo = sel.logo ?? '';
 	}
 	async function saveEdit() {
-		if (!sel) return;
+		if (!editing || editId === null) return;
 		busy = true;
 		try {
 			await api.updateRadioPreset(
-				sel.id,
-				sel.band === 'web'
+				editId,
+				editBand === 'web'
 					? { name: editName.trim(), homepage: editHomepage.trim() || null, logo: editLogo.trim() || null }
 					: { dial: editDial.trim() || null, city: editCity.trim() || null }
 			);

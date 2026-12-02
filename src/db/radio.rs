@@ -266,35 +266,65 @@ impl Database {
     /// Rename a web station or change its homepage or logo. `false` when there
     /// is no such web preset for this user — an FM or DAB preset is named by
     /// the station list and is not changed here.
+    ///
+    /// Writes only the columns the change names, one statement each, in one
+    /// transaction (#64). It used to read the row and write all three back, so
+    /// a rename that overlapped a logo change put the old logo back.
     pub async fn update_web_preset(
         &self,
         user_id: i64,
         id: i64,
         change: &WebStationChange<'_>,
     ) -> Result<bool, sqlx::Error> {
-        let Some(current) = self.radio_preset(user_id, id).await? else { return Ok(false) };
-        if !current.is_web() {
-            return Ok(false);
-        }
-        let name = change.name.unwrap_or(&current.name);
-        let homepage = change.homepage.unwrap_or(current.homepage.as_deref());
-        let logo = change.logo.unwrap_or(current.logo.as_deref());
-        sqlx::query(&crate::sql!(
-            "UPDATE radio_presets SET name = ?, homepage = ?, logo = ?
-             WHERE user_id = ? AND id = ? AND band = 'web'"
+        let mut tx = self.pool.begin().await?;
+        let found: Option<(i64,)> = sqlx::query_as(&crate::sql!(
+            "SELECT id FROM radio_presets WHERE user_id = ? AND id = ? AND band = 'web'"
         ))
-        .bind(name)
-        .bind(homepage)
-        .bind(logo)
         .bind(user_id)
         .bind(id)
-        .execute(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
+        if found.is_none() {
+            return Ok(false);
+        }
+        if let Some(name) = change.name {
+            sqlx::query(&crate::sql!(
+                "UPDATE radio_presets SET name = ? WHERE user_id = ? AND id = ?"
+            ))
+            .bind(name)
+            .bind(user_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if let Some(homepage) = change.homepage {
+            sqlx::query(&crate::sql!(
+                "UPDATE radio_presets SET homepage = ? WHERE user_id = ? AND id = ?"
+            ))
+            .bind(homepage)
+            .bind(user_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if let Some(logo) = change.logo {
+            sqlx::query(&crate::sql!(
+                "UPDATE radio_presets SET logo = ? WHERE user_id = ? AND id = ?"
+            ))
+            .bind(logo)
+            .bind(user_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
         Ok(true)
     }
 
     /// Change where a preset sits. Each `Some` is a change (`Some(None)`
     /// clears); `None` leaves the field alone.
+    ///
+    /// Like `update_web_preset`, writes only what it is given (#64).
     pub async fn update_radio_preset(
         &self,
         user_id: i64,
@@ -303,20 +333,48 @@ impl Database {
         city: Option<Option<&str>>,
         position: Option<i64>,
     ) -> Result<bool, sqlx::Error> {
-        let Some(current) = self.radio_preset(user_id, id).await? else { return Ok(false) };
-        let dial = dial.unwrap_or(current.dial.as_deref());
-        let city = city.unwrap_or(current.city.as_deref());
-        let position = position.unwrap_or(current.position);
-        sqlx::query(&crate::sql!(
-            "UPDATE radio_presets SET dial = ?, city = ?, position = ? WHERE user_id = ? AND id = ?"
+        let mut tx = self.pool.begin().await?;
+        let found: Option<(i64,)> = sqlx::query_as(&crate::sql!(
+            "SELECT id FROM radio_presets WHERE user_id = ? AND id = ?"
         ))
-        .bind(dial)
-        .bind(city)
-        .bind(position)
         .bind(user_id)
         .bind(id)
-        .execute(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
+        if found.is_none() {
+            return Ok(false);
+        }
+        if let Some(dial) = dial {
+            sqlx::query(&crate::sql!(
+                "UPDATE radio_presets SET dial = ? WHERE user_id = ? AND id = ?"
+            ))
+            .bind(dial)
+            .bind(user_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if let Some(city) = city {
+            sqlx::query(&crate::sql!(
+                "UPDATE radio_presets SET city = ? WHERE user_id = ? AND id = ?"
+            ))
+            .bind(city)
+            .bind(user_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if let Some(position) = position {
+            sqlx::query(&crate::sql!(
+                "UPDATE radio_presets SET position = ? WHERE user_id = ? AND id = ?"
+            ))
+            .bind(position)
+            .bind(user_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
         Ok(true)
     }
 

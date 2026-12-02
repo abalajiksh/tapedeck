@@ -14127,3 +14127,78 @@ async fn ddl_on_another_connection_sees_a_stale_schema() {
     assert_eq!(n, 1, "IF NOT EXISTS created it on the new table");
 }
 
+/// A preset edit writes only the fields it names (#64). It used to read the
+/// row and write every field back, so a rename overlapping a logo change put
+/// the old logo back. A trigger records every write to a column, whatever the
+/// value, which is what makes "never touched" observable.
+#[tokio::test]
+async fn a_preset_edit_writes_only_the_fields_it_names() {
+    let db = testdb().await;
+    let me = db.create_user("ashwin", None, "x", "admin").await.unwrap();
+    let web = db
+        .add_web_preset(
+            me,
+            &NewWebStation {
+                station_id: "web-0123456789ab",
+                name: "Groove Salad",
+                stream_url: "https://a.example/s",
+                homepage: Some("https://soma.example"),
+                logo: Some("https://soma.example/logo.png"),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let fm = db
+        .add_radio_preset(me, "de0.d3c3", "MDR KULTUR", None, "fm", Some("94.4"), Some("Leipzig"))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut conn = db.pool.acquire().await.unwrap();
+    for stmt in [
+        "CREATE TABLE preset_writes (col TEXT)",
+        "CREATE TRIGGER w_name AFTER UPDATE OF name ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('name'); END",
+        "CREATE TRIGGER w_home AFTER UPDATE OF homepage ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('homepage'); END",
+        "CREATE TRIGGER w_logo AFTER UPDATE OF logo ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('logo'); END",
+        "CREATE TRIGGER w_dial AFTER UPDATE OF dial ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('dial'); END",
+        "CREATE TRIGGER w_city AFTER UPDATE OF city ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('city'); END",
+        "CREATE TRIGGER w_pos AFTER UPDATE OF position ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('position'); END",
+    ] {
+        sqlx::query(stmt).execute(&mut *conn).await.unwrap();
+    }
+    drop(conn);
+    let writes = || async {
+        let rows: Vec<(String,)> =
+            sqlx::query_as("SELECT col FROM preset_writes").fetch_all(&db.pool).await.unwrap();
+        sqlx::query("DELETE FROM preset_writes").execute(&db.pool).await.unwrap();
+        rows.into_iter().map(|(c,)| c).collect::<Vec<_>>()
+    };
+
+    let rename =
+        WebStationChange { name: Some("Groove Salad (SomaFM)"), homepage: None, logo: None };
+    assert!(db.update_web_preset(me, web.id, &rename).await.unwrap());
+    assert_eq!(writes().await, ["name"]);
+
+    let clear_logo = WebStationChange { name: None, homepage: None, logo: Some(None) };
+    assert!(db.update_web_preset(me, web.id, &clear_logo).await.unwrap());
+    assert_eq!(writes().await, ["logo"]);
+    let now = db.radio_preset(me, web.id).await.unwrap().unwrap();
+    assert_eq!(now.name, "Groove Salad (SomaFM)");
+    assert_eq!(now.homepage.as_deref(), Some("https://soma.example"));
+    assert_eq!(now.logo, None);
+
+    assert!(db.update_radio_preset(me, fm.id, None, None, Some(7)).await.unwrap());
+    assert_eq!(writes().await, ["position"]);
+    assert!(db.update_radio_preset(me, fm.id, Some(Some("95.8")), None, None).await.unwrap());
+    assert_eq!(writes().await, ["dial"]);
+    let fm = db.radio_preset(me, fm.id).await.unwrap().unwrap();
+    assert_eq!(
+        (fm.dial.as_deref(), fm.city.as_deref(), fm.position),
+        (Some("95.8"), Some("Leipzig"), 7)
+    );
+
+    // An FM preset is not a web preset; another user's preset is nobody's.
+    assert!(!db.update_web_preset(me, fm.id, &rename).await.unwrap());
+    assert!(!db.update_radio_preset(me + 1, fm.id, None, None, Some(1)).await.unwrap());
+    assert!(writes().await.is_empty());
+}
