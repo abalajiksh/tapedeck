@@ -7,6 +7,7 @@ mod connections;
 pub mod crate_shelf;
 pub mod everynoise;
 mod export;
+pub mod forwarded;
 pub mod import;
 pub mod ingest;
 pub mod insights;
@@ -105,8 +106,9 @@ pub struct AppState {
     pub login_limiter: Arc<ratelimit::RateLimiter>,
     /// Max rows an in-memory analytics pass will load (scaled to host RAM).
     pub analytics_row_cap: i64,
-    /// Only trust `X-Forwarded-For` for the client IP when behind a known proxy.
-    pub trust_proxy: bool,
+    /// Which forwarded headers to believe: none unless `trust_proxy` is on,
+    /// and then only what the declared number of proxies appended.
+    pub proxy: forwarded::ProxyTrust,
     /// What this instance is reached at from outside, when the operator has
     /// said. Empty means `server::mcp::public_origin` derives it. Published as
     /// the OAuth issuer, so a wrong value breaks the whole flow.

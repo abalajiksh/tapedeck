@@ -158,23 +158,22 @@ pub fn public_origin(state: &AppState, headers: &HeaderMap) -> String {
         return state.public_url.clone();
     }
 
-    let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
-    let first = |v: &str| v.split(',').next().unwrap_or("").trim().to_string();
-
+    // The forwarded host and scheme are believed only as far as the declared
+    // proxies vouch for them (`server::forwarded`, #72).
     let host = state
-        .trust_proxy
-        .then(|| get("x-forwarded-host").map(first))
-        .flatten()
-        .or_else(|| get("host").map(str::to_string))
+        .proxy
+        .host(headers)
+        .or_else(|| headers.get("host").and_then(|v| v.to_str().ok()).map(str::to_string))
         .filter(|h| !h.is_empty())
         .unwrap_or_else(|| "localhost".into());
 
-    let scheme = state
-        .trust_proxy
-        .then(|| get("x-forwarded-proto").map(first))
-        .flatten()
-        .filter(|s| s == "http" || s == "https")
-        .unwrap_or_else(|| if is_private_host(&host) { "http".into() } else { "https".into() });
+    let scheme = state.proxy.scheme(headers).unwrap_or_else(|| {
+        if is_private_host(&host) {
+            "http".into()
+        } else {
+            "https".into()
+        }
+    });
 
     format!("{scheme}://{host}")
 }

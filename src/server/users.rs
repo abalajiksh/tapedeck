@@ -42,18 +42,13 @@ fn forbidden(action: &str) -> axum::response::Response {
 /// proxy (Cloudflare Tunnel, nginx, Caddy) the origin sees plain HTTP while the
 /// browser is on HTTPS, so we read `X-Forwarded-Proto`.
 ///
-/// Only trusted when `trust_proxy` is set: otherwise anyone could send the
-/// header directly. With it off we leave `Secure` unset, which keeps a
+/// Only trusted when `trust_proxy` is set, and then only the entry the
+/// declared proxies added (`server::forwarded`): otherwise anyone could send
+/// the header directly. With it off we leave `Secure` unset, which keeps a
 /// plain-HTTP LAN deployment working — setting it there would make the cookie
 /// unusable and lock everyone out.
-fn cookie_is_secure(headers: &HeaderMap, trust_proxy: bool) -> bool {
-    trust_proxy
-        && headers
-            .get("x-forwarded-proto")
-            .and_then(|v| v.to_str().ok())
-            // May be a comma-separated chain; the first hop is the client's.
-            .map(|v| v.split(',').next().unwrap_or("").trim().eq_ignore_ascii_case("https"))
-            .unwrap_or(false)
+fn cookie_is_secure(headers: &HeaderMap, proxy: super::forwarded::ProxyTrust) -> bool {
+    proxy.scheme(headers).is_some_and(|s| s == "https")
 }
 
 fn session_set_cookie(token: &str, secure: bool) -> HeaderValue {
@@ -273,7 +268,7 @@ async fn setup(
     let mut resp_headers = HeaderMap::new();
     resp_headers.insert(
         header::SET_COOKIE,
-        session_set_cookie(&session_token, cookie_is_secure(&headers, state.trust_proxy)),
+        session_set_cookie(&session_token, cookie_is_secure(&headers, state.proxy)),
     );
 
     (
@@ -296,22 +291,19 @@ struct LoginRequest {
     password: String,
 }
 
-/// Client key for rate limiting. `X-Forwarded-For` is only trusted when the
-/// instance is configured to sit behind a proxy — otherwise a direct client
-/// could spoof the header and evade the throttle, so we use the socket IP.
-fn client_key(headers: &HeaderMap, addr: SocketAddr, trust_proxy: bool) -> String {
-    if trust_proxy {
-        if let Some(ip) = headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.split(',').next())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-        {
-            return ip;
-        }
-    }
-    addr.ip().to_string()
+/// The throttle's keys for a sign-in: the client's address, and the account.
+///
+/// The address is the socket's, or what the trusted proxies appended to
+/// `X-Forwarded-For` (`server::forwarded`) — never the client's own left-most
+/// entry, which made every guess a fresh key (#72). The account key stops a
+/// guesser who does rotate addresses from working on one account forever.
+fn login_keys(
+    headers: &HeaderMap,
+    addr: SocketAddr,
+    proxy: super::forwarded::ProxyTrust,
+    username: &str,
+) -> [String; 2] {
+    [proxy.client_ip(headers, addr.ip()), format!("account:{}", username.trim().to_lowercase())]
 }
 
 /// Sign in.
@@ -331,8 +323,8 @@ fn client_key(headers: &HeaderMap, addr: SocketAddr, trust_proxy: bool) -> Strin
         (status = 200, description = "Signed in. Sets `td_session`.", body = SignedIn),
         (status = 401, description = "Bad credentials, or the account is disabled.",
             body = ErrorResponse),
-        (status = 429, description = "Too many failed attempts from this address. \
-            `Retry-After` says how long to wait.", body = ErrorResponse),
+        (status = 429, description = "Too many failed attempts from this address, or \
+            on this account. `Retry-After` says how long to wait.", body = ErrorResponse),
     )
 )]
 async fn login(
@@ -341,8 +333,9 @@ async fn login(
     headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> impl IntoResponse {
-    let key = client_key(&headers, addr, state.trust_proxy);
-    if let Some(retry_after) = state.login_limiter.blocked_for(&key) {
+    let keys = login_keys(&headers, addr, state.proxy, &body.username);
+    if let Some(retry_after) = keys.iter().filter_map(|k| state.login_limiter.blocked_for(k)).max()
+    {
         return (
             StatusCode::TOO_MANY_REQUESTS,
             [(header::RETRY_AFTER, retry_after.to_string())],
@@ -357,7 +350,9 @@ async fn login(
     let user = match state.db.authenticate(&body.username, &body.password).await {
         Ok(Some(u)) => u,
         Ok(None) => {
-            state.login_limiter.record_failure(&key);
+            for k in &keys {
+                state.login_limiter.record_failure(k);
+            }
             return (
                 StatusCode::UNAUTHORIZED,
                 Json(ErrorResponse { code: 401, error: "Invalid username or password".into() }),
@@ -372,7 +367,9 @@ async fn login(
                 .into_response()
         }
     };
-    state.login_limiter.reset(&key);
+    for k in &keys {
+        state.login_limiter.reset(k);
+    }
 
     let session_token = match state.db.create_web_session(user.user_id).await {
         Ok(t) => t,
@@ -386,7 +383,7 @@ async fn login(
     };
 
     // Read the *request* headers for the proto before building the response set.
-    let secure = cookie_is_secure(&headers, state.trust_proxy);
+    let secure = cookie_is_secure(&headers, state.proxy);
     let mut resp_headers = HeaderMap::new();
     resp_headers.insert(header::SET_COOKIE, session_set_cookie(&session_token, secure));
 
@@ -427,10 +424,8 @@ async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl 
     }
 
     let mut resp_headers = HeaderMap::new();
-    resp_headers.insert(
-        header::SET_COOKIE,
-        session_clear_cookie(cookie_is_secure(&headers, state.trust_proxy)),
-    );
+    resp_headers
+        .insert(header::SET_COOKIE, session_clear_cookie(cookie_is_secure(&headers, state.proxy)));
 
     (StatusCode::OK, resp_headers, OkResponse::new("logged out"))
 }
@@ -1524,7 +1519,7 @@ async fn change_password(
         warn!("Could not clear sessions after a password change: {}", e);
     }
 
-    let secure = cookie_is_secure(&headers, state.trust_proxy);
+    let secure = cookie_is_secure(&headers, state.proxy);
     match state.db.create_web_session(user.user_id).await {
         Ok(token) => {
             let mut out = (StatusCode::OK, OkResponse::new("updated")).into_response();

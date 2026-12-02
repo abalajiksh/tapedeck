@@ -101,6 +101,7 @@ These are the ones you're likely to touch:
 |---|---|
 | `MUSICBRAINZ_CONTACT` | Your email or URL. Without it, MusicBrainz and cover-art lookups stay off. |
 | `PUBLIC_URL`, `TRUST_PROXY` | Set both behind an HTTPS reverse proxy. |
+| `TAPEDECK_TRUSTED_PROXY_HOPS` | With `TRUST_PROXY`: how many proxies are in front (default 1). Set 2 for two that both append to `X-Forwarded-For`. |
 | `TAPEDECK_SOURCE_NETWORKS` | Private networks a member's media server may live on, e.g. `192.168.1.0/24`. |
 | `DATABASE_URL` | SQLite file (default) or a Postgres URL for a Postgres build. |
 | `PORT`, `HOST` | Default `8080` on `0.0.0.0`. |

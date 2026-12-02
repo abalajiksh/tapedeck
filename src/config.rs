@@ -30,6 +30,10 @@ pub struct ServerConfig {
     pub port: u16,
     pub host: String,
     pub trust_proxy: bool,
+    /// How many reverse proxies sit in front of Tapedeck, when `trust_proxy`
+    /// is on. The client is the address this many entries from the right of
+    /// `X-Forwarded-For`; see `server::forwarded`.
+    pub trusted_proxy_hops: usize,
     /// The address this instance is reached at from outside, when it differs
     /// from what the origin can see — `https://tapedeck.example.com`.
     ///
@@ -127,6 +131,7 @@ struct TomlServer {
     port: u16,
     host: String,
     trust_proxy: bool,
+    trusted_proxy_hops: usize,
     public_url: String,
     secret_key_path: String,
 }
@@ -136,6 +141,7 @@ impl Default for TomlServer {
             port: 8080,
             host: "0.0.0.0".into(),
             trust_proxy: false,
+            trusted_proxy_hops: 1,
             public_url: String::new(),
             secret_key_path: "./tapedeck.key".into(),
         }
@@ -286,6 +292,11 @@ impl Config {
                 port: env_or_parse("PORT", env_or_parse("ADMIN_PORT", t.server.port)),
                 host: env_or("HOST", t.server.host),
                 trust_proxy: env_or_bool("TRUST_PROXY", t.server.trust_proxy),
+                trusted_proxy_hops: env_or_parse(
+                    "TAPEDECK_TRUSTED_PROXY_HOPS",
+                    t.server.trusted_proxy_hops,
+                )
+                .max(1),
                 public_url: env_or("PUBLIC_URL", t.server.public_url)
                     .trim()
                     .trim_end_matches('/')
