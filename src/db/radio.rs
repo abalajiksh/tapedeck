@@ -122,6 +122,12 @@ const AIR_COLUMNS: &str =
     "id, session_id, station_id, station_name, band, started_at, ended_at, raw, \
      artist, title, kind, source, status, source_id, mbid_recording";
 
+/// Why a web station can't be saved on a database whose v0.137.0 upgrade did
+/// not complete. Matched by the Radio handlers to answer 503 with it.
+pub const WEB_PRESETS_UNAVAILABLE: &str =
+    "Web stations need a database upgrade that did not complete at startup; FM and DAB \
+     presets still work. Restart Tapedeck to try it again, and see the log if it fails.";
+
 impl Database {
     pub async fn radio_presets(&self, user_id: i64) -> Result<Vec<RadioPreset>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(&format!(
@@ -191,13 +197,41 @@ impl Database {
         }
     }
 
+    /// Can `radio_presets.band` hold `web`? Only false when the v0.137.0
+    /// upgrade of an older database did not complete (#65).
+    pub async fn web_presets_supported(&self) -> bool {
+        #[cfg(not(feature = "postgres"))]
+        let def: Option<String> = sqlx::query_scalar(&crate::sql!(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'radio_presets'"
+        ))
+        .fetch_optional(&self.pool)
+        .await
+        .ok()
+        .flatten();
+        #[cfg(feature = "postgres")]
+        let def: Option<String> = sqlx::query_scalar(&crate::sql!(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint
+              WHERE conrelid = 'radio_presets'::regclass AND conname = 'radio_presets_band_check'"
+        ))
+        .fetch_optional(&self.pool)
+        .await
+        .ok()
+        .flatten();
+        def.is_some_and(|d| d.contains("'web'"))
+    }
+
     /// Save a web station to the end of the preset row. `Ok(None)` when the
-    /// same stream is already a preset.
+    /// same stream is already a preset. Refused with a reason, rather than the
+    /// database's CHECK failure, on a database whose upgrade to web stations
+    /// did not complete (#65).
     pub async fn add_web_preset(
         &self,
         user_id: i64,
         station: &NewWebStation<'_>,
     ) -> Result<Option<RadioPreset>, sqlx::Error> {
+        if !self.web_presets_supported().await {
+            return Err(sqlx::Error::Protocol(WEB_PRESETS_UNAVAILABLE.into()));
+        }
         let next: Option<(Option<i64>,)> = sqlx::query_as(&crate::sql!(
             "SELECT MAX(position) FROM radio_presets WHERE user_id = ?"
         ))

@@ -13844,6 +13844,7 @@ async fn an_old_preset_table_learns_web_stations() {
         .unwrap()
         .expect("a web station can be saved after the upgrade");
     assert_eq!(soma.position, 2);
+    assert!(db.web_presets_supported().await);
     assert!(
         db.add_radio_preset(me, "de0.d3c3", "MDR KULTUR", None, "fm", None, None)
             .await
@@ -14037,6 +14038,61 @@ async fn unclaimed_oauth_clients_are_purged_and_claimed_ones_kept() {
     assert_eq!(db.count_unclaimed_oauth_clients().await.unwrap(), 2);
 }
 
+/// An upgrade that can't complete leaves FM and DAB working and refuses a web
+/// station with a reason, not a CHECK failure (#65); the next start completes
+/// it.
+#[tokio::test]
+async fn a_failed_preset_upgrade_refuses_web_stations_with_a_reason() {
+    let db = testdb().await;
+    let me = db.create_user("ashwin", None, "x", "admin").await.unwrap();
+    assert!(db.web_presets_supported().await, "a fresh database holds web stations");
+    let mut conn = db.pool.acquire().await.unwrap();
+    for stmt in [
+        "DROP TABLE radio_presets",
+        "CREATE TABLE radio_presets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            station_id TEXT NOT NULL, name TEXT NOT NULL, short_name TEXT,
+            band TEXT NOT NULL CHECK (band IN ('fm','dab')),
+            dial TEXT, city TEXT, position INTEGER NOT NULL, created_at INTEGER NOT NULL
+        )",
+        // In the way of the rebuild's CREATE TABLE: the upgrade fails.
+        "CREATE TABLE radio_presets_new (x INTEGER)",
+    ] {
+        sqlx::query(stmt).execute(&mut *conn).await.unwrap();
+    }
+    drop(conn);
+
+    db.migrate().await.unwrap();
+    assert!(!db.web_presets_supported().await);
+    let web = NewWebStation {
+        station_id: "web-0123456789ab",
+        name: "Groove Salad",
+        stream_url: "https://a.example/s",
+        homepage: None,
+        logo: None,
+    };
+    let refused = db.add_web_preset(me, &web).await.unwrap_err();
+    assert!(
+        matches!(&refused, sqlx::Error::Protocol(m) if m == WEB_PRESETS_UNAVAILABLE),
+        "{refused}"
+    );
+    assert!(
+        db.add_radio_preset(me, "de0.d3c3", "MDR KULTUR", None, "fm", Some("94.4"), None)
+            .await
+            .unwrap()
+            .is_some(),
+        "FM still saves"
+    );
+
+    // What was in the way is gone; the next start completes the upgrade.
+    sqlx::query("DROP TABLE radio_presets_new").execute(&db.pool).await.unwrap();
+    db.migrate().await.unwrap();
+    assert!(db.web_presets_supported().await);
+    assert!(db.add_web_preset(me, &web).await.unwrap().is_some());
+    assert_eq!(db.radio_presets(me).await.unwrap().len(), 2, "the FM preset came through");
+}
+
 /// Why the test above keeps to one connection, and why every index the
 /// migrations create says IF NOT EXISTS: SQLite checks a plain CREATE INDEX's
 /// name against the connection's cached schema, which another connection's
@@ -14070,3 +14126,4 @@ async fn ddl_on_another_connection_sees_a_stale_schema() {
     .unwrap();
     assert_eq!(n, 1, "IF NOT EXISTS created it on the new table");
 }
+

@@ -11325,6 +11325,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503':
+          description: This database's upgrade to web stations did not complete; FM and DAB presets work.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       security:
       - apiToken:
         - write
@@ -11359,6 +11365,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '503':
+          description: This database's upgrade to web stations did not complete; FM and DAB presets work.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       security:
       - apiToken:
         - write
