@@ -7,7 +7,7 @@ use axum::{
 };
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::auth::ReadAuth;
@@ -410,6 +410,32 @@ fn same_format(a: &AudioQuality, b: &AudioQuality) -> bool {
         && a.is_transcoded == b.is_transcoded
 }
 
+/// The registry's locks, recovered from poisoning rather than given up on
+/// (#79). `std` poisoning is permanent: one panic while a guard was held used
+/// to make every later `set`, `clear`, skip and witness a silent no-op for
+/// every user until a restart. What these locks hold is a cache of what
+/// sources are reporting, refreshed every few seconds, so carrying on with
+/// it is the proportionate answer — `RateLimiter::lock` reasons the same way.
+fn write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(|poisoned| {
+        recovered();
+        lock.clear_poison();
+        poisoned.into_inner()
+    })
+}
+
+fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(|poisoned| {
+        recovered();
+        lock.clear_poison();
+        poisoned.into_inner()
+    })
+}
+
+fn recovered() {
+    tracing::warn!("⚠️ now-playing: a lock was poisoned by a panic; recovered and carrying on");
+}
+
 impl NowPlayingRegistry {
     /// Record what this user is playing. Returns **true when the track itself
     /// changed** (or nothing was playing), false when this is the same track
@@ -422,9 +448,7 @@ impl NowPlayingRegistry {
     /// the track's duration, so re-sending is pure noise aimed at someone
     /// else's servers. Callers forward on `true` only.
     pub fn set(&self, user_id: i64, mut np: NowPlaying) -> bool {
-        let Ok(mut map) = self.0.write() else {
-            return false;
-        };
+        let mut map = write(&self.0);
         let previous = map.get(&user_id);
         let changed = previous.is_none_or(|prev| {
             prev.title != np.title || prev.artist != np.artist || prev.album != np.album
@@ -496,7 +520,8 @@ impl NowPlayingRegistry {
             if let Some(prev) = previous {
                 if !prev.banked {
                     let bound = prev.position_at(np.updated_at);
-                    if let Ok(mut pending) = self.1.write() {
+                    {
+                        let mut pending = write(&self.1);
                         pending.push((
                             user_id,
                             PendingSkip {
@@ -531,9 +556,7 @@ impl NowPlayingRegistry {
 
     /// Note that a polled source is reporting this track in this format now.
     fn witness(&self, user_id: i64, np: &NowPlaying, quality: AudioQuality) {
-        let Ok(mut all) = self.2.write() else {
-            return;
-        };
+        let mut all = write(&self.2);
         let now = np.updated_at;
         let list = all.entry(user_id).or_default();
         list.retain(|w| now - w.last_seen < WITNESS_KEEP_SECS);
@@ -588,7 +611,7 @@ impl NowPlayingRegistry {
     /// **different** formats: then there is no telling which one this listen
     /// was, and a format filed on a guess is worse than none.
     pub fn witnessed_quality(&self, user_id: i64, play: &Play) -> Option<(AudioQuality, String)> {
-        let all = self.2.read().ok()?;
+        let all = read(&self.2);
         let list = all.get(&user_id)?;
         let title = match_key(&play.title);
         let artist = match_key(&play.artist);
@@ -620,7 +643,8 @@ impl NowPlayingRegistry {
     /// mistaken for one the listener walked out on. Matching is on the same
     /// three fields `set` compares, so it agrees with what counts as a change.
     pub fn mark_banked(&self, user_id: i64, title: &str, artist: &str) {
-        if let Ok(mut map) = self.0.write() {
+        {
+            let mut map = write(&self.0);
             if let Some(np) = map.get_mut(&user_id) {
                 if np.title == title && np.artist == artist {
                     np.banked = true;
@@ -636,7 +660,8 @@ impl NowPlayingRegistry {
     /// `mark_banked` is: a lookup started for one track must not land on its
     /// successor if the listener moved on while it was in flight.
     pub fn set_artwork(&self, user_id: i64, title: &str, artist: &str, url: Option<String>) {
-        if let Ok(mut map) = self.0.write() {
+        {
+            let mut map = write(&self.0);
             if let Some(np) = map.get_mut(&user_id) {
                 if np.title == title && np.artist == artist {
                     np.artwork_url = url;
@@ -653,7 +678,8 @@ impl NowPlayingRegistry {
     /// sending the scrobble for the last one, in which case the displacement
     /// has already been recorded by the time the listen arrives.
     pub fn cancel_pending_skip(&self, user_id: i64, title: &str, artist: &str) {
-        if let Ok(mut pending) = self.1.write() {
+        {
+            let mut pending = write(&self.1);
             pending.retain(|(uid, p)| {
                 !(*uid == user_id && p.play.title == title && p.play.artist == artist)
             });
@@ -666,9 +692,7 @@ impl NowPlayingRegistry {
     /// arrive and cancel the verdict. Removed as they are taken, so a caller
     /// that fails to write one loses a skip rather than writing it forever.
     pub fn take_due_skips(&self, now: i64, grace_secs: i64) -> Vec<(i64, PendingSkip)> {
-        let Ok(mut pending) = self.1.write() else {
-            return Vec::new();
-        };
+        let mut pending = write(&self.1);
         let (due, waiting) =
             pending.drain(..).partition(|(_, p)| now - p.displaced_at >= grace_secs);
         *pending = waiting;
@@ -679,7 +703,8 @@ impl NowPlayingRegistry {
     /// tick finds no active sessions — that is the authoritative "stopped"
     /// signal for a polled source, so we don't wait for the track to time out.
     pub fn clear_source(&self, source: &str) {
-        if let Ok(mut map) = self.0.write() {
+        {
+            let mut map = write(&self.0);
             map.retain(|_, np| np.source != source);
         }
     }
@@ -689,7 +714,8 @@ impl NowPlayingRegistry {
     /// Needed once sources are per-user: an idle Plex must not wipe a
     /// now-playing that the user's phone is currently reporting over ingest.
     pub fn clear_user_source(&self, user_id: i64, source: &str) {
-        if let Ok(mut map) = self.0.write() {
+        {
+            let mut map = write(&self.0);
             if map.get(&user_id).is_some_and(|np| np.source == source) {
                 map.remove(&user_id);
             }
@@ -699,7 +725,8 @@ impl NowPlayingRegistry {
     /// Drop this user's entry, whatever reported it. Backs
     /// `POST /1/playing-now/delete`.
     pub fn clear_user(&self, user_id: i64) {
-        if let Ok(mut map) = self.0.write() {
+        {
+            let mut map = write(&self.0);
             map.remove(&user_id);
         }
     }
@@ -708,7 +735,7 @@ impl NowPlayingRegistry {
     /// Expired entries are dropped on read so the map can't grow unbounded.
     pub fn get(&self, user_id: i64) -> Option<(NowPlaying, u64)> {
         let now = now_secs();
-        let mut map = self.0.write().ok()?;
+        let mut map = write(&self.0);
         map.retain(|_, np| np.is_live(now));
         let np = map.get(&user_id)?;
         let position = match np.duration {
@@ -1275,6 +1302,36 @@ mod tests {
         reg.set(1, plex_at("Xtal", t + 15, flac(16, 44_100)));
         assert_eq!(reg.2.read().unwrap()[&1].len(), 2, "a new format is a witness of its own");
         assert!(reg.witnessed_quality(1, &listen("Xtal", t)).is_none());
+    }
+
+    /// A panic while a guard was held poisons the lock for good; the registry
+    /// recovers rather than turning every later call into a silent no-op
+    /// (#79). All three locks, the way a panic in `set` would leave them.
+    #[test]
+    fn a_poisoned_lock_does_not_stop_the_deck() {
+        let reg = NowPlayingRegistry::default();
+        let poison = |reg: &NowPlayingRegistry| {
+            let r = reg.clone();
+            let _ = std::thread::spawn(move || {
+                let _a = r.0.write().unwrap_or_else(|e| e.into_inner());
+                let _b = r.1.write().unwrap_or_else(|e| e.into_inner());
+                let _c = r.2.write().unwrap_or_else(|e| e.into_inner());
+                panic!("a panic mid-update");
+            })
+            .join();
+            assert!(reg.0.is_poisoned() && reg.1.is_poisoned() && reg.2.is_poisoned());
+        };
+        poison(&reg);
+
+        let t = now_secs() - 100;
+        assert!(reg.set(1, plex_at("Xtal", t + 5, flac(24, 48_000))), "set still lands");
+        assert!(reg.get(1).is_some(), "and is read back");
+        assert!(reg.witnessed_quality(1, &listen("Xtal", t)).is_some(), "the witness was kept");
+        assert!(!reg.0.is_poisoned(), "and the lock is healthy again");
+
+        poison(&reg);
+        reg.clear_user(1);
+        assert!(reg.get(1).is_none(), "clearing works through a poisoned lock too");
     }
 
     /// The list is pruned as it is written, so a long-running server does not
