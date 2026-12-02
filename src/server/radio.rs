@@ -24,7 +24,7 @@ use super::auth::{ReadAuth, WriteAuth};
 use super::models::ErrorResponse;
 use super::AppState;
 use crate::db::{AirLogEntry, NewWebStation, RadioPreset, RadioSession, WebStationChange};
-use crate::openapi::{BadRequest, NotFound, Unauthorized};
+use crate::openapi::{BadRequest, Forbidden, NotFound, Unauthorized};
 use crate::radio::listing::{self, ExportStation};
 use crate::radio::{self, RadioSettings, ScheduleOut, TunerStatus};
 use crate::radiodns::directory::DirectoryStation;
@@ -556,6 +556,7 @@ pub struct NewWebStationBody {
         (status = 201, description = "Saved.", body = RadioPreset),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
         (status = 409, description = "That stream is already a preset.", body = ErrorResponse),
     )
 )]
@@ -627,6 +628,7 @@ pub struct RefusedStation {
         (status = 200, description = "Imported.", body = ImportedStations),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
     )
 )]
 async fn import_web_stations(
@@ -713,6 +715,7 @@ pub struct ExportQuery {
         (status = 200, description = "The list, as an attachment. `audio/x-scpls` for `format=pls`.", body = String, content_type = "audio/x-mpegurl"),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
     )
 )]
 async fn export_presets(
@@ -795,6 +798,7 @@ pub struct ServerStation {
     responses(
         (status = 200, description = "OK. Empty when you have no Navidrome source.", body = ServerStations),
         (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
     )
 )]
 async fn server_stations(
