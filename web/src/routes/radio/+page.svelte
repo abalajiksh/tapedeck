@@ -22,6 +22,11 @@
 	 *   the one place fact the station list carries.
 	 * * The drawing has no way to add, edit or remove a preset, or to turn the
 	 *   tuner off; those are added in the faceplate's own style.
+	 * * **Web stations** (band `web`) are internet-only stations added by their
+	 *   stream address, imported from an `.m3u`/`.pls`, or picked from the
+	 *   stations a Navidrome source keeps. They sit on the same preset row; the
+	 *   faceplate shows the stream's host instead of a dial, and there is no
+	 *   schedule to show.
 	 *
 	 * The faceplate is dark in both themes, like the lyric reader's stage, so
 	 * its colours are literal (see the note on `.faceplate`). Everything else
@@ -36,6 +41,7 @@
 		RadioSession,
 		RadioSettings,
 		RadioStation,
+		ServerStationList,
 		SignalChain,
 		TunerStatus
 	} from '#lib/api.js';
@@ -68,6 +74,19 @@
 	let editing = false;
 	let editDial = '';
 	let editCity = '';
+	let editName = '';
+	let editHomepage = '';
+	let editLogo = '';
+
+	// Web stations
+	let webUrl = '';
+	let webName = '';
+	let webLogo = '';
+	let webHomepage = '';
+	let webMsg = '';
+	let fileInput: HTMLInputElement | undefined;
+	let serverLists: ServerStationList[] | null = null;
+	let serverLoading = false;
 
 	let now = Date.now() / 1000;
 	let clock: ReturnType<typeof setInterval> | undefined;
@@ -162,6 +181,8 @@
 	async function loadSchedule(p: RadioPreset) {
 		scheduleFor = p.id;
 		schedule = null;
+		// A web station has no broadcaster to ask; the card says so instead.
+		if (p.band === 'web') return;
 		try {
 			const s = await api.getRadioSchedule(p.id);
 			if (scheduleFor === p.id) schedule = s;
@@ -177,8 +198,18 @@
 	$: if (sel && sel.id !== scheduleFor) void loadSchedule(sel);
 	$: station = sel ? stations.find((s) => s.id === sel?.station_id) ?? null : null;
 	$: isDab = sel?.band === 'dab';
+	$: isWeb = sel?.band === 'web';
 
-	const bandLabel = (b: string | null | undefined) => (b === 'dab' ? 'DAB+' : 'FM');
+	const bandLabel = (b: string | null | undefined) => (b === 'dab' ? 'DAB+' : b === 'web' ? 'Web' : 'FM');
+	/** The host a web station streams from — what the faceplate shows in place of a dial. */
+	function hostOf(url: string | null | undefined): string {
+		if (!url) return '';
+		try {
+			return new URL(url).host;
+		} catch {
+			return '';
+		}
+	}
 	const hhmm = (ts: number | null | undefined) =>
 		ts ? new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
 	const pad = (n: number) => String(Math.max(0, Math.floor(n))).padStart(2, '0');
@@ -244,12 +275,14 @@
 	$: disp = display(tuner, settings, sel, now);
 
 	$: code = sel?.station_id.split('.')[1]?.toUpperCase() ?? '';
-	$: idLine = sel ? `${isDab ? 'SId' : 'PI'} ${code} · ${station?.provider ?? ''}` : '';
-	$: dataLine = station
-		? station.stream
-			? `ICY · ${station.stream.bitrate ? station.stream.bitrate + ' kbit/s ' : ''}stream`
-			: 'No stream · cannot log'
-		: '';
+	$: idLine = !sel ? '' : isWeb ? `Web · ${hostOf(sel.stream_url)}` : `${isDab ? 'SId' : 'PI'} ${code} · ${station?.provider ?? ''}`;
+	$: dataLine = isWeb
+		? 'ICY · stream'
+		: station
+			? station.stream
+				? `ICY · ${station.stream.bitrate ? station.stream.bitrate + ' kbit/s ' : ''}stream`
+				: 'No stream · cannot log'
+			: '';
 
 	// ── The dial ──
 
@@ -303,7 +336,9 @@
 	$: epgTitle = new Date(now * 1000).getHours() >= 18 ? 'Tonight' : 'Today';
 	$: epgNote = !sel
 		? ''
-		: schedule?.status === 'not_published'
+		: isWeb
+			? 'Internet stations publish no programme guide that Tapedeck can read.'
+			: schedule?.status === 'not_published'
 			? `${sel.name} publishes names and logos but no schedule.`
 			: schedule?.status === 'unavailable'
 				? 'The schedule could not be fetched just now.'
@@ -465,12 +500,20 @@
 		editing = !editing;
 		editDial = sel.dial ?? '';
 		editCity = sel.city ?? '';
+		editName = sel.name;
+		editHomepage = sel.homepage ?? '';
+		editLogo = sel.logo ?? '';
 	}
 	async function saveEdit() {
 		if (!sel) return;
 		busy = true;
 		try {
-			await api.updateRadioPreset(sel.id, { dial: editDial.trim() || null, city: editCity.trim() || null });
+			await api.updateRadioPreset(
+				sel.id,
+				sel.band === 'web'
+					? { name: editName.trim(), homepage: editHomepage.trim() || null, logo: editLogo.trim() || null }
+					: { dial: editDial.trim() || null, city: editCity.trim() || null }
+			);
 			editing = false;
 			await Promise.all([loadPresets(), loadTuner()]);
 		} catch (e) {
@@ -494,6 +537,90 @@
 			error = humanError(e, 'Could not move that preset');
 		}
 	}
+	// ── Web stations ──
+
+	async function addWeb() {
+		busy = true;
+		webMsg = '';
+		try {
+			const p = await api.addWebStation({
+				stream_url: webUrl.trim(),
+				name: webName.trim() || null,
+				logo: webLogo.trim() || null,
+				homepage: webHomepage.trim() || null
+			});
+			webUrl = webName = webLogo = webHomepage = '';
+			webMsg = `Added ${p.name}.`;
+			await loadPresets();
+			if (!tuned) selId = p.id;
+		} catch (e) {
+			error = humanError(e, 'Could not add that station');
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function importFile(e: Event) {
+		const input = e.target as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		busy = true;
+		webMsg = '';
+		try {
+			const r = await api.importWebStations(await file.text());
+			const parts = [`Added ${r.added.length}`];
+			if (r.already) parts.push(`${r.already} already saved`);
+			if (r.refused.length)
+				parts.push(`${r.refused.length} refused (${r.refused.map((x) => `${x.name}: ${x.reason}`).join('; ')})`);
+			webMsg = parts.join(' · ') + '.';
+			await loadPresets();
+		} catch (err) {
+			error = humanError(err, `Could not import ${file.name}`);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function exportList(format: 'm3u' | 'pls') {
+		try {
+			const blob = await api.exportRadioBlob(format);
+			const url = URL.createObjectURL(blob);
+			const a = document.createElement('a');
+			a.href = url;
+			a.download = `tapedeck-radio.${format}`;
+			a.click();
+			URL.revokeObjectURL(url);
+		} catch (e) {
+			error = humanError(e, 'Could not export your presets');
+		}
+	}
+
+	async function loadServerStations() {
+		serverLoading = true;
+		try {
+			serverLists = (await api.getServerStations()).sources;
+		} catch (e) {
+			error = humanError(e, "Could not read your Navidrome's stations");
+		} finally {
+			serverLoading = false;
+		}
+	}
+
+	async function addFromServer(s: ServerStationList['stations'][number]) {
+		busy = true;
+		try {
+			await api.addWebStation({ stream_url: s.stream_url, name: s.name, homepage: s.homepage });
+			s.saved = true;
+			serverLists = serverLists;
+			await loadPresets();
+		} catch (e) {
+			error = humanError(e, `Could not add ${s.name}`);
+		} finally {
+			busy = false;
+		}
+	}
+
 	async function removePreset() {
 		if (!sel) return;
 		if (!confirm(`Remove ${sel.name} (${bandLabel(sel.band)}) from your presets? Its air log stays.`)) return;
@@ -542,8 +669,13 @@
 					<div class="fp-top">
 						<div class="fp-freq">
 							<div class="fp-band">{sel ? bandLabel(sel.band) : '—'}</div>
-							<div class="fp-num">{sel?.dial ?? '—'}</div>
-							<div class="fp-city">{sel?.city ?? (sel ? (isDab ? 'channel not set' : 'frequency not set') : '')}</div>
+							{#if isWeb}
+								<div class="fp-num fp-web">{hostOf(sel?.stream_url) || '—'}</div>
+								<div class="fp-city">internet stream</div>
+							{:else}
+								<div class="fp-num">{sel?.dial ?? '—'}</div>
+								<div class="fp-city">{sel?.city ?? (sel ? (isDab ? 'channel not set' : 'frequency not set') : '')}</div>
+							{/if}
 						</div>
 						<div class="fp-now">
 							<div class="fp-name">
@@ -572,8 +704,8 @@
 						<div class="onair" aria-hidden="true"><div></div></div>
 					{/if}
 
-					<div class="dial" aria-hidden="true">
-						{#each dialTicks as t}
+					<div class="dial" class:web-dial={isWeb} aria-hidden="true">
+						{#if !isWeb}{#each dialTicks as t}
 							<span class="tick" class:major={t.major} style="left:{t.left}%"></span>
 							{#if t.label}<span class="tick-label" style="left:{t.left}%">{t.label}</span>{/if}
 						{/each}
@@ -588,7 +720,7 @@
 						{/each}
 						{#if needle !== null}
 							<span class="needle" class:dim={tuner?.state === 'dropped'} style="left:{needle}%"></span>
-						{/if}
+						{/if}{:else}<span class="web-line">No dial · tuned by address</span>{/if}
 					</div>
 
 					<div class="preset-row">
@@ -600,7 +732,7 @@
 									<span class="ps">{p.short_name ?? p.name}</span>
 								</button>
 							{:else}
-								<span class="fp-empty">No presets yet — add a station from Browse.</span>
+								<span class="fp-empty">No presets yet — add a station from Browse, or an internet station by its address.</span>
 							{/each}
 						</div>
 						<button class="seek" on:click={() => seek(1)} aria-label="Next preset" disabled={busy || !presets.length}>›</button>
@@ -612,14 +744,30 @@
 						</div>
 						{#if editing}
 							<div class="editor">
-								<label>
-									<span>{isDab ? 'DAB channel' : 'FM frequency (MHz)'}</span>
-									<input class="fp-input" bind:value={editDial} placeholder={isDab ? '5C' : '95.8'} />
-								</label>
-								<label>
-									<span>City</span>
-									<input class="fp-input" bind:value={editCity} placeholder="Leipzig" />
-								</label>
+								{#if isWeb}
+									<label>
+										<span>Name</span>
+										<input class="fp-input" bind:value={editName} maxlength="120" />
+									</label>
+									<label>
+										<span>Logo address</span>
+										<input class="fp-input" bind:value={editLogo} placeholder="https://…" />
+									</label>
+									<label>
+										<span>Homepage</span>
+										<input class="fp-input" bind:value={editHomepage} placeholder="https://…" />
+									</label>
+									<div class="fp-stream" title={sel.stream_url ?? ''}>Stream: {sel.stream_url}</div>
+								{:else}
+									<label>
+										<span>{isDab ? 'DAB channel' : 'FM frequency (MHz)'}</span>
+										<input class="fp-input" bind:value={editDial} placeholder={isDab ? '5C' : '95.8'} />
+									</label>
+									<label>
+										<span>City</span>
+										<input class="fp-input" bind:value={editCity} placeholder="Leipzig" />
+									</label>
+								{/if}
 								<div class="editor-actions">
 									<button class="fp-btn" on:click={() => move(-1)} aria-label="Move left">←</button>
 									<button class="fp-btn" on:click={() => move(1)} aria-label="Move right">→</button>
@@ -640,6 +788,8 @@
 						</div>
 						{#if !sel}
 							<p class="muted small">Pick a preset to see what's on.</p>
+						{:else if isWeb}
+							<p class="muted small">No schedule for {sel.name}.</p>
 						{:else if !schedule && scheduleFor === sel.id}
 							<p class="muted small">Fetching the schedule…</p>
 						{:else}
@@ -809,6 +959,83 @@
 					</div>
 					<p class="note">{dirNote || 'German stations for now. Worldwide comes later.'}</p>
 				</section>
+
+				<!-- ═════════ Internet stations ═════════ -->
+				<section class="card">
+					<h3>Internet stations</h3>
+					<p class="muted small">
+						Any station with a web stream: SomaFM, KEXP, a Shoutcast or Icecast mount. Tapedeck reads its track names
+						the same way, when the stream sends them.
+					</p>
+					<form class="adder" on:submit|preventDefault={addWeb}>
+						<label>
+							<span>Stream address</span>
+							<input class="input" type="url" required bind:value={webUrl} placeholder="https://ice1.somafm.com/groovesalad-128-mp3" />
+						</label>
+						<label>
+							<span>Name · optional</span>
+							<input class="input" bind:value={webName} maxlength="120" placeholder="Named after its server if left empty" />
+						</label>
+						<label>
+							<span>Logo address · optional</span>
+							<input class="input" type="url" bind:value={webLogo} placeholder="https://…" />
+						</label>
+						<label>
+							<span>Homepage · optional</span>
+							<input class="input" type="url" bind:value={webHomepage} placeholder="https://…" />
+						</label>
+						<div class="queue-actions">
+							<button class="btn btn-primary" type="submit" disabled={busy || !webUrl.trim()}>Add station</button>
+						</div>
+					</form>
+
+					<div class="web-tools">
+						<button class="btn btn-secondary" on:click={() => fileInput?.click()} disabled={busy}>Import .m3u / .pls</button>
+						<input
+							bind:this={fileInput}
+							type="file"
+							accept=".m3u,.m3u8,.pls,audio/x-mpegurl,audio/x-scpls"
+							class="visually-hidden-file"
+							on:change={importFile}
+						/>
+						<button class="btn btn-ghost" on:click={() => exportList('m3u')} disabled={!presets.length}>Export .m3u</button>
+						<button class="btn btn-ghost" on:click={() => exportList('pls')} disabled={!presets.length}>.pls</button>
+					</div>
+					{#if webMsg}<p class="note" role="status">{webMsg}</p>{/if}
+
+					<div class="browse-head">
+						<h3>From Navidrome</h3>
+						<button class="btn btn-ghost" on:click={loadServerStations} disabled={serverLoading}>
+							{serverLoading ? 'Asking…' : serverLists ? 'Refresh' : 'Show'}
+						</button>
+					</div>
+					{#if serverLists && !serverLists.length}
+						<p class="muted small">No Navidrome source. Add one in Settings to see the stations it keeps.</p>
+					{/if}
+					{#each serverLists ?? [] as list (list.source_id)}
+						<div class="muted small server-label">{list.label}</div>
+						{#if list.error}
+							<p class="muted small">Could not read its stations: {list.error}</p>
+						{:else if !list.stations.length}
+							<p class="muted small">It keeps no internet radio stations.</p>
+						{/if}
+						<div class="stations">
+							{#each list.stations as s (s.stream_url)}
+								<div class="station">
+									<div class="st-text">
+										<div class="st-name">{s.name}</div>
+										<div class="muted small">{hostOf(s.stream_url)}</div>
+									</div>
+									<div class="st-add">
+										<button class="chip" disabled={s.saved || busy} title={s.saved ? 'Already a preset' : 'Add as a web station'} on:click={() => addFromServer(s)}>
+											{s.saved ? 'Saved' : '+ Web'}
+										</button>
+									</div>
+								</div>
+							{/each}
+						</div>
+					{/each}
+				</section>
 			</aside>
 		</div>
 	{/if}
@@ -976,4 +1203,13 @@
 	.st-add { display: flex; gap: 4px; flex: none; }
 	.adder { display: flex; flex-direction: column; gap: 8px; padding: 10px; margin: 4px 0 8px; border-radius: 14px; background: var(--td-surface2); }
 	.adder label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--td-muted); }
+
+	/* ── Web stations ── */
+	.fp-num.fp-web { font-size: 15px; letter-spacing: 0; line-height: 1.3; margin-top: 8px; overflow-wrap: anywhere; }
+	.dial.web-dial { height: auto; display: flex; align-items: center; justify-content: center; padding: 14px 0; }
+	.web-line { font: 500 11px ui-monospace, Menlo, monospace; color: #8a7d68; letter-spacing: .04em; }
+	.fp-stream { flex-basis: 100%; font: 500 11px ui-monospace, Menlo, monospace; color: #8a7d68; overflow-wrap: anywhere; }
+	.web-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+	.visually-hidden-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+	.server-label { margin: 8px 0 2px; font-weight: 600; }
 </style>

@@ -9,6 +9,14 @@
 //! over DAB, from an SDR on the Pi) is the later, exact source; the air log
 //! already records which source each line came from so the two can coexist.
 //!
+//! **Web stations** (band `web`, since v0.137.0) are internet-only stations the
+//! listener added by their stream address — SomaFM, KEXP, a Shoutcast mount, a
+//! station their Navidrome keeps. They have no directory entry, so the preset
+//! carries the stream and logo itself ([`station_for`]), and no schedule. Every
+//! rule below applies to them unchanged. A stream address that answers with a
+//! `.pls` or `.m3u` is followed to the stream it names, for every band (see
+//! [`listing`]).
+//!
 //! **How Tapedeck knows you are listening.** It does not guess: you press
 //! Tune in, and it logs until you press Off, tune elsewhere, or the auto-stop
 //! you chose runs out. A tuner lives in memory, like now-playing — a restart
@@ -23,6 +31,7 @@
 //! free text. Breaks and promo lines are logged, never listened.
 
 pub mod icy;
+pub mod listing;
 pub mod machine;
 
 use crate::logging::OrWarn;
@@ -239,11 +248,38 @@ fn now_secs() -> i64 {
 }
 
 fn submission_client(band: &str) -> &'static str {
-    if band == "dab" {
-        "DAB+ radio"
-    } else {
-        "FM radio"
+    match band {
+        "dab" => "DAB+ radio",
+        "web" => "Internet radio",
+        _ => "FM radio",
     }
+}
+
+/// The station a preset tunes: the directory's entry for FM and DAB, and for a
+/// web station one made from the preset itself, since nothing else describes
+/// it. `None` when an FM or DAB station has left the list.
+pub async fn station_for(radio: &Radio, preset: &RadioPreset) -> Option<DirectoryStation> {
+    if !preset.is_web() {
+        return radio.directory.find(&preset.station_id).await;
+    }
+    Some(DirectoryStation {
+        id: preset.station_id.clone(),
+        name: preset.name.clone(),
+        short_name: preset.short_name.clone(),
+        broadcaster: String::new(),
+        provider: preset.stream_url.as_deref().map(listing::name_from_url).unwrap_or_default(),
+        region: String::new(),
+        description: None,
+        genres: Vec::new(),
+        logo: preset.logo.clone(),
+        fm: None,
+        dab: Vec::new(),
+        stream: preset.stream_url.clone().map(|url| crate::radiodns::directory::StreamChoice {
+            url,
+            mime: None,
+            bitrate: None,
+        }),
+    })
 }
 
 impl Radio {
@@ -319,6 +355,10 @@ impl Radio {
         preset: &RadioPreset,
         date: chrono::NaiveDate,
     ) -> Option<ScheduleOut> {
+        // A web station has no bearer and no broadcaster to ask.
+        if preset.is_web() {
+            return None;
+        }
         let station = self.directory.find(&preset.station_id).await?;
         let key = format!(
             "{}|{}|{}|{}",
@@ -377,7 +417,7 @@ pub async fn tune_in(
     preset: RadioPreset,
 ) -> Result<TunerStatus, TuneError> {
     let radio = &state.radio;
-    let station = radio.directory.find(&preset.station_id).await.ok_or_else(|| {
+    let station = station_for(radio, &preset).await.ok_or_else(|| {
         TuneError(
             409,
             "That station is not in the station list right now — try again in a minute".into(),
@@ -846,6 +886,102 @@ async fn run(state: Arc<AppState>, user_id: i64, gen: u64) {
     }
 }
 
+/// What a station's address turned out to be.
+enum Opened {
+    /// The audio itself, ready to read.
+    Audio(reqwest::Response),
+    /// Something that will never carry track names, and why — said on the
+    /// faceplate rather than retried every minute.
+    Nameless(&'static str),
+}
+
+/// Open `url`, following a `.pls` or `.m3u` it answers with to the stream that
+/// names, up to [`listing::HOPS`] deep. Every address is checked against the
+/// owner's egress before it is fetched, the ones a listing names included: a
+/// playlist is somebody else's text and could point anywhere. `Err` is a
+/// network failure, which the caller retries.
+async fn open_stream(
+    client: &reqwest::Client,
+    egress: Egress,
+    url: &str,
+) -> Result<Opened, String> {
+    let mut url = reqwest::Url::parse(url).map_err(|e| e.to_string())?;
+    for _ in 0..=listing::HOPS {
+        egress.check_url(url.as_str()).map_err(|e| e.to_string())?;
+        let mut resp =
+            tokio::time::timeout(STALL, client.get(url.clone()).header("Icy-MetaData", "1").send())
+                .await
+                .map_err(|_| "connecting timed out".to_string())?
+                .map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("the stream answered {}", resp.status()));
+        }
+        let media_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.split(';').next().unwrap_or("").to_string());
+        // The address the answer came from, after redirects: a relative entry
+        // in a listing is relative to that.
+        let at = resp.url().clone();
+        if !listing::names_a_listing(media_type.as_deref(), at.path()) {
+            return Ok(Opened::Audio(resp));
+        }
+        let text = read_listing(&mut resp).await?;
+        if listing::is_hls(&text) {
+            return Ok(Opened::Nameless(
+                "This station streams as HLS, which carries no track names",
+            ));
+        }
+        match listing::first_stream(&text, &at) {
+            Some(next) => url = next,
+            None => return Ok(Opened::Nameless("This station's playlist names no stream")),
+        }
+    }
+    Ok(Opened::Nameless("This station's playlist points at another, and another, and another"))
+}
+
+/// A listing's text, at most [`listing::LISTING_LIMIT`] of it.
+async fn read_listing(resp: &mut reqwest::Response) -> Result<String, String> {
+    let mut buf: Vec<u8> = Vec::new();
+    while buf.len() < listing::LISTING_LIMIT {
+        match tokio::time::timeout(STALL, resp.chunk()).await {
+            Err(_) => return Err("the playlist took too long to arrive".into()),
+            Ok(Err(e)) => return Err(e.to_string()),
+            Ok(Ok(None)) => break,
+            Ok(Ok(Some(c))) => buf.extend_from_slice(&c),
+        }
+    }
+    buf.truncate(listing::LISTING_LIMIT);
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Nothing to read, ever, on this station: say so on the faceplate and sit out
+/// the session rather than reconnecting every minute. Ends at auto-stop, or
+/// when the tuner is turned off or retuned.
+async fn sit_out(
+    state: &Arc<AppState>,
+    user_id: i64,
+    gen: u64,
+    why: &'static str,
+) -> Result<(), String> {
+    state.radio.with(user_id, gen, |t| {
+        t.transport = None;
+        t.machine.state = Some(TunerState::Unknown);
+        t.machine.line = Some(why.into());
+    });
+    loop {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        let Some(ends_at) = state.radio.with(user_id, gen, |t| t.ends_at) else {
+            return Ok(());
+        };
+        if ends_at.is_some_and(|e| now_secs() >= e) {
+            finish(state, user_id, Some(gen), "auto_stop").await;
+            return Ok(());
+        }
+    }
+}
+
 /// One connection. `Ok` means stop for good; `Err` means reconnect.
 async fn read_stream(
     state: &Arc<AppState>,
@@ -854,17 +990,13 @@ async fn read_stream(
     url: &str,
     egress: Egress,
 ) -> Result<(), String> {
-    egress.check_url(url).map_err(|e| e.to_string())?;
     // A total timeout would cut a stream that is supposed to run all evening;
     // the stall check below is the real one.
     let client = egress.client(Duration::from_secs(24 * 3600));
-    let mut resp = tokio::time::timeout(STALL, client.get(url).header("Icy-MetaData", "1").send())
-        .await
-        .map_err(|_| "connecting timed out".to_string())?
-        .map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(format!("the stream answered {}", resp.status()));
-    }
+    let mut resp = match open_stream(&client, egress, url).await? {
+        Opened::Audio(resp) => resp,
+        Opened::Nameless(why) => return sit_out(state, user_id, gen, why).await,
+    };
     let metaint = resp
         .headers()
         .get("icy-metaint")
@@ -872,24 +1004,8 @@ async fn read_stream(
         .and_then(|v| v.trim().parse::<usize>().ok())
         .filter(|n| *n > 0);
     let Some(metaint) = metaint else {
-        // Nothing to read, ever, on this stream: say so and sit out the
-        // session rather than reconnecting every minute.
         drop(resp);
-        state.radio.with(user_id, gen, |t| {
-            t.transport = None;
-            t.machine.state = Some(TunerState::Unknown);
-            t.machine.line = Some("This station's stream carries no track names".into());
-        });
-        loop {
-            tokio::time::sleep(Duration::from_secs(30)).await;
-            let Some(ends_at) = state.radio.with(user_id, gen, |t| t.ends_at) else {
-                return Ok(());
-            };
-            if ends_at.is_some_and(|e| now_secs() >= e) {
-                finish(state, user_id, Some(gen), "auto_stop").await;
-                return Ok(());
-            }
-        }
+        return sit_out(state, user_id, gen, "This station's stream carries no track names").await;
     };
 
     let mut demux = IcyDemux::new(metaint);

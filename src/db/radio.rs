@@ -11,17 +11,51 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, utoipa::ToSchema)]
 pub struct RadioPreset {
     pub id: i64,
-    /// `<gcc>.<pi>`, the directory's id.
+    /// `<gcc>.<pi>`, the directory's id. For a web station, `web-` and twelve
+    /// hex digits derived from its stream address.
     pub station_id: String,
     pub name: String,
     pub short_name: Option<String>,
-    /// `fm` or `dab`.
+    /// `fm`, `dab`, or `web` for an internet-only station added by its address.
     pub band: String,
-    /// MHz for FM (`95.8`), the channel block for DAB (`5C`).
+    /// MHz for FM (`95.8`), the channel block for DAB (`5C`). Never set on a
+    /// web station.
     pub dial: Option<String>,
     pub city: Option<String>,
     /// Order on the preset row, from 1.
     pub position: i64,
+    /// A web station's stream, which the tuner reads. Null for FM and DAB,
+    /// whose stream comes from the station list.
+    pub stream_url: Option<String>,
+    /// A web station's homepage, when one was given.
+    pub homepage: Option<String>,
+    /// A web station's logo, when one was given.
+    pub logo: Option<String>,
+}
+
+impl RadioPreset {
+    pub fn is_web(&self) -> bool {
+        self.band == "web"
+    }
+}
+
+/// What a web station is made of, as added or imported.
+pub struct NewWebStation<'a> {
+    pub station_id: &'a str,
+    pub name: &'a str,
+    pub stream_url: &'a str,
+    pub homepage: Option<&'a str>,
+    pub logo: Option<&'a str>,
+}
+
+/// A change to a web station. Each `Some` is a change; for the two optional
+/// fields `Some(None)` clears. The stream cannot be changed in place: its id is
+/// derived from it, and a different stream is a different station.
+#[derive(Default)]
+pub struct WebStationChange<'a> {
+    pub name: Option<&'a str>,
+    pub homepage: Option<Option<&'a str>>,
+    pub logo: Option<Option<&'a str>>,
 }
 
 /// One stretch of listening to one station.
@@ -80,7 +114,8 @@ pub struct NewAirLine<'a> {
     pub status: &'a str,
 }
 
-const PRESET_COLUMNS: &str = "id, station_id, name, short_name, band, dial, city, position";
+const PRESET_COLUMNS: &str =
+    "id, station_id, name, short_name, band, dial, city, position, stream_url, homepage, logo";
 const SESSION_COLUMNS: &str =
     "id, station_id, station_name, band, dial, city, chain_id, started_at, ended_at, end_reason";
 const AIR_COLUMNS: &str =
@@ -154,6 +189,74 @@ impl Database {
             Some((id,)) => self.radio_preset(user_id, *id).await,
             None => Ok(None),
         }
+    }
+
+    /// Save a web station to the end of the preset row. `Ok(None)` when the
+    /// same stream is already a preset.
+    pub async fn add_web_preset(
+        &self,
+        user_id: i64,
+        station: &NewWebStation<'_>,
+    ) -> Result<Option<RadioPreset>, sqlx::Error> {
+        let next: Option<(Option<i64>,)> = sqlx::query_as(&crate::sql!(
+            "SELECT MAX(position) FROM radio_presets WHERE user_id = ?"
+        ))
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let position = next.and_then(|(m,)| m).unwrap_or(0) + 1;
+        // `fetch_all` for the reason `add_radio_preset` gives.
+        let rows: Vec<(i64,)> = sqlx::query_as(&crate::sql!(
+            "INSERT INTO radio_presets
+                (user_id, station_id, name, band, position, created_at,
+                 stream_url, homepage, logo)
+             VALUES (?, ?, ?, 'web', ?, ?, ?, ?, ?)
+             ON CONFLICT DO NOTHING RETURNING id"
+        ))
+        .bind(user_id)
+        .bind(station.station_id)
+        .bind(station.name)
+        .bind(position)
+        .bind(Self::now_secs())
+        .bind(station.stream_url)
+        .bind(station.homepage)
+        .bind(station.logo)
+        .fetch_all(&self.pool)
+        .await?;
+        match rows.first() {
+            Some((id,)) => self.radio_preset(user_id, *id).await,
+            None => Ok(None),
+        }
+    }
+
+    /// Rename a web station or change its homepage or logo. `false` when there
+    /// is no such web preset for this user — an FM or DAB preset is named by
+    /// the station list and is not changed here.
+    pub async fn update_web_preset(
+        &self,
+        user_id: i64,
+        id: i64,
+        change: &WebStationChange<'_>,
+    ) -> Result<bool, sqlx::Error> {
+        let Some(current) = self.radio_preset(user_id, id).await? else { return Ok(false) };
+        if !current.is_web() {
+            return Ok(false);
+        }
+        let name = change.name.unwrap_or(&current.name);
+        let homepage = change.homepage.unwrap_or(current.homepage.as_deref());
+        let logo = change.logo.unwrap_or(current.logo.as_deref());
+        sqlx::query(&crate::sql!(
+            "UPDATE radio_presets SET name = ?, homepage = ?, logo = ?
+             WHERE user_id = ? AND id = ? AND band = 'web'"
+        ))
+        .bind(name)
+        .bind(homepage)
+        .bind(logo)
+        .bind(user_id)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(true)
     }
 
     /// Change where a preset sits. Each `Some` is a change (`Some(None)`
@@ -493,6 +596,73 @@ mod tests {
 
         let recent = db.recent_radio(me, 3).await.unwrap();
         assert_eq!(recent.len(), 1);
+    }
+
+    fn web<'a>(station_id: &'a str, name: &'a str, url: &'a str) -> NewWebStation<'a> {
+        NewWebStation { station_id, name, stream_url: url, homepage: None, logo: None }
+    }
+
+    /// A web station sits on the same row as FM and DAB, one per stream, and
+    /// only its own fields are changed by the web editor.
+    #[tokio::test]
+    async fn a_web_station_is_a_preset_of_its_own() {
+        let (db, me) = testdb().await;
+        let other = db.create_user("guest", None, "x", "user").await.unwrap();
+        let fm = db
+            .add_radio_preset(me, "de0.d3c3", "MDR KULTUR", None, "fm", None, None)
+            .await
+            .unwrap()
+            .unwrap();
+        let soma = db
+            .add_web_preset(
+                me,
+                &NewWebStation {
+                    station_id: "web-0123456789ab",
+                    name: "Groove Salad",
+                    stream_url: "https://ice1.somafm.com/groovesalad-128-mp3",
+                    homepage: Some("https://somafm.com/groovesalad/"),
+                    logo: None,
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((soma.band.as_str(), soma.position), ("web", 2));
+        assert!(soma.is_web() && !fm.is_web());
+        assert_eq!(soma.stream_url.as_deref(), Some("https://ice1.somafm.com/groovesalad-128-mp3"));
+        assert!(
+            db.add_web_preset(me, &web("web-0123456789ab", "Again", "https://x.example/s"))
+                .await
+                .unwrap()
+                .is_none(),
+            "the same stream is one preset"
+        );
+        // Another listener may have the same stream.
+        assert!(db
+            .add_web_preset(other, &web("web-0123456789ab", "Theirs", "https://x.example/s"))
+            .await
+            .unwrap()
+            .is_some());
+
+        let rename = WebStationChange {
+            name: Some("SomaFM: Groove Salad"),
+            homepage: Some(None),
+            logo: Some(Some("https://somafm.com/img/groovesalad.png")),
+        };
+        assert!(db.update_web_preset(me, soma.id, &rename).await.unwrap());
+        let after = db.radio_preset(me, soma.id).await.unwrap().unwrap();
+        assert_eq!(after.name, "SomaFM: Groove Salad");
+        assert_eq!(after.homepage, None, "Some(None) clears");
+        assert_eq!(after.logo.as_deref(), Some("https://somafm.com/img/groovesalad.png"));
+        assert_eq!(after.stream_url, soma.stream_url, "the stream is never changed in place");
+
+        assert!(!db.update_web_preset(me, fm.id, &rename).await.unwrap(), "not an FM preset");
+        assert!(!db.update_web_preset(other, soma.id, &rename).await.unwrap(), "not theirs");
+        assert_eq!(db.radio_preset(me, fm.id).await.unwrap().unwrap().name, "MDR KULTUR");
+
+        // A session and the air log take a web station like any other.
+        let s = db.start_radio_session(me, &after, None, 1000).await.unwrap();
+        assert_eq!(db.radio_session(me, s).await.unwrap().unwrap().band, "web");
     }
 
     #[tokio::test]

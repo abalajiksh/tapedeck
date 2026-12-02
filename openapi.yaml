@@ -82,7 +82,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.136.2
+  version: 0.137.0
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -11242,6 +11242,140 @@ paths:
       - apiToken:
         - write
       - sessionCookie: []
+  /api/v1/radio/web-stations:
+    post:
+      tags:
+      - Radio
+      summary: Add an internet station by its stream address.
+      description: |-
+        Scope: `write`. Saved to the end of the preset row with band `web`. The
+        tuner reads its ICY titles like any other station's; a stream that sends
+        none is said so when you tune in. One preset per stream address.
+      operationId: add_web_station
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewWebStationBody'
+        required: true
+      responses:
+        '201':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RadioPreset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: That stream is already a preset.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - write
+      - sessionCookie: []
+  /api/v1/radio/web-stations/import:
+    post:
+      tags:
+      - Radio
+      summary: Import web stations from an `.m3u` or `.pls` file.
+      description: |-
+        Scope: `write`. Every `http(s)` stream the file names becomes a web preset,
+        named by its `#EXTINF` or `TitleN` and with its `tvg-logo` when it has one.
+        A stream that is already a preset is counted, not added twice. At most 300
+        stations per file.
+      operationId: import_web_stations
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportStationsBody'
+        required: true
+      responses:
+        '200':
+          description: Imported.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportedStations'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - write
+      - sessionCookie: []
+  /api/v1/radio/export:
+    get:
+      tags:
+      - Radio
+      summary: Your presets as a station list for another player.
+      description: |-
+        Scope: `read`. Every preset with a stream, in preset order: web stations
+        with the stream and logo you gave, FM and DAB stations with the stream and
+        logo the station list names. An extended `.m3u` (`audio/x-mpegurl`) by
+        default, or a `.pls` (`audio/x-scpls`) with `format=pls`. A station with no
+        stream is left out.
+      operationId: export_presets
+      parameters:
+      - name: format
+        in: query
+        description: '`m3u` (the default) or `pls`.'
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The list, as an attachment. `audio/x-scpls` for `format=pls`.
+          content:
+            audio/x-mpegurl:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/radio/server-stations:
+    get:
+      tags:
+      - Radio
+      summary: The internet radio stations your Navidrome servers keep.
+      description: |-
+        Scope: `read`. Read from each of your Navidrome sources with
+        `getInternetRadioStations`, through that source's own network rules, for
+        adding as web stations. Nothing is changed on the server.
+      operationId: server_stations
+      responses:
+        '200':
+          description: OK. Empty when you have no Navidrome source.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerStations'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
   /api/v1/radio/tuner:
     get:
       tags:
@@ -11345,7 +11479,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The station is not in the list right now.
+          description: The station is not in the list right now, or is a web station, which has no schedule.
           content:
             application/json:
               schema:
@@ -18584,6 +18718,14 @@ components:
       properties:
         job_id:
           type: string
+    ImportStationsBody:
+      type: object
+      required:
+      - text
+      properties:
+        text:
+          type: string
+          description: 'The file''s text: an `.m3u`, `.m3u8` or `.pls`, at most 256 KB.'
     ImportUpload:
       type: object
       description: An export or log file, sniffed by content rather than by name.
@@ -18601,6 +18743,27 @@ components:
             IANA region. Required for a Rockbox log whose header says
             `#TZ/UNKNOWN`.
           example: Europe/Berlin
+    ImportedStations:
+      type: object
+      required:
+      - added
+      - already
+      - refused
+      properties:
+        added:
+          type: array
+          items:
+            $ref: '#/components/schemas/RadioPreset'
+          description: Saved, in the order the file lists them.
+        already:
+          type: integer
+          description: Streams that were already presets.
+          minimum: 0
+        refused:
+          type: array
+          items:
+            $ref: '#/components/schemas/RefusedStation'
+          description: Stations that could not be added, and why.
     InboxCount:
       type: object
       required:
@@ -21954,6 +22117,31 @@ components:
           items:
             type: string
           description: Names of people in the room with no account on this instance.
+    NewWebStationBody:
+      type: object
+      required:
+      - stream_url
+      properties:
+        name:
+          type:
+          - string
+          - 'null'
+          description: At most 120 characters. The stream's host when absent.
+        stream_url:
+          type: string
+          description: |-
+            `http://` or `https://`: the stream itself, or a `.pls` or `.m3u`
+            that names it — the tuner follows one.
+        homepage:
+          type:
+          - string
+          - 'null'
+          description: '`http(s)`, optional.'
+        logo:
+          type:
+          - string
+          - 'null'
+          description: '`http(s)`, optional. Shown on the faceplate.'
     Next:
       type: object
       description: Who you go on to after them.
@@ -23977,6 +24165,7 @@ components:
           type:
           - string
           - 'null'
+          description: FM and DAB only.
         city:
           type:
           - string
@@ -23987,6 +24176,23 @@ components:
           - 'null'
           format: int64
           description: Order on the preset row, from 1.
+        name:
+          type:
+          - string
+          - 'null'
+          description: |-
+            A web station's name, at most 120 characters. An FM or DAB station is
+            named by the station list.
+        homepage:
+          type:
+          - string
+          - 'null'
+          description: A web station's homepage, `http(s)`.
+        logo:
+          type:
+          - string
+          - 'null'
+          description: A web station's logo, `http(s)`.
     PressingCandidate:
       type: object
       description: A candidate pressing.
@@ -24477,7 +24683,9 @@ components:
           format: int64
         station_id:
           type: string
-          description: '`<gcc>.<pi>`, the directory''s id.'
+          description: |-
+            `<gcc>.<pi>`, the directory's id. For a web station, `web-` and twelve
+            hex digits derived from its stream address.
         name:
           type: string
         short_name:
@@ -24486,12 +24694,14 @@ components:
           - 'null'
         band:
           type: string
-          description: '`fm` or `dab`.'
+          description: '`fm`, `dab`, or `web` for an internet-only station added by its address.'
         dial:
           type:
           - string
           - 'null'
-          description: MHz for FM (`95.8`), the channel block for DAB (`5C`).
+          description: |-
+            MHz for FM (`95.8`), the channel block for DAB (`5C`). Never set on a
+            web station.
         city:
           type:
           - string
@@ -24500,6 +24710,23 @@ components:
           type: integer
           format: int64
           description: Order on the preset row, from 1.
+        stream_url:
+          type:
+          - string
+          - 'null'
+          description: |-
+            A web station's stream, which the tuner reads. Null for FM and DAB,
+            whose stream comes from the station list.
+        homepage:
+          type:
+          - string
+          - 'null'
+          description: A web station's homepage, when one was given.
+        logo:
+          type:
+          - string
+          - 'null'
+          description: A web station's logo, when one was given.
     RadioSession:
       type: object
       description: One stretch of listening to one station.
@@ -25351,6 +25578,16 @@ components:
           - 'null'
           format: int64
           description: Pass as `before` for the next page. Null when this page was the last.
+    RefusedStation:
+      type: object
+      required:
+      - name
+      - reason
+      properties:
+        name:
+          type: string
+        reason:
+          type: string
     RejectedListen:
       type: object
       required:
@@ -26572,6 +26809,56 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SentSitting'
+    ServerStation:
+      type: object
+      required:
+      - name
+      - stream_url
+      - saved
+      properties:
+        name:
+          type: string
+        stream_url:
+          type: string
+        homepage:
+          type:
+          - string
+          - 'null'
+        saved:
+          type: boolean
+          description: Already one of your presets.
+    ServerStationList:
+      type: object
+      required:
+      - source_id
+      - label
+      - stations
+      properties:
+        source_id:
+          type: integer
+          format: int64
+        label:
+          type: string
+          description: The source's label, or `Navidrome` when it has none.
+        stations:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServerStation'
+        error:
+          type:
+          - string
+          - 'null'
+          description: Why this server's list could not be read, when it could not.
+    ServerStations:
+      type: object
+      required:
+      - sources
+      properties:
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServerStationList'
+          description: One entry per Navidrome source you have, enabled or not.
     ServiceImport:
       type: object
       required:

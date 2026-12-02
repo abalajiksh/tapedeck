@@ -163,7 +163,8 @@ export function watchNowPlaying(): () => void {
 	if (!browser) return () => {};
 
 	if (watchers === 0) {
-		poll();
+		// `poll` catches its own failures, so there is nothing to await here.
+		void poll();
 		pollTimer = setInterval(poll, POLL_MS);
 		tickTimer = setInterval(tick, TICK_MS);
 	}

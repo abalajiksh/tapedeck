@@ -86,10 +86,15 @@ function hash(str: string): number {
 
 /** Small seeded PRNG (mulberry32), so a trajectory can be reshuffled and kept. */
 function rng(seed: number): () => number {
-	let a = seed;
+	// Mulberry32 needs its state to wrap at 32 bits on every step, which it used
+	// to spell `| 0`. That reads as truncation, and `Math.trunc` — the usual cure
+	// — does not wrap, so it would change every sequence and every kept shuffle.
+	// An Int32Array element wraps by itself on assignment: the same arithmetic,
+	// checked identical over a million draws when this changed.
+	const state = new Int32Array([seed]);
 	return function () {
-		a |= 0;
-		a = (a + 0x6d2b79f5) | 0;
+		state[0] += 0x6d2b79f5;
+		const a = state[0];
 		let t = Math.imul(a ^ (a >>> 15), 1 | a);
 		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
 		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
