@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
+	import { lifetime } from '#lib/lifetime.js';
 	import { syncUrl } from '#lib/url.js';
 	import type {
 		McpConnection,
@@ -768,6 +769,9 @@
 	let logLines = 300;
 	let logBusy = false;
 	let restarting = false;
+	// Every poll on this page ends with it, including one a backfill or a
+	// load starts after the page was left (#74).
+	const life = lifetime();
 	let opsTimer: ReturnType<typeof setInterval> | null = null;
 
 	async function loadOps() {
@@ -803,15 +807,11 @@
 	$: if (section === 'ops' && isAdmin) {
 		if (!opsTimer) {
 			loadOps().then(loadLog);
-			opsTimer = setInterval(loadOps, 5000);
+			opsTimer = life.every(loadOps, 5000);
 		}
 	} else if (opsTimer) {
-		clearInterval(opsTimer);
-		opsTimer = null;
+		opsTimer = life.stop(opsTimer);
 	}
-	onDestroy(() => {
-		if (opsTimer) clearInterval(opsTimer);
-	});
 
 	async function doRestart() {
 		if (
@@ -865,7 +865,7 @@
 	// Ticks so the ages above re-render. Named in the template that uses it,
 	// because a reactive expression does not trace a variable through a call.
 	let nowSec = Math.floor(Date.now() / 1000);
-	setInterval(() => (nowSec = Math.floor(Date.now() / 1000)), 1000);
+	life.every(() => (nowSec = Math.floor(Date.now() / 1000)), 1000);
 
 	let langStatus: { total: number; resolved: number; pending: number } | null = null;
 	let enriching = false;
@@ -878,12 +878,11 @@
 		try {
 			await api.backfillLanguages();
 			// poll progress until it stops moving
-			langPoll = setInterval(async () => {
+			langPoll = life.every(async () => {
 				const prev = langStatus?.pending ?? -1;
 				await loadLangStatus();
 				if (langStatus && (langStatus.pending === 0 || langStatus.pending === prev)) {
-					if (langPoll) clearInterval(langPoll);
-					langPoll = null;
+					langPoll = life.stop(langPoll);
 					enriching = false;
 				}
 			}, 2000);
@@ -903,15 +902,14 @@
 		fetchingMbids = true;
 		try {
 			await api.backfillMbids();
-			mbidPoll = setInterval(async () => {
+			mbidPoll = life.every(async () => {
 				const prev = mbidStatus?.pending ?? -1;
 				await loadMbidStatus();
 				// Stops on a pass that resolved nothing, which on a history whose
 				// remainder MusicBrainz genuinely does not have is the end rather
 				// than a stall — `unmatched_tracks` is what says so on screen.
 				if (mbidStatus && (mbidStatus.pending === 0 || mbidStatus.pending === prev)) {
-					if (mbidPoll) clearInterval(mbidPoll);
-					mbidPoll = null;
+					mbidPoll = life.stop(mbidPoll);
 					fetchingMbids = false;
 				}
 			}, 2500);
@@ -971,13 +969,12 @@
 		fetchingArt = true;
 		try {
 			await api.backfillArtwork();
-			artPoll = setInterval(async () => {
+			artPoll = life.every(async () => {
 				const prev = artStatus?.pending ?? -1;
 				await loadArtStatus();
 				// Stop when it's done, or when a pass made no progress at all.
 				if (artStatus && (artStatus.pending === 0 || artStatus.pending === prev)) {
-					if (artPoll) clearInterval(artPoll);
-					artPoll = null;
+					artPoll = life.stop(artPoll);
 					fetchingArt = false;
 				}
 			}, 2500);
@@ -1004,11 +1001,10 @@
 
 	function startEnPoll() {
 		if (enPoll) return;
-		enPoll = setInterval(async () => {
+		enPoll = life.every(async () => {
 			await loadEveryNoise();
 			if (enStatus?.progress?.state !== 'running') {
-				if (enPoll) clearInterval(enPoll);
-				enPoll = null;
+				enPoll = life.stop(enPoll);
 				enBusy = false;
 			}
 		}, 2000);
@@ -1704,9 +1700,6 @@
 	});
 
 	onDestroy(() => {
-		if (langPoll) clearInterval(langPoll);
-		if (artPoll) clearInterval(artPoll);
-		if (enPoll) clearInterval(enPoll);
 		if (typeof window !== 'undefined') window.removeEventListener('hashchange', sectionFromHash);
 	});
 
