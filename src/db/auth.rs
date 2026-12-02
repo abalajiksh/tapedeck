@@ -21,6 +21,18 @@ async fn off_the_runtime<T: Send + 'static>(
     tokio::task::spawn_blocking(work).await.ok()
 }
 
+/// What an unknown username is checked against, so it costs what a real one
+/// does (#76).
+///
+/// Without it a wrong guess at a real account took one Argon2 verify and a
+/// guess at a missing one took a single indexed SELECT, and the difference —
+/// tens to hundreds of milliseconds — said which usernames exist. Argon2id
+/// with the crate's default parameters, the ones `hash_password` uses, of a
+/// random secret nobody kept: it matches nothing, and is never consulted for
+/// an account that exists.
+const TIMING_DUMMY_HASH: &str =
+    "$argon2id$v=19$m=19456,t=2,p=1$87JSkzuUDuK9+YUJ4VsmRA$iNGFv3Vi4cL8RzQ15/l3llmx0Z1mvYZjtb1CnV+iZ8Y";
+
 impl Database {
     pub async fn hash_password(password: &str) -> Result<String, String> {
         let password = password.to_owned();
@@ -65,9 +77,20 @@ impl Database {
     ) -> Result<Option<AuthUser>, sqlx::Error> {
         let row: Option<(i64, String, String, String)> = sqlx::query_as(&crate::sql!("SELECT id, username, password_hash, role FROM users WHERE username = ? AND disabled = 0")).bind(username).fetch_optional(&self.pool).await?;
 
-        if let Some((user_id, uname, hash, role)) = row {
-            if Self::verify_password(password, &hash).await {
-                return Ok(Some(AuthUser { user_id, username: uname, is_admin: role == "admin" }));
+        // One Argon2 verify on every path: an unknown or disabled username, and
+        // an account with no password yet, check the dummy instead (#76).
+        match row {
+            Some((user_id, uname, hash, role)) if PasswordHash::new(&hash).is_ok() => {
+                if Self::verify_password(password, &hash).await {
+                    return Ok(Some(AuthUser {
+                        user_id,
+                        username: uname,
+                        is_admin: role == "admin",
+                    }));
+                }
+            }
+            _ => {
+                Self::verify_password(password, TIMING_DUMMY_HASH).await;
             }
         }
         Ok(None)
@@ -269,6 +292,18 @@ mod tests {
             ticked >= 5,
             "the runtime ticked {ticked} times in {took:?} of Argon2 — it was blocked"
         );
+    }
+
+    /// The dummy is a hash `verify_password` really computes with the same
+    /// parameters as `hash_password`'s: a placeholder that failed to parse
+    /// would return at once and put the timing difference back.
+    #[tokio::test]
+    async fn the_timing_dummy_costs_what_a_real_hash_does() {
+        let real = Database::hash_password("x").await.unwrap();
+        let params = |h: &str| h.split('$').nth(3).map(str::to_owned);
+        assert_eq!(params(TIMING_DUMMY_HASH), params(&real));
+        assert!(PasswordHash::new(TIMING_DUMMY_HASH).is_ok());
+        assert!(!Database::verify_password("", TIMING_DUMMY_HASH).await);
     }
 
     #[tokio::test]

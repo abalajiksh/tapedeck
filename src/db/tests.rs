@@ -3295,6 +3295,30 @@ async fn disabled_user_cannot_authenticate_by_password_token_or_session() {
 /// A user must be able to change the password on an account somebody else
 /// created for them, and must not be able to do it without proving they
 /// know the current one.
+/// An unknown username takes as long as a wrong password for a real one:
+/// both run one verify. Measured as a ratio, which survives a slow or
+/// busy machine; before the dummy it was well under one-tenth.
+#[tokio::test]
+async fn an_unknown_username_takes_as_long_as_a_real_one() {
+    let db = testdb().await;
+    let hash = Database::hash_password("right").await.unwrap();
+    db.create_user("carol", None, &hash, "member").await.unwrap();
+    let time = |user: &'static str| {
+        let db = &db;
+        async move {
+            let t = std::time::Instant::now();
+            for _ in 0..3 {
+                assert!(db.authenticate(user, "wrong").await.unwrap().is_none());
+            }
+            t.elapsed().as_secs_f64()
+        }
+    };
+    let real = time("carol").await;
+    let unknown = time("nobody-here").await;
+    let ratio = unknown / real;
+    assert!(ratio > 0.5, "unknown {unknown:.3}s vs real {real:.3}s: ratio {ratio:.2}");
+}
+
 #[tokio::test]
 async fn a_user_can_change_their_own_password_but_only_with_the_old_one() {
     let db = testdb().await;
