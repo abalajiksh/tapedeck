@@ -13824,3 +13824,151 @@ async fn an_old_preset_table_learns_web_stations() {
     db.migrate().await.unwrap();
     assert_eq!(db.radio_presets(me).await.unwrap().len(), 2);
 }
+
+/// The same play from two paths — a scrobbling app and the Plex server it
+/// streams from — where the app's copy landed first with no format. The
+/// server's copy is still a duplicate, but its format fills the kept row
+/// instead of being thrown away with it.
+#[tokio::test]
+async fn a_duplicate_fills_the_kept_listens_missing_format() {
+    let db = testdb().await;
+    let me = db.setup_admin("tester", None, "x").await.unwrap();
+    let start = 1_796_181_431u64;
+
+    let mut app = play("dual existence", "fripSide", start);
+    app.duration = Some(265);
+    app.source_id = "ingest-1-dual".into();
+    app.source_name = "ingest:Sonora".into();
+    assert!(db
+        .save_scrobble(me, &app, None, None, None, None, None, None, None, Default::default())
+        .await
+        .unwrap());
+
+    let flac = AudioQuality {
+        format_type: Some("PCM".into()),
+        codec: Some("FLAC".into()),
+        bit_depth: Some(24),
+        sample_rate: Some(48_000),
+        is_lossless: Some(true),
+        quality_score: Some(82.0),
+        ..Default::default()
+    };
+    let mut server = app.clone();
+    server.timestamp = start + 4;
+    server.source_id = "plex-1234".into();
+    server.source_name = "plex".into();
+    let stored = db
+        .save_scrobble(
+            me,
+            &server,
+            Some(&flac),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    assert!(!stored, "still a duplicate: one play, one row");
+
+    let (count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(count, 1);
+    let (source, codec): (String, Option<String>) =
+        sqlx::query_as("SELECT source_name, codec FROM scrobbles")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(source, "ingest:Sonora", "the first copy is the one kept");
+    assert_eq!(codec.as_deref(), Some("flac"), "folded like any other write");
+    let format: (Option<i32>, Option<i32>, Option<f64>) =
+        sqlx::query_as("SELECT bit_depth, sample_rate, quality_score FROM scrobbles")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(format, (Some(24), Some(48_000), Some(82.0)));
+
+    // Blanks only: a third copy with another format changes nothing.
+    let mut third = server.clone();
+    third.source_id = "jellyfin-1".into();
+    third.source_name = "jellyfin".into();
+    let mp3 = AudioQuality {
+        codec: Some("mp3".into()),
+        bitrate: Some(320),
+        is_lossless: Some(false),
+        quality_score: Some(40.0),
+        ..Default::default()
+    };
+    db.save_scrobble(
+        me,
+        &third,
+        Some(&mp3),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    let (codec,): (Option<String>,) =
+        sqlx::query_as("SELECT codec FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(codec.as_deref(), Some("flac"), "a format already on the row was overwritten");
+}
+
+/// All or nothing: a row with part of a format keeps exactly that part.
+#[tokio::test]
+async fn a_partial_format_is_never_completed_from_another_copy() {
+    let db = testdb().await;
+    let me = db.setup_admin("tester", None, "x").await.unwrap();
+    let mut first = play("Xtal", "Aphex Twin", 1_700_000_000);
+    first.duration = Some(290);
+    let bare_rate = AudioQuality { sample_rate: Some(44_100), ..Default::default() };
+    db.save_scrobble(
+        me,
+        &first,
+        Some(&bare_rate),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    let id: (i64,) = sqlx::query_as("SELECT id FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+
+    let flac = AudioQuality {
+        codec: Some("flac".into()),
+        bit_depth: Some(24),
+        sample_rate: Some(96_000),
+        ..Default::default()
+    };
+    assert!(!db.fill_quality_blanks(me, id.0, &flac).await.unwrap());
+    let (codec, rate): (Option<String>, Option<i32>) =
+        sqlx::query_as("SELECT codec, sample_rate FROM scrobbles")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!((codec, rate), (None, Some(44_100)));
+
+    // And another user's id is not this user's row.
+    let them = db.create_user("other", None, "y", "user").await.unwrap();
+    let mut bare = play("Tha", "Aphex Twin", 1_700_001_000);
+    bare.source_id = "bare".into();
+    db.save_scrobble(me, &bare, None, None, None, None, None, None, None, Default::default())
+        .await
+        .unwrap();
+    let (bare_id,): (i64,) = sqlx::query_as("SELECT id FROM scrobbles WHERE source_id = 'bare'")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert!(!db.fill_quality_blanks(them, bare_id, &flac).await.unwrap());
+}
