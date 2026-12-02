@@ -761,7 +761,8 @@ async fn export_presets(
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct ServerStations {
-    /// One entry per Navidrome source you have, enabled or not.
+    /// One entry per enabled Navidrome source you have. A disabled source is
+    /// left alone: switching it off stops Tapedeck signing in with it.
     pub sources: Vec<ServerStationList>,
 }
 
@@ -816,7 +817,8 @@ async fn server_stations(
         .map(|ps| ps.into_iter().filter(|p| p.is_web()).map(|p| p.station_id).collect())
         .unwrap_or_default();
     let mut out = ServerStations { sources: Vec::new() };
-    for source in sources.iter().filter(|s| s.kind == "navidrome") {
+    // Enabled only: a source switched off is not signed into from here (#62).
+    for source in sources.iter().filter(|s| s.kind == "navidrome" && s.enabled) {
         let label =
             if source.label.trim().is_empty() { "Navidrome".into() } else { source.label.clone() };
         let mut entry =

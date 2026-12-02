@@ -26913,7 +26913,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ServerStationList'
-          description: One entry per Navidrome source you have, enabled or not.
+          description: |-
+            One entry per enabled Navidrome source you have. A disabled source is
+            left alone: switching it off stops Tapedeck signing in with it.
     ServiceImport:
       type: object
       required:
