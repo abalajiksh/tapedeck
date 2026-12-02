@@ -3865,7 +3865,9 @@ mod physical;
 mod pictures;
 pub use pictures::{ArtistPicture, NewArtistPicture};
 mod radio;
-pub use radio::{AirLogEntry, NewAirLine, RadioPreset, RadioSession};
+pub use radio::{
+    AirLogEntry, NewAirLine, NewWebStation, RadioPreset, RadioSession, WebStationChange,
+};
 mod ratings;
 mod rediscovery;
 // The rating types are named by the sources that produce them and by the

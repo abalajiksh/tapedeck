@@ -1619,18 +1619,29 @@ impl Database {
             "CREATE TABLE IF NOT EXISTS radio_presets (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL REFERENCES users(id),
-                -- `<gcc>.<pi>` from the station directory, e.g. `de0.d3c3`.
+                -- `<gcc>.<pi>` from the station directory, e.g. `de0.d3c3`;
+                -- for a web station `web-` and a hash of its stream address
+                -- (`radio::listing::web_station_id`).
                 station_id TEXT NOT NULL,
                 name TEXT NOT NULL,
                 short_name TEXT,
-                band TEXT NOT NULL CHECK (band IN ('fm','dab')),
+                -- `web` is an internet-only station the listener added by its
+                -- address (v0.137.0). Widening this CHECK is a table rebuild on
+                -- SQLite; see `migrate.rs`.
+                band TEXT NOT NULL CHECK (band IN ('fm','dab','web')),
                 -- Where it sits on the dial: MHz for FM (`95.8`), the channel
                 -- block for DAB (`5C`). The listener's to type — SI.xml carries
                 -- neither — and optional: a preset without one still tunes.
                 dial TEXT,
                 city TEXT,
                 position INTEGER NOT NULL,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                -- A web station's own: the stream the tuner reads, and the
+                -- homepage and logo the listener gave. NULL for FM and DAB,
+                -- whose stream and logo come from the directory.
+                stream_url TEXT,
+                homepage TEXT,
+                logo TEXT
             )",
         )
         .await?;

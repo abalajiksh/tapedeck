@@ -332,6 +332,30 @@ struct SubsonicResponse {
     /// optional rather than the id being required.
     #[serde(default)]
     playlist: Option<SubsonicPlaylist>,
+    /// `getInternetRadioStations`. An empty list comes as
+    /// `"internetRadioStations": {}` with no inner array at all (captured from
+    /// Navidrome 0.65.0), which is why the inner field is defaulted too.
+    #[serde(rename = "internetRadioStations", default)]
+    internet_radio_stations: Option<InternetRadioStations>,
+}
+
+#[derive(Deserialize, Default)]
+struct InternetRadioStations {
+    #[serde(rename = "internetRadioStation", default)]
+    stations: Vec<InternetRadioStation>,
+}
+
+/// One station a Subsonic server keeps, field for field as Navidrome's
+/// `responses.Radio` names them (`id`, `name`, `streamUrl`, `homePageUrl`;
+/// the last is `omitempty`). The OpenSubsonic `coverArt` is a cover id that
+/// needs this account's credentials to fetch, so it is not read.
+#[derive(Deserialize, Debug, Clone)]
+pub struct InternetRadioStation {
+    pub name: String,
+    #[serde(rename = "streamUrl")]
+    pub stream_url: String,
+    #[serde(rename = "homePageUrl", default)]
+    pub home_page_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1006,6 +1030,16 @@ impl NavidromeSource {
     /// Navidrome keeps reporting a finished track for a while, so entries that
     /// haven't been touched in a few minutes are dropped — otherwise the deck
     /// would show a stale song long after playback stopped.
+    /// The internet radio stations this server keeps for its users
+    /// (`getInternetRadioStations`), so the Radio page can offer them as web
+    /// stations. Read-only: Tapedeck never adds or changes them there.
+    pub async fn internet_radio_stations(
+        &self,
+    ) -> Result<Vec<InternetRadioStation>, Box<dyn std::error::Error + Send + Sync>> {
+        let resp = self.subsonic_get("getInternetRadioStations").await.map_err(stringify)?;
+        Ok(resp.internet_radio_stations.map(|r| r.stations).unwrap_or_default())
+    }
+
     pub async fn fetch_now_playing(
         &self,
     ) -> Result<Vec<NavidromeNowPlaying>, Box<dyn std::error::Error>> {
@@ -1173,6 +1207,42 @@ mod tests {
         assert_eq!(artists[1].cover_art, None);
         assert_eq!(artists[1].name, "Arcade Fire");
     }
+
+    /// Navidrome 0.65.0's real answer with no stations, captured from its
+    /// public demo on 2026-12-02: the wrapper is there, the array is not.
+    #[test]
+    fn no_radio_stations_is_an_empty_object_not_an_empty_array() {
+        let env: SubsonicEnvelope =
+            serde_json::from_str(include_str!("../fixtures/subsonic_internet_radio_empty.json"))
+                .unwrap();
+        assert_eq!(env.response.status, "ok");
+        let stations = env.response.internet_radio_stations.map(|r| r.stations);
+        assert_eq!(stations.map(|s| s.len()), Some(0));
+    }
+
+    /// The populated shape, in the field names Navidrome's `responses.Radio`
+    /// declares: `homePageUrl` is `omitempty`, and the OpenSubsonic
+    /// `coverArt` rides along unread.
+    #[test]
+    fn radio_stations_are_read_in_navidromes_field_names() {
+        let env: SubsonicEnvelope = serde_json::from_value(serde_json::json!({
+            "subsonic-response": { "status": "ok", "version": "1.16.1", "type": "navidrome",
+                "internetRadioStations": { "internetRadioStation": [
+                    { "id": "c0ffee", "name": "SomaFM Groove Salad",
+                      "streamUrl": "https://ice1.somafm.com/groovesalad-128-mp3",
+                      "homePageUrl": "https://somafm.com/groovesalad/", "coverArt": "ra-c0ffee" },
+                    { "id": "beef", "name": "KEXP", "streamUrl": "https://kexp.example/160" }
+                ]}
+            }
+        }))
+        .unwrap();
+        let s = env.response.internet_radio_stations.unwrap().stations;
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].stream_url, "https://ice1.somafm.com/groovesalad-128-mp3");
+        assert_eq!(s[0].home_page_url.as_deref(), Some("https://somafm.com/groovesalad/"));
+        assert_eq!((s[1].name.as_str(), s[1].home_page_url.as_deref()), ("KEXP", None));
+    }
+
     #[test]
     fn a_star_date_is_read_from_either_spelling_and_never_guessed() {
         // The native API is not uniform about this — `submissionTime` on a

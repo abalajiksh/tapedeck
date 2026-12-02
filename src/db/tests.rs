@@ -13758,3 +13758,69 @@ async fn chart_ties_rank_by_key_at_any_limit() {
     assert_eq!(short, long[..4]);
     assert_eq!(long, ["Aa", "Bb", "Cc", "Dd", "Ee", "Ff", "Gg", "Hh"]);
 }
+
+/// A database from before v0.137.0 has a CHECK that knows only FM and DAB.
+/// The upgrade rebuilds the table: the presets it held survive, the
+/// unique index comes back, and a web station can be saved.
+#[tokio::test]
+async fn an_old_preset_table_learns_web_stations() {
+    let db = testdb().await;
+    let me = db.create_user("ashwin", None, "x", "admin").await.unwrap();
+    for stmt in [
+        "DROP TABLE radio_presets",
+        "CREATE TABLE radio_presets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            station_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            short_name TEXT,
+            band TEXT NOT NULL CHECK (band IN ('fm','dab')),
+            dial TEXT,
+            city TEXT,
+            position INTEGER NOT NULL,
+            created_at INTEGER NOT NULL
+        )",
+        "CREATE UNIQUE INDEX idx_radio_presets_station ON radio_presets(user_id, station_id, band)",
+    ] {
+        sqlx::query(stmt).execute(&db.pool).await.unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO radio_presets (user_id, station_id, name, band, dial, position, created_at)
+         VALUES (?, 'de0.d3c3', 'MDR KULTUR', 'fm', '94.4', 1, 1000)",
+    )
+    .bind(me)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    db.migrate().await.unwrap();
+
+    let kept = db.radio_presets(me).await.unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!((kept[0].name.as_str(), kept[0].dial.as_deref()), ("MDR KULTUR", Some("94.4")));
+    let soma = db
+        .add_web_preset(
+            me,
+            &NewWebStation {
+                station_id: "web-0123456789ab",
+                name: "Groove Salad",
+                stream_url: "https://a.example/s",
+                homepage: None,
+                logo: None,
+            },
+        )
+        .await
+        .unwrap()
+        .expect("a web station can be saved after the upgrade");
+    assert_eq!(soma.position, 2);
+    assert!(
+        db.add_radio_preset(me, "de0.d3c3", "MDR KULTUR", None, "fm", None, None)
+            .await
+            .unwrap()
+            .is_none(),
+        "the unique index came back with the table"
+    );
+    // Running it again finds nothing to do.
+    db.migrate().await.unwrap();
+    assert_eq!(db.radio_presets(me).await.unwrap().len(), 2);
+}
