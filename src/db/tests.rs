@@ -13790,6 +13790,12 @@ async fn chart_ties_rank_by_key_at_any_limit() {
 async fn an_old_preset_table_learns_web_stations() {
     let db = testdb().await;
     let me = db.create_user("ashwin", None, "x", "admin").await.unwrap();
+    // One connection for the whole old shape. Each pooled connection caches
+    // the schema, and a plain CREATE INDEX checks its name against that cache
+    // before noticing it is stale: on a connection last used before the DROP,
+    // the old index still "exists" (flaky in v0.137.0's CI; see
+    // `ddl_on_another_connection_sees_a_stale_schema` below).
+    let mut conn = db.pool.acquire().await.unwrap();
     for stmt in [
         "DROP TABLE radio_presets",
         "CREATE TABLE radio_presets (
@@ -13806,16 +13812,17 @@ async fn an_old_preset_table_learns_web_stations() {
         )",
         "CREATE UNIQUE INDEX idx_radio_presets_station ON radio_presets(user_id, station_id, band)",
     ] {
-        sqlx::query(stmt).execute(&db.pool).await.unwrap();
+        sqlx::query(stmt).execute(&mut *conn).await.unwrap();
     }
     sqlx::query(
         "INSERT INTO radio_presets (user_id, station_id, name, band, dial, position, created_at)
          VALUES (?, 'de0.d3c3', 'MDR KULTUR', 'fm', '94.4', 1, 1000)",
     )
     .bind(me)
-    .execute(&db.pool)
+    .execute(&mut *conn)
     .await
     .unwrap();
+    drop(conn);
 
     db.migrate().await.unwrap();
 
@@ -14028,4 +14035,38 @@ async fn unclaimed_oauth_clients_are_purged_and_claimed_ones_kept() {
         assert!(db.get_oauth_client(kept).await.unwrap().is_some(), "{kept}");
     }
     assert_eq!(db.count_unclaimed_oauth_clients().await.unwrap(), 2);
+}
+
+/// Why the test above keeps to one connection, and why every index the
+/// migrations create says IF NOT EXISTS: SQLite checks a plain CREATE INDEX's
+/// name against the connection's cached schema, which another connection's
+/// DROP TABLE has made stale; IF NOT EXISTS verifies the schema first and does
+/// the right thing.
+#[tokio::test]
+async fn ddl_on_another_connection_sees_a_stale_schema() {
+    let db = testdb().await;
+    let mut a = db.pool.acquire().await.unwrap();
+    let mut b = db.pool.acquire().await.unwrap();
+    for c in [&mut a, &mut b] {
+        sqlx::query("SELECT 1 FROM radio_presets LIMIT 1").execute(&mut **c).await.unwrap();
+    }
+    sqlx::query("DROP TABLE radio_presets").execute(&mut *a).await.unwrap();
+    sqlx::query("CREATE TABLE radio_presets (id INTEGER PRIMARY KEY, user_id INTEGER, station_id TEXT, band TEXT)")
+        .execute(&mut *a)
+        .await
+        .unwrap();
+    let index = "idx_radio_presets_station ON radio_presets(user_id, station_id, band)";
+    let plain = sqlx::query(&format!("CREATE UNIQUE INDEX {index}")).execute(&mut *b).await;
+    assert!(plain.is_err_and(|e| e.to_string().contains("already exists")));
+    sqlx::query(&format!("CREATE UNIQUE INDEX IF NOT EXISTS {index}"))
+        .execute(&mut *b)
+        .await
+        .unwrap();
+    let (n,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_radio_presets_station'",
+    )
+    .fetch_one(&mut *a)
+    .await
+    .unwrap();
+    assert_eq!(n, 1, "IF NOT EXISTS created it on the new table");
 }
