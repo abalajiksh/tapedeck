@@ -66,6 +66,45 @@ const MIN_HEARD_SECS: i64 = 30;
 /// No bytes for this long and the stream is treated as dropped.
 const STALL: Duration = Duration::from_secs(20);
 
+/// The longest opening a station may take, playlists and redirects included
+/// (#63). Each read has `STALL` to arrive, but a listing that trickles in a
+/// byte at a time, hop after hop, met none of those and could hold the tuner
+/// for hours, past auto-stop. The whole opening has this, or until auto-stop,
+/// whichever is sooner.
+const OPEN_BUDGET: Duration = Duration::from_secs(60);
+
+/// How long an opening may run: the budget, or what is left until auto-stop.
+fn open_deadline(ends_at: Option<i64>, now: i64, budget: Duration) -> Duration {
+    match ends_at {
+        Some(e) => budget.min(Duration::from_secs(e.saturating_sub(now).max(0) as u64)),
+        None => budget,
+    }
+}
+
+/// How an opening ended.
+enum Opening {
+    Done(Opened),
+    /// Auto-stop came while it was still opening.
+    AutoStop,
+}
+
+/// [`open_stream`] under [`open_deadline`]. Running out of time is a network
+/// failure, retried, unless it was auto-stop's time that ran out.
+async fn open_within(
+    client: &reqwest::Client,
+    egress: Egress,
+    url: &str,
+    ends_at: Option<i64>,
+    budget: Duration,
+) -> Result<Opening, String> {
+    let limit = open_deadline(ends_at, now_secs(), budget);
+    match tokio::time::timeout(limit, open_stream(client, egress, url)).await {
+        Ok(opened) => opened.map(Opening::Done),
+        Err(_) if ends_at.is_some_and(|e| now_secs() >= e) => Ok(Opening::AutoStop),
+        Err(_) => Err("opening the station took too long".into()),
+    }
+}
+
 /// The listener's rules, stored in their preferences under `radio`. Every
 /// field defaults the way the design draws it: all on, a three-hour stop.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -993,9 +1032,14 @@ async fn read_stream(
     // A total timeout would cut a stream that is supposed to run all evening;
     // the stall check below is the real one.
     let client = egress.client(Duration::from_secs(24 * 3600));
-    let mut resp = match open_stream(&client, egress, url).await? {
-        Opened::Audio(resp) => resp,
-        Opened::Nameless(why) => return sit_out(state, user_id, gen, why).await,
+    let Some(ends_at) = state.radio.with(user_id, gen, |t| t.ends_at) else { return Ok(()) };
+    let mut resp = match open_within(&client, egress, url, ends_at, OPEN_BUDGET).await? {
+        Opening::Done(Opened::Audio(resp)) => resp,
+        Opening::Done(Opened::Nameless(why)) => return sit_out(state, user_id, gen, why).await,
+        Opening::AutoStop => {
+            finish(state, user_id, Some(gen), "auto_stop").await;
+            return Ok(());
+        }
     };
     let metaint = resp
         .headers()
@@ -1136,6 +1180,63 @@ pub async fn drop_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A station whose playlist arrives a byte at a time, each byte inside the
+    /// stall window: no single read ever times out (#63).
+    async fn trickling_playlist() -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = sock.read(&mut buf).await;
+                    let head = "HTTP/1.1 200 OK\r\ncontent-type: audio/x-mpegurl\r\n\r\n";
+                    if sock.write_all(head.as_bytes()).await.is_err() {
+                        return;
+                    }
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        if sock.write_all(b"#").await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        format!("http://{addr}/station.m3u")
+    }
+
+    #[test]
+    fn the_opening_gets_the_budget_or_what_is_left_until_auto_stop() {
+        let budget = Duration::from_secs(60);
+        assert_eq!(open_deadline(None, 1000, budget), budget);
+        assert_eq!(open_deadline(Some(1010), 1000, budget), Duration::from_secs(10));
+        assert_eq!(open_deadline(Some(5000), 1000, budget), budget);
+        assert_eq!(open_deadline(Some(900), 1000, budget), Duration::ZERO);
+    }
+
+    #[tokio::test]
+    async fn a_trickling_playlist_is_cut_off_at_auto_stop() {
+        let url = trickling_playlist().await;
+        let client = Egress::Open.client(Duration::from_secs(3600));
+        let started = Instant::now();
+        let ends_at = Some(now_secs() + 1);
+        let r = open_within(&client, Egress::Open, &url, ends_at, OPEN_BUDGET).await;
+        assert!(matches!(r, Ok(Opening::AutoStop)), "auto-stop ends the opening");
+        assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
+    }
+
+    #[tokio::test]
+    async fn a_trickling_playlist_is_cut_off_at_the_budget() {
+        let url = trickling_playlist().await;
+        let client = Egress::Open.client(Duration::from_secs(3600));
+        let started = Instant::now();
+        let r = open_within(&client, Egress::Open, &url, None, Duration::from_secs(1)).await;
+        assert!(matches!(r, Err(ref e) if e.contains("too long")), "a retryable failure");
+        assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
+    }
 
     fn t() -> ScrobbleThreshold {
         ScrobbleThreshold::default()
