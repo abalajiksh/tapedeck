@@ -9703,7 +9703,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/ClientRegistered'
         '400':
-          description: A redirect_uri was missing or not acceptable.
+          description: A redirect_uri was missing or not acceptable, or there were more than ten.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+        '413':
+          description: The registration was larger than 32 KiB.
+        '429':
+          description: Too many registrations from this address in the last hour, or too many clients nothing has connected through yet. `Retry-After` says how long to wait.
           content:
             application/json:
               schema:
@@ -15874,8 +15882,9 @@ components:
           items:
             type: string
           description: |-
-            At least one. `https`, loopback `http`, or a private-use scheme; no
-            fragment.
+            One to ten, each at most 2,048 bytes. `https`, loopback `http`, or a
+            private-use scheme; no fragment.
+          maxItems: 10
           minItems: 1
     Collection:
       type: object

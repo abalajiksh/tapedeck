@@ -238,6 +238,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             8,
             std::time::Duration::from_secs(300),
         )),
+        oauth_register_limiter: Arc::new(server::ratelimit::RateLimiter::new(
+            server::oauth::REGISTRATIONS_PER_HOUR,
+            std::time::Duration::from_secs(3600),
+        )),
         analytics_row_cap: analytics_row_cap(),
         proxy: server::forwarded::ProxyTrust::new(
             config.server.trust_proxy,

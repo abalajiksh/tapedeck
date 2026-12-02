@@ -13996,3 +13996,36 @@ async fn a_partial_format_is_never_completed_from_another_copy() {
         .unwrap();
     assert!(!db.fill_quality_blanks(them, bare_id, &flac).await.unwrap());
 }
+
+/// Anonymous OAuth clients nothing came of are forgotten after a day; one a
+/// person connected through, one with a code pending, one identified by its
+/// own URL, and a fresh one all stay (#73).
+#[tokio::test]
+async fn unclaimed_oauth_clients_are_purged_and_claimed_ones_kept() {
+    let db = testdb().await;
+    let me = db.create_user("ashwin", None, "x", "admin").await.unwrap();
+    for id in ["tdc_stale", "tdc_connected", "tdc_pending", "tdc_fresh"] {
+        db.register_oauth_client(id, "e2e", "[\"https://c.example/cb\"]", false).await.unwrap();
+    }
+    db.register_oauth_client("https://c.example/meta.json", "cimd", "[]", true).await.unwrap();
+    // Everything but the fresh one was registered two days ago.
+    sqlx::query(
+        "UPDATE oauth_clients SET created_at = created_at - 172800 WHERE client_id <> 'tdc_fresh'",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    db.create_mcp_connection(me, "claude", "read", Some("tdc_connected"), None).await.unwrap();
+    db.create_oauth_code("tdc_pending", me, "https://c.example/cb", "read", "x", None, 600)
+        .await
+        .unwrap();
+    assert_eq!(db.count_unclaimed_oauth_clients().await.unwrap(), 3, "stale, pending, fresh");
+
+    let cutoff = Database::now_secs() - 86_400;
+    assert_eq!(db.purge_unclaimed_oauth_clients(cutoff).await.unwrap(), 1);
+    assert!(db.get_oauth_client("tdc_stale").await.unwrap().is_none());
+    for kept in ["tdc_connected", "tdc_pending", "tdc_fresh", "https://c.example/meta.json"] {
+        assert!(db.get_oauth_client(kept).await.unwrap().is_some(), "{kept}");
+    }
+    assert_eq!(db.count_unclaimed_oauth_clients().await.unwrap(), 2);
+}

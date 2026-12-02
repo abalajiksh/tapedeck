@@ -1079,6 +1079,39 @@ impl Database {
         .await?;
         Ok(rows.into_iter().next().filter(|c| c.expires_at > Self::now_secs()))
     }
+    /// Delete anonymous clients registered before `cutoff` that nothing came
+    /// of: no connection was ever made through them and no code is pending
+    /// (#73). Registration is open, so without this every client anyone ever
+    /// registered stayed, in the database and in every backup. A client a
+    /// person did connect through is kept for as long as that connection is.
+    pub async fn purge_unclaimed_oauth_clients(&self, cutoff: i64) -> Result<u64, sqlx::Error> {
+        let r = sqlx::query(&crate::sql!(
+            "DELETE FROM oauth_clients
+             WHERE registered_by_url = 0 AND created_at < ?
+               AND client_id NOT IN
+                   (SELECT client_id FROM mcp_connections WHERE client_id IS NOT NULL)
+               AND client_id NOT IN (SELECT client_id FROM oauth_codes)"
+        ))
+        .bind(cutoff)
+        .execute(&self.pool)
+        .await?;
+        Ok(r.rows_affected())
+    }
+
+    /// Anonymous clients no connection has been made through yet: the ones
+    /// registration may add before it stops (#73).
+    pub async fn count_unclaimed_oauth_clients(&self) -> Result<i64, sqlx::Error> {
+        let (n,): (i64,) = sqlx::query_as(&crate::sql!(
+            "SELECT COUNT(*) FROM oauth_clients
+             WHERE registered_by_url = 0
+               AND client_id NOT IN
+                   (SELECT client_id FROM mcp_connections WHERE client_id IS NOT NULL)"
+        ))
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(n)
+    }
+
     pub async fn purge_expired_oauth_codes(&self) -> Result<(), sqlx::Error> {
         sqlx::query(&crate::sql!("DELETE FROM oauth_codes WHERE expires_at < ?"))
             .bind(Self::now_secs())

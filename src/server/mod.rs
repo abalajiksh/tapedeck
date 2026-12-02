@@ -104,6 +104,8 @@ pub struct AppState {
     pub now_playing: now_playing::NowPlayingRegistry,
     /// Brute-force throttle for the login endpoint, keyed by client IP.
     pub login_limiter: Arc<ratelimit::RateLimiter>,
+    /// Anonymous OAuth client registrations per address (`oauth::register`).
+    pub oauth_register_limiter: Arc<ratelimit::RateLimiter>,
     /// Max rows an in-memory analytics pass will load (scaled to host RAM).
     pub analytics_row_cap: i64,
     /// Which forwarded headers to believe: none unless `trust_proxy` is on,

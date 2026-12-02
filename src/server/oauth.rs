@@ -35,13 +35,14 @@ use crate::logging::OrWarn;
 use std::sync::Arc;
 
 use axum::{
-    extract::{Query, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Json, Redirect, Response},
     routing::{get, post},
     Form, Router,
 };
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 use tracing::{info, warn};
 use utoipa::{IntoParams, ToSchema};
 
@@ -160,6 +161,14 @@ const ACCESS_TTL_SECS: i64 = 24 * 3600;
 /// round trip from the browser back to the client.
 const CODE_TTL_SECS: i64 = 300;
 
+fn too_many_registrations(retry_after: u64, description: &str) -> Response {
+    let mut resp = oauth_err(429, "too_many_requests", description);
+    if let Ok(v) = retry_after.to_string().parse() {
+        resp.headers_mut().insert(axum::http::header::RETRY_AFTER, v);
+    }
+    resp
+}
+
 fn oauth_err(status: u16, error: &str, description: &str) -> Response {
     let code = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
     (
@@ -263,11 +272,45 @@ struct RegistrationRequest {
     /// Up to 80 characters. Shown on the consent screen as unverified.
     #[serde(default)]
     client_name: Option<String>,
-    /// At least one. `https`, loopback `http`, or a private-use scheme; no
-    /// fragment.
+    /// One to ten, each at most 2,048 bytes. `https`, loopback `http`, or a
+    /// private-use scheme; no fragment.
     #[serde(default)]
-    #[schema(min_items = 1)]
+    #[schema(min_items = 1, max_items = 10)]
     redirect_uris: Vec<String>,
+}
+
+// The bounds on an open endpoint (#73). Registration needs no sign-in, so
+// before these anyone could write rows of any size (the router's 64 MiB body
+// limit is there for history imports), as often as they liked, and nothing
+// ever removed them: a small host's SD card, and every backup, were theirs to
+// fill.
+
+/// The most redirect URIs one client may register.
+const MAX_REDIRECT_URIS: usize = 10;
+/// The longest redirect URI, in bytes.
+const MAX_REDIRECT_URI_LEN: usize = 2048;
+/// The largest registration body, in bytes: ten URIs at the limit and a name.
+const REGISTRATION_BODY_LIMIT: usize = 32 * 1024;
+/// Successful registrations one address may make per hour. A client registers
+/// once per connection; an assistant re-registering on every reconnect is a
+/// handful a day.
+pub const REGISTRATIONS_PER_HOUR: u32 = 30;
+/// Clients no connection has been made through, across all addresses, beyond
+/// which registration stops until some are claimed or purged: the bound that
+/// holds however many addresses a caller has.
+const MAX_UNCLAIMED_CLIENTS: i64 = 500;
+/// How long an anonymous client is kept with no connection made through it.
+const UNCLAIMED_CLIENT_TTL_SECS: i64 = 24 * 3600;
+
+/// Forget the anonymous clients nothing came of. Called on registration and
+/// whenever expired codes are swept.
+async fn purge_unclaimed_clients(state: &AppState) {
+    let cutoff = chrono::Utc::now().timestamp() - UNCLAIMED_CLIENT_TTL_SECS;
+    match state.db.purge_unclaimed_oauth_clients(cutoff).await {
+        Ok(0) => {}
+        Ok(n) => info!("🧹 Forgot {} OAuth client(s) nothing was connected through", n),
+        Err(e) => warn!("OAuth client purge failed: {}", e),
+    }
 }
 
 // RFC 7591 — dynamic client registration.
@@ -295,20 +338,51 @@ struct RegistrationRequest {
     request_body = RegistrationRequest,
     responses(
         (status = 201, description = "Registered.", body = ClientRegistered),
-        (status = 400, description = "A redirect_uri was missing or not acceptable.", body = OAuthError),
+        (status = 400, description = "A redirect_uri was missing or not acceptable, or there \
+            were more than ten.", body = OAuthError),
+        (status = 413, description = "The registration was larger than 32 KiB."),
+        (status = 429, description = "Too many registrations from this address in the last \
+            hour, or too many clients nothing has connected through yet. `Retry-After` says \
+            how long to wait.", body = OAuthError),
     )
 )]
 async fn register(
     State(state): State<Arc<AppState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(body): Json<RegistrationRequest>,
 ) -> Response {
-    if body.redirect_uris.is_empty() {
-        return oauth_err(400, "invalid_redirect_uri", "At least one redirect_uri is required");
+    let key = format!("oauth-register:{}", state.proxy.client_ip(&headers, peer.ip()));
+    if let Some(retry) = state.oauth_register_limiter.blocked_for(&key) {
+        return too_many_registrations(retry, "Too many registrations from this address");
+    }
+    if body.redirect_uris.is_empty() || body.redirect_uris.len() > MAX_REDIRECT_URIS {
+        return oauth_err(
+            400,
+            "invalid_redirect_uri",
+            "Between one and ten redirect_uris are required",
+        );
     }
     for uri in &body.redirect_uris {
+        if uri.len() > MAX_REDIRECT_URI_LEN {
+            return oauth_err(
+                400,
+                "invalid_redirect_uri",
+                "A redirect_uri is longer than 2048 bytes",
+            );
+        }
         if let Err(msg) = redirect_uri_is_plausible(uri) {
             return oauth_err(400, "invalid_redirect_uri", msg);
         }
+    }
+    purge_unclaimed_clients(&state).await;
+    match state.db.count_unclaimed_oauth_clients().await {
+        Ok(n) if n >= MAX_UNCLAIMED_CLIENTS => {
+            warn!("OAuth registration refused: {} clients nothing has connected through", n);
+            return too_many_registrations(3600, "Too many clients are waiting to be connected");
+        }
+        Ok(_) => {}
+        Err(e) => return oauth_err(500, "server_error", &e.to_string()),
     }
 
     use rand::Rng;
@@ -327,6 +401,8 @@ async fn register(
 
     match state.db.register_oauth_client(&client_id, &name, &uris, false).await {
         Ok(()) => {
+            // Counted once it is written: a refused request costs nothing.
+            state.oauth_register_limiter.record_failure(&key);
             info!("🤖 OAuth client registered: {} ({})", name, client_id);
             (
                 StatusCode::CREATED,
@@ -735,6 +811,7 @@ async fn approve(
     let granted = if granted.is_empty() { scopes::DEFAULT.to_string() } else { granted };
 
     let _ = state.db.purge_expired_oauth_codes().await;
+    purge_unclaimed_clients(&state).await;
     let code = match state
         .db
         .create_oauth_code(
@@ -1029,7 +1106,11 @@ pub fn create_oauth_router() -> Router<Arc<AppState>> {
         .route("/.well-known/oauth-authorization-server", get(authorization_server))
         .route("/oauth/authorize", get(authorize))
         .route("/oauth/token", post(token))
-        .route("/oauth/register", post(register))
+        // Its own body limit: the router's 64 MiB is there for history imports.
+        .route(
+            "/oauth/register",
+            post(register).layer(DefaultBodyLimit::max(REGISTRATION_BODY_LIMIT)),
+        )
         .route("/api/v1/oauth/authorize-info", get(authorize_info))
         .route("/api/v1/oauth/approve", post(approve))
         .route("/api/v1/oauth/deny", post(deny))
