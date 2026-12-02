@@ -9780,6 +9780,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthorizeInfo'
+        '400':
+          description: 'invalid_request: the redirect_uri is not one this client registered, or not one Tapedeck will send a browser to.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -9818,6 +9824,40 @@ paths:
                 $ref: '#/components/schemas/Approved'
         '400':
           description: invalid_client, invalid_request or invalid_target.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/oauth/deny:
+    post:
+      tags:
+      - OAuth
+      summary: The user said no.
+      description: |-
+        Session-only. Answers where to send the browser: the client's own
+        `redirect_uri` with `error=access_denied`, so the client can say it was
+        declined rather than wait. The `redirect_uri` is checked against the
+        client's registration exactly as `approve` checks it — the consent page
+        used to build this address itself from its own query string, which let a
+        crafted link send a "Deny" anywhere, `javascript:` included.
+      operationId: oauth_deny
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OAuthDenial'
+        required: true
+      responses:
+        '200':
+          description: Where to send the browser next.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Approved'
+        '400':
+          description: invalid_client or invalid_request.
           content:
             application/json:
               schema:
@@ -22525,6 +22565,21 @@ components:
           - string
           - 'null'
         resource:
+          type:
+          - string
+          - 'null'
+    OAuthDenial:
+      type: object
+      description: The authorization request being declined.
+      required:
+      - client_id
+      - redirect_uri
+      properties:
+        client_id:
+          type: string
+        redirect_uri:
+          type: string
+        state:
           type:
           - string
           - 'null'

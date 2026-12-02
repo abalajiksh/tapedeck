@@ -584,6 +584,8 @@ async fn authorize(
     params(AuthorizeParams),
     responses(
         (status = 200, description = "The request, in the user's terms.", body = AuthorizeInfo),
+        (status = 400, description = "invalid_request: the redirect_uri is not one this client \
+            registered, or not one Tapedeck will send a browser to.", body = OAuthError),
         (status = 401, response = Unauthorized),
         (status = 404, description = "Unknown client.", body = OAuthError),
     )
@@ -598,6 +600,13 @@ async fn authorize_info(
         Ok(None) => return oauth_err(404, "invalid_client", "Unknown client"),
         Err(e) => return oauth_err(500, "server_error", &e.to_string()),
     };
+    // The consent page is reachable without going through `/oauth/authorize`
+    // — a link straight to `/authorize?…` — so the redirect is checked here
+    // too, or the page renders for an address nobody registered and its Deny
+    // button follows it (#68).
+    if let Err(msg) = registered_redirect(&client.redirect_uris, &q.redirect_uri) {
+        return oauth_err(400, "invalid_request", msg);
+    }
 
     let requested = scopes::sanitise(q.scope.as_deref().unwrap_or(scopes::DEFAULT));
     let requested = if requested.is_empty() { scopes::DEFAULT.to_string() } else { requested };
@@ -759,6 +768,71 @@ async fn approve(
 
     info!("🤖 {} approved '{}' for [{}]", user.username, client.client_name, granted);
     Json(Approved { redirect_to: url }).into_response()
+}
+
+/// The authorization request being declined.
+#[derive(Deserialize, ToSchema)]
+#[schema(as = OAuthDenial)]
+struct DenyRequest {
+    client_id: String,
+    redirect_uri: String,
+    state: Option<String>,
+}
+
+/// The user said no.
+///
+/// Session-only. Answers where to send the browser: the client's own
+/// `redirect_uri` with `error=access_denied`, so the client can say it was
+/// declined rather than wait. The `redirect_uri` is checked against the
+/// client's registration exactly as `approve` checks it — the consent page
+/// used to build this address itself from its own query string, which let a
+/// crafted link send a "Deny" anywhere, `javascript:` included.
+#[utoipa::path(
+    operation_id = "oauth_deny",
+    post,
+    path = "/api/v1/oauth/deny",
+    tag = "OAuth",
+    request_body = DenyRequest,
+    responses(
+        (status = 200, description = "Where to send the browser next.", body = Approved),
+        (status = 400, description = "invalid_client or invalid_request.", body = OAuthError),
+        (status = 401, response = Unauthorized),
+    )
+)]
+async fn deny(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    user: AuthUser,
+    Json(body): Json<DenyRequest>,
+) -> Response {
+    let client = match state.db.get_oauth_client(&body.client_id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => return oauth_err(400, "invalid_client", "Unknown client"),
+        Err(e) => return oauth_err(500, "server_error", &e.to_string()),
+    };
+    let target = match registered_redirect(&client.redirect_uris, &body.redirect_uri) {
+        Ok(t) => t,
+        Err(msg) => return oauth_err(400, "invalid_request", msg),
+    };
+    let origin = public_origin(&state, &headers);
+    info!("🤖 {} declined '{}'", user.username, client.client_name);
+    Json(Approved { redirect_to: denial_url(target, &origin, body.state.as_deref()) })
+        .into_response()
+}
+
+/// `redirect_uri?error=access_denied&…`, with `iss` (RFC 9207) and `state`.
+fn denial_url(redirect_uri: &str, issuer: &str, state: Option<&str>) -> String {
+    let mut url = format!(
+        "{}{}error=access_denied&error_description={}&iss={}",
+        redirect_uri,
+        if redirect_uri.contains('?') { "&" } else { "?" },
+        urlencoding::encode("The user declined"),
+        urlencoding::encode(issuer),
+    );
+    if let Some(s) = state {
+        url.push_str(&format!("&state={}", urlencoding::encode(s)));
+    }
+    url
 }
 
 // ════════════════════════════════════════════════════════════
@@ -944,7 +1018,8 @@ fn pkce_matches(verifier: &str, challenge: &str) -> bool {
     token,
     register,
     authorize_info,
-    approve
+    approve,
+    deny
 ))]
 pub struct Api;
 
@@ -957,6 +1032,7 @@ pub fn create_oauth_router() -> Router<Arc<AppState>> {
         .route("/oauth/register", post(register))
         .route("/api/v1/oauth/authorize-info", get(authorize_info))
         .route("/api/v1/oauth/approve", post(approve))
+        .route("/api/v1/oauth/deny", post(deny))
 }
 
 #[cfg(test)]
@@ -1049,6 +1125,17 @@ mod tests {
         ] {
             assert!(redirect_uri_is_plausible(uri).is_err(), "{uri} must be refused");
         }
+    }
+
+    #[test]
+    fn a_denial_goes_back_to_the_client_with_the_error_and_its_state() {
+        assert_eq!(
+            denial_url("https://c.example/cb", "https://td.example", Some("x y")),
+            "https://c.example/cb?error=access_denied&error_description=The%20user%20declined\
+             &iss=https%3A%2F%2Ftd.example&state=x%20y"
+        );
+        assert!(denial_url("https://c.example/cb?t=1", "https://td.example", None)
+            .starts_with("https://c.example/cb?t=1&error=access_denied"));
     }
 
     #[test]
