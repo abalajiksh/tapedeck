@@ -23,22 +23,31 @@
 		timer = setTimeout(run, 250);
 	}
 
+	// Which `run` is the latest. The debounce spaces out request *starts*,
+	// not answers: a slow "radioh" landing after "radiohead" replaced the
+	// right results and wrote ?q=radioh back to the address bar (#77).
+	let runSeq = 0;
 	async function run() {
 		const term = q.trim();
+		const seq = ++runSeq;
 		if (!term) {
 			results = null;
+			searching = false;
 			searched = false;
 			syncUrl('/search');
 			return;
 		}
 		searching = true;
 		try {
-			results = await api.search(term);
+			const r = await api.search(term);
+			if (seq !== runSeq) return;
+			results = r;
 			searched = true;
 			// Keep the query in the URL so a search is linkable and survives a
 			// reload — the same reason history carries its scope there.
 			syncUrl(`/search?q=${encodeURIComponent(term)}`);
 		} catch (e) {
+			if (seq !== runSeq) return;
 			console.warn('search', e);
 		}
 		searching = false;

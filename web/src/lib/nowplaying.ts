@@ -93,9 +93,16 @@ let watchers = 0;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 
+// Which poll is the latest. On a slow link one answer can overtake another,
+// and an older position applied after a newer one jerks the playhead back
+// and reads as a seek (#77).
+let pollSeq = 0;
+
 async function poll() {
+	const seq = ++pollSeq;
 	try {
 		const s = await api.getNowPlaying();
+		if (seq !== pollSeq) return;
 		const at = performance.now();
 		if (!s.playing || !s.track) {
 			deck.set(EMPTY);
