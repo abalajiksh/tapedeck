@@ -164,6 +164,35 @@ impl Database {
             warn!("Could not rescale Jellyfin/Emby bitrates: {}", e);
         }
 
+        // v0.137.0: web stations on the Radio page. Three plain columns, and
+        // the band's CHECK gains `web`. The constraint is the one `init()`
+        // names implicitly, `<table>_<column>_check`; it is replaced only
+        // while its definition still lacks `web`, so this runs once.
+        for column in ["stream_url", "homepage", "logo"] {
+            if !has_column(&self.pool, "radio_presets", column).await? {
+                info!("⚙️ Migrating: radio_presets.{column}...");
+                sqlx::query(&format!("ALTER TABLE radio_presets ADD COLUMN {column} TEXT"))
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+        let band_check: Option<String> = sqlx::query_scalar(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint
+              WHERE conrelid = 'radio_presets'::regclass AND conname = 'radio_presets_band_check'",
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        if band_check.is_some_and(|def| !def.contains("'web'")) {
+            info!("⚙️ Migrating: radio presets can be web stations...");
+            for sql in [
+                "ALTER TABLE radio_presets DROP CONSTRAINT radio_presets_band_check",
+                "ALTER TABLE radio_presets ADD CONSTRAINT radio_presets_band_check
+                   CHECK (band IN ('fm','dab','web'))",
+            ] {
+                sqlx::query(sql).execute(&self.pool).await?;
+            }
+        }
+
         Ok(())
     }
 
@@ -1769,6 +1798,82 @@ impl Database {
                     "⚠️ Could not move the hand-set artist pictures: {}",
                     crate::logging::error_chain(&e)
                 ),
+            }
+        }
+
+        // ── Web stations on the Radio page (v0.137.0) ──
+        //
+        // `radio_presets.band` carries a CHECK that knew only FM and DAB, and
+        // SQLite cannot alter a constraint in place — so, like the shelf's
+        // formats above, the table is built again and copied, guarded on the
+        // constraint text. The three new columns come with it. Nothing points
+        // at this table (sessions and the air log copy what they need), so no
+        // foreign keys have to be suspended; the unique index went with the
+        // old table and is made again inside the same transaction.
+        let presets_sql: Option<(String,)> = sqlx::query_as(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'radio_presets'",
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .ok()
+        .flatten();
+        if presets_sql.is_some_and(|(sql,)| !sql.contains("'web'")) {
+            info!("⚙️ Migrating: radio presets can be web stations...");
+            let rebuild = async {
+                let mut tx = self.pool.begin().await?;
+                sqlx::query(
+                    "CREATE TABLE radio_presets_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL REFERENCES users(id),
+                        station_id TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        short_name TEXT,
+                        band TEXT NOT NULL CHECK (band IN ('fm','dab','web')),
+                        dial TEXT,
+                        city TEXT,
+                        position INTEGER NOT NULL,
+                        created_at INTEGER NOT NULL,
+                        stream_url TEXT,
+                        homepage TEXT,
+                        logo TEXT
+                    )",
+                )
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query(
+                    "INSERT INTO radio_presets_new
+                        (id, user_id, station_id, name, short_name, band, dial, city,
+                         position, created_at)
+                     SELECT id, user_id, station_id, name, short_name, band, dial, city,
+                            position, created_at
+                       FROM radio_presets",
+                )
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query("DROP TABLE radio_presets").execute(&mut *tx).await?;
+                sqlx::query("ALTER TABLE radio_presets_new RENAME TO radio_presets")
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_radio_presets_station
+                     ON radio_presets(user_id, station_id, band)",
+                )
+                .execute(&mut *tx)
+                .await?;
+                tx.commit().await
+            }
+            .await;
+            if let Err(e) = rebuild {
+                warn!("Could not let radio presets hold web stations: {}", e);
+            }
+        }
+        // A database whose rebuild failed keeps FM and DAB working; the
+        // columns at least let every preset query read.
+        for column in ["stream_url", "homepage", "logo"] {
+            if !has_column(&self.pool, "radio_presets", column).await {
+                let _ = sqlx::query(&format!("ALTER TABLE radio_presets ADD COLUMN {column} TEXT"))
+                    .execute(&self.pool)
+                    .await;
             }
         }
 

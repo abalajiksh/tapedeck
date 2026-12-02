@@ -11,24 +11,26 @@
 
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{header, StatusCode},
     response::{IntoResponse, Json},
     routing::{get, post},
     Router,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tracing::error;
+use tracing::{error, info};
 
 use super::auth::{ReadAuth, WriteAuth};
 use super::models::ErrorResponse;
 use super::AppState;
-use crate::db::{AirLogEntry, RadioPreset, RadioSession};
+use crate::db::{AirLogEntry, NewWebStation, RadioPreset, RadioSession, WebStationChange};
 use crate::openapi::{BadRequest, NotFound, Unauthorized};
+use crate::radio::listing::{self, ExportStation};
 use crate::radio::{self, RadioSettings, ScheduleOut, TunerStatus};
 use crate::radiodns::directory::DirectoryStation;
 use crate::radiodns::{self as rdns, Bearer, StationLookup};
 use crate::sources::egress::Egress;
+use crate::sources::NavidromeSource;
 
 fn err(code: u16, msg: impl Into<String>) -> axum::response::Response {
     let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
@@ -253,6 +255,9 @@ async fn add_preset(
     Json(body): Json<NewPreset>,
 ) -> impl IntoResponse {
     let band = body.band.trim().to_ascii_lowercase();
+    if band == "web" {
+        return err(400, "A web station is added by its address: POST /api/v1/radio/web-stations");
+    }
     if band != "fm" && band != "dab" {
         return err(400, "The band is fm or dab");
     }
@@ -291,6 +296,7 @@ async fn add_preset(
 /// Each field distinguishes absent ("leave alone") from `null` ("clear").
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct PresetUpdate {
+    /// FM and DAB only.
     #[serde(default, deserialize_with = "double_option_str")]
     #[schema(value_type = Option<String>)]
     pub dial: Option<Option<String>>,
@@ -299,6 +305,30 @@ pub struct PresetUpdate {
     pub city: Option<Option<String>>,
     /// Order on the preset row, from 1.
     pub position: Option<i64>,
+    /// A web station's name, at most 120 characters. An FM or DAB station is
+    /// named by the station list.
+    pub name: Option<String>,
+    /// A web station's homepage, `http(s)`.
+    #[serde(default, deserialize_with = "double_option_str")]
+    #[schema(value_type = Option<String>)]
+    pub homepage: Option<Option<String>>,
+    /// A web station's logo, `http(s)`.
+    #[serde(default, deserialize_with = "double_option_str")]
+    #[schema(value_type = Option<String>)]
+    pub logo: Option<Option<String>>,
+}
+
+/// A homepage or logo as sent: absent leaves it, `null` or empty clears it,
+/// anything else has to be an `http(s)` address.
+fn web_link(field: &str, v: Option<Option<String>>) -> Result<Option<Option<String>>, String> {
+    match v {
+        None => Ok(None),
+        Some(None) => Ok(Some(None)),
+        Some(Some(s)) if s.trim().is_empty() => Ok(Some(None)),
+        Some(Some(s)) => listing::clean_link(Some(&s))
+            .map(|l| Some(Some(l)))
+            .ok_or_else(|| format!("The {field} is an http:// or https:// address")),
+    }
 }
 
 fn double_option_str<'de, D>(de: D) -> Result<Option<Option<String>>, D::Error>
@@ -335,7 +365,41 @@ async fn update_preset(
     let Ok(Some(current)) = state.db.radio_preset(user.user_id, id).await else {
         return err(404, "No such preset");
     };
-    let dial = match body.dial {
+    let names_web = body.name.is_some() || body.homepage.is_some() || body.logo.is_some();
+    if current.is_web() {
+        if matches!(&body.dial, Some(Some(d)) if !d.trim().is_empty()) {
+            return err(400, "A web station has no dial position");
+        }
+        let name = match body.name.as_deref().map(str::trim) {
+            Some("") => return err(400, "A station needs a name"),
+            Some(n) => Some(n.chars().take(120).collect::<String>()),
+            None => None,
+        };
+        let homepage = match web_link("homepage", body.homepage) {
+            Ok(h) => h,
+            Err(e) => return err(400, e),
+        };
+        let logo = match web_link("logo", body.logo) {
+            Ok(l) => l,
+            Err(e) => return err(400, e),
+        };
+        if names_web {
+            let change = WebStationChange {
+                name: name.as_deref(),
+                homepage: homepage.as_ref().map(|h| h.as_deref()),
+                logo: logo.as_ref().map(|l| l.as_deref()),
+            };
+            if let Err(e) = state.db.update_web_preset(user.user_id, id, &change).await {
+                return err(500, e.to_string());
+            }
+        }
+    } else if names_web {
+        return err(
+            400,
+            "Only a web station's name, homepage and logo can be changed; the station list names this one",
+        );
+    }
+    let dial = match body.dial.filter(|_| !current.is_web()) {
         None => None,
         Some(d) => match normalise_dial(&current.band, d.as_deref().unwrap_or("")) {
             Ok(d) => Some(d),
@@ -390,6 +454,402 @@ async fn delete_preset(
         Ok(false) => err(404, "No such preset"),
         Err(e) => err(500, e.to_string()),
     }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  Web stations
+// ═══════════════════════════════════════════════════════════
+//
+// Internet-only stations, added by their stream address rather than picked
+// from the station list. They are presets with band `web`: tuned, logged and
+// scrobbled exactly like FM and DAB, with no dial position and no schedule.
+
+/// A web station, checked: a name, its stream, and the optional links.
+struct WebDraft {
+    station_id: String,
+    name: String,
+    stream_url: String,
+    homepage: Option<String>,
+    logo: Option<String>,
+}
+
+/// Check a station before it is saved. The address has to be `http(s)`, and
+/// one this user's sources may reach — a member's tuner is held to the same
+/// egress rule as their media servers. `resolve` also looks the host up, for a
+/// station added by hand, where an early and exact refusal is worth a DNS
+/// query; an import of a few hundred skips that, and the tuner checks again
+/// when it opens the stream.
+async fn web_draft(
+    egress: Egress,
+    name: Option<&str>,
+    stream_url: &str,
+    homepage: Option<&str>,
+    logo: Option<&str>,
+    resolve: bool,
+) -> Result<WebDraft, String> {
+    let stream_url = listing::clean_stream_url(stream_url)?;
+    let reachable = if resolve {
+        egress.check_url_resolved(&stream_url).await
+    } else {
+        egress.check_url(&stream_url)
+    };
+    reachable.map_err(|e| e.to_string())?;
+    let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => n.chars().take(120).collect(),
+        None => listing::name_from_url(&stream_url),
+    };
+    Ok(WebDraft {
+        station_id: listing::web_station_id(&stream_url),
+        name,
+        homepage: listing::clean_link(homepage),
+        logo: listing::clean_link(logo),
+        stream_url,
+    })
+}
+
+async fn save_web(
+    state: &AppState,
+    user_id: i64,
+    d: &WebDraft,
+) -> Result<Option<RadioPreset>, sqlx::Error> {
+    state
+        .db
+        .add_web_preset(
+            user_id,
+            &NewWebStation {
+                station_id: &d.station_id,
+                name: &d.name,
+                stream_url: &d.stream_url,
+                homepage: d.homepage.as_deref(),
+                logo: d.logo.as_deref(),
+            },
+        )
+        .await
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct NewWebStationBody {
+    /// At most 120 characters. The stream's host when absent.
+    pub name: Option<String>,
+    /// `http://` or `https://`: the stream itself, or a `.pls` or `.m3u`
+    /// that names it — the tuner follows one.
+    pub stream_url: String,
+    /// `http(s)`, optional.
+    pub homepage: Option<String>,
+    /// `http(s)`, optional. Shown on the faceplate.
+    pub logo: Option<String>,
+}
+
+// POST /api/v1/radio/web-stations — add a station by its address.
+/// Add an internet station by its stream address.
+///
+/// Scope: `write`. Saved to the end of the preset row with band `web`. The
+/// tuner reads its ICY titles like any other station's; a stream that sends
+/// none is said so when you tune in. One preset per stream address.
+#[utoipa::path(
+    post,
+    path = "/api/v1/radio/web-stations",
+    tag = "Radio",
+    security(("apiToken" = ["write"]), ("sessionCookie" = [])),
+    request_body = NewWebStationBody,
+    responses(
+        (status = 201, description = "Saved.", body = RadioPreset),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 409, description = "That stream is already a preset.", body = ErrorResponse),
+    )
+)]
+async fn add_web_station(
+    State(state): State<Arc<AppState>>,
+    WriteAuth { user }: WriteAuth,
+    Json(body): Json<NewWebStationBody>,
+) -> impl IntoResponse {
+    let draft = match web_draft(
+        Egress::for_owner(user.is_admin),
+        body.name.as_deref(),
+        &body.stream_url,
+        body.homepage.as_deref(),
+        body.logo.as_deref(),
+        true,
+    )
+    .await
+    {
+        Ok(d) => d,
+        Err(e) => return err(400, e),
+    };
+    match save_web(&state, user.user_id, &draft).await {
+        Ok(Some(p)) => (StatusCode::CREATED, Json(p)).into_response(),
+        Ok(None) => err(409, "That stream is already one of your presets"),
+        Err(e) => err(500, e.to_string()),
+    }
+}
+
+/// The most stations one import takes. A station list from another player is
+/// tens; a few hundred is somebody's whole collection.
+const IMPORT_MAX: usize = 300;
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct ImportStationsBody {
+    /// The file's text: an `.m3u`, `.m3u8` or `.pls`, at most 256 KB.
+    pub text: String,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct ImportedStations {
+    /// Saved, in the order the file lists them.
+    pub added: Vec<RadioPreset>,
+    /// Streams that were already presets.
+    pub already: usize,
+    /// Stations that could not be added, and why.
+    pub refused: Vec<RefusedStation>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct RefusedStation {
+    pub name: String,
+    pub reason: String,
+}
+
+// POST /api/v1/radio/web-stations/import — a station list from another player.
+/// Import web stations from an `.m3u` or `.pls` file.
+///
+/// Scope: `write`. Every `http(s)` stream the file names becomes a web preset,
+/// named by its `#EXTINF` or `TitleN` and with its `tvg-logo` when it has one.
+/// A stream that is already a preset is counted, not added twice. At most 300
+/// stations per file.
+#[utoipa::path(
+    post,
+    path = "/api/v1/radio/web-stations/import",
+    tag = "Radio",
+    security(("apiToken" = ["write"]), ("sessionCookie" = [])),
+    request_body = ImportStationsBody,
+    responses(
+        (status = 200, description = "Imported.", body = ImportedStations),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+    )
+)]
+async fn import_web_stations(
+    State(state): State<Arc<AppState>>,
+    WriteAuth { user }: WriteAuth,
+    Json(body): Json<ImportStationsBody>,
+) -> impl IntoResponse {
+    if body.text.len() > listing::LISTING_LIMIT {
+        return err(400, "That file is larger than a station list should be (256 KB)");
+    }
+    if listing::is_hls(&body.text) {
+        return err(400, "That is an HLS playlist — one stream's segments, not a list of stations");
+    }
+    let drafts = listing::read_list(&body.text);
+    if drafts.is_empty() {
+        return err(400, "That file names no http:// or https:// streams");
+    }
+    if drafts.len() > IMPORT_MAX {
+        return err(
+            400,
+            format!("That file names {} streams; at most {IMPORT_MAX} at a time", drafts.len()),
+        );
+    }
+    let egress = Egress::for_owner(user.is_admin);
+    let mut out = ImportedStations { added: Vec::new(), already: 0, refused: Vec::new() };
+    for d in drafts {
+        let draft = match web_draft(
+            egress,
+            Some(&d.name),
+            &d.stream_url,
+            d.homepage.as_deref(),
+            d.logo.as_deref(),
+            false,
+        )
+        .await
+        {
+            Ok(draft) => draft,
+            Err(reason) => {
+                out.refused.push(RefusedStation { name: d.name, reason });
+                continue;
+            }
+        };
+        match save_web(&state, user.user_id, &draft).await {
+            Ok(Some(p)) => out.added.push(p),
+            Ok(None) => out.already += 1,
+            Err(e) => {
+                error!("📻 Import: could not save a station: {e}");
+                return err(500, "Could not save the stations");
+            }
+        }
+    }
+    info!(
+        "📻 Imported {} web station(s) for user {} ({} already, {} refused)",
+        out.added.len(),
+        user.user_id,
+        out.already,
+        out.refused.len()
+    );
+    Json(out).into_response()
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ExportQuery {
+    /// `m3u` (the default) or `pls`.
+    pub format: Option<String>,
+}
+
+// GET /api/v1/radio/export — your presets as a station list.
+/// Your presets as a station list for another player.
+///
+/// Scope: `read`. Every preset with a stream, in preset order: web stations
+/// with the stream and logo you gave, FM and DAB stations with the stream and
+/// logo the station list names. An extended `.m3u` (`audio/x-mpegurl`) by
+/// default, or a `.pls` (`audio/x-scpls`) with `format=pls`. A station with no
+/// stream is left out.
+#[utoipa::path(
+    get,
+    path = "/api/v1/radio/export",
+    tag = "Radio",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(ExportQuery),
+    responses(
+        (status = 200, description = "The list, as an attachment. `audio/x-scpls` for `format=pls`.", body = String, content_type = "audio/x-mpegurl"),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+    )
+)]
+async fn export_presets(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Query(q): Query<ExportQuery>,
+) -> impl IntoResponse {
+    let pls = match q.format.as_deref().map(str::trim).unwrap_or("m3u") {
+        "m3u" | "m3u8" | "" => false,
+        "pls" => true,
+        _ => return err(400, "The format is m3u or pls"),
+    };
+    let presets = match state.db.radio_presets(user.user_id).await {
+        Ok(p) => p,
+        Err(e) => return err(500, e.to_string()),
+    };
+    // (name, stream, logo), owned, since the directory hands out copies.
+    let mut rows: Vec<(String, String, Option<String>)> = Vec::new();
+    for p in &presets {
+        let Some(station) = radio::station_for(&state.radio, p).await else { continue };
+        let Some(stream) = station.stream else { continue };
+        rows.push((p.name.clone(), stream.url, p.logo.clone().or(station.logo)));
+    }
+    let list: Vec<ExportStation<'_>> = rows
+        .iter()
+        .map(|(name, url, logo)| ExportStation { name, stream_url: url, logo: logo.as_deref() })
+        .collect();
+    let (text, content_type, file) = if pls {
+        (listing::write_pls(&list), "audio/x-scpls", "tapedeck-radio.pls")
+    } else {
+        (listing::write_m3u(&list), "audio/x-mpegurl", "tapedeck-radio.m3u")
+    };
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, content_type.to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{file}\"")),
+        ],
+        text,
+    )
+        .into_response()
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct ServerStations {
+    /// One entry per Navidrome source you have, enabled or not.
+    pub sources: Vec<ServerStationList>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct ServerStationList {
+    pub source_id: i64,
+    /// The source's label, or `Navidrome` when it has none.
+    pub label: String,
+    pub stations: Vec<ServerStation>,
+    /// Why this server's list could not be read, when it could not.
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct ServerStation {
+    pub name: String,
+    pub stream_url: String,
+    pub homepage: Option<String>,
+    /// Already one of your presets.
+    pub saved: bool,
+}
+
+// GET /api/v1/radio/server-stations — the stations your Navidrome keeps.
+/// The internet radio stations your Navidrome servers keep.
+///
+/// Scope: `read`. Read from each of your Navidrome sources with
+/// `getInternetRadioStations`, through that source's own network rules, for
+/// adding as web stations. Nothing is changed on the server.
+#[utoipa::path(
+    get,
+    path = "/api/v1/radio/server-stations",
+    tag = "Radio",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    responses(
+        (status = 200, description = "OK. Empty when you have no Navidrome source.", body = ServerStations),
+        (status = 401, response = Unauthorized),
+    )
+)]
+async fn server_stations(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+) -> impl IntoResponse {
+    let sources = match state.db.list_sources_for_user(user.user_id).await {
+        Ok(s) => s,
+        Err(e) => return err(500, e.to_string()),
+    };
+    let saved: Vec<String> = state
+        .db
+        .radio_presets(user.user_id)
+        .await
+        .map(|ps| ps.into_iter().filter(|p| p.is_web()).map(|p| p.station_id).collect())
+        .unwrap_or_default();
+    let mut out = ServerStations { sources: Vec::new() };
+    for source in sources.iter().filter(|s| s.kind == "navidrome") {
+        let label =
+            if source.label.trim().is_empty() { "Navidrome".into() } else { source.label.clone() };
+        let mut entry =
+            ServerStationList { source_id: source.id, label, stations: Vec::new(), error: None };
+        let egress = source.egress();
+        let read = async {
+            egress.check_url(&source.url).map_err(|e| e.to_string())?;
+            let (Some(u), Some(p)) = (source.credential("username"), source.credential("password"))
+            else {
+                return Err("Navidrome credentials are missing".to_string());
+            };
+            NavidromeSource::new(source.url.clone(), u, p, egress)
+                .internet_radio_stations()
+                .await
+                .map_err(|e| e.to_string())
+        };
+        match read.await {
+            Ok(stations) => {
+                entry.stations = stations
+                    .into_iter()
+                    .filter_map(|s| {
+                        let stream_url = listing::clean_stream_url(&s.stream_url).ok()?;
+                        let id = listing::web_station_id(&stream_url);
+                        Some(ServerStation {
+                            name: s.name,
+                            homepage: listing::clean_link(s.home_page_url.as_deref()),
+                            saved: saved.contains(&id),
+                            stream_url,
+                        })
+                    })
+                    .collect();
+            }
+            Err(e) => entry.error = Some(e),
+        }
+        out.sources.push(entry);
+    }
+    Json(out).into_response()
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -498,7 +958,7 @@ pub struct ScheduleQuery {
         (status = 200, description = "OK.", body = ScheduleOut),
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
-        (status = 409, description = "The station is not in the list right now.", body = ErrorResponse),
+        (status = 409, description = "The station is not in the list right now, or is a web station, which has no schedule.", body = ErrorResponse),
     )
 )]
 async fn schedule(
@@ -509,6 +969,9 @@ async fn schedule(
     let Ok(Some(preset)) = state.db.radio_preset(user.user_id, q.preset_id).await else {
         return err(404, "No such preset");
     };
+    if preset.is_web() {
+        return err(409, "A web station publishes no schedule");
+    }
     let date = today(&state, user.user_id).await;
     match state.radio.schedule(&preset, date).await {
         Some(s) => Json(s).into_response(),
@@ -734,6 +1197,10 @@ async fn put_settings(
     add_preset,
     update_preset,
     delete_preset,
+    add_web_station,
+    import_web_stations,
+    export_presets,
+    server_stations,
     tuner,
     tune,
     tune_off,
@@ -756,6 +1223,10 @@ pub fn create_radio_router() -> Router<Arc<AppState>> {
             "/api/v1/radio/presets/:id",
             axum::routing::patch(update_preset).delete(delete_preset),
         )
+        .route("/api/v1/radio/web-stations", post(add_web_station))
+        .route("/api/v1/radio/web-stations/import", post(import_web_stations))
+        .route("/api/v1/radio/export", get(export_presets))
+        .route("/api/v1/radio/server-stations", get(server_stations))
         .route("/api/v1/radio/tuner", get(tuner).post(tune).delete(tune_off))
         .route("/api/v1/radio/schedule", get(schedule))
         .route("/api/v1/radio/log", get(air_log))

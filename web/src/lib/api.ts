@@ -84,14 +84,35 @@ export interface RadioStation {
 
 export interface RadioPreset {
 	id: number;
+	/** `<gcc>.<pi>` for FM and DAB; `web-` and a hash of the stream for a web station. */
 	station_id: string;
 	name: string;
 	short_name: string | null;
-	band: 'fm' | 'dab';
-	/** MHz for FM (`95.8`), the channel block for DAB (`5C`). */
+	/** `web` is an internet-only station added by its stream address. */
+	band: 'fm' | 'dab' | 'web';
+	/** MHz for FM (`95.8`), the channel block for DAB (`5C`). Never set on a web station. */
 	dial: string | null;
 	city: string | null;
 	position: number;
+	/** A web station's stream, homepage and logo; null for FM and DAB. */
+	stream_url: string | null;
+	homepage: string | null;
+	logo: string | null;
+}
+
+export interface ImportedStations {
+	added: RadioPreset[];
+	/** Streams that were already presets. */
+	already: number;
+	refused: { name: string; reason: string }[];
+}
+
+/** The internet radio stations a Navidrome source keeps. */
+export interface ServerStationList {
+	source_id: number;
+	label: string;
+	stations: { name: string; stream_url: string; homepage: string | null; saved: boolean }[];
+	error: string | null;
 }
 
 export type TunerState = 'tuning' | 'live' | 'unknown' | 'break' | 'dropped';
@@ -3655,9 +3676,41 @@ class TapedeckAPI {
 	async addRadioPreset(body: { station_id: string; band: 'fm' | 'dab'; dial?: string | null; city?: string | null }): Promise<RadioPreset> {
 		return this.post('/api/v1/radio/presets', body);
 	}
-	/** Absent fields are left alone; `null` clears. */
-	async updateRadioPreset(id: number, body: { dial?: string | null; city?: string | null; position?: number }): Promise<RadioPreset> {
+	/** Absent fields are left alone; `null` clears. `name`, `homepage` and `logo`
+	 *  are a web station's only; `dial` is FM and DAB's only. */
+	async updateRadioPreset(
+		id: number,
+		body: {
+			dial?: string | null;
+			city?: string | null;
+			position?: number;
+			name?: string;
+			homepage?: string | null;
+			logo?: string | null;
+		}
+	): Promise<RadioPreset> {
 		return this.patch(`/api/v1/radio/presets/${id}`, body);
+	}
+	async addWebStation(body: {
+		name?: string | null;
+		stream_url: string;
+		homepage?: string | null;
+		logo?: string | null;
+	}): Promise<RadioPreset> {
+		return this.post('/api/v1/radio/web-stations', body);
+	}
+	/** `text` is an `.m3u`, `.m3u8` or `.pls` file's contents. */
+	async importWebStations(text: string): Promise<ImportedStations> {
+		return this.post('/api/v1/radio/web-stations/import', { text });
+	}
+	/** Every preset with a stream, as a station list for another player. */
+	async exportRadioBlob(format: 'm3u' | 'pls'): Promise<Blob> {
+		const res = await fetch(`${BASE}/api/v1/radio/export?format=${format}`, { credentials: 'same-origin' });
+		if (!res.ok) throw await ApiError.from(res);
+		return res.blob();
+	}
+	async getServerStations(): Promise<{ sources: ServerStationList[] }> {
+		return this.get('/api/v1/radio/server-stations');
 	}
 	async deleteRadioPreset(id: number): Promise<void> {
 		return this.delNoBody(`/api/v1/radio/presets/${id}`);
