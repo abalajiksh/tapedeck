@@ -632,6 +632,10 @@ struct HistoryTrack {
     /// and nothing else. Without it the history path cannot tell one member of
     /// a Plex Home from another. See `accounts_allow`.
     account_id: Option<i64>,
+    /// `librarySectionID`: which library the track is in, by section key. A
+    /// history row names its library only by this number, so the library
+    /// filters resolve it through `PlexSource::libraries` (#70).
+    library_section_id: Option<String>,
 }
 
 // ==================== Session Tracking ====================
@@ -670,6 +674,47 @@ pub struct PlexFilters {
     pub devices_block: Vec<String>,
     pub libraries_allow: Vec<String>,
     pub libraries_block: Vec<String>,
+}
+
+/// Does a library, lowercased, pass the allow and block lists? A block always
+/// wins; an empty allow list allows everything.
+fn library_passes(filters: &PlexFilters, library: &str) -> bool {
+    if filters.libraries_block.iter().any(|b| b == library) {
+        return false;
+    }
+    filters.libraries_allow.is_empty() || filters.libraries_allow.iter().any(|a| a == library)
+}
+
+/// Why a session's player is filtered out by the device lists, if it is.
+///
+/// A player answers to any of the names Plex gives it — its own name
+/// ("Living Room"), the app ("Plexamp"), the platform ("Chrome") or the
+/// hardware ("iPhone") — since the Sources panel asks for "a device" and people
+/// write whichever of those they see. A block on any of them wins. With an
+/// allow list set, a session that names no player is refused (#70).
+fn device_filtered_out(filters: &PlexFilters, player: Option<&Player>) -> Option<String> {
+    if filters.devices_allow.is_empty() && filters.devices_block.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = player
+        .map(|p| {
+            [&p.title, &p.product, &p.platform, &p.device]
+                .into_iter()
+                .filter_map(|n| n.as_deref())
+                .map(|n| n.trim().to_lowercase())
+                .filter(|n| !n.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let shown = || names.first().cloned().unwrap_or_else(|| "unknown".into());
+    if let Some(hit) = names.iter().find(|n| filters.devices_block.contains(n)) {
+        return Some(format!("Device in block list: {hit}"));
+    }
+    if !filters.devices_allow.is_empty() && !names.iter().any(|n| filters.devices_allow.contains(n))
+    {
+        return Some(format!("Device not in allow list: {}", shown()));
+    }
+    None
 }
 
 // ==================== Main Plex Source ====================
@@ -2056,6 +2101,7 @@ impl PlexSource {
                         parent_rating_key: None,
                         grandparent_rating_key: None,
                         account_id: None,
+                        library_section_id: None,
                     };
 
                     for attr in e.attributes().flatten() {
@@ -2077,6 +2123,7 @@ impl PlexSource {
                             b"parentRatingKey" => track.parent_rating_key = Some(val),
                             b"grandparentRatingKey" => track.grandparent_rating_key = Some(val),
                             b"accountID" => track.account_id = val.parse().ok(),
+                            b"librarySectionID" => track.library_section_id = Some(val),
                             _ => {}
                         }
                     }
@@ -2275,6 +2322,7 @@ impl PlexSource {
         }
 
         let isolated = !self.filters.users_allow.is_empty();
+        let history_tracks = Self::filtered_history(history_tracks, &self.filters, &self.libraries);
         Ok(Self::own_history_tracks(
             history_tracks,
             isolated,
@@ -2371,6 +2419,47 @@ impl PlexSource {
         tracks
     }
 
+    /// The library and device filters, applied to history rows (#70).
+    ///
+    /// A history row names its library only by section key and its device only
+    /// by a numeric `deviceID`, so: the library is resolved through the
+    /// server's section list, and a row whose library cannot be named is
+    /// dropped whenever a library list is set. No device *name* is on the row
+    /// at all, so with either device list set every history row is dropped —
+    /// fail closed, like the account check. History only catches plays that
+    /// ended between two polls; the live sessions, which do name the player,
+    /// still record everything the device lists allow.
+    fn filtered_history(
+        rows: Vec<HistoryTrack>,
+        filters: &PlexFilters,
+        libraries: &[Library],
+    ) -> Vec<HistoryTrack> {
+        if !filters.devices_allow.is_empty() || !filters.devices_block.is_empty() {
+            if !rows.is_empty() {
+                debug!(
+                    "Plex: {} history row(s) left to the live sessions — a device filter is set \
+                     and a history row names no device",
+                    rows.len()
+                );
+            }
+            return Vec::new();
+        }
+        if filters.libraries_allow.is_empty() && filters.libraries_block.is_empty() {
+            return rows;
+        }
+        rows.into_iter()
+            .filter(|row| {
+                let title = row.library_section_id.as_deref().and_then(|key| {
+                    libraries.iter().find(|l| l.key == key).map(|l| l.title.to_lowercase())
+                });
+                match title {
+                    Some(t) => library_passes(filters, &t),
+                    None => false,
+                }
+            })
+            .collect()
+    }
+
     fn validate_session(&self, session: &SessionMetadata) -> Option<String> {
         let user = session
             .user
@@ -2386,18 +2475,27 @@ impl PlexSource {
             return Some(format!("User in block list: {}", user));
         }
 
-        if let Some(lib) = &session.library_section_title {
-            let lib_lower = lib.to_lowercase();
-            if !self.filters.libraries_allow.is_empty()
-                && !self.filters.libraries_allow.contains(&lib_lower)
+        match &session.library_section_title {
+            Some(lib) => {
+                if !library_passes(&self.filters, &lib.to_lowercase()) {
+                    return Some(format!("Library filtered out: {}", lib));
+                }
+                if !self.libraries.iter().any(|l| l.title == *lib && l.collection_type == "artist")
+                {
+                    return Some(format!("Not a music library: {}", lib));
+                }
+            }
+            // A library list is a promise about which library a play came from;
+            // a session that doesn't say cannot keep it.
+            None if !self.filters.libraries_allow.is_empty()
+                || !self.filters.libraries_block.is_empty() =>
             {
-                return Some(format!("Library not in allow list: {}", lib));
+                return Some("Library filtered out: the session names none".into());
             }
-            if !self.libraries.iter().any(|l| l.title == *lib && l.collection_type == "artist") {
-                return Some(format!("Not a music library: {}", lib));
-            }
+            None => {}
         }
-        None
+
+        device_filtered_out(&self.filters, session.player.as_ref())
     }
 
     pub fn cleanup_sessions(&mut self, max_age_seconds: u64) {
@@ -2625,7 +2723,144 @@ mod tests {
             parent_rating_key: None,
             grandparent_rating_key: None,
             account_id: Some(1),
+            library_section_id: None,
         }
+    }
+
+    // ── #70: the library and device filters ──
+
+    fn filtered(lists: &[(&str, &[&str])]) -> PlexSource {
+        let mut f = PlexFilters { users_allow: vec!["ashwin".into()], ..Default::default() };
+        for (key, items) in lists {
+            let v: Vec<String> = items.iter().map(|i| i.to_lowercase()).collect();
+            match *key {
+                "libraries_allow" => f.libraries_allow = v,
+                "libraries_block" => f.libraries_block = v,
+                "devices_allow" => f.devices_allow = v,
+                "devices_block" => f.devices_block = v,
+                _ => unreachable!(),
+            }
+        }
+        let mut plex = PlexSource::with_filters("http://plex".into(), "t".into(), f, Egress::Open);
+        plex.libraries = vec![
+            Library { key: "3".into(), title: "Music".into(), collection_type: "artist".into() },
+            Library { key: "7".into(), title: "Podcasts".into(), collection_type: "artist".into() },
+        ];
+        plex
+    }
+
+    /// A live session as Plex sends it, from `library` on `player`.
+    fn live(library: Option<&str>, player: Option<serde_json::Value>) -> SessionMetadata {
+        let mut v = serde_json::json!({
+            "type": "track", "title": "Xtal", "grandparentTitle": "Aphex Twin",
+            "User": { "title": "Ashwin" },
+        });
+        if let Some(l) = library {
+            v["librarySectionTitle"] = l.into();
+        }
+        if let Some(p) = player {
+            v["Player"] = p;
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn living_room() -> serde_json::Value {
+        serde_json::json!({ "title": "Living Room", "product": "Plexamp",
+                            "platform": "Android", "device": "Shield", "machineIdentifier": "m1" })
+    }
+
+    #[test]
+    fn a_blocked_library_is_not_recorded_live() {
+        let plex = filtered(&[("libraries_block", &["Podcasts"])]);
+        assert!(plex.validate_session(&live(Some("Podcasts"), None)).is_some());
+        assert_eq!(plex.validate_session(&live(Some("Music"), None)), None);
+    }
+
+    #[test]
+    fn a_block_wins_over_an_allow() {
+        let plex = filtered(&[("libraries_allow", &["Music"]), ("libraries_block", &["Music"])]);
+        assert!(plex.validate_session(&live(Some("Music"), None)).is_some());
+    }
+
+    #[test]
+    fn a_session_naming_no_library_fails_a_library_filter() {
+        let plex = filtered(&[("libraries_block", &["Podcasts"])]);
+        assert!(plex.validate_session(&live(None, None)).is_some());
+        // …and passes when nothing is filtered by library.
+        assert_eq!(filtered(&[]).validate_session(&live(None, None)), None);
+    }
+
+    #[test]
+    fn a_blocked_device_is_not_recorded_by_any_of_its_names() {
+        for name in ["Living Room", "plexamp", "ANDROID", "Shield"] {
+            let plex = filtered(&[("devices_block", &[name])]);
+            let why = plex.validate_session(&live(Some("Music"), Some(living_room())));
+            assert!(why.is_some_and(|w| w.contains("block")), "{name}");
+        }
+        let plex = filtered(&[("devices_block", &["Chrome"])]);
+        assert_eq!(plex.validate_session(&live(Some("Music"), Some(living_room()))), None);
+    }
+
+    #[test]
+    fn a_device_allow_list_admits_only_its_devices() {
+        let plex = filtered(&[("devices_allow", &["Living Room"])]);
+        assert_eq!(plex.validate_session(&live(Some("Music"), Some(living_room()))), None);
+        let web = serde_json::json!({ "title": "Firefox", "product": "Plex Web",
+                                      "platform": "Firefox", "machineIdentifier": "m2" });
+        assert!(plex.validate_session(&live(Some("Music"), Some(web))).is_some());
+        // A session that names no player cannot be shown to be on the list.
+        assert!(plex.validate_session(&live(Some("Music"), None)).is_some());
+    }
+
+    fn hrow_in(section: Option<&str>) -> HistoryTrack {
+        HistoryTrack { library_section_id: section.map(Into::into), ..hrow(Some(FLOOR)) }
+    }
+
+    #[test]
+    fn history_rows_answer_to_the_library_lists_by_section_key() {
+        let plex = filtered(&[("libraries_block", &["Podcasts"])]);
+        let rows = vec![hrow_in(Some("3")), hrow_in(Some("7")), hrow_in(Some("99")), hrow_in(None)];
+        let kept = PlexSource::filtered_history(rows, &plex.filters, &plex.libraries);
+        // Music kept; Podcasts blocked; a section or row that can't be named is
+        // not shown to pass, so it goes too.
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].library_section_id.as_deref(), Some("3"));
+
+        let plex = filtered(&[("libraries_allow", &["Podcasts"])]);
+        let kept = PlexSource::filtered_history(
+            vec![hrow_in(Some("3")), hrow_in(Some("7"))],
+            &plex.filters,
+            &plex.libraries,
+        );
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].library_section_id.as_deref(), Some("7"));
+    }
+
+    #[test]
+    fn history_rows_are_left_to_live_sessions_under_a_device_filter() {
+        for list in ["devices_allow", "devices_block"] {
+            let plex = filtered(&[(list, &["Living Room"])]);
+            let kept = PlexSource::filtered_history(
+                vec![hrow_in(Some("3"))],
+                &plex.filters,
+                &plex.libraries,
+            );
+            assert!(kept.is_empty(), "{list}");
+        }
+        // No filter at all: history is untouched.
+        let plex = filtered(&[]);
+        let kept = PlexSource::filtered_history(
+            vec![hrow_in(Some("3")), hrow_in(None)],
+            &plex.filters,
+            &plex.libraries,
+        );
+        assert_eq!(kept.len(), 2);
+    }
+
+    #[test]
+    fn a_history_row_carries_its_library_section() {
+        let rows = PlexSource::parse_history_xml(REAL_HISTORY_XML);
+        assert_eq!(rows[0].library_section_id.as_deref(), Some("3"));
     }
 
     const DAY: u64 = 86_400;

@@ -430,7 +430,9 @@
 				{#if advanced}
 					<p style="font-size:12.5px;color:var(--td-muted-2);margin:8px 0 12px;">
 						Comma-separated. Empty allows everything; a block list always wins. Blocking Podcasts
-						and Audiobooks is the usual reason to touch this.
+						and Audiobooks is the usual reason to touch this. A device matches by its name, app,
+						platform or hardware ("Living Room", "Plexamp", "Chrome"). Plex's history names no
+						device, so with a device list set only plays seen live are recorded.
 					</p>
 					<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
 						<div class="field"><label for="f-la">Libraries — allow</label><input id="f-la" class="input" bind:value={draft.filters.libraries_allow} placeholder="Music"></div>
