@@ -850,7 +850,8 @@ impl NowPlayingRegistry {
     /// anything was removed.
     pub fn stop_at(&self, user_id: i64, source: Option<&str>, at_ms: i64) -> bool {
         let mut map = write(&self.0);
-        if !map.get(&user_id).is_some_and(|np| source.is_none_or(|s| np.source == s)) {
+        let reported_by = map.get(&user_id).is_some_and(|np| source.is_none_or(|s| np.source == s));
+        if !reported_by {
             return false;
         }
         let mut clocks = write(&self.3);
