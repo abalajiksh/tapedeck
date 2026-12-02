@@ -351,26 +351,84 @@ async fn register(
 /// `http` is allowed **only on loopback**, which is how every desktop client
 /// receives its callback. Allowing it generally would let a code cross the
 /// network in the clear.
+//
+// Parsed, not prefix-matched (#69). The old check compared lowercase
+// prefixes, so `JavaScript:`, `vbscript:` and ` javascript:` (a leading space,
+// which browsers strip) all passed as "private-use schemes", and once
+// registered the consent page navigated to them in Tapedeck's origin. Now:
+//
+// * nothing a browser would quietly strip or reinterpret — whitespace or a
+//   control character anywhere;
+// * no fragment;
+// * the scheme as the URL parser reads it (lowercased), checked against an
+//   allow-list: `https`, loopback `http`, or a private-use scheme (RFC 8252
+//   §7.1) that is not one a browser executes or reads locally.
+//
+// Private-use schemes are not required to be reverse-DNS, although RFC 8252
+// recommends it: shipping clients register `cursor://` and the like, and
+// refusing them would break real connections for no safety — what makes a
+// scheme dangerous is what the browser does with it, which the deny-list
+// names.
 fn redirect_uri_is_plausible(uri: &str) -> Result<(), &'static str> {
+    if uri.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("A redirect_uri must not contain whitespace or control characters");
+    }
     if uri.contains('#') {
         return Err("A redirect_uri must not contain a fragment");
     }
-    if uri.starts_with("https://") {
-        return Ok(());
-    }
-    if let Some(rest) = uri.strip_prefix("http://") {
-        let host = rest.split(['/', ':']).next().unwrap_or("");
-        if host == "127.0.0.1" || host == "localhost" || host == "[::1]" {
-            return Ok(());
+    let Ok(url) = reqwest::Url::parse(uri) else {
+        return Err("A redirect_uri must be an absolute URI");
+    };
+    match url.scheme() {
+        "https" if url.host_str().is_some_and(|h| !h.is_empty()) => Ok(()),
+        "https" => Err("An https redirect_uri needs a host"),
+        "http" => match url.host_str() {
+            Some("localhost" | "[::1]") => Ok(()),
+            Some(h) if h.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback()) => Ok(()),
+            _ => Err("Plain http is only allowed for a loopback redirect"),
+        },
+        scheme if BROWSER_SCHEMES.contains(&scheme) => {
+            Err("A redirect_uri must not use a scheme the browser runs or reads locally")
         }
-        return Err("Plain http is only allowed for a loopback redirect");
+        // A private-use scheme (`com.example.app:/callback`) is how a native
+        // client gets its callback and is explicitly blessed by OAuth 2.1.
+        _ if uri.contains(":/") => Ok(()),
+        _ => Err("A redirect_uri must be https, a loopback http address, or a private-use scheme"),
     }
-    // A private-use scheme (`com.example.app:/callback`) is how a native client
-    // gets its callback and is explicitly blessed by OAuth 2.1.
-    if uri.contains(":/") && !uri.starts_with("javascript:") && !uri.starts_with("data:") {
-        return Ok(());
+}
+
+/// Schemes a browser handles itself rather than handing to an app: running
+/// script, reading local data, or showing something in this origin. None of
+/// them is a place an authorization code should go.
+const BROWSER_SCHEMES: &[&str] = &[
+    "javascript",
+    "vbscript",
+    "data",
+    "file",
+    "blob",
+    "about",
+    "filesystem",
+    "view-source",
+    "jar",
+    "ws",
+    "wss",
+    "ftp",
+    "chrome",
+    "chrome-extension",
+    "moz-extension",
+    "resource",
+];
+
+/// The registered redirect URI this request names, re-checked against the
+/// rule above. A client registered before that rule existed may hold one the
+/// rule now refuses, so being registered is not enough on its own.
+fn registered_redirect<'a>(registered_json: &str, uri: &'a str) -> Result<&'a str, &'static str> {
+    let registered: Vec<String> = serde_json::from_str(registered_json).unwrap_or_default();
+    if !registered.iter().any(|u| u == uri) {
+        return Err("redirect_uri does not match one registered for this client");
     }
-    Err("A redirect_uri must be https, a loopback http address, or a private-use scheme")
+    redirect_uri_is_plausible(uri)?;
+    Ok(uri)
 }
 
 // ════════════════════════════════════════════════════════════
@@ -454,15 +512,10 @@ async fn authorize(
         Err(e) => return oauth_err(500, "server_error", &e.to_string()),
     };
 
-    let registered: Vec<String> = serde_json::from_str(&client.redirect_uris).unwrap_or_default();
     // Exact match. A prefix match here is an open redirect, and an open
     // redirect on this endpoint hands somebody else an authorization code.
-    if !registered.iter().any(|u| u == &p.redirect_uri) {
-        return oauth_err(
-            400,
-            "invalid_request",
-            "redirect_uri does not match one registered for this client",
-        );
+    if let Err(msg) = registered_redirect(&client.redirect_uris, &p.redirect_uri) {
+        return oauth_err(400, "invalid_request", msg);
     }
 
     // From here failures can safely go back to the client, because the target
@@ -640,11 +693,10 @@ async fn approve(
         Ok(None) => return oauth_err(400, "invalid_client", "Unknown client"),
         Err(e) => return oauth_err(500, "server_error", &e.to_string()),
     };
-    let registered: Vec<String> = serde_json::from_str(&client.redirect_uris).unwrap_or_default();
     // Re-checked here rather than trusted from the browser: this handler is
     // reachable directly, and the check in `authorize` protects that path only.
-    if !registered.iter().any(|u| u == &body.redirect_uri) {
-        return oauth_err(400, "invalid_request", "redirect_uri does not match registration");
+    if let Err(msg) = registered_redirect(&client.redirect_uris, &body.redirect_uri) {
+        return oauth_err(400, "invalid_request", msg);
     }
 
     // The resource must name this server. RFC 8707's whole purpose is that a
@@ -945,6 +997,69 @@ mod tests {
         // where the code lands.
         assert!(redirect_uri_is_plausible("https://example.com/cb#x").is_err());
         assert!(redirect_uri_is_plausible("javascript:alert(1)").is_err());
+    }
+
+    #[test]
+    fn a_redirect_the_browser_would_run_is_refused_however_it_is_spelled() {
+        // #69: each of these passed the old lowercase-prefix check as a
+        // "private-use scheme", and the consent page then navigated to it in
+        // Tapedeck's own origin.
+        for uri in [
+            "JavaScript://%0aalert(document.domain)//",
+            "javascript://%0aalert(1)//",
+            "JAVASCRIPT:/x",
+            " javascript://x/",
+            "\tjavascript://x/",
+            "java\nscript://x/",
+            "vbscript://x/msgbox",
+            "VBScript:/x",
+            "DATA:/text/html,<script>alert(1)</script>",
+            "data:/x",
+            "file:///etc/passwd",
+            "blob:/https://evil.example/x",
+            "about:/blank",
+            "view-source:/https://x",
+        ] {
+            assert!(redirect_uri_is_plausible(uri).is_err(), "{uri:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn native_and_loopback_clients_still_register() {
+        for uri in [
+            "https://claude.ai/api/mcp/callback",
+            "https://vscode.dev/redirect",
+            "http://127.0.0.1:33418/callback",
+            "http://127.0.0.2/cb",
+            "http://[::1]:8080/cb",
+            "http://localhost/cb",
+            "com.example.app:/oauth2redirect",
+            "cursor://anysphere.cursor-retrieval/oauth/callback",
+            "https://example.com/cb?tenant=a",
+        ] {
+            assert!(redirect_uri_is_plausible(uri).is_ok(), "{uri} must be accepted");
+        }
+        for uri in [
+            "http://evil.example/cb",
+            "http://127.0.0.1.evil.example/cb",
+            "http://localhost.evil.example/cb",
+            "https://",
+            "not a uri",
+            "relative/path",
+        ] {
+            assert!(redirect_uri_is_plausible(uri).is_err(), "{uri} must be refused");
+        }
+    }
+
+    #[test]
+    fn a_registered_redirect_is_rechecked_when_it_is_used() {
+        // A client registered before #69 may already hold a URI the rule now
+        // refuses. Being on its list is not enough.
+        let list = r#"["https://ok.example/cb","JavaScript://%0aalert(1)//"]"#;
+        assert!(registered_redirect(list, "https://ok.example/cb").is_ok());
+        assert!(registered_redirect(list, "JavaScript://%0aalert(1)//").is_err());
+        assert!(registered_redirect(list, "https://ok.example/cb/").is_err(), "exact match");
+        assert!(registered_redirect("not json", "https://ok.example/cb").is_err());
     }
 
     #[test]
