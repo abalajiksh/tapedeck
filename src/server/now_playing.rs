@@ -547,6 +547,12 @@ impl NowPlayingRegistry {
                 && w.album == album
                 && w.source == np.source
                 && now - w.last_seen <= WITNESS_GAP_SECS
+                // A source that changes its mind about the format (a transcode
+                // switched on mid-track, another file of the same name) starts
+                // a witness of its own: refreshing the old one would file the
+                // later format under the earlier start, and the two would no
+                // longer show up as a disagreement (#67).
+                && same_format(&w.quality, &quality)
         });
         match ongoing {
             Some(w) => {
@@ -1254,6 +1260,21 @@ mod tests {
         jelly.source = "Jellyfin".into();
         reg.set(1, jelly);
         assert!(reg.witnessed_quality(1, &listen("Xtal", t)).is_some());
+    }
+
+    /// One source changing its report mid-play is a disagreement too: the
+    /// earlier format is kept as its own witness, so a listen spanning both
+    /// is lent neither (#67). The same format restated keeps one witness.
+    #[test]
+    fn a_source_that_changes_format_keeps_both_reports() {
+        let reg = NowPlayingRegistry::default();
+        let t = now_secs() - 400;
+        reg.set(1, plex_at("Xtal", t + 5, flac(24, 48_000)));
+        reg.set(1, plex_at("Xtal", t + 10, flac(24, 48_000)));
+        assert_eq!(reg.2.read().unwrap()[&1].len(), 1, "the same format refreshes one witness");
+        reg.set(1, plex_at("Xtal", t + 15, flac(16, 44_100)));
+        assert_eq!(reg.2.read().unwrap()[&1].len(), 2, "a new format is a witness of its own");
+        assert!(reg.witnessed_quality(1, &listen("Xtal", t)).is_none());
     }
 
     /// The list is pruned as it is written, so a long-running server does not
