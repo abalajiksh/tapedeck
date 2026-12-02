@@ -57,8 +57,24 @@ impl Database {
         if self.exists(user_id, &play.source_id, &play.source_name).await? {
             return Ok(false);
         }
-        if self.fuzzy_exists(user_id, sent, disposition.skipped).await? {
+        if let Some(existing) = self.fuzzy_existing_id(user_id, sent, disposition.skipped).await? {
             debug!("Skipping duplicate play (fuzzy match): {} - {}", play.artist, play.title);
+            // The same play from a second path: a scrobbling app and the
+            // server it streams from both counting it. Whichever arrives first
+            // is kept, which used to mean the second copy's format was thrown
+            // away with it whenever the app won the race. Its blanks are filled
+            // instead — never an overwrite — and a failure to do so costs the
+            // format, not the duplicate verdict.
+            if let Some(q) = quality.filter(|q| q.has_data()) {
+                match self.fill_quality_blanks(user_id, existing, q).await {
+                    Ok(true) => info!(
+                        "🎚️ Format for {} - {} filled from its {} copy",
+                        play.artist, play.title, play.source_name
+                    ),
+                    Ok(false) => {}
+                    Err(e) => warn!("Could not fill a duplicate's format: {}", e),
+                }
+            }
             return Ok(false);
         }
         let mbid_artist_json =
@@ -534,6 +550,57 @@ impl Database {
         skipped: bool,
     ) -> Result<bool, sqlx::Error> {
         Ok(self.fuzzy_existing_id(user_id, play, skipped).await?.is_some())
+    }
+    /// Give a stored listen the format a second copy of the same play carried,
+    /// when the stored one has none at all.
+    ///
+    /// All or nothing, on purpose. A row with even part of a format keeps it
+    /// untouched: one source's codec beside another's sample rate describes a
+    /// file nobody played. Returns whether anything was written.
+    pub async fn fill_quality_blanks(
+        &self,
+        user_id: i64,
+        id: i64,
+        quality: &AudioQuality,
+    ) -> Result<bool, sqlx::Error> {
+        let mut q = quality.clone();
+        q.normalise();
+        let done = sqlx::query(&crate::sql!(
+            "UPDATE scrobbles SET
+                format_type = ?, codec = ?, bitrate = ?, sample_rate = ?, bit_depth = ?,
+                channels = ?, container = ?, source_quality = ?, is_lossless = ?,
+                dsd_rate = ?, dsd_multiplier = ?, dsd_to_pcm_converted = ?,
+                delivery_codec = ?, delivery_bitrate = ?, delivery_sample_rate = ?,
+                delivery_bit_depth = ?, is_transcoded = ?, transcode_reason = ?,
+                quality_score = ?
+             WHERE id = ? AND user_id = ?
+               AND format_type IS NULL AND codec IS NULL AND bitrate IS NULL
+               AND sample_rate IS NULL AND bit_depth IS NULL AND quality_score IS NULL"
+        ))
+        .bind(&q.format_type)
+        .bind(&q.codec)
+        .bind(q.bitrate)
+        .bind(q.sample_rate)
+        .bind(q.bit_depth.map(|v| v as i32))
+        .bind(q.channels.map(|v| v as i32))
+        .bind(&q.container)
+        .bind(&q.source_quality)
+        .bind(q.is_lossless)
+        .bind(q.dsd_rate)
+        .bind(q.dsd_multiplier.map(|v| v as i32))
+        .bind(q.dsd_to_pcm_converted)
+        .bind(&q.delivery_codec)
+        .bind(q.delivery_bitrate)
+        .bind(q.delivery_sample_rate)
+        .bind(q.delivery_bit_depth)
+        .bind(q.is_transcoded)
+        .bind(&q.transcode_reason)
+        .bind(q.quality_score)
+        .bind(id)
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() > 0)
     }
     pub async fn get_pending_scrobbles(&self) -> Result<Vec<PendingScrobble>, sqlx::Error> {
         let records: Vec<ScrobbleRecord> = sqlx::query_as::<_, ScrobbleRecord>(&crate::sql!(
