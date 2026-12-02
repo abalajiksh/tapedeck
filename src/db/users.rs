@@ -260,7 +260,10 @@ impl Database {
         .bind(id)
         .fetch_one(&self.pool)
         .await;
-        matches!(row, Ok((hash,)) if Self::verify_password(password, &hash))
+        match row {
+            Ok((hash,)) => Self::verify_password(password, &hash).await,
+            Err(_) => false,
+        }
     }
     /// Delete a user and everything they own, in one transaction. Every listen,
     /// token, chain, device, session, binding, and import record scoped to the

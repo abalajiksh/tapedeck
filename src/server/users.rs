@@ -214,7 +214,7 @@ async fn setup(
             .into_response();
     }
 
-    let password_hash = match Database::hash_password(&body.password) {
+    let password_hash = match Database::hash_password(&body.password).await {
         Ok(h) => h,
         Err(e) => {
             return (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse { code: 500, error: e }))
@@ -502,7 +502,7 @@ async fn create_user(
     }
 
     let password_hash = if let Some(ref pw) = body.password {
-        match Database::hash_password(pw) {
+        match Database::hash_password(pw).await {
             Ok(h) => h,
             Err(e) => {
                 return (
@@ -693,7 +693,7 @@ async fn update_user(
     }
     let hash = match body.password.as_deref() {
         Some(pw) if pw.len() < 8 => return bad("Password must be at least 8 characters"),
-        Some(pw) => match Database::hash_password(pw) {
+        Some(pw) => match Database::hash_password(pw).await {
             Ok(h) => Some(h),
             Err(e) => return failed(e),
         },
@@ -1497,7 +1497,7 @@ async fn change_password(
             .into_response();
     }
 
-    let hash = match Database::hash_password(&body.new_password) {
+    let hash = match Database::hash_password(&body.new_password).await {
         Ok(h) => h,
         Err(e) => {
             return (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse { code: 500, error: e }))

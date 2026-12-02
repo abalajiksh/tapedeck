@@ -3274,7 +3274,7 @@ async fn a_token_relays_imports_only_once_it_is_told_to() {
 #[tokio::test]
 async fn disabled_user_cannot_authenticate_by_password_token_or_session() {
     let db = testdb().await;
-    let hash = Database::hash_password("password123").unwrap();
+    let hash = Database::hash_password("password123").await.unwrap();
     let uid = db.create_user("carol", None, &hash, "user").await.unwrap();
     let token = db.create_token(uid, "t", "submit", None, false).await.unwrap();
     let session = db.create_web_session(uid).await.unwrap();
@@ -3298,13 +3298,13 @@ async fn disabled_user_cannot_authenticate_by_password_token_or_session() {
 #[tokio::test]
 async fn a_user_can_change_their_own_password_but_only_with_the_old_one() {
     let db = testdb().await;
-    let hash = Database::hash_password("original-pw").unwrap();
+    let hash = Database::hash_password("original-pw").await.unwrap();
     let uid = db.create_user("colin", None, &hash, "user").await.unwrap();
 
     assert!(db.check_user_password(uid, "original-pw").await);
     assert!(!db.check_user_password(uid, "not-the-password").await);
 
-    let next = Database::hash_password("a-better-one").unwrap();
+    let next = Database::hash_password("a-better-one").await.unwrap();
     assert!(db.update_user_password(uid, &next).await.unwrap());
     assert!(db.authenticate("colin", "a-better-one").await.unwrap().is_some());
     assert!(db.authenticate("colin", "original-pw").await.unwrap().is_none());
@@ -3315,7 +3315,7 @@ async fn a_user_can_change_their_own_password_but_only_with_the_old_one() {
 #[tokio::test]
 async fn changing_a_password_drops_the_sessions_opened_with_the_old_one() {
     let db = testdb().await;
-    let hash = Database::hash_password("original-pw").unwrap();
+    let hash = Database::hash_password("original-pw").await.unwrap();
     let uid = db.create_user("colin", None, &hash, "user").await.unwrap();
     let elsewhere = db.create_web_session(uid).await.unwrap();
     assert!(db.validate_session(&elsewhere).await.unwrap().is_some());

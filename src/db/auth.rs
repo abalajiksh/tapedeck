@@ -4,23 +4,49 @@
 
 use super::*;
 
+/// Argon2 computations allowed at once (#71).
+///
+/// Each one is CPU-bound for tens of milliseconds on a laptop and far longer on
+/// the Pi, and holds Argon2's 19 MiB while it runs. They go to the blocking
+/// pool so they never stall a runtime worker (the deck, ingest and the poll
+/// engine share those), and two at a time so a burst of sign-ins can't take
+/// the blocking pool, or a 512 MB host's memory, with it.
+static ARGON2_PERMITS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+/// Run one Argon2 computation off the runtime, waiting for a permit first.
+async fn off_the_runtime<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let _permit = ARGON2_PERMITS.acquire().await.ok()?;
+    tokio::task::spawn_blocking(work).await.ok()
+}
+
 impl Database {
-    pub fn hash_password(password: &str) -> Result<String, String> {
-        let salt = SaltString::generate(&mut OsRng);
-        let argon2 = Argon2::default();
-        argon2
-            .hash_password(password.as_bytes(), &salt)
-            .map(|h| h.to_string())
-            .map_err(|e| format!("Password hashing failed: {}", e))
+    pub async fn hash_password(password: &str) -> Result<String, String> {
+        let password = password.to_owned();
+        off_the_runtime(move || {
+            let salt = SaltString::generate(&mut OsRng);
+            Argon2::default()
+                .hash_password(password.as_bytes(), &salt)
+                .map(|h| h.to_string())
+                .map_err(|e| format!("Password hashing failed: {}", e))
+        })
+        .await
+        .unwrap_or_else(|| Err("Password hashing failed: the worker stopped".into()))
     }
-    pub fn verify_password(password: &str, hash: &str) -> bool {
+    pub async fn verify_password(password: &str, hash: &str) -> bool {
         if hash == "not-used-yet" {
             return false;
         }
-        let Ok(parsed) = PasswordHash::new(hash) else {
-            return false;
-        };
-        Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok()
+        let (password, hash) = (password.to_owned(), hash.to_owned());
+        off_the_runtime(move || {
+            let Ok(parsed) = PasswordHash::new(&hash) else {
+                return false;
+            };
+            Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok()
+        })
+        .await
+        .unwrap_or(false)
     }
     /// Returns true if no user has a real password (first-run or pre-auth upgrade).
     pub async fn needs_setup(&self) -> Result<bool, sqlx::Error> {
@@ -40,7 +66,7 @@ impl Database {
         let row: Option<(i64, String, String, String)> = sqlx::query_as(&crate::sql!("SELECT id, username, password_hash, role FROM users WHERE username = ? AND disabled = 0")).bind(username).fetch_optional(&self.pool).await?;
 
         if let Some((user_id, uname, hash, role)) = row {
-            if Self::verify_password(password, &hash) {
+            if Self::verify_password(password, &hash).await {
                 return Ok(Some(AuthUser { user_id, username: uname, is_admin: role == "admin" }));
             }
         }
@@ -205,5 +231,67 @@ impl Database {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
+
+    /// A sign-in must not stall the runtime (#71). On a one-thread runtime,
+    /// where an inline Argon2 would stop everything else, another task keeps
+    /// ticking while a hash and a verify run.
+    #[tokio::test(flavor = "current_thread")]
+    async fn argon2_never_holds_the_runtime() {
+        let ticks = Arc::new(AtomicU32::new(0));
+        let t = ticks.clone();
+        let ticker = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                t.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        tokio::task::yield_now().await;
+
+        let before = ticks.load(Ordering::Relaxed);
+        let started = std::time::Instant::now();
+        let hash = Database::hash_password("a passphrase").await.unwrap();
+        assert!(Database::verify_password("a passphrase", &hash).await);
+        assert!(!Database::verify_password("not it", &hash).await);
+        let took = started.elapsed();
+        let ticked = ticks.load(Ordering::Relaxed) - before;
+        ticker.abort();
+        // Three Argon2 runs take tens of milliseconds at the least; a runtime
+        // they blocked would have ticked at most once or twice.
+        assert!(
+            ticked >= 5,
+            "the runtime ticked {ticked} times in {took:?} of Argon2 — it was blocked"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_placeholder_and_a_malformed_hash_never_verify() {
+        assert!(!Database::verify_password("anything", "not-used-yet").await);
+        assert!(!Database::verify_password("anything", "$argon2id$garbage").await);
+    }
+
+    /// The permits bound the work, they don't lose it: more callers than
+    /// permits all finish, each with the right answer.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn more_sign_ins_than_permits_all_complete() {
+        let hash = Database::hash_password("pw").await.unwrap();
+        let checks: Vec<_> = (0..6)
+            .map(|i| {
+                let hash = hash.clone();
+                tokio::spawn(async move {
+                    Database::verify_password(if i % 2 == 0 { "pw" } else { "no" }, &hash).await
+                })
+            })
+            .collect();
+        for (i, c) in checks.into_iter().enumerate() {
+            assert_eq!(c.await.unwrap(), i % 2 == 0, "check {i}");
+        }
     }
 }
