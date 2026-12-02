@@ -161,6 +161,9 @@ pub struct RoonOutput {
 pub struct RoonTrack {
     pub play: Play,
     pub position: u64,
+    /// Anything but `playing` (paused, stopped, loading). The deck holds its
+    /// clock while it is set.
+    pub paused: bool,
     pub zone_id: String,
     pub output: Option<RoonOutput>,
 }
@@ -399,8 +402,14 @@ impl RoonSource {
             let duration = np.length.filter(|l| *l > 0.0).map(|l| l as u64);
             let play = Self::to_play(&zone, np);
 
+            // Loading is a track about to start, not one playing — treating it
+            // as paused keeps it off the threshold while still showing on the
+            // deck.
+            let paused = !matches!(zone.state, PlayState::Playing);
+
             let track = RoonTrack {
                 position,
+                paused,
                 zone_id: zone.zone_id.clone(),
                 output: Some(zone.outputs.first().map_or_else(
                     || RoonOutput {
@@ -415,11 +424,6 @@ impl RoonSource {
                 play,
             };
             live.push(zone.zone_id.clone());
-
-            // Loading is a track about to start, not one playing — treating it
-            // as paused keeps it off the threshold while still showing on the
-            // deck.
-            let paused = !matches!(zone.state, PlayState::Playing);
 
             // Roon has no item id, so the tracker's identity key is the track
             // itself — see `source_key`.

@@ -22429,10 +22429,10 @@ components:
         paused:
           type: boolean
           description: |-
-            Only a pushing client can know this — a poll that stops arriving is
-            indistinguishable from a client that crashed — so it is false for every
-            polled source. A paused entry holds its position rather than counting
-            forward, and expires after ten minutes of silence.
+            Whether the player said it is paused. A pushing client says so with
+            `tapedeck_playback`; Plex, Jellyfin, Emby and Roon report it on every
+            poll; Navidrome cannot. A paused entry holds its position rather than
+            counting forward, and expires after ten minutes of silence.
         updated_at:
           type: integer
           format: int64

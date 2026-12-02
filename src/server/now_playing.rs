@@ -106,16 +106,22 @@ pub struct NowPlaying {
     // `position_known`, and both kinds of measurement draw the same.
     #[serde(skip)]
     pub position_exact: bool,
-    /// Only a pushing client can know this — a poll that stops arriving is
-    /// indistinguishable from a client that crashed — so it is false for every
-    /// polled source. A paused entry holds its position rather than counting
-    /// forward, and expires after ten minutes of silence.
+    /// Whether the player said it is paused. A pushing client says so with
+    /// `tapedeck_playback`; Plex, Jellyfin, Emby and Roon report it on every
+    /// poll; Navidrome cannot. A paused entry holds its position rather than
+    /// counting forward, and expires after ten minutes of silence.
     // Load-bearing rather than decorative: `position_at` counts forward from
     // `updated_at`, so without this a paused track's position runs away while
     // `position_known` asserts it is a measurement. That is the "confident and
     // completely wrong position" this type was introduced to stop, made worse
     // by now being stated with confidence.
     pub paused: bool,
+    // Reported by a polled media server rather than pushed by a client. A
+    // polled server repeats a paused session on every poll for as long as the
+    // player keeps it open, so for these a pause keeps a track on the deck for
+    // `PAUSE_KEEP_SECS` and never puts one there; see `apply`.
+    #[serde(skip)]
+    pub polled: bool,
     /// Unix seconds when this was last reported.
     pub updated_at: i64,
     /// Unix milliseconds when this was last reported.
@@ -230,6 +236,7 @@ impl NowPlaying {
             position_known: !matches!(progress, Progress::Unknown),
             position_exact: matches!(progress, Progress::Exact { .. }),
             paused: false,
+            polled: false,
             banked: false,
             artwork_url: None,
             artwork_resolved: false,
@@ -322,6 +329,8 @@ impl NowPlaying {
     fn is_live(&self, now: i64) -> bool {
         match self.duration {
             Some(d) if d > 0 && !self.paused => self.position_at(now) < d + 10,
+            // For a polled pause `updated_at` is when it paused; see `apply`.
+            _ if self.paused => now - self.updated_at < PAUSE_KEEP_SECS,
             _ => now - self.updated_at < 600,
         }
     }
@@ -351,7 +360,70 @@ pub struct NowPlayingRegistry(
     Arc<RwLock<HashMap<i64, NowPlaying>>>,
     Arc<RwLock<Vec<(i64, PendingSkip)>>>,
     Arc<RwLock<HashMap<i64, Vec<Witness>>>>,
+    Arc<RwLock<HashMap<i64, DeckClock>>>,
 );
+
+/// What one report did to the deck. See [`NowPlayingRegistry::apply`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Applied {
+    /// A different track (or the first one): the only outcome the sinks hear
+    /// about.
+    NewTrack,
+    /// The same track, paused or resumed.
+    StateChange,
+    /// The same track moving along.
+    Progress,
+    /// Measured before something the deck already holds, so dropped.
+    Stale,
+    /// A polled server's paused session for a track not on the deck: a pause
+    /// keeps a track there, it never puts one there.
+    NotShown,
+}
+
+/// How long a polled server's paused session stays on the deck, counted from
+/// the moment it paused. The ten-minute silence a pushing client gets, which a
+/// polled server's repeated report would otherwise never let run out.
+const PAUSE_KEEP_SECS: i64 = 600;
+
+// When this user's deck was last measured, and when it last changed state.
+//
+// The ordering rule for #60, in one place for every writer. A report carries
+// the moment it was *measured* (`updated_at_ms`): for a polled source the
+// moment the request went out, not the moment its answer was written here.
+//
+// * **Progress is latest-wins.** The same track moving along, measured before
+//   the newest thing the deck holds, is dropped: a newer reading has already
+//   overtaken it.
+// * **State changes are never dropped in favour of progress.** A new track, a
+//   pause, a resume or a stop is applied however much progress has arrived
+//   since, and only gives way to a *newer state change*, so changes land in
+//   the order they happened.
+// * **A seek is progress here.** It can only be recognised against the newest
+//   measurement, and a reading older than that one is superseded by it.
+//
+// Per user, because the deck is per user: an ingest client and a polled
+// server reporting the same play are ordered against each other too.
+#[derive(Debug, Clone, Copy, Default)]
+struct DeckClock {
+    measured_ms: i64,
+    changed_ms: i64,
+}
+
+impl DeckClock {
+    /// Whether a report measured at `at` may be applied, and if so, advance.
+    fn admit(&mut self, at: i64, state_change: bool) -> bool {
+        let floor =
+            if state_change { self.changed_ms } else { self.measured_ms.max(self.changed_ms) };
+        if at < floor {
+            return false;
+        }
+        self.measured_ms = self.measured_ms.max(at);
+        if state_change {
+            self.changed_ms = at;
+        }
+        true
+    }
+}
 
 /// A polled source's account of a play it watched: what was on, in what
 /// format, and over what stretch of time.
@@ -421,14 +493,56 @@ impl NowPlayingRegistry {
     /// about it: their now-playing is a one-shot that expires on its own after
     /// the track's duration, so re-sending is pure noise aimed at someone
     /// else's servers. Callers forward on `true` only.
-    pub fn set(&self, user_id: i64, mut np: NowPlaying) -> bool {
+    pub fn set(&self, user_id: i64, np: NowPlaying) -> bool {
+        self.apply(user_id, np) == Applied::NewTrack
+    }
+
+    /// [`set`](Self::set), saying what the report did — including that it was
+    /// [`Applied::Stale`] and dropped. `np.updated_at_ms` is when it was
+    /// measured; see `DeckClock` for the ordering rule.
+    pub fn apply(&self, user_id: i64, mut np: NowPlaying) -> Applied {
         let Ok(mut map) = self.0.write() else {
-            return false;
+            return Applied::Stale;
         };
         let previous = map.get(&user_id);
         let changed = previous.is_none_or(|prev| {
             prev.title != np.title || prev.artist != np.artist || prev.album != np.album
         });
+        let flipped = !changed && previous.is_some_and(|prev| prev.paused != np.paused);
+        {
+            let Ok(mut clocks) = self.3.write() else {
+                return Applied::Stale;
+            };
+            let clock = clocks.entry(user_id).or_default();
+            if !clock.admit(np.updated_at_ms, changed || flipped) {
+                if tracing::enabled!(target: "playhead", tracing::Level::DEBUG) {
+                    tracing::debug!(
+                        target: "playhead",
+                        "deck {} measured {}ms before the newest report, dropped",
+                        np.source,
+                        clock.measured_ms.max(clock.changed_ms) - np.updated_at_ms
+                    );
+                }
+                return Applied::Stale;
+            }
+        }
+
+        // A polled pause, per `NowPlaying::polled`. It never starts a track:
+        // after a restart, or once a long pause has run out, the session is an
+        // idle one and the deck stays empty until it plays again. Held, it
+        // keeps the moment it paused, so it runs out `PAUSE_KEEP_SECS` later.
+        if np.polled && np.paused {
+            if changed {
+                if previous.is_some_and(|p| p.source == np.source) {
+                    map.remove(&user_id);
+                }
+                return Applied::NotShown;
+            }
+            if let Some(prev) = previous.filter(|p| p.paused) {
+                np.updated_at = prev.updated_at;
+                np.updated_at_ms = prev.updated_at_ms;
+            }
+        }
 
         // A reported playhead is not the same thing as the current playhead.
         // Measured against Plexamp on 2026-10-24: its `viewOffset` moves on
@@ -457,6 +571,15 @@ impl NowPlayingRegistry {
         let reported = np.progress_ms;
         let ours = previous.filter(|_| !changed).map(|p| p.position_at_ms(np.updated_at_ms));
         let verdict = match (previous.filter(|_| !changed), ours) {
+            // Pausing or resuming: the report is where it stopped or restarts,
+            // and our count either ran on through the pause or was held.
+            _ if flipped => {
+                if np.paused {
+                    "paused, believed"
+                } else {
+                    "resumed, believed"
+                }
+            }
             (Some(prev), Some(ours)) if !np.position_exact && np.position_known => {
                 let window = (np.updated_at_ms - prev.updated_at_ms).max(0) + FRESH_REPORT_SLACK_MS;
                 if prev.reported_ms == Some(reported) {
@@ -526,7 +649,13 @@ impl NowPlayingRegistry {
         }
 
         map.insert(user_id, np);
-        changed
+        if changed {
+            Applied::NewTrack
+        } else if flipped {
+            Applied::StateChange
+        } else {
+            Applied::Progress
+        }
     }
 
     /// Note that a polled source is reporting this track in this format now.
@@ -683,19 +812,33 @@ impl NowPlayingRegistry {
     /// Needed once sources are per-user: an idle Plex must not wipe a
     /// now-playing that the user's phone is currently reporting over ingest.
     pub fn clear_user_source(&self, user_id: i64, source: &str) {
-        if let Ok(mut map) = self.0.write() {
-            if map.get(&user_id).is_some_and(|np| np.source == source) {
-                map.remove(&user_id);
-            }
+        self.stop_at(user_id, Some(source), now_ms());
+    }
+
+    /// A stop, measured at `at_ms`: drop this user's entry if `source` reported
+    /// it (any source, for `None`). A state change like any other, so a
+    /// reading measured before it can never put the track back. Returns whether
+    /// anything was removed.
+    pub fn stop_at(&self, user_id: i64, source: Option<&str>, at_ms: i64) -> bool {
+        let Ok(mut map) = self.0.write() else {
+            return false;
+        };
+        if !map.get(&user_id).is_some_and(|np| source.is_none_or(|s| np.source == s)) {
+            return false;
         }
+        let Ok(mut clocks) = self.3.write() else {
+            return false;
+        };
+        if !clocks.entry(user_id).or_default().admit(at_ms, true) {
+            return false;
+        }
+        map.remove(&user_id).is_some()
     }
 
     /// Drop this user's entry, whatever reported it. Backs
     /// `POST /1/playing-now/delete`.
     pub fn clear_user(&self, user_id: i64) {
-        if let Ok(mut map) = self.0.write() {
-            map.remove(&user_id);
-        }
+        self.stop_at(user_id, None, now_ms());
     }
 
     /// The user's current track, or `None` once it has run its course.
@@ -894,6 +1037,7 @@ mod tests {
             // client is what is being exercised.
             position_exact: false,
             paused: false,
+            polled: false,
             banked: false,
             artwork_url: None,
             artwork_resolved: false,
