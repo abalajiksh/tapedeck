@@ -823,7 +823,8 @@ impl NowPlayingRegistry {
         let Ok(mut map) = self.0.write() else {
             return false;
         };
-        if !map.get(&user_id).is_some_and(|np| source.is_none_or(|s| np.source == s)) {
+        let reported_by = map.get(&user_id).is_some_and(|np| source.is_none_or(|s| np.source == s));
+        if !reported_by {
             return false;
         }
         let Ok(mut clocks) = self.3.write() else {
