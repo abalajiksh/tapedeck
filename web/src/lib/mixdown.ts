@@ -154,7 +154,18 @@ export function countAt(c: MixdownCount, t: number): number {
  * and on the card.
  */
 export function thousands(n: number): string {
-	return String(Math.trunc(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+	// A loop rather than the usual `\B(?=(\d{3})+(?!\d))` lookahead, which
+	// backtracks on a long run of digits. Same output for every number,
+	// negatives and `NaN`/`Infinity` included.
+	const s = String(Math.trunc(n));
+	const digits = s.startsWith('-') ? s.slice(1) : s;
+	if (!/^\d+$/.test(digits)) return s;
+	let out = '';
+	for (let i = 0; i < digits.length; i++) {
+		if (i > 0 && (digits.length - i) % 3 === 0) out += ',';
+		out += digits[i];
+	}
+	return (digits === s ? '' : '-') + out;
 }
 
 /** How visible the whole scene is at `t`: full, until it hands over. */
