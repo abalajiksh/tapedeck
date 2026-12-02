@@ -532,7 +532,32 @@ pub async fn submit_listens(
         // single track forwarded right away.)
 
         // ── Phase 2: Extract quality metadata ──
-        let quality = prepare_quality(info_ref);
+        let mut quality = prepare_quality(info_ref);
+        // A live listen that names no format may still have one: a scrobbling
+        // app streaming from the user's own Plex sends title and artist and
+        // nothing about the file, while Plex's session for that same play
+        // carried the codec, depth and rate the whole time. Only ever a blank
+        // filled — a format the client did send is its own claim and stands.
+        // Never for a backfill: nothing was watching then.
+        let live = match body.listen_type {
+            ListenType::Single => true,
+            ListenType::Import => {
+                import_is_live(&body.listen_type, timestamp, now, imports_are_live)
+            }
+            ListenType::PlayingNow => false,
+        };
+        let mut witnessed_by = None;
+        if live && !quality.has_data() {
+            if let Some((seen, source)) = state.now_playing.witnessed_quality(user.user_id, &play) {
+                quality = seen;
+                // Every polled source scores its own report today; this keeps
+                // the session's score honest if one ever stops.
+                if quality.quality_score.is_none() {
+                    quality.compute_score();
+                }
+                witnessed_by = Some(source);
+            }
+        }
         let quality_opt = if quality.has_data() { Some(&quality) } else { None };
 
         // ── Phase 2: Resolve device ──
@@ -1001,10 +1026,11 @@ pub async fn submit_listens(
                             play.title,
                             user.username,
                             submission_client,
-                            quality
-                                .quality_score
-                                .map(|s| format!("{:.0}", s))
-                                .unwrap_or_else(|| "n/a".into()),
+                            match (quality.quality_score, &witnessed_by) {
+                                (Some(s), Some(source)) => format!("{s:.0}, as {source} saw it"),
+                                (Some(s), None) => format!("{s:.0}"),
+                                (None, _) => "n/a".into(),
+                            },
                         );
                         accepted += 1;
                     }

@@ -155,6 +155,12 @@ pub struct NowPlaying {
     pub dsd_to_pcm_converted: Option<bool>,
     pub delivery_codec: Option<String>,
     pub is_lossless: Option<bool>,
+    // The source's whole quality report, not only the half the deck draws.
+    // Off the wire: it is what `set` hands to the witness list, so that a
+    // listen another client submits for this same play can be filed with the
+    // format this source saw (see `NowPlayingRegistry::witnessed_quality`).
+    #[serde(skip)]
+    pub quality: Option<AudioQuality>,
     /// A cover for what is on the deck, once something has asked for one — it
     /// is resolved lazily, at most once per track, by the public widget.
     // Deliberately not filled by whoever writes the entry: the deck in the SPA
@@ -241,6 +247,7 @@ impl NowPlaying {
             dsd_to_pcm_converted: quality.and_then(|q| q.dsd_to_pcm_converted),
             delivery_codec: quality.and_then(|q| q.delivery_codec.clone()),
             is_lossless: quality.and_then(|q| q.is_lossless),
+            quality: quality.filter(|q| q.has_data()).cloned(),
         }
     }
 
@@ -343,7 +350,65 @@ const FRESH_REPORT_SLACK_MS: i64 = 1_500;
 pub struct NowPlayingRegistry(
     Arc<RwLock<HashMap<i64, NowPlaying>>>,
     Arc<RwLock<Vec<(i64, PendingSkip)>>>,
+    Arc<RwLock<HashMap<i64, Vec<Witness>>>>,
 );
+
+/// A polled source's account of a play it watched: what was on, in what
+/// format, and over what stretch of time.
+///
+/// Kept apart from the deck because the deck holds one entry per user and the
+/// last writer wins, and because it has to outlive the session: a client that
+/// scrobbles at the end of a track sends its listen after Plex has already
+/// dropped the session from `/status/sessions`.
+#[derive(Debug, Clone)]
+struct Witness {
+    // Match keys, folded by `match_key`.
+    title: String,
+    artist: String,
+    album: Option<String>,
+    source: String,
+    quality: AudioQuality,
+    first_seen: i64,
+    last_seen: i64,
+}
+
+/// How long a witness is kept after its source last reported the play. Long
+/// enough for a client that scrobbles at the end of a long track, or that
+/// queues a listen through a network blip; short enough that a play an hour
+/// ago cannot be mistaken for this one.
+const WITNESS_KEEP_SECS: i64 = 3600;
+
+/// A gap in reports longer than this starts a new stretch rather than
+/// stretching the old one, so two plays of one track with a pause in between
+/// are two witnesses.
+const WITNESS_GAP_SECS: i64 = 60;
+
+/// Slack either side when deciding whether a listen and a witness overlap:
+/// a client's clock, the first poll after play starts (up to one tick), and a
+/// listen stamped at the moment it was sent rather than when it began.
+const WITNESS_SLACK_SECS: i64 = 120;
+
+/// The length assumed for a listen that names none, for the overlap test only.
+const WITNESS_ASSUMED_LENGTH_SECS: i64 = 600;
+
+/// More than anyone plays in `WITNESS_KEEP_SECS`; a bound, not a budget.
+const WITNESS_MAX_PER_USER: usize = 64;
+
+fn match_key(s: &str) -> String {
+    s.trim().to_lowercase()
+}
+
+/// Whether two reports describe the same file delivered the same way. The
+/// fields a source restates differently from poll to poll (bitrate drifts on
+/// some servers) are left out.
+fn same_format(a: &AudioQuality, b: &AudioQuality) -> bool {
+    a.format_type == b.format_type
+        && a.codec == b.codec
+        && a.sample_rate == b.sample_rate
+        && a.bit_depth == b.bit_depth
+        && a.delivery_codec == b.delivery_codec
+        && a.is_transcoded == b.is_transcoded
+}
 
 impl NowPlayingRegistry {
     /// Record what this user is playing. Returns **true when the track itself
@@ -452,8 +517,95 @@ impl NowPlayingRegistry {
             }
         }
 
+        // A polled source saw the file being played. A pushing client says
+        // nothing it was not told, so there is nothing for it to witness.
+        if np.source != "ingest" && !np.paused {
+            if let Some(q) = np.quality.clone() {
+                self.witness(user_id, &np, q);
+            }
+        }
+
         map.insert(user_id, np);
         changed
+    }
+
+    /// Note that a polled source is reporting this track in this format now.
+    fn witness(&self, user_id: i64, np: &NowPlaying, quality: AudioQuality) {
+        let Ok(mut all) = self.2.write() else {
+            return;
+        };
+        let now = np.updated_at;
+        let list = all.entry(user_id).or_default();
+        list.retain(|w| now - w.last_seen < WITNESS_KEEP_SECS);
+
+        let title = match_key(&np.title);
+        let artist = match_key(&np.artist);
+        let album = np.album.as_deref().map(match_key).filter(|a| !a.is_empty());
+        let ongoing = list.iter_mut().rev().find(|w| {
+            w.title == title
+                && w.artist == artist
+                && w.album == album
+                && w.source == np.source
+                && now - w.last_seen <= WITNESS_GAP_SECS
+        });
+        match ongoing {
+            Some(w) => {
+                w.last_seen = now;
+                w.quality = quality;
+            }
+            None => {
+                list.push(Witness {
+                    title,
+                    artist,
+                    album,
+                    source: np.source.clone(),
+                    quality,
+                    first_seen: now,
+                    last_seen: now,
+                });
+                if list.len() > WITNESS_MAX_PER_USER {
+                    list.remove(0);
+                }
+            }
+        }
+    }
+
+    /// The format a polled source saw for this play, and which source saw it.
+    ///
+    /// For a listen submitted by a client that names no format — a scrobbling
+    /// app streaming from Plex sends title and artist and nothing about the
+    /// file — when one of the user's own live sources was reporting the same
+    /// track, same album, over the same stretch of time. That is the same play
+    /// seen from the server's side, and the server knows what it sent.
+    ///
+    /// `None` when nothing matches, and also when two sources saw the track in
+    /// **different** formats: then there is no telling which one this listen
+    /// was, and a format filed on a guess is worse than none.
+    pub fn witnessed_quality(&self, user_id: i64, play: &Play) -> Option<(AudioQuality, String)> {
+        let all = self.2.read().ok()?;
+        let list = all.get(&user_id)?;
+        let title = match_key(&play.title);
+        let artist = match_key(&play.artist);
+        let album = play.album.as_deref().map(match_key).filter(|a| !a.is_empty());
+        let start = play.timestamp as i64;
+        let end = start + play.duration.map(|d| d as i64).unwrap_or(WITNESS_ASSUMED_LENGTH_SECS);
+        let mut hits = list.iter().filter(|w| {
+            w.title == title
+                && w.artist == artist
+                // An album only rules a witness out when both name one: a
+                // different release is a different file.
+                && match (&album, &w.album) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                }
+                && w.first_seen <= end + WITNESS_SLACK_SECS
+                && w.last_seen >= start - WITNESS_SLACK_SECS
+        });
+        let first = hits.next()?;
+        if hits.any(|w| !same_format(&w.quality, &first.quality)) {
+            return None;
+        }
+        Some((first.quality.clone(), first.source.clone()))
     }
 
     /// Note that a real listen for what is on the deck has been submitted.
@@ -759,6 +911,7 @@ mod tests {
             dsd_to_pcm_converted: None,
             delivery_codec: None,
             is_lossless: None,
+            quality: None,
         }
     }
 
@@ -978,5 +1131,141 @@ mod tests {
         reg.set(1, abandoned);
 
         assert!(reg.get(1).is_none(), "a pause held the deck past its timeout");
+    }
+
+    fn flac(bits: i16, rate: i32) -> AudioQuality {
+        AudioQuality {
+            format_type: Some("pcm".into()),
+            codec: Some("flac".into()),
+            bit_depth: Some(bits),
+            sample_rate: Some(rate),
+            is_lossless: Some(true),
+            quality_score: Some(82.0),
+            ..Default::default()
+        }
+    }
+
+    /// A Plex report as the pipeline writes it, at `at` (unix seconds).
+    fn plex_at(title: &str, at: i64, q: AudioQuality) -> NowPlaying {
+        let mut n = np(title, "Plex");
+        n.quality = Some(q);
+        n.updated_at = at;
+        n.updated_at_ms = at * 1000;
+        n
+    }
+
+    /// What a scrobbling app submits: title, artist, album, start, length —
+    /// and nothing about the file.
+    fn listen(title: &str, started: i64) -> Play {
+        let mut p = Play::new(
+            title.into(),
+            "Aphex Twin".into(),
+            started as u64,
+            format!("ingest-1-{started}-{title}"),
+            "ingest".into(),
+        );
+        p.album = Some("Selected Ambient Works 85-92".into());
+        p.duration = Some(300);
+        p
+    }
+
+    /// The case that was reported: Sonora streaming from Plex. Plex's session
+    /// carried FLAC 24/48 the whole way; Sonora's listen carried no format and
+    /// was filed without one. The play Plex watched is the play Sonora heard.
+    #[test]
+    fn a_listen_takes_the_format_a_live_source_saw_for_the_same_play() {
+        let reg = NowPlayingRegistry::default();
+        let t = now_secs() - 400;
+        for at in (t + 5..t + 200).step_by(5) {
+            reg.set(1, plex_at("Xtal", at, flac(24, 48_000)));
+        }
+        // The session ends before the listen arrives — a client that scrobbles
+        // at the end of the track — and the format must survive that.
+        reg.clear_user_source(1, "Plex");
+
+        let (q, source) = reg.witnessed_quality(1, &listen("Xtal", t)).expect("Plex saw this play");
+        assert_eq!(source, "Plex");
+        assert_eq!(q.codec.as_deref(), Some("flac"));
+        assert_eq!((q.bit_depth, q.sample_rate), (Some(24), Some(48_000)));
+
+        // Case and stray spaces are not a different track.
+        let mut shouty = listen("  XTAL ", t);
+        shouty.artist = "aphex twin".into();
+        assert!(reg.witnessed_quality(1, &shouty).is_some());
+    }
+
+    /// Everything that would make it a different play: another user, another
+    /// track, another release of it, or another time.
+    #[test]
+    fn a_witness_is_only_lent_to_the_same_play() {
+        let reg = NowPlayingRegistry::default();
+        let t = now_secs() - 400;
+        reg.set(1, plex_at("Xtal", t + 5, flac(24, 48_000)));
+        reg.set(1, plex_at("Xtal", t + 150, flac(24, 48_000)));
+
+        assert!(reg.witnessed_quality(2, &listen("Xtal", t)).is_none(), "another user's Plex");
+        assert!(reg.witnessed_quality(1, &listen("Tha", t)).is_none(), "another track");
+
+        let mut other_release = listen("Xtal", t);
+        other_release.album = Some("Xtal (Remastered)".into());
+        assert!(reg.witnessed_quality(1, &other_release).is_none(), "another release");
+
+        // A listen that names no album can still be matched; the album only
+        // rules a witness out when both sides name one.
+        let mut no_album = listen("Xtal", t);
+        no_album.album = None;
+        assert!(reg.witnessed_quality(1, &no_album).is_some());
+
+        assert!(
+            reg.witnessed_quality(1, &listen("Xtal", t - 3600)).is_none(),
+            "a play of the same track an hour earlier"
+        );
+    }
+
+    /// A scrobbling client's own now-playing says nothing about the file, so
+    /// it must never become a witness — even if a client sent a format, that
+    /// is the listen's own claim and is filed with the listen already.
+    #[test]
+    fn an_ingest_report_is_not_a_witness() {
+        let reg = NowPlayingRegistry::default();
+        let t = now_secs() - 100;
+        let mut pushed = plex_at("Xtal", t + 5, flac(16, 44_100));
+        pushed.source = "ingest".into();
+        reg.set(1, pushed);
+        assert!(reg.witnessed_quality(1, &listen("Xtal", t)).is_none());
+    }
+
+    /// Two sources that disagree about the format leave no way to tell which
+    /// one this listen was. Lend neither.
+    #[test]
+    fn disagreeing_witnesses_lend_nothing() {
+        let reg = NowPlayingRegistry::default();
+        let t = now_secs() - 400;
+        reg.set(1, plex_at("Xtal", t + 5, flac(24, 48_000)));
+        let mut jelly = plex_at("Xtal", t + 10, flac(16, 44_100));
+        jelly.source = "Jellyfin".into();
+        reg.set(1, jelly);
+        assert!(reg.witnessed_quality(1, &listen("Xtal", t)).is_none());
+
+        // Agreeing ones are fine: it is the same file either way.
+        let reg = NowPlayingRegistry::default();
+        reg.set(1, plex_at("Xtal", t + 5, flac(24, 48_000)));
+        let mut jelly = plex_at("Xtal", t + 10, flac(24, 48_000));
+        jelly.source = "Jellyfin".into();
+        reg.set(1, jelly);
+        assert!(reg.witnessed_quality(1, &listen("Xtal", t)).is_some());
+    }
+
+    /// The list is pruned as it is written, so a long-running server does not
+    /// collect every play since it started.
+    #[test]
+    fn old_witnesses_are_forgotten() {
+        let reg = NowPlayingRegistry::default();
+        let long_ago = now_secs() - WITNESS_KEEP_SECS - 600;
+        reg.set(1, plex_at("Xtal", long_ago, flac(24, 48_000)));
+        reg.set(1, plex_at("Tha", now_secs(), flac(24, 48_000)));
+        let held = reg.2.read().unwrap();
+        let titles: Vec<&str> = held[&1].iter().map(|w| w.title.as_str()).collect();
+        assert_eq!(titles, ["tha"]);
     }
 }
