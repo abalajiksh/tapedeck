@@ -14005,6 +14005,107 @@ async fn a_partial_format_is_never_completed_from_another_copy() {
     assert!(!db.fill_quality_blanks(them, bare_id, &flac).await.unwrap());
 }
 
+/// The same listen sent again by the same source (same `source_id`) fills
+/// the stored copy's format blanks too, not just a copy from another path; a
+/// row holding any one quality column is never written over; and the
+/// listen's session average learns the new score (#66).
+#[tokio::test]
+async fn an_exact_duplicate_fills_blanks_and_the_session_follows() {
+    let db = testdb().await;
+    let me = db.setup_admin("tester", None, "x").await.unwrap();
+    let save = |p: Play, q: Option<AudioQuality>| {
+        let db = &db;
+        async move {
+            db.save_scrobble(
+                me,
+                &p,
+                q.as_ref(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let mut first = play("Xtal", "Aphex Twin", 1_700_000_000);
+    first.duration = Some(290);
+    assert!(save(first.clone(), None).await);
+    let (id,): (i64,) =
+        sqlx::query_as("SELECT id FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+    // A session holding just this listen, its average unknown.
+    let (sid,): (i64,) = sqlx::query_as(
+        "INSERT INTO sessions (user_id, started_at, ended_at, track_count, total_duration, updated_at)
+         VALUES (?, 1700000000, 1700000290, 1, 290, 0) RETURNING id",
+    )
+    .bind(me)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE scrobbles SET session_id = ? WHERE id = ?")
+        .bind(sid)
+        .bind(id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let flac = AudioQuality {
+        codec: Some("flac".into()),
+        bit_depth: Some(24),
+        sample_rate: Some(96_000),
+        is_lossless: Some(true),
+        quality_score: Some(90.0),
+        ..Default::default()
+    };
+    assert!(!save(first.clone(), Some(flac.clone())).await, "still a duplicate");
+    let (codec,): (Option<String>,) = sqlx::query_as("SELECT codec FROM scrobbles WHERE id = ?")
+        .bind(id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(codec.as_deref(), Some("flac"), "the exact copy filled the blanks");
+    let (avg,): (Option<f64>,) =
+        sqlx::query_as("SELECT avg_quality_score FROM sessions WHERE id = ?")
+            .bind(sid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(avg, Some(90.0), "the session's average followed");
+
+    // A row with only a channel count (or a delivery codec, or is_lossless)
+    // keeps it: every column the fill writes must be blank.
+    for (n, (col, val)) in [("channels", "2"), ("delivery_codec", "'opus'"), ("is_lossless", "0")]
+        .into_iter()
+        .enumerate()
+    {
+        let mut p = play("Tha", "Aphex Twin", 1_700_010_000 + 10_000 * n as u64);
+        p.source_id = format!("partial-{col}");
+        assert!(save(p.clone(), None).await);
+        let (pid,): (i64,) = sqlx::query_as("SELECT id FROM scrobbles WHERE source_id = ?")
+            .bind(&p.source_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        sqlx::query(&format!("UPDATE scrobbles SET {col} = {val} WHERE id = ?"))
+            .bind(pid)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        assert!(!db.fill_quality_blanks(me, pid, &flac).await.unwrap(), "{col}");
+        let (codec,): (Option<String>,) =
+            sqlx::query_as("SELECT codec FROM scrobbles WHERE id = ?")
+                .bind(pid)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        assert_eq!(codec, None, "{col} kept the row from being filled");
+    }
+}
+
 /// Anonymous OAuth clients nothing came of are forgotten after a day; one a
 /// person connected through, one with a code pending, one identified by its
 /// own URL, and a fresh one all stay (#73).
