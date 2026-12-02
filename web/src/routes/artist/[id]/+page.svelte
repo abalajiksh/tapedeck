@@ -82,6 +82,7 @@
 		asked = new Set();
 		try {
 			const r = await api.getPatchArtistContext(name);
+			if (name !== artist?.name) return;
 			otherDecks = r.decks;
 			myChains = r.chains;
 		} catch {
@@ -111,7 +112,7 @@
 			const d = await api.getArtistDossier(forId);
 			if (forId === id) dossier = d;
 		} catch {
-			dossier = null;
+			if (forId === id) dossier = null;
 		}
 	}
 
@@ -133,13 +134,14 @@
 	async function loadRouting(name: string) {
 		try {
 			const o = (await api.getFacetOverrides('artist', name)).overrides;
+			if (name !== artist?.name) return;
 			const v = (f: string) => o.find((x) => x.facet === f)?.value;
 			routing = v('classical') === true ? 'classical'
 				: v('score') === true ? 'scores'
 				: v('classical') === false && v('score') === false ? 'top'
 				: 'auto';
 		} catch {
-			routing = 'auto';
+			if (name === artist?.name) routing = 'auto';
 		}
 	}
 
@@ -172,12 +174,18 @@
 		loading = true;
 		error = '';
 		dossier = null;
+		// A slow answer for the artist clicked before this one must not land
+		// here (#77); nor must its side panels, below.
+		const want = id;
 		try {
-			artist = await api.getArtist(id);
-			void loadPatchContext(artist.name);
-			void loadDossier(id);
-			void loadRouting(artist.name);
+			const a = await api.getArtist(want);
+			if (want !== id) return;
+			artist = a;
+			void loadPatchContext(a.name);
+			void loadDossier(want);
+			void loadRouting(a.name);
 		} catch (e) {
+			if (want !== id) return;
 			error = e instanceof Error ? e.message : 'Could not load this artist';
 		}
 		loading = false;

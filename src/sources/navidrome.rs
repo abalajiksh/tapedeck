@@ -737,16 +737,21 @@ impl NavidromeSource {
     ) -> Result<SubsonicResponse, Box<dyn std::error::Error>> {
         let mut params = self.subsonic_params();
         params.extend_from_slice(extra);
+        // `without_url()` on every reqwest error here: the URL carries `u`, `t`
+        // and `s`, which together sign in as this user, and reqwest prints the
+        // URL in its error text — text that reaches logs, a source's last
+        // error, and the Radio page's station list (#62).
         let resp = self
             .client
             .get(format!("{}/rest/{}", self.url, endpoint))
             .query(&params)
             .send()
-            .await?;
+            .await
+            .map_err(reqwest::Error::without_url)?;
         if !resp.status().is_success() {
             return Err(format!("Subsonic {} returned {}", endpoint, resp.status()).into());
         }
-        let env: SubsonicEnvelope = resp.json().await?;
+        let env: SubsonicEnvelope = resp.json().await.map_err(reqwest::Error::without_url)?;
         if env.response.status != "ok" {
             let msg = env
                 .response
@@ -970,8 +975,14 @@ impl NavidromeSource {
         params.push(("id".into(), item_id.to_string()));
         params.push(("size".into(), "500".into()));
 
-        let resp =
-            self.client.get(format!("{}/rest/getCoverArt", self.url)).query(&params).send().await?;
+        // Credentials in the query: see `subsonic_get_with` (#62).
+        let resp = self
+            .client
+            .get(format!("{}/rest/getCoverArt", self.url))
+            .query(&params)
+            .send()
+            .await
+            .map_err(reqwest::Error::without_url)?;
 
         if !resp.status().is_success() {
             return Err(format!("Navidrome cover art returned {}", resp.status()).into());
@@ -988,7 +999,7 @@ impl NavidromeSource {
         if content_type.contains("json") || content_type.contains("xml") {
             return Err("no cover art for that item".into());
         }
-        Ok((resp.bytes().await?.to_vec(), content_type))
+        Ok((resp.bytes().await.map_err(reqwest::Error::without_url)?.to_vec(), content_type))
     }
 
     /// The cover id of an artist's picture, found by name.
@@ -1382,6 +1393,63 @@ mod tests {
         // A library MBID means this listen never needs a MusicBrainz lookup.
         assert_eq!(p.mbid_recording.as_deref(), Some("mbid-xtal"));
         assert_eq!(p.source_name, "navidrome");
+    }
+
+    /// No error text from a Subsonic call may carry the signed query (#62).
+    fn assert_no_credentials(what: &str, msg: &str) {
+        for leak in ["t=", "s=", "u=listener", "secret-pw", "/rest/"] {
+            assert!(!msg.contains(leak), "{what}: {leak:?} leaked into {msg:?}");
+        }
+    }
+
+    /// An HTTP server that answers 200 with a body that isn't JSON: reqwest's
+    /// decode error. It carries no URL today; this keeps it that way.
+    async fn junk_server() -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let body = "<html>not subsonic</html>";
+                let _ = sock
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_server_never_reports_the_signed_query() {
+        // Port 1 on loopback: nothing listens, so the connect itself fails.
+        let src = NavidromeSource::new(
+            "http://127.0.0.1:1".into(),
+            "listener".into(),
+            "secret-pw".into(),
+            Egress::Open,
+        );
+        let e = src.internet_radio_stations().await.unwrap_err().to_string();
+        assert_no_credentials("stations", &e);
+        let e = src.subsonic_ping().await.unwrap_err().to_string();
+        assert_no_credentials("ping", &e);
+        let e = src.fetch_cover_art("al-1").await.unwrap_err().to_string();
+        assert_no_credentials("cover art", &e);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_answer_never_reports_the_signed_query() {
+        let url = junk_server().await;
+        let src = NavidromeSource::new(url, "listener".into(), "secret-pw".into(), Egress::Open);
+        let e = src.internet_radio_stations().await.unwrap_err().to_string();
+        assert_no_credentials("stations", &e);
     }
 
     #[test]

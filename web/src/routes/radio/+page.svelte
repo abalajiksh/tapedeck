@@ -32,7 +32,8 @@
 	 * its colours are literal (see the note on `.faceplate`). Everything else
 	 * follows the theme.
 	 */
-	import { onDestroy, onMount } from 'svelte';
+	import { onMount } from 'svelte';
+	import { lifetime } from '#lib/lifetime.js';
 	import { api, humanError } from '#lib/api.js';
 	import type {
 		AirLogEntry,
@@ -72,6 +73,11 @@
 
 	// Preset editor
 	let editing = false;
+	// The preset the editor was opened for. Save writes to it and nothing
+	// else, and the editor closes if the selection moves on: adding a
+	// station selects it, and used to leave A's edits pointed at B (#64).
+	let editId: number | null = null;
+	let editBand = '';
 	let editDial = '';
 	let editCity = '';
 	let editName = '';
@@ -89,9 +95,9 @@
 	let serverLoading = false;
 
 	let now = Date.now() / 1000;
-	let clock: ReturnType<typeof setInterval> | undefined;
-	let poll: ReturnType<typeof setInterval> | undefined;
 	let ticks = 0;
+	// Ends with the page however long the first loads take (#75).
+	const life = lifetime();
 
 	onMount(async () => {
 		await Promise.all([loadPresets(), loadTuner(), loadLog(), loadRecent(), loadSettings(), loadChains()]);
@@ -99,17 +105,13 @@
 		// The list is a day-cached fetch of nine broadcasters on the server; it
 		// can take a few seconds the first time, so the page does not wait on it.
 		void loadStations();
-		clock = setInterval(() => (now = Date.now() / 1000), 1000);
-		poll = setInterval(async () => {
+		life.every(() => (now = Date.now() / 1000), 1000);
+		life.every(async () => {
 			ticks++;
 			if (document.hidden) return;
 			await loadTuner();
 			if (ticks % 2 === 0) await loadLog();
 		}, 5000);
-	});
-	onDestroy(() => {
-		clearInterval(clock);
-		clearInterval(poll);
 	});
 
 	async function loadPresets() {
@@ -495,9 +497,13 @@
 		}
 	}
 
+	$: if (editing && sel?.id !== editId) editing = false;
+
 	function openEditor() {
 		if (!sel) return;
 		editing = !editing;
+		editId = sel.id;
+		editBand = sel.band;
 		editDial = sel.dial ?? '';
 		editCity = sel.city ?? '';
 		editName = sel.name;
@@ -505,12 +511,12 @@
 		editLogo = sel.logo ?? '';
 	}
 	async function saveEdit() {
-		if (!sel) return;
+		if (!editing || editId === null) return;
 		busy = true;
 		try {
 			await api.updateRadioPreset(
-				sel.id,
-				sel.band === 'web'
+				editId,
+				editBand === 'web'
 					? { name: editName.trim(), homepage: editHomepage.trim() || null, logo: editLogo.trim() || null }
 					: { dial: editDial.trim() || null, city: editCity.trim() || null }
 			);

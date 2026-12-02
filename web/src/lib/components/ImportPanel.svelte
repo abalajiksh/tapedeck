@@ -5,7 +5,8 @@
 	redirects here.
 -->
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount } from 'svelte';
+	import { lifetime } from '#lib/lifetime.js';
 	import { api, type ImportJob, type ImportRecord } from '#lib/api.js';
 	import { formatDateTime } from '#lib/utils.js';
 
@@ -110,6 +111,9 @@
 	let job: ImportJob | null = null;
 	let history: ImportRecord[] = [];
 	let error = '';
+	// A running import found after the panel was left must not start a poll
+	// nobody stops (#74).
+	const life = lifetime();
 	let poll: ReturnType<typeof setInterval> | null = null;
 
 	const tabs: { v: Src; title: string; sub: string }[] = [
@@ -124,14 +128,14 @@
 
 	function startPolling(jobId: string) {
 		stopPolling();
-		poll = setInterval(async () => {
+		poll = life.every(async () => {
 			try {
 				job = await api.importJob(jobId);
 				if (job.state !== 'running') { stopPolling(); loadHistory(); }
 			} catch { stopPolling(); }
 		}, 1000);
 	}
-	function stopPolling() { if (poll) { clearInterval(poll); poll = null; } }
+	function stopPolling() { poll = life.stop(poll); }
 
 	async function start() {
 		error = '';
@@ -177,7 +181,6 @@
 		loadHistory();
 		resumeRunningJob();
 	});
-	onDestroy(stopPolling);
 </script>
 
 <div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">

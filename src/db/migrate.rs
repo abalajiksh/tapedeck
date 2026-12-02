@@ -182,15 +182,18 @@ impl Database {
         )
         .fetch_optional(&self.pool)
         .await?;
-        if band_check.is_some_and(|def| !def.contains("'web'")) {
+        // One statement, so one transaction (#65): run as two, an upgrade
+        // stopped between them left no constraint at all, and the guard then
+        // read "missing" as "done". A missing constraint is now repaired too.
+        if band_check.is_none_or(|def| !def.contains("'web'")) {
             info!("⚙️ Migrating: radio presets can be web stations...");
-            for sql in [
-                "ALTER TABLE radio_presets DROP CONSTRAINT radio_presets_band_check",
-                "ALTER TABLE radio_presets ADD CONSTRAINT radio_presets_band_check
-                   CHECK (band IN ('fm','dab','web'))",
-            ] {
-                sqlx::query(sql).execute(&self.pool).await?;
-            }
+            sqlx::query(
+                "ALTER TABLE radio_presets
+                   DROP CONSTRAINT IF EXISTS radio_presets_band_check,
+                   ADD CONSTRAINT radio_presets_band_check CHECK (band IN ('fm','dab','web'))",
+            )
+            .execute(&self.pool)
+            .await?;
         }
 
         Ok(())
@@ -1866,6 +1869,16 @@ impl Database {
             if let Err(e) = rebuild {
                 warn!("Could not let radio presets hold web stations: {}", e);
             }
+        }
+        // FM and DAB keep working without the rebuild, so startup goes on; but
+        // say it loudly, and `add_web_preset` refuses with a reason rather
+        // than a CHECK failure (#65). The next start tries again.
+        if !self.web_presets_supported().await {
+            error!(
+                "❌ Radio presets can't hold web stations: the table upgrade did not complete. \
+                 FM and DAB presets work; adding a web station is refused until a restart \
+                 completes it."
+            );
         }
         // A database whose rebuild failed keeps FM and DAB working; the
         // columns at least let every preset query read.

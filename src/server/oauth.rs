@@ -35,13 +35,14 @@ use crate::logging::OrWarn;
 use std::sync::Arc;
 
 use axum::{
-    extract::{Query, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Json, Redirect, Response},
     routing::{get, post},
     Form, Router,
 };
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 use tracing::{info, warn};
 use utoipa::{IntoParams, ToSchema};
 
@@ -160,6 +161,14 @@ const ACCESS_TTL_SECS: i64 = 24 * 3600;
 /// round trip from the browser back to the client.
 const CODE_TTL_SECS: i64 = 300;
 
+fn too_many_registrations(retry_after: u64, description: &str) -> Response {
+    let mut resp = oauth_err(429, "too_many_requests", description);
+    if let Ok(v) = retry_after.to_string().parse() {
+        resp.headers_mut().insert(axum::http::header::RETRY_AFTER, v);
+    }
+    resp
+}
+
 fn oauth_err(status: u16, error: &str, description: &str) -> Response {
     let code = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
     (
@@ -263,11 +272,45 @@ struct RegistrationRequest {
     /// Up to 80 characters. Shown on the consent screen as unverified.
     #[serde(default)]
     client_name: Option<String>,
-    /// At least one. `https`, loopback `http`, or a private-use scheme; no
-    /// fragment.
+    /// One to ten, each at most 2,048 bytes. `https`, loopback `http`, or a
+    /// private-use scheme; no fragment.
     #[serde(default)]
-    #[schema(min_items = 1)]
+    #[schema(min_items = 1, max_items = 10)]
     redirect_uris: Vec<String>,
+}
+
+// The bounds on an open endpoint (#73). Registration needs no sign-in, so
+// before these anyone could write rows of any size (the router's 64 MiB body
+// limit is there for history imports), as often as they liked, and nothing
+// ever removed them: a small host's SD card, and every backup, were theirs to
+// fill.
+
+/// The most redirect URIs one client may register.
+const MAX_REDIRECT_URIS: usize = 10;
+/// The longest redirect URI, in bytes.
+const MAX_REDIRECT_URI_LEN: usize = 2048;
+/// The largest registration body, in bytes: ten URIs at the limit and a name.
+const REGISTRATION_BODY_LIMIT: usize = 32 * 1024;
+/// Successful registrations one address may make per hour. A client registers
+/// once per connection; an assistant re-registering on every reconnect is a
+/// handful a day.
+pub const REGISTRATIONS_PER_HOUR: u32 = 30;
+/// Clients no connection has been made through, across all addresses, beyond
+/// which registration stops until some are claimed or purged: the bound that
+/// holds however many addresses a caller has.
+const MAX_UNCLAIMED_CLIENTS: i64 = 500;
+/// How long an anonymous client is kept with no connection made through it.
+const UNCLAIMED_CLIENT_TTL_SECS: i64 = 24 * 3600;
+
+/// Forget the anonymous clients nothing came of. Called on registration and
+/// whenever expired codes are swept.
+async fn purge_unclaimed_clients(state: &AppState) {
+    let cutoff = chrono::Utc::now().timestamp() - UNCLAIMED_CLIENT_TTL_SECS;
+    match state.db.purge_unclaimed_oauth_clients(cutoff).await {
+        Ok(0) => {}
+        Ok(n) => info!("🧹 Forgot {} OAuth client(s) nothing was connected through", n),
+        Err(e) => warn!("OAuth client purge failed: {}", e),
+    }
 }
 
 // RFC 7591 — dynamic client registration.
@@ -295,20 +338,51 @@ struct RegistrationRequest {
     request_body = RegistrationRequest,
     responses(
         (status = 201, description = "Registered.", body = ClientRegistered),
-        (status = 400, description = "A redirect_uri was missing or not acceptable.", body = OAuthError),
+        (status = 400, description = "A redirect_uri was missing or not acceptable, or there \
+            were more than ten.", body = OAuthError),
+        (status = 413, description = "The registration was larger than 32 KiB."),
+        (status = 429, description = "Too many registrations from this address in the last \
+            hour, or too many clients nothing has connected through yet. `Retry-After` says \
+            how long to wait.", body = OAuthError),
     )
 )]
 async fn register(
     State(state): State<Arc<AppState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(body): Json<RegistrationRequest>,
 ) -> Response {
-    if body.redirect_uris.is_empty() {
-        return oauth_err(400, "invalid_redirect_uri", "At least one redirect_uri is required");
+    let key = format!("oauth-register:{}", state.proxy.client_ip(&headers, peer.ip()));
+    if let Some(retry) = state.oauth_register_limiter.blocked_for(&key) {
+        return too_many_registrations(retry, "Too many registrations from this address");
+    }
+    if body.redirect_uris.is_empty() || body.redirect_uris.len() > MAX_REDIRECT_URIS {
+        return oauth_err(
+            400,
+            "invalid_redirect_uri",
+            "Between one and ten redirect_uris are required",
+        );
     }
     for uri in &body.redirect_uris {
+        if uri.len() > MAX_REDIRECT_URI_LEN {
+            return oauth_err(
+                400,
+                "invalid_redirect_uri",
+                "A redirect_uri is longer than 2048 bytes",
+            );
+        }
         if let Err(msg) = redirect_uri_is_plausible(uri) {
             return oauth_err(400, "invalid_redirect_uri", msg);
         }
+    }
+    purge_unclaimed_clients(&state).await;
+    match state.db.count_unclaimed_oauth_clients().await {
+        Ok(n) if n >= MAX_UNCLAIMED_CLIENTS => {
+            warn!("OAuth registration refused: {} clients nothing has connected through", n);
+            return too_many_registrations(3600, "Too many clients are waiting to be connected");
+        }
+        Ok(_) => {}
+        Err(e) => return oauth_err(500, "server_error", &e.to_string()),
     }
 
     use rand::Rng;
@@ -327,6 +401,8 @@ async fn register(
 
     match state.db.register_oauth_client(&client_id, &name, &uris, false).await {
         Ok(()) => {
+            // Counted once it is written: a refused request costs nothing.
+            state.oauth_register_limiter.record_failure(&key);
             info!("🤖 OAuth client registered: {} ({})", name, client_id);
             (
                 StatusCode::CREATED,
@@ -351,26 +427,84 @@ async fn register(
 /// `http` is allowed **only on loopback**, which is how every desktop client
 /// receives its callback. Allowing it generally would let a code cross the
 /// network in the clear.
+//
+// Parsed, not prefix-matched (#69). The old check compared lowercase
+// prefixes, so `JavaScript:`, `vbscript:` and ` javascript:` (a leading space,
+// which browsers strip) all passed as "private-use schemes", and once
+// registered the consent page navigated to them in Tapedeck's origin. Now:
+//
+// * nothing a browser would quietly strip or reinterpret — whitespace or a
+//   control character anywhere;
+// * no fragment;
+// * the scheme as the URL parser reads it (lowercased), checked against an
+//   allow-list: `https`, loopback `http`, or a private-use scheme (RFC 8252
+//   §7.1) that is not one a browser executes or reads locally.
+//
+// Private-use schemes are not required to be reverse-DNS, although RFC 8252
+// recommends it: shipping clients register `cursor://` and the like, and
+// refusing them would break real connections for no safety — what makes a
+// scheme dangerous is what the browser does with it, which the deny-list
+// names.
 fn redirect_uri_is_plausible(uri: &str) -> Result<(), &'static str> {
+    if uri.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("A redirect_uri must not contain whitespace or control characters");
+    }
     if uri.contains('#') {
         return Err("A redirect_uri must not contain a fragment");
     }
-    if uri.starts_with("https://") {
-        return Ok(());
-    }
-    if let Some(rest) = uri.strip_prefix("http://") {
-        let host = rest.split(['/', ':']).next().unwrap_or("");
-        if host == "127.0.0.1" || host == "localhost" || host == "[::1]" {
-            return Ok(());
+    let Ok(url) = reqwest::Url::parse(uri) else {
+        return Err("A redirect_uri must be an absolute URI");
+    };
+    match url.scheme() {
+        "https" if url.host_str().is_some_and(|h| !h.is_empty()) => Ok(()),
+        "https" => Err("An https redirect_uri needs a host"),
+        "http" => match url.host_str() {
+            Some("localhost" | "[::1]") => Ok(()),
+            Some(h) if h.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback()) => Ok(()),
+            _ => Err("Plain http is only allowed for a loopback redirect"),
+        },
+        scheme if BROWSER_SCHEMES.contains(&scheme) => {
+            Err("A redirect_uri must not use a scheme the browser runs or reads locally")
         }
-        return Err("Plain http is only allowed for a loopback redirect");
+        // A private-use scheme (`com.example.app:/callback`) is how a native
+        // client gets its callback and is explicitly blessed by OAuth 2.1.
+        _ if uri.contains(":/") => Ok(()),
+        _ => Err("A redirect_uri must be https, a loopback http address, or a private-use scheme"),
     }
-    // A private-use scheme (`com.example.app:/callback`) is how a native client
-    // gets its callback and is explicitly blessed by OAuth 2.1.
-    if uri.contains(":/") && !uri.starts_with("javascript:") && !uri.starts_with("data:") {
-        return Ok(());
+}
+
+/// Schemes a browser handles itself rather than handing to an app: running
+/// script, reading local data, or showing something in this origin. None of
+/// them is a place an authorization code should go.
+const BROWSER_SCHEMES: &[&str] = &[
+    "javascript",
+    "vbscript",
+    "data",
+    "file",
+    "blob",
+    "about",
+    "filesystem",
+    "view-source",
+    "jar",
+    "ws",
+    "wss",
+    "ftp",
+    "chrome",
+    "chrome-extension",
+    "moz-extension",
+    "resource",
+];
+
+/// The registered redirect URI this request names, re-checked against the
+/// rule above. A client registered before that rule existed may hold one the
+/// rule now refuses, so being registered is not enough on its own.
+fn registered_redirect<'a>(registered_json: &str, uri: &'a str) -> Result<&'a str, &'static str> {
+    let registered: Vec<String> = serde_json::from_str(registered_json).unwrap_or_default();
+    if !registered.iter().any(|u| u == uri) {
+        return Err("redirect_uri does not match one registered for this client");
     }
-    Err("A redirect_uri must be https, a loopback http address, or a private-use scheme")
+    redirect_uri_is_plausible(uri)?;
+    Ok(uri)
 }
 
 // ════════════════════════════════════════════════════════════
@@ -454,15 +588,10 @@ async fn authorize(
         Err(e) => return oauth_err(500, "server_error", &e.to_string()),
     };
 
-    let registered: Vec<String> = serde_json::from_str(&client.redirect_uris).unwrap_or_default();
     // Exact match. A prefix match here is an open redirect, and an open
     // redirect on this endpoint hands somebody else an authorization code.
-    if !registered.iter().any(|u| u == &p.redirect_uri) {
-        return oauth_err(
-            400,
-            "invalid_request",
-            "redirect_uri does not match one registered for this client",
-        );
+    if let Err(msg) = registered_redirect(&client.redirect_uris, &p.redirect_uri) {
+        return oauth_err(400, "invalid_request", msg);
     }
 
     // From here failures can safely go back to the client, because the target
@@ -531,6 +660,8 @@ async fn authorize(
     params(AuthorizeParams),
     responses(
         (status = 200, description = "The request, in the user's terms.", body = AuthorizeInfo),
+        (status = 400, description = "invalid_request: the redirect_uri is not one this client \
+            registered, or not one Tapedeck will send a browser to.", body = OAuthError),
         (status = 401, response = Unauthorized),
         (status = 404, description = "Unknown client.", body = OAuthError),
     )
@@ -545,6 +676,13 @@ async fn authorize_info(
         Ok(None) => return oauth_err(404, "invalid_client", "Unknown client"),
         Err(e) => return oauth_err(500, "server_error", &e.to_string()),
     };
+    // The consent page is reachable without going through `/oauth/authorize`
+    // — a link straight to `/authorize?…` — so the redirect is checked here
+    // too, or the page renders for an address nobody registered and its Deny
+    // button follows it (#68).
+    if let Err(msg) = registered_redirect(&client.redirect_uris, &q.redirect_uri) {
+        return oauth_err(400, "invalid_request", msg);
+    }
 
     let requested = scopes::sanitise(q.scope.as_deref().unwrap_or(scopes::DEFAULT));
     let requested = if requested.is_empty() { scopes::DEFAULT.to_string() } else { requested };
@@ -640,11 +778,10 @@ async fn approve(
         Ok(None) => return oauth_err(400, "invalid_client", "Unknown client"),
         Err(e) => return oauth_err(500, "server_error", &e.to_string()),
     };
-    let registered: Vec<String> = serde_json::from_str(&client.redirect_uris).unwrap_or_default();
     // Re-checked here rather than trusted from the browser: this handler is
     // reachable directly, and the check in `authorize` protects that path only.
-    if !registered.iter().any(|u| u == &body.redirect_uri) {
-        return oauth_err(400, "invalid_request", "redirect_uri does not match registration");
+    if let Err(msg) = registered_redirect(&client.redirect_uris, &body.redirect_uri) {
+        return oauth_err(400, "invalid_request", msg);
     }
 
     // The resource must name this server. RFC 8707's whole purpose is that a
@@ -674,6 +811,7 @@ async fn approve(
     let granted = if granted.is_empty() { scopes::DEFAULT.to_string() } else { granted };
 
     let _ = state.db.purge_expired_oauth_codes().await;
+    purge_unclaimed_clients(&state).await;
     let code = match state
         .db
         .create_oauth_code(
@@ -707,6 +845,71 @@ async fn approve(
 
     info!("🤖 {} approved '{}' for [{}]", user.username, client.client_name, granted);
     Json(Approved { redirect_to: url }).into_response()
+}
+
+/// The authorization request being declined.
+#[derive(Deserialize, ToSchema)]
+#[schema(as = OAuthDenial)]
+struct DenyRequest {
+    client_id: String,
+    redirect_uri: String,
+    state: Option<String>,
+}
+
+/// The user said no.
+///
+/// Session-only. Answers where to send the browser: the client's own
+/// `redirect_uri` with `error=access_denied`, so the client can say it was
+/// declined rather than wait. The `redirect_uri` is checked against the
+/// client's registration exactly as `approve` checks it — the consent page
+/// used to build this address itself from its own query string, which let a
+/// crafted link send a "Deny" anywhere, `javascript:` included.
+#[utoipa::path(
+    operation_id = "oauth_deny",
+    post,
+    path = "/api/v1/oauth/deny",
+    tag = "OAuth",
+    request_body = DenyRequest,
+    responses(
+        (status = 200, description = "Where to send the browser next.", body = Approved),
+        (status = 400, description = "invalid_client or invalid_request.", body = OAuthError),
+        (status = 401, response = Unauthorized),
+    )
+)]
+async fn deny(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    user: AuthUser,
+    Json(body): Json<DenyRequest>,
+) -> Response {
+    let client = match state.db.get_oauth_client(&body.client_id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => return oauth_err(400, "invalid_client", "Unknown client"),
+        Err(e) => return oauth_err(500, "server_error", &e.to_string()),
+    };
+    let target = match registered_redirect(&client.redirect_uris, &body.redirect_uri) {
+        Ok(t) => t,
+        Err(msg) => return oauth_err(400, "invalid_request", msg),
+    };
+    let origin = public_origin(&state, &headers);
+    info!("🤖 {} declined '{}'", user.username, client.client_name);
+    Json(Approved { redirect_to: denial_url(target, &origin, body.state.as_deref()) })
+        .into_response()
+}
+
+/// `redirect_uri?error=access_denied&…`, with `iss` (RFC 9207) and `state`.
+fn denial_url(redirect_uri: &str, issuer: &str, state: Option<&str>) -> String {
+    let mut url = format!(
+        "{}{}error=access_denied&error_description={}&iss={}",
+        redirect_uri,
+        if redirect_uri.contains('?') { "&" } else { "?" },
+        urlencoding::encode("The user declined"),
+        urlencoding::encode(issuer),
+    );
+    if let Some(s) = state {
+        url.push_str(&format!("&state={}", urlencoding::encode(s)));
+    }
+    url
 }
 
 // ════════════════════════════════════════════════════════════
@@ -892,7 +1095,8 @@ fn pkce_matches(verifier: &str, challenge: &str) -> bool {
     token,
     register,
     authorize_info,
-    approve
+    approve,
+    deny
 ))]
 pub struct Api;
 
@@ -902,9 +1106,14 @@ pub fn create_oauth_router() -> Router<Arc<AppState>> {
         .route("/.well-known/oauth-authorization-server", get(authorization_server))
         .route("/oauth/authorize", get(authorize))
         .route("/oauth/token", post(token))
-        .route("/oauth/register", post(register))
+        // Its own body limit: the router's 64 MiB is there for history imports.
+        .route(
+            "/oauth/register",
+            post(register).layer(DefaultBodyLimit::max(REGISTRATION_BODY_LIMIT)),
+        )
         .route("/api/v1/oauth/authorize-info", get(authorize_info))
         .route("/api/v1/oauth/approve", post(approve))
+        .route("/api/v1/oauth/deny", post(deny))
 }
 
 #[cfg(test)]
@@ -945,6 +1154,80 @@ mod tests {
         // where the code lands.
         assert!(redirect_uri_is_plausible("https://example.com/cb#x").is_err());
         assert!(redirect_uri_is_plausible("javascript:alert(1)").is_err());
+    }
+
+    #[test]
+    fn a_redirect_the_browser_would_run_is_refused_however_it_is_spelled() {
+        // #69: each of these passed the old lowercase-prefix check as a
+        // "private-use scheme", and the consent page then navigated to it in
+        // Tapedeck's own origin.
+        for uri in [
+            "JavaScript://%0aalert(document.domain)//",
+            "javascript://%0aalert(1)//",
+            "JAVASCRIPT:/x",
+            " javascript://x/",
+            "\tjavascript://x/",
+            "java\nscript://x/",
+            "vbscript://x/msgbox",
+            "VBScript:/x",
+            "DATA:/text/html,<script>alert(1)</script>",
+            "data:/x",
+            "file:///etc/passwd",
+            "blob:/https://evil.example/x",
+            "about:/blank",
+            "view-source:/https://x",
+        ] {
+            assert!(redirect_uri_is_plausible(uri).is_err(), "{uri:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn native_and_loopback_clients_still_register() {
+        for uri in [
+            "https://claude.ai/api/mcp/callback",
+            "https://vscode.dev/redirect",
+            "http://127.0.0.1:33418/callback",
+            "http://127.0.0.2/cb",
+            "http://[::1]:8080/cb",
+            "http://localhost/cb",
+            "com.example.app:/oauth2redirect",
+            "cursor://anysphere.cursor-retrieval/oauth/callback",
+            "https://example.com/cb?tenant=a",
+        ] {
+            assert!(redirect_uri_is_plausible(uri).is_ok(), "{uri} must be accepted");
+        }
+        for uri in [
+            "http://evil.example/cb",
+            "http://127.0.0.1.evil.example/cb",
+            "http://localhost.evil.example/cb",
+            "https://",
+            "not a uri",
+            "relative/path",
+        ] {
+            assert!(redirect_uri_is_plausible(uri).is_err(), "{uri} must be refused");
+        }
+    }
+
+    #[test]
+    fn a_denial_goes_back_to_the_client_with_the_error_and_its_state() {
+        assert_eq!(
+            denial_url("https://c.example/cb", "https://td.example", Some("x y")),
+            "https://c.example/cb?error=access_denied&error_description=The%20user%20declined\
+             &iss=https%3A%2F%2Ftd.example&state=x%20y"
+        );
+        assert!(denial_url("https://c.example/cb?t=1", "https://td.example", None)
+            .starts_with("https://c.example/cb?t=1&error=access_denied"));
+    }
+
+    #[test]
+    fn a_registered_redirect_is_rechecked_when_it_is_used() {
+        // A client registered before #69 may already hold a URI the rule now
+        // refuses. Being on its list is not enough.
+        let list = r#"["https://ok.example/cb","JavaScript://%0aalert(1)//"]"#;
+        assert!(registered_redirect(list, "https://ok.example/cb").is_ok());
+        assert!(registered_redirect(list, "JavaScript://%0aalert(1)//").is_err());
+        assert!(registered_redirect(list, "https://ok.example/cb/").is_err(), "exact match");
+        assert!(registered_redirect("not json", "https://ok.example/cb").is_err());
     }
 
     #[test]

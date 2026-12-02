@@ -530,6 +530,53 @@ mod tests {
             .unwrap_or_else(die("Database::new, second start"));
     }
 
+    /// The band CHECK on a v0.136 database, and on one whose v0.137.0 upgrade
+    /// stopped between dropping the constraint and adding it back (the two
+    /// were separate statements): both end with a CHECK that allows `web`,
+    /// and a web preset saves (#65).
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn the_preset_band_check_learns_web_even_after_an_interrupted_upgrade() {
+        let url = fresh("preset_band").await;
+        for old in [
+            "ALTER TABLE radio_presets DROP CONSTRAINT radio_presets_band_check,
+               ADD CONSTRAINT radio_presets_band_check CHECK (band IN ('fm','dab'))",
+            "ALTER TABLE radio_presets DROP CONSTRAINT radio_presets_band_check",
+        ] {
+            let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+                .await
+                .unwrap_or_else(die("Database::new"));
+            assert!(db.web_presets_supported().await);
+            drop(db);
+            let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.unwrap();
+            sqlx::query(old).execute(&pool).await.unwrap_or_else(die("build the old shape"));
+            pool.close().await;
+
+            let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+                .await
+                .unwrap_or_else(die("Database::new over the old shape"));
+            assert!(db.web_presets_supported().await, "after: {old}");
+            let me = match db.setup_admin("tester", None, "not-a-real-hash").await {
+                Ok(id) => id,
+                Err(_) => 1,
+            };
+            let saved = db
+                .add_web_preset(
+                    me,
+                    &crate::db::NewWebStation {
+                        station_id: &format!("web-{}", old.len()),
+                        name: "Groove Salad",
+                        stream_url: &format!("https://a.example/{}", old.len()),
+                        homepage: None,
+                        logo: None,
+                    },
+                )
+                .await
+                .unwrap_or_else(die("add_web_preset"));
+            assert!(saved.is_some());
+        }
+    }
+
     /// A Postgres database made before v0.132.0 has `json` columns for
     /// `users.settings`, `signal_chains.components` and
     /// `chain_variants.overrides`, which refused every text bind and would not

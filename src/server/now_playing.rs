@@ -7,7 +7,7 @@ use axum::{
 };
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::auth::ReadAuth;
@@ -106,16 +106,22 @@ pub struct NowPlaying {
     // `position_known`, and both kinds of measurement draw the same.
     #[serde(skip)]
     pub position_exact: bool,
-    /// Only a pushing client can know this — a poll that stops arriving is
-    /// indistinguishable from a client that crashed — so it is false for every
-    /// polled source. A paused entry holds its position rather than counting
-    /// forward, and expires after ten minutes of silence.
+    /// Whether the player said it is paused. A pushing client says so with
+    /// `tapedeck_playback`; Plex, Jellyfin, Emby and Roon report it on every
+    /// poll; Navidrome cannot. A paused entry holds its position rather than
+    /// counting forward, and expires after ten minutes of silence.
     // Load-bearing rather than decorative: `position_at` counts forward from
     // `updated_at`, so without this a paused track's position runs away while
     // `position_known` asserts it is a measurement. That is the "confident and
     // completely wrong position" this type was introduced to stop, made worse
     // by now being stated with confidence.
     pub paused: bool,
+    // Reported by a polled media server rather than pushed by a client. A
+    // polled server repeats a paused session on every poll for as long as the
+    // player keeps it open, so for these a pause keeps a track on the deck for
+    // `PAUSE_KEEP_SECS` and never puts one there; see `apply`.
+    #[serde(skip)]
+    pub polled: bool,
     /// Unix seconds when this was last reported.
     pub updated_at: i64,
     /// Unix milliseconds when this was last reported.
@@ -230,6 +236,7 @@ impl NowPlaying {
             position_known: !matches!(progress, Progress::Unknown),
             position_exact: matches!(progress, Progress::Exact { .. }),
             paused: false,
+            polled: false,
             banked: false,
             artwork_url: None,
             artwork_resolved: false,
@@ -322,6 +329,8 @@ impl NowPlaying {
     fn is_live(&self, now: i64) -> bool {
         match self.duration {
             Some(d) if d > 0 && !self.paused => self.position_at(now) < d + 10,
+            // For a polled pause `updated_at` is when it paused; see `apply`.
+            _ if self.paused => now - self.updated_at < PAUSE_KEEP_SECS,
             _ => now - self.updated_at < 600,
         }
     }
@@ -351,7 +360,70 @@ pub struct NowPlayingRegistry(
     Arc<RwLock<HashMap<i64, NowPlaying>>>,
     Arc<RwLock<Vec<(i64, PendingSkip)>>>,
     Arc<RwLock<HashMap<i64, Vec<Witness>>>>,
+    Arc<RwLock<HashMap<i64, DeckClock>>>,
 );
+
+/// What one report did to the deck. See [`NowPlayingRegistry::apply`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Applied {
+    /// A different track (or the first one): the only outcome the sinks hear
+    /// about.
+    NewTrack,
+    /// The same track, paused or resumed.
+    StateChange,
+    /// The same track moving along.
+    Progress,
+    /// Measured before something the deck already holds, so dropped.
+    Stale,
+    /// A polled server's paused session for a track not on the deck: a pause
+    /// keeps a track there, it never puts one there.
+    NotShown,
+}
+
+/// How long a polled server's paused session stays on the deck, counted from
+/// the moment it paused. The ten-minute silence a pushing client gets, which a
+/// polled server's repeated report would otherwise never let run out.
+const PAUSE_KEEP_SECS: i64 = 600;
+
+// When this user's deck was last measured, and when it last changed state.
+//
+// The ordering rule for #60, in one place for every writer. A report carries
+// the moment it was *measured* (`updated_at_ms`): for a polled source the
+// moment the request went out, not the moment its answer was written here.
+//
+// * **Progress is latest-wins.** The same track moving along, measured before
+//   the newest thing the deck holds, is dropped: a newer reading has already
+//   overtaken it.
+// * **State changes are never dropped in favour of progress.** A new track, a
+//   pause, a resume or a stop is applied however much progress has arrived
+//   since, and only gives way to a *newer state change*, so changes land in
+//   the order they happened.
+// * **A seek is progress here.** It can only be recognised against the newest
+//   measurement, and a reading older than that one is superseded by it.
+//
+// Per user, because the deck is per user: an ingest client and a polled
+// server reporting the same play are ordered against each other too.
+#[derive(Debug, Clone, Copy, Default)]
+struct DeckClock {
+    measured_ms: i64,
+    changed_ms: i64,
+}
+
+impl DeckClock {
+    /// Whether a report measured at `at` may be applied, and if so, advance.
+    fn admit(&mut self, at: i64, state_change: bool) -> bool {
+        let floor =
+            if state_change { self.changed_ms } else { self.measured_ms.max(self.changed_ms) };
+        if at < floor {
+            return false;
+        }
+        self.measured_ms = self.measured_ms.max(at);
+        if state_change {
+            self.changed_ms = at;
+        }
+        true
+    }
+}
 
 /// A polled source's account of a play it watched: what was on, in what
 /// format, and over what stretch of time.
@@ -410,6 +482,32 @@ fn same_format(a: &AudioQuality, b: &AudioQuality) -> bool {
         && a.is_transcoded == b.is_transcoded
 }
 
+/// The registry's locks, recovered from poisoning rather than given up on
+/// (#79). `std` poisoning is permanent: one panic while a guard was held used
+/// to make every later `set`, `clear`, skip and witness a silent no-op for
+/// every user until a restart. What these locks hold is a cache of what
+/// sources are reporting, refreshed every few seconds, so carrying on with
+/// it is the proportionate answer — `RateLimiter::lock` reasons the same way.
+fn write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(|poisoned| {
+        recovered();
+        lock.clear_poison();
+        poisoned.into_inner()
+    })
+}
+
+fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(|poisoned| {
+        recovered();
+        lock.clear_poison();
+        poisoned.into_inner()
+    })
+}
+
+fn recovered() {
+    tracing::warn!("⚠️ now-playing: a lock was poisoned by a panic; recovered and carrying on");
+}
+
 impl NowPlayingRegistry {
     /// Record what this user is playing. Returns **true when the track itself
     /// changed** (or nothing was playing), false when this is the same track
@@ -421,14 +519,52 @@ impl NowPlayingRegistry {
     /// about it: their now-playing is a one-shot that expires on its own after
     /// the track's duration, so re-sending is pure noise aimed at someone
     /// else's servers. Callers forward on `true` only.
-    pub fn set(&self, user_id: i64, mut np: NowPlaying) -> bool {
-        let Ok(mut map) = self.0.write() else {
-            return false;
-        };
+    pub fn set(&self, user_id: i64, np: NowPlaying) -> bool {
+        self.apply(user_id, np) == Applied::NewTrack
+    }
+
+    /// [`set`](Self::set), saying what the report did — including that it was
+    /// [`Applied::Stale`] and dropped. `np.updated_at_ms` is when it was
+    /// measured; see `DeckClock` for the ordering rule.
+    pub fn apply(&self, user_id: i64, mut np: NowPlaying) -> Applied {
+        let mut map = write(&self.0);
         let previous = map.get(&user_id);
         let changed = previous.is_none_or(|prev| {
             prev.title != np.title || prev.artist != np.artist || prev.album != np.album
         });
+        let flipped = !changed && previous.is_some_and(|prev| prev.paused != np.paused);
+        {
+            let mut clocks = write(&self.3);
+            let clock = clocks.entry(user_id).or_default();
+            if !clock.admit(np.updated_at_ms, changed || flipped) {
+                if tracing::enabled!(target: "playhead", tracing::Level::DEBUG) {
+                    tracing::debug!(
+                        target: "playhead",
+                        "deck {} measured {}ms before the newest report, dropped",
+                        np.source,
+                        clock.measured_ms.max(clock.changed_ms) - np.updated_at_ms
+                    );
+                }
+                return Applied::Stale;
+            }
+        }
+
+        // A polled pause, per `NowPlaying::polled`. It never starts a track:
+        // after a restart, or once a long pause has run out, the session is an
+        // idle one and the deck stays empty until it plays again. Held, it
+        // keeps the moment it paused, so it runs out `PAUSE_KEEP_SECS` later.
+        if np.polled && np.paused {
+            if changed {
+                if previous.is_some_and(|p| p.source == np.source) {
+                    map.remove(&user_id);
+                }
+                return Applied::NotShown;
+            }
+            if let Some(prev) = previous.filter(|p| p.paused) {
+                np.updated_at = prev.updated_at;
+                np.updated_at_ms = prev.updated_at_ms;
+            }
+        }
 
         // A reported playhead is not the same thing as the current playhead.
         // Measured against Plexamp on 2026-10-24: its `viewOffset` moves on
@@ -457,6 +593,15 @@ impl NowPlayingRegistry {
         let reported = np.progress_ms;
         let ours = previous.filter(|_| !changed).map(|p| p.position_at_ms(np.updated_at_ms));
         let verdict = match (previous.filter(|_| !changed), ours) {
+            // Pausing or resuming: the report is where it stopped or restarts,
+            // and our count either ran on through the pause or was held.
+            _ if flipped => {
+                if np.paused {
+                    "paused, believed"
+                } else {
+                    "resumed, believed"
+                }
+            }
             (Some(prev), Some(ours)) if !np.position_exact && np.position_known => {
                 let window = (np.updated_at_ms - prev.updated_at_ms).max(0) + FRESH_REPORT_SLACK_MS;
                 if prev.reported_ms == Some(reported) {
@@ -496,7 +641,8 @@ impl NowPlayingRegistry {
             if let Some(prev) = previous {
                 if !prev.banked {
                     let bound = prev.position_at(np.updated_at);
-                    if let Ok(mut pending) = self.1.write() {
+                    {
+                        let mut pending = write(&self.1);
                         pending.push((
                             user_id,
                             PendingSkip {
@@ -526,14 +672,18 @@ impl NowPlayingRegistry {
         }
 
         map.insert(user_id, np);
-        changed
+        if changed {
+            Applied::NewTrack
+        } else if flipped {
+            Applied::StateChange
+        } else {
+            Applied::Progress
+        }
     }
 
     /// Note that a polled source is reporting this track in this format now.
     fn witness(&self, user_id: i64, np: &NowPlaying, quality: AudioQuality) {
-        let Ok(mut all) = self.2.write() else {
-            return;
-        };
+        let mut all = write(&self.2);
         let now = np.updated_at;
         let list = all.entry(user_id).or_default();
         list.retain(|w| now - w.last_seen < WITNESS_KEEP_SECS);
@@ -547,6 +697,12 @@ impl NowPlayingRegistry {
                 && w.album == album
                 && w.source == np.source
                 && now - w.last_seen <= WITNESS_GAP_SECS
+                // A source that changes its mind about the format (a transcode
+                // switched on mid-track, another file of the same name) starts
+                // a witness of its own: refreshing the old one would file the
+                // later format under the earlier start, and the two would no
+                // longer show up as a disagreement (#67).
+                && same_format(&w.quality, &quality)
         });
         match ongoing {
             Some(w) => {
@@ -582,7 +738,7 @@ impl NowPlayingRegistry {
     /// **different** formats: then there is no telling which one this listen
     /// was, and a format filed on a guess is worse than none.
     pub fn witnessed_quality(&self, user_id: i64, play: &Play) -> Option<(AudioQuality, String)> {
-        let all = self.2.read().ok()?;
+        let all = read(&self.2);
         let list = all.get(&user_id)?;
         let title = match_key(&play.title);
         let artist = match_key(&play.artist);
@@ -614,7 +770,8 @@ impl NowPlayingRegistry {
     /// mistaken for one the listener walked out on. Matching is on the same
     /// three fields `set` compares, so it agrees with what counts as a change.
     pub fn mark_banked(&self, user_id: i64, title: &str, artist: &str) {
-        if let Ok(mut map) = self.0.write() {
+        {
+            let mut map = write(&self.0);
             if let Some(np) = map.get_mut(&user_id) {
                 if np.title == title && np.artist == artist {
                     np.banked = true;
@@ -630,7 +787,8 @@ impl NowPlayingRegistry {
     /// `mark_banked` is: a lookup started for one track must not land on its
     /// successor if the listener moved on while it was in flight.
     pub fn set_artwork(&self, user_id: i64, title: &str, artist: &str, url: Option<String>) {
-        if let Ok(mut map) = self.0.write() {
+        {
+            let mut map = write(&self.0);
             if let Some(np) = map.get_mut(&user_id) {
                 if np.title == title && np.artist == artist {
                     np.artwork_url = url;
@@ -647,7 +805,8 @@ impl NowPlayingRegistry {
     /// sending the scrobble for the last one, in which case the displacement
     /// has already been recorded by the time the listen arrives.
     pub fn cancel_pending_skip(&self, user_id: i64, title: &str, artist: &str) {
-        if let Ok(mut pending) = self.1.write() {
+        {
+            let mut pending = write(&self.1);
             pending.retain(|(uid, p)| {
                 !(*uid == user_id && p.play.title == title && p.play.artist == artist)
             });
@@ -660,9 +819,7 @@ impl NowPlayingRegistry {
     /// arrive and cancel the verdict. Removed as they are taken, so a caller
     /// that fails to write one loses a skip rather than writing it forever.
     pub fn take_due_skips(&self, now: i64, grace_secs: i64) -> Vec<(i64, PendingSkip)> {
-        let Ok(mut pending) = self.1.write() else {
-            return Vec::new();
-        };
+        let mut pending = write(&self.1);
         let (due, waiting) =
             pending.drain(..).partition(|(_, p)| now - p.displaced_at >= grace_secs);
         *pending = waiting;
@@ -673,7 +830,8 @@ impl NowPlayingRegistry {
     /// tick finds no active sessions — that is the authoritative "stopped"
     /// signal for a polled source, so we don't wait for the track to time out.
     pub fn clear_source(&self, source: &str) {
-        if let Ok(mut map) = self.0.write() {
+        {
+            let mut map = write(&self.0);
             map.retain(|_, np| np.source != source);
         }
     }
@@ -683,26 +841,37 @@ impl NowPlayingRegistry {
     /// Needed once sources are per-user: an idle Plex must not wipe a
     /// now-playing that the user's phone is currently reporting over ingest.
     pub fn clear_user_source(&self, user_id: i64, source: &str) {
-        if let Ok(mut map) = self.0.write() {
-            if map.get(&user_id).is_some_and(|np| np.source == source) {
-                map.remove(&user_id);
-            }
+        self.stop_at(user_id, Some(source), now_ms());
+    }
+
+    /// A stop, measured at `at_ms`: drop this user's entry if `source` reported
+    /// it (any source, for `None`). A state change like any other, so a
+    /// reading measured before it can never put the track back. Returns whether
+    /// anything was removed.
+    pub fn stop_at(&self, user_id: i64, source: Option<&str>, at_ms: i64) -> bool {
+        let mut map = write(&self.0);
+        let reported_by = map.get(&user_id).is_some_and(|np| source.is_none_or(|s| np.source == s));
+        if !reported_by {
+            return false;
         }
+        let mut clocks = write(&self.3);
+        if !clocks.entry(user_id).or_default().admit(at_ms, true) {
+            return false;
+        }
+        map.remove(&user_id).is_some()
     }
 
     /// Drop this user's entry, whatever reported it. Backs
     /// `POST /1/playing-now/delete`.
     pub fn clear_user(&self, user_id: i64) {
-        if let Ok(mut map) = self.0.write() {
-            map.remove(&user_id);
-        }
+        self.stop_at(user_id, None, now_ms());
     }
 
     /// The user's current track, or `None` once it has run its course.
     /// Expired entries are dropped on read so the map can't grow unbounded.
     pub fn get(&self, user_id: i64) -> Option<(NowPlaying, u64)> {
         let now = now_secs();
-        let mut map = self.0.write().ok()?;
+        let mut map = write(&self.0);
         map.retain(|_, np| np.is_live(now));
         let np = map.get(&user_id)?;
         let position = match np.duration {
@@ -894,6 +1063,7 @@ mod tests {
             // client is what is being exercised.
             position_exact: false,
             paused: false,
+            polled: false,
             banked: false,
             artwork_url: None,
             artwork_resolved: false,
@@ -1254,6 +1424,57 @@ mod tests {
         jelly.source = "Jellyfin".into();
         reg.set(1, jelly);
         assert!(reg.witnessed_quality(1, &listen("Xtal", t)).is_some());
+    }
+
+    /// One source changing its report mid-play is a disagreement too: the
+    /// earlier format is kept as its own witness, so a listen spanning both
+    /// is lent neither (#67). The same format restated keeps one witness.
+    #[test]
+    fn a_source_that_changes_format_keeps_both_reports() {
+        let reg = NowPlayingRegistry::default();
+        let t = now_secs() - 400;
+        reg.set(1, plex_at("Xtal", t + 5, flac(24, 48_000)));
+        reg.set(1, plex_at("Xtal", t + 10, flac(24, 48_000)));
+        assert_eq!(reg.2.read().unwrap()[&1].len(), 1, "the same format refreshes one witness");
+        reg.set(1, plex_at("Xtal", t + 15, flac(16, 44_100)));
+        assert_eq!(reg.2.read().unwrap()[&1].len(), 2, "a new format is a witness of its own");
+        assert!(reg.witnessed_quality(1, &listen("Xtal", t)).is_none());
+    }
+
+    /// A panic while a guard was held poisons the lock for good; the registry
+    /// recovers rather than turning every later call into a silent no-op
+    /// (#79). All four locks, the way a panic in `apply` would leave them.
+    #[test]
+    fn a_poisoned_lock_does_not_stop_the_deck() {
+        let reg = NowPlayingRegistry::default();
+        let poison = |reg: &NowPlayingRegistry| {
+            let r = reg.clone();
+            let _ = std::thread::spawn(move || {
+                let _a = r.0.write().unwrap_or_else(|e| e.into_inner());
+                let _b = r.1.write().unwrap_or_else(|e| e.into_inner());
+                let _c = r.2.write().unwrap_or_else(|e| e.into_inner());
+                let _d = r.3.write().unwrap_or_else(|e| e.into_inner());
+                panic!("a panic mid-update");
+            })
+            .join();
+            assert!(
+                reg.0.is_poisoned()
+                    && reg.1.is_poisoned()
+                    && reg.2.is_poisoned()
+                    && reg.3.is_poisoned()
+            );
+        };
+        poison(&reg);
+
+        let t = now_secs() - 100;
+        assert!(reg.set(1, plex_at("Xtal", t + 5, flac(24, 48_000))), "set still lands");
+        assert!(reg.get(1).is_some(), "and is read back");
+        assert!(reg.witnessed_quality(1, &listen("Xtal", t)).is_some(), "the witness was kept");
+        assert!(!reg.0.is_poisoned(), "and the lock is healthy again");
+
+        poison(&reg);
+        reg.clear_user(1);
+        assert!(reg.get(1).is_none(), "clearing works through a poisoned lock too");
     }
 
     /// The list is pruned as it is written, so a long-running server does not

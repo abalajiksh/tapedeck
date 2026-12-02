@@ -3867,6 +3867,7 @@ pub use pictures::{ArtistPicture, NewArtistPicture};
 mod radio;
 pub use radio::{
     AirLogEntry, NewAirLine, NewWebStation, RadioPreset, RadioSession, WebStationChange,
+    WEB_PRESETS_UNAVAILABLE,
 };
 mod ratings;
 mod rediscovery;

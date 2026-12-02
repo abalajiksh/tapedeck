@@ -102,6 +102,18 @@ pub struct ImportJob {
     pub status: String,
     /// Started, Unix seconds.
     pub date: i64,
+    #[serde(skip)]
+    pub finished_at: Option<i64>, // set by `persist_job`; when pruning may drop it
+}
+
+/// How long a finished job stays in the live registry: enough for a page
+/// polling it to read how it ended. Its record is in `import_jobs` for good.
+const FINISHED_KEEP_SECS: i64 = 3600;
+
+/// Drop finished jobs nobody will poll again (#78). The registry is only the
+/// live progress; without this every import ever run stayed in memory.
+fn prune(jobs: &mut HashMap<String, ImportJob>, now: i64) {
+    jobs.retain(|_, j| j.finished_at.is_none_or(|at| now - at < FINISHED_KEEP_SECS));
 }
 
 fn job_id() -> String {
@@ -137,8 +149,10 @@ async fn start(reg: &ImportRegistry, db: &Database, source: &str, user_id: i64) 
         total: None,
         status: "started".into(),
         date: chrono_now(),
+        finished_at: None,
     };
     if let Ok(mut m) = reg.lock() {
+        prune(&mut m, chrono_now());
         m.insert(id.clone(), job);
     }
     id
@@ -147,7 +161,11 @@ async fn start(reg: &ImportRegistry, db: &Database, source: &str, user_id: i64) 
 /// After a job finishes, update its persisted row so history survives restarts
 /// (the live registry stays in-memory for progress).
 async fn persist_job(reg: &ImportRegistry, id: &str, db: &Database) {
-    let job = reg.lock().ok().and_then(|m| m.get(id).cloned());
+    let job = reg.lock().ok().and_then(|mut m| {
+        let j = m.get_mut(id)?;
+        j.finished_at = Some(chrono_now());
+        Some(j.clone())
+    });
     if let Some(j) = job {
         let _ = db
             .finish_import_job(j.db_id, &j.state, j.fetched as i64, j.imported as i64, &j.status)
@@ -1772,6 +1790,41 @@ pub fn create_import_router() -> Router<Arc<AppState>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Running jobs stay however old; a finished one stays an hour after it
+    /// finished (not after it started), so a page polling a long import can
+    /// still read how it ended; then it goes (#78).
+    #[test]
+    fn finished_import_jobs_are_pruned_an_hour_after_they_finish() {
+        let job = |id: &str, state: &str, date: i64, finished_at: Option<i64>| ImportJob {
+            job_id: id.into(),
+            user_id: 1,
+            db_id: 0,
+            source: "file".into(),
+            state: state.into(),
+            fetched: 0,
+            imported: 0,
+            enriched: 0,
+            total: None,
+            status: String::new(),
+            date,
+            finished_at,
+        };
+        let now = 1_800_000_000;
+        let mut m: HashMap<String, ImportJob> = [
+            job("running-for-days", "running", now - 3 * 86_400, None),
+            job("long-job-just-ended", "done", now - 4 * 3600, Some(now - 60)),
+            job("ended-yesterday", "done", now - 86_400, Some(now - 86_000)),
+            job("failed-two-hours-ago", "error", now - 7300, Some(now - 7200)),
+        ]
+        .into_iter()
+        .map(|j| (j.job_id.clone(), j))
+        .collect();
+        prune(&mut m, now);
+        let mut kept: Vec<&str> = m.keys().map(String::as_str).collect();
+        kept.sort();
+        assert_eq!(kept, ["long-job-just-ended", "running-for-days"]);
+    }
 
     #[test]
     fn csv_roundtrip_and_quotes() {

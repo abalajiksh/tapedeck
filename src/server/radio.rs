@@ -507,6 +507,19 @@ async fn web_draft(
     })
 }
 
+fn is_unavailable(e: &sqlx::Error) -> bool {
+    matches!(e, sqlx::Error::Protocol(m) if m == crate::db::WEB_PRESETS_UNAVAILABLE)
+}
+
+/// A web station that could not be saved: 503 with the reason when the
+/// database can't hold one yet (#65), 500 otherwise.
+fn save_failed(e: sqlx::Error) -> axum::response::Response {
+    if is_unavailable(&e) {
+        return err(503, crate::db::WEB_PRESETS_UNAVAILABLE);
+    }
+    err(500, e.to_string())
+}
+
 async fn save_web(
     state: &AppState,
     user_id: i64,
@@ -558,6 +571,8 @@ pub struct NewWebStationBody {
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
         (status = 409, description = "That stream is already a preset.", body = ErrorResponse),
+        (status = 503, description = "This database's upgrade to web stations did not \
+            complete; FM and DAB presets work.", body = ErrorResponse),
     )
 )]
 async fn add_web_station(
@@ -581,7 +596,7 @@ async fn add_web_station(
     match save_web(&state, user.user_id, &draft).await {
         Ok(Some(p)) => (StatusCode::CREATED, Json(p)).into_response(),
         Ok(None) => err(409, "That stream is already one of your presets"),
-        Err(e) => err(500, e.to_string()),
+        Err(e) => save_failed(e),
     }
 }
 
@@ -629,6 +644,8 @@ pub struct RefusedStation {
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
+        (status = 503, description = "This database's upgrade to web stations did not \
+            complete; FM and DAB presets work.", body = ErrorResponse),
     )
 )]
 async fn import_web_stations(
@@ -674,6 +691,7 @@ async fn import_web_stations(
         match save_web(&state, user.user_id, &draft).await {
             Ok(Some(p)) => out.added.push(p),
             Ok(None) => out.already += 1,
+            Err(e) if is_unavailable(&e) => return save_failed(e),
             Err(e) => {
                 error!("📻 Import: could not save a station: {e}");
                 return err(500, "Could not save the stations");
@@ -761,7 +779,8 @@ async fn export_presets(
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct ServerStations {
-    /// One entry per Navidrome source you have, enabled or not.
+    /// One entry per enabled Navidrome source you have. A disabled source is
+    /// left alone: switching it off stops Tapedeck signing in with it.
     pub sources: Vec<ServerStationList>,
 }
 
@@ -816,7 +835,8 @@ async fn server_stations(
         .map(|ps| ps.into_iter().filter(|p| p.is_web()).map(|p| p.station_id).collect())
         .unwrap_or_default();
     let mut out = ServerStations { sources: Vec::new() };
-    for source in sources.iter().filter(|s| s.kind == "navidrome") {
+    // Enabled only: a source switched off is not signed into from here (#62).
+    for source in sources.iter().filter(|s| s.kind == "navidrome" && s.enabled) {
         let label =
             if source.label.trim().is_empty() { "Navidrome".into() } else { source.label.clone() };
         let mut entry =

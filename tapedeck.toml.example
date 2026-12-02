@@ -17,6 +17,11 @@ host = "0.0.0.0"
 # Only enable behind a reverse proxy you control — it makes X-Forwarded-For
 # trusted for client IPs, which the login rate limiter keys on.
 trust_proxy = false
+# How many proxies sit in front of Tapedeck when trust_proxy is on. The client
+# is read this many entries from the right of X-Forwarded-For (and the scheme
+# and host from X-Forwarded-Proto/-Host the same way). Env:
+# TAPEDECK_TRUSTED_PROXY_HOPS.
+# trusted_proxy_hops = 1
 
 # What this instance is reached at from outside, if that differs from what the
 # server itself can see — behind Cloudflare Tunnel, nginx or any reverse proxy.

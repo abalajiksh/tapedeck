@@ -13,6 +13,7 @@
 	import { onMount } from 'svelte';
 	import { api } from '#lib/api.js';
 	import type { AuthorizeInfo } from '#lib/api.js';
+	import { safeRedirect } from '#lib/redirect.js';
 
 	let info: AuthorizeInfo | null = null;
 	let error = '';
@@ -68,24 +69,36 @@
 				state: params.get('state'),
 				resource: params.get('resource')
 			});
-			window.location.href = r.redirect_to;
+			const target = safeRedirect(r.redirect_to);
+			if (!target) throw new Error('That application asked to be sent somewhere Tapedeck will not go.');
+			window.location.href = target;
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not complete the authorization.';
 			working = false;
 		}
 	}
 
-	function deny() {
+	async function deny() {
 		// Bounce back through the client's own redirect with an error, which is
 		// what lets it tell the user the request was declined rather than
-		// hanging forever waiting for a code.
-		const uri = params.get('redirect_uri');
-		if (!uri) return (window.location.href = '/');
-		const sep = uri.includes('?') ? '&' : '?';
-		const state = params.get('state');
-		window.location.href =
-			`${uri}${sep}error=access_denied&error_description=${encodeURIComponent('The user declined')}` +
-			(state ? `&state=${encodeURIComponent(state)}` : '');
+		// hanging forever waiting for a code. The server builds the address
+		// from the client's registration; this page used to build it from its
+		// own query string, so a crafted link could send "Deny" anywhere (#68).
+		if (!info) return (window.location.href = '/');
+		working = true;
+		try {
+			const r = await api.denyAuthorization({
+				client_id: params.get('client_id') ?? '',
+				redirect_uri: params.get('redirect_uri') ?? '',
+				state: params.get('state')
+			});
+			const target = safeRedirect(r.redirect_to);
+			if (!target) throw new Error('That application asked to be sent somewhere Tapedeck will not go.');
+			window.location.href = target;
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Could not decline the authorization.';
+			working = false;
+		}
 	}
 </script>
 
