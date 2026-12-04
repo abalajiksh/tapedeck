@@ -291,6 +291,10 @@ const MAX_REDIRECT_URIS: usize = 10;
 const MAX_REDIRECT_URI_LEN: usize = 2048;
 /// The largest registration body, in bytes: ten URIs at the limit and a name.
 const REGISTRATION_BODY_LIMIT: usize = 32 * 1024;
+// Both limits are pinned end to end by tapedeck-playwright's oauth.spec.ts
+// (#73), on SQLite builds only: it starts a Tapedeck of its own behind a
+// pretend proxy, and those extra instances are SQLite. The Postgres run
+// skips the group, so a change here is checked there by the SQLite run alone.
 /// Successful registrations one address may make per hour. A client registers
 /// once per connection; an assistant re-registering on every reconnect is a
 /// handful a day.
