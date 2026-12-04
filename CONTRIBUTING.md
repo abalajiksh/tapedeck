@@ -126,7 +126,7 @@ codebase's worst bugs were exactly that.
 
 A Jenkins pipeline called the **PR guard** tests every PR. It starts within a minute of
 you opening the PR, pushing to it, or a maintainer labelling it, and **a run takes about
-15 minutes**. While it runs, all three statuses show as pending, with a link to the build.
+15 minutes**. While it runs, all four statuses show as pending, with a link to the build.
 Runs are one at a time, so with several PRs open yours may wait in the queue first.
 
 ### Who gets tested
@@ -144,7 +144,11 @@ Your code is built and tested in a **throwaway container**:
 - It exists for one build and has no credentials.
 - It can reach the public internet (crates.io, the npm registry, Codeberg) and
   nothing on the maintainer's network.
-- It comes with a throwaway Postgres 16 server of its own, for the live checks.
+- It comes with throwaway Postgres 16 servers of its own: one for the live checks and the
+  migration check, one for the end-to-end suite.
+- Your change is **built once** (debug builds, SQLite with the UI and Postgres), and three
+  lanes then run on those binaries side by side: the test suites and the migration
+  check, the end-to-end suite, and Schemathesis.
 
 Commenting on your PR, posting its status and fetching private test data all happen
 outside that container, before or after your code runs.
@@ -158,31 +162,36 @@ What lands is the merge, so the merge is what gets checked.
 |---|---|
 | Merges cleanly onto `main` | yes |
 | `cargo fmt --check` | yes |
-| SQLite test suite, which also builds the UI | yes |
+| Debug builds of the merge, SQLite (which also builds the UI) and Postgres | yes |
 | The UI bundle boots (`static/index.html`, the auth gate present) | yes |
+| SQLite test suite | yes |
 | Postgres test suite | yes |
 | Live Postgres checks (`pg_live`), against the container's own server | yes |
 | No AI-tool attribution in commit messages (see [Commits](#commits-versions-and-releases)) | yes |
 | No private or generated files committed (see [Commits](#commits-versions-and-releases)) | yes |
 | The database migration check (see the next section) | yes |
 | No stored data lost on upgrade, unless the PR says it means to | yes |
-| clippy: a warning only if your change *adds* warnings compared with `main` | no |
+| clippy: a warning only if there are warnings on lines your change touches | no |
 | `svelte-check` | no |
 | No new **error** finding from the house rules in `.opengrep/` (see [below](#the-house-rules-opengrep)) | yes, but never closes the PR |
 | No new **warning** from the house rules | no |
 | The version was bumped when code changed | no |
 | No binary over 5 MB added | no |
+| The whole Playwright end-to-end suite, on the SQLite build and on the Postgres build | yes, but never closes the PR |
+| Schemathesis: every API operation fuzzed against the `openapi.yaml` the build serves | no — advisory at least until [#80](https://codeberg.org/abksh/tapedeck/issues/80) is closed |
 
 ### What you get back
 
-Three **commit statuses** appear on your PR:
+Four **commit statuses** appear on your PR:
 
 - `tapedeck-pr/tests`: the build, formatting, both suites, the live checks and commit
   hygiene.
 - `tapedeck-pr/migrations`: what your change does to an existing database.
 - `tapedeck-pr/static`: the house rules, checked by reading the code.
+- `tapedeck-pr/e2e`: the end-to-end suite on both builds.
 
-`main` requires all three before anything can be merged.
+`main` requires all four before anything can be merged. Schemathesis has no status of its
+own: it is one row in the comment, with a link to its HTML report.
 
 And **one comment** carries the full report. It is edited in place on each push, so a
 PR with twenty pushes has one report, and its title names the commit it describes. It
@@ -227,14 +236,18 @@ What does **not** close your PR:
 - **An infrastructure problem.** The CI machine is down, a download times out, or the
   guard itself crashes. The status then says `error`, which closes nothing; a maintainer
   re-runs the build.
-- **A problem `main` or the last release already has.** The migration check also runs
-  against `main`, and against the last release itself on an empty database. Anything
+- **A problem `main` or the last release already has.** When the migration check finds
+  anything, it runs again against `main`, and it checks the last release itself on an
+  empty database. Anything
   found there is listed under *"Already on main or in vX.Y.Z, not this PR's doing"*,
   and those findings never fail your PR. If neither the release nor your change can
   start on a backend at all, that backend is reported as *not checked* rather than
   failed.
 - **A house-rule finding.** `tapedeck-pr/static` fails and blocks the merge, and the PR
   stays open: fix it on the branch and push.
+- **A failing end-to-end test.** `tapedeck-pr/e2e` fails and blocks the merge, and the PR
+  stays open, with every failing test's screenshots, trace and server log in the build.
+- **A Schemathesis finding.** It is reported and blocks nothing.
 - **A title starting with `WIP:` or `[WIP]`.** The PR is tested and reported on, but
   left open. Remove the prefix when it's ready.
 

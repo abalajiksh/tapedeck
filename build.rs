@@ -14,6 +14,13 @@
 //! (`cargo check` in an editor, `cargo clippy`) does not need bun on PATH, and
 //! without an escape hatch a missing bun would make the crate uncompilable
 //! rather than merely un-runnable.
+//!
+//! Flipping it between cargo calls costs a recompile of the crate: it is a
+//! `rerun-if-env-changed` input, so a changed value reruns this script and
+//! invalidates everything built from its output. That is why the PR guard
+//! keeps one setting per feature set for a whole run — the SQLite build
+//! without it (that build makes the UI), every `--features postgres` call
+//! with it — and builds each binary once.
 
 use std::path::Path;
 use std::process::Command;

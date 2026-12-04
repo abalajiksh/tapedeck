@@ -9,6 +9,13 @@
 //! what belongs to no single module — `info`, the tags, the security schemes,
 //! the shared error responses — and keeps the result honest.
 //!
+//! **What checks it.** The guards at the end of this file compare the document
+//! with the code. Nothing here compares it with what a running server sends;
+//! Schemathesis does that in CI, fuzzing every operation of a throwaway
+//! instance from the spec it serves.
+//! Its findings are advisory, and block no PR, until abksh/tapedeck#80 has
+//! sorted them into configuration mistakes, CI noise and real bugs.
+//!
 //! **What is public and what is not.** utoipa reads *doc comments*: `///` on a
 //! handler becomes the operation's summary (first paragraph) and description
 //! (the rest), and `///` on a `ToSchema` type or field becomes its schema

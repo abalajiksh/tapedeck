@@ -123,8 +123,12 @@ request and has to pass the same gates:
 - **[Opengrep](https://github.com/opengrep/opengrep) house rules** in [`.opengrep/`](.opengrep/).
   Each one began as a mistake that kept coming back, and a pull request that
   adds a finding can't merge.
-- **A Playwright end-to-end suite** that a release has to pass before it
-  reaches the demo.
+- **A Playwright end-to-end suite** on both databases, which every pull request
+  and every release has to pass before it reaches `main` or the demo.
+- **[Schemathesis](https://schemathesis.readthedocs.io)**, which fuzzes every
+  API operation of a throwaway instance against the `openapi.yaml` it serves.
+  It reports on every pull request; until its first findings are triaged
+  ([#80](https://codeberg.org/abksh/tapedeck/issues/80)) it blocks nothing.
 - **Timings measured on a Raspberry Pi 4B**, the hardware the household
   instance runs on, not on a laptop.
 
