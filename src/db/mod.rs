@@ -15,7 +15,6 @@ use std::collections::{HashMap, HashSet};
 #[cfg(not(feature = "postgres"))]
 use std::str::FromStr;
 use std::sync::Arc;
-#[cfg(not(feature = "postgres"))]
 use std::time::Duration;
 use tracing::{debug, error, info, warn};
 
@@ -1184,6 +1183,13 @@ pub struct SkipRow {
 /// 49k-listen history is about a hundred statements rather than 49,000.
 const SESSION_LINK_CHUNK: usize = 500;
 
+/// How many sessions a rebuild writes before letting go of the write lock.
+const SESSION_REBUILD_BATCH: usize = 200;
+
+/// How long a rebuild leaves the write lock free between batches. SQLite's busy
+/// handler sleeps at most 100 ms between tries, so anyone waiting gets a turn.
+const SESSION_REBUILD_PAUSE: Duration = Duration::from_millis(120);
+
 /// How many track keys one duration lookup may bind at a time.
 ///
 /// Comfortably under SQLite's bound-parameter ceiling, which the language
@@ -1835,6 +1841,31 @@ impl Database {
             }
             if let Err(e) = sqlx::query(&crate::sql!("PRAGMA optimize")).execute(&self.pool).await {
                 warn!("Could not run PRAGMA optimize: {}", e);
+            }
+        }
+    }
+
+    /// Refresh the planner's statistics after an import.
+    ///
+    /// A new install is analysed at its first start, while it is empty. A
+    /// history imported after that is planned as though it were still empty
+    /// until the next restart (#87).
+    ///
+    /// SQLite gives new statistics only to the connection that gathered them,
+    /// so each idle connection in the pool is told to read them again. One that
+    /// is busy just then keeps the old ones until the pool replaces it.
+    pub async fn refresh_plan_stats(&self) {
+        self.plan_stats().await;
+        #[cfg(not(feature = "postgres"))]
+        {
+            let mut idle = Vec::new();
+            while let Some(mut conn) = self.pool.try_acquire() {
+                if let Err(e) =
+                    sqlx::query(&crate::sql!("ANALYZE sqlite_schema")).execute(&mut *conn).await
+                {
+                    warn!("Could not reload the planner statistics: {}", e);
+                }
+                idle.push(conn);
             }
         }
     }

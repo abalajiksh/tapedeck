@@ -589,9 +589,9 @@ async fn rebuild(
 /// exists.
 ///
 /// The registry is in memory, so a job is lost if the process restarts.
-/// That is safe rather than merely tolerable: the rebuild is one
-/// transaction, so a process that dies mid-pass rolls back instead of
-/// leaving half a regrouping behind — only the progress report is lost.
+/// That is safe: the rebuild is written in batches, and every listen has a
+/// session after each one. A process that dies partway leaves the older part
+/// of the history regrouped and the rest as it was; start it again to finish.
 #[utoipa::path(
     get,
     path = "/api/v1/sessions/rebuild/{job_id}",
