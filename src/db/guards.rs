@@ -172,7 +172,7 @@ const EXEMPT: &[(&str, &str)] = &[
                      a session to one",
     ),
     ("list_sessions", "the session list, joined on session_id — same reason"),
-    ("recompute_session", "recomputes a session's aggregates from its own rows"),
+    ("recompute_session_on", "recomputes a session's aggregates from its own rows"),
     ("session_scrobbles", "one session's listens by session_id"),
     (
         "session_has_a_gap",

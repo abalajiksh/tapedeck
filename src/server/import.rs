@@ -287,6 +287,7 @@ async fn import_listenbrainz(
             });
         }
         persist_job(&reg, &id, &db).await;
+        db.refresh_plan_stats().await;
     });
     (StatusCode::ACCEPTED, Json(ImportStarted { job_id: ret })).into_response()
 }
@@ -336,6 +337,7 @@ async fn import_lastfm(
             });
         }
         persist_job(&reg, &id, &db).await;
+        db.refresh_plan_stats().await;
     });
     (StatusCode::ACCEPTED, Json(ImportStarted { job_id: ret })).into_response()
 }
@@ -421,6 +423,7 @@ async fn import_file(
             });
         }
         persist_job(&reg, &id, &db).await;
+        db.refresh_plan_stats().await;
     });
     (StatusCode::ACCEPTED, Json(ImportStarted { job_id: ret })).into_response()
 }

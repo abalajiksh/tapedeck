@@ -3042,6 +3042,130 @@ async fn a_rebuild_groups_by_the_gap_and_keeps_the_aggregates_honest() {
     assert_eq!(db.list_sessions(uid, 50, 0).await.unwrap().len(), 2);
 }
 
+/// A rebuild lets other writes in while it runs, and no listen is without a
+/// session at any point in it (#87).
+#[tokio::test]
+async fn a_rebuild_is_written_in_batches_that_are_each_a_whole_history() {
+    let db = testdb().await;
+    let uid = db.create_user("hana", None, "x", "user").await.unwrap();
+
+    // Three batches of sittings, two listens each, 100 minutes apart.
+    let sittings = SESSION_REBUILD_BATCH as u64 * 2 + 50;
+    for n in 0..sittings {
+        for i in 0..2 {
+            let mut p = play(&format!("t{n}-{i}"), "A", 1_000_000 + n * 6_000 + i * 200);
+            p.duration = Some(180);
+            db.save_scrobble(
+                uid,
+                &p,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                ListenDisposition::LIVE,
+            )
+            .await
+            .unwrap();
+        }
+    }
+    let (first, _) = db.rebuild_sessions(uid, 1800).await.unwrap();
+    assert_eq!(first, sittings);
+    let before = db.list_sessions(uid, 1000, 0).await.unwrap();
+
+    // Every listen becomes a sitting of its own, so every batch has listens to
+    // move out of the sittings the first rebuild made.
+    let db = Arc::new(db);
+    let rebuild = tokio::spawn({
+        let db = db.clone();
+        async move { db.rebuild_sessions(uid, 10).await }
+    });
+    let mut seen = HashSet::new();
+    while !rebuild.is_finished() {
+        let (loose, count): (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM scrobbles WHERE session_id IS NULL),
+                    (SELECT COUNT(*) FROM sessions)",
+        )
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(loose, 0, "a listen lost its session partway through");
+        seen.insert(count);
+        sqlx::query("UPDATE users SET display_name = 'H' WHERE id = ?")
+            .bind(uid)
+            .execute(&db.pool)
+            .await
+            .expect("another write waits its turn, and gets one");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let (second, linked) = rebuild.await.unwrap().unwrap();
+    assert_eq!((second, linked), (sittings * 2, sittings * 2));
+    assert!(seen.len() > 1, "the batches were committed one at a time: {seen:?}");
+
+    // The opening half of each split sitting is the sitting it was.
+    let after = db.list_sessions(uid, 1000, 0).await.unwrap();
+    assert_eq!(after.len() as u64, sittings * 2);
+    assert!(after.iter().all(|s| s.track_count == 1 && s.total_duration == 180));
+    let kept: HashSet<i64> = after.iter().map(|s| s.id).collect();
+    assert!(before.iter().all(|s| kept.contains(&s.id)));
+
+    // And folding everything together leaves one, with nothing left over.
+    assert_eq!(db.rebuild_sessions(uid, 24 * 3600).await.unwrap().0, 1);
+    let one = db.list_sessions(uid, 1000, 0).await.unwrap();
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].track_count as u64, sittings * 2);
+}
+
+/// A history imported into a new install is planned as the size it is, on
+/// every connection, without a restart (#87).
+#[tokio::test]
+async fn statistics_refreshed_after_an_import_reach_the_whole_pool() {
+    let db = testdb().await;
+    let uid = db.create_user("hana", None, "x", "user").await.unwrap();
+
+    // Open the whole pool first, so every connection has read the statistics
+    // of an empty database.
+    let mut open = Vec::new();
+    for _ in 0..5 {
+        open.push(db.pool.acquire().await.unwrap());
+    }
+    drop(open);
+
+    let mut tx = db.pool.begin().await.unwrap();
+    for n in 0..3_000i64 {
+        sqlx::query(
+            "INSERT INTO scrobbles (user_id, title, artist, timestamp, source_id, source_name)
+             VALUES (?, ?, 'A', ?, ?, 'import')",
+        )
+        .bind(uid)
+        .bind(format!("t{n}"))
+        .bind(1_000_000 + n * 200)
+        .bind(format!("s{n}"))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    db.refresh_plan_stats().await;
+
+    let mut open = Vec::new();
+    for _ in 0..5 {
+        let mut conn = db.pool.acquire().await.unwrap();
+        let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(
+            "EXPLAIN QUERY PLAN
+             UPDATE scrobbles SET company = 'x' WHERE user_id = 1 AND id IN (1, 2, 3)",
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+        assert!(plan[0].3.contains("PRIMARY KEY"), "planned as an empty table: {}", plan[0].3);
+        open.push(conn);
+    }
+}
+
 #[tokio::test]
 async fn sessions_merge_and_split_and_keep_their_aggregates_honest() {
     let db = testdb().await;
