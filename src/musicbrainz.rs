@@ -489,14 +489,18 @@ impl MusicBrainzClient {
             None => return Ok(None),
         };
 
+        // MusicBrainz's gid columns are uuid, which sqlx will not decode into
+        // a String: without the casts every row found was a decode error, and
+        // the `?` below made that the whole lookup's answer, so with a mirror
+        // configured nothing was identified by name at all.
         let result = sqlx::query_as::<_, PostgresMBRow>(&crate::sql!(
             r#"
             SELECT
-                r.gid as recording_gid,
+                r.gid::text as recording_gid,
                 r.name as recording_name,
-                ar.gid as artist_gid,
+                ar.gid::text as artist_gid,
                 ar.name as artist_name,
-                rel.gid as release_gid,
+                rel.gid::text as release_gid,
                 rel.name as release_name
             FROM recording r
             JOIN artist_credit ac ON r.artist_credit = ac.id
