@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { api, type Scrobble, type ListenAnnotations } from '#lib/api.js';
 	import { ApiError } from '#lib/errors.js';
+	import { groupListen, highlightJson } from '#lib/listen-shape.js';
 	import { createEventDispatcher, onMount } from 'svelte';
 
 	export let scrobble: Scrobble;
@@ -46,11 +47,18 @@
 		loveBusy = false;
 	}
 
-	// Everything the row carries, including the fields the UI never renders
-	// (source_id, delivered_sinks, session/device ids…). The list endpoint
-	// already returns the whole stored row, so nothing here is a second guess
-	// at what the database holds — it *is* what it holds.
-	$: pretty = JSON.stringify(scrobble, null, 2);
+	// Two views of one row. Grouped is laid out the way ListenBrainz's Inspect
+	// listen lays out a listen (track_metadata → additional_info, mbid_mapping)
+	// and leaves out what is empty. Stored row is everything the row carries,
+	// nulls included, exactly as the list endpoint returned it — nothing there
+	// is a second guess at what the database holds. Copy copies what is shown.
+	let view: 'grouped' | 'stored' = 'grouped';
+	$: pretty = JSON.stringify(
+		view === 'grouped' ? groupListen(scrobble as unknown as Record<string, unknown>) : scrobble,
+		null,
+		2
+	);
+	$: highlighted = highlightJson(pretty);
 
 	// MBIDs are the thing you actually want to click through on when a listen
 	// looks mismatched.
@@ -132,7 +140,7 @@
 		<div class="dialog-title">Inspect listen</div>
 		<div class="dialog-body">
 			<p style="margin:0 0 12px;font-size:12.5px;color:var(--td-muted);">
-				The stored row exactly as Tapedeck holds it — every column, including the ones no screen shows.
+				Everything Tapedeck holds about this listen, including what no other screen shows.
 			</p>
 
 			{#if ann}
@@ -231,7 +239,19 @@
 				{#if saveMsg}<p style="margin:10px 0 0;font-size:12.5px;color:var(--td-good-fg);">{saveMsg}</p>{/if}
 			</div>
 
-			<pre class="inspect-json">{pretty}</pre>
+			<div class="view-switch" role="group" aria-label="How to show the listen">
+				<button class="btn notes-btn" class:on={view === 'grouped'} aria-pressed={view === 'grouped'}
+					on:click={() => (view = 'grouped')}>Grouped</button>
+				<button class="btn notes-btn" class:on={view === 'stored'} aria-pressed={view === 'stored'}
+					on:click={() => (view = 'stored')}>Stored row</button>
+				<span class="view-hint">
+					{view === 'grouped'
+						? 'Laid out like ListenBrainz: empty fields left out.'
+						: 'Every column exactly as stored, nulls included.'}
+				</span>
+			</div>
+			<!-- highlightJson escapes the text before it adds a single tag. -->
+			<pre class="inspect-json" data-view={view}>{@html highlighted}</pre>
 		</div>
 		<div class="dialog-actions">
 			<button class="btn btn-secondary" on:click={copy}>{copied ? '✓ Copied' : 'Copy JSON'}</button>
@@ -283,6 +303,11 @@
 		background: var(--td-bad-bg);
 		color: var(--td-bad-fg);
 	}
+
+	.view-switch { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+	.view-switch .btn { border: 1px solid var(--td-border); background: transparent; color: var(--td-muted); }
+	.view-switch .btn.on { background: var(--td-surface2); color: var(--td-text); border-color: var(--td-accent); }
+	.view-hint { font-size: 11.5px; color: var(--td-muted-3); margin-left: 4px; }
 
 	.inspect-json {
 		margin: 0;
