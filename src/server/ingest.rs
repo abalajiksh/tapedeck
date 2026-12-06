@@ -413,12 +413,7 @@ pub async fn submit_listens(
             info_ref.and_then(|ai| ai.skipped).unwrap_or(false),
         );
 
-        let duration = info_ref.and_then(|ai| {
-            ai.duration_ms
-                .map(|ms| (ms / 1000) as u64)
-                .or_else(|| ai.duration.map(|seconds| seconds as u64))
-        });
-
+        let duration = info_ref.and_then(AdditionalInfo::duration_secs);
         let track_number = info_ref.and_then(|ai| ai.track_number);
 
         // Pre-populate MBIDs. A submitting client puts them in `additional_info`
