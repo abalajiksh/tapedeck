@@ -72,6 +72,10 @@ pub struct AdditionalInfo {
     #[serde(default, deserialize_with = "lenient_millis")]
     #[schema(schema_with = integer_or_string)]
     pub duration_ms: Option<i64>,
+    /// The track's length in seconds. A number or a numeric string.
+    #[serde(default, deserialize_with = "lenient_millis")]
+    #[schema(schema_with = integer_or_string)]
+    pub duration: Option<i64>,
     /// The recording's ISRC, when the client knows it — a tag read off the
     /// file usually does. It survives crossing between a library, a streaming
     /// catalogue and MusicBrainz, so a listen that arrives with one never needs
@@ -883,4 +887,26 @@ mod tests {
         assert_eq!(src("navidrome", "a&u=admin").navidrome_song_id(), None);
         assert_eq!(src("navidrome", &"a".repeat(129)).navidrome_song_id(), None);
     }
+  
+    /// Falls back to `duration` when `duration_ms` is absent; `duration` is
+    /// already in seconds and should not be converted.
+      #[test]
+    fn additional_info_duration_is_read_as_seconds() {
+        let body = r#"{
+        "artist_name": "Aphex Twin",
+        "track_name": "Xtal",
+        "additional_info": {
+            "duration": 294
+        }
+        }"#;
+
+        let info = serde_json::from_str::<TrackMetadata>(body)
+            .expect("duration should not make the listen fail")
+            .additional_info
+            .unwrap();
+
+        // `duration` is already in seconds, unlike `duration_ms`.
+        assert_eq!(info.duration, Some(294));
+    }
+
 }
