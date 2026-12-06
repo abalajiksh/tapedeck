@@ -3,6 +3,7 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { syncUrl } from '#lib/url.js';
 	import { api, lyricKey } from '#lib/api.js';
+	import { ApiError } from '#lib/errors.js';
 	import type { Scrobble, SignalChain , ChainVariant } from '#lib/api.js';
 	import ScrobbleRow from '#lib/components/ScrobbleRow.svelte';
 	import { variantLabel } from '#lib/components/chains/format.js';
@@ -441,8 +442,12 @@
 		goto(`/lyrics?${q}`);
 	}
 
+	/** The server's word that the recording MBID is another song (a 409). */
+	let editMismatch = '';
+
 	function openEdit(s: Scrobble) {
 		menuFor = null;
+		editMismatch = '';
 		editing = s;
 		edit = {
 			title: s.title, artist: s.artist, album: s.album ?? '',
@@ -452,9 +457,10 @@
 		};
 	}
 
-	async function saveEdit() {
+	async function saveEdit(confirmMismatch = false) {
 		if (!editing) return;
 		saving = true;
+		editMismatch = '';
 		try {
 			const changes: Record<string, unknown> = {
 				title: edit.title, artist: edit.artist, album: edit.album,
@@ -467,10 +473,16 @@
 				// "no particular setup" rather than "leave it".
 				if (edit.chain_variant_id) changes.chain_variant_id = edit.chain_variant_id;
 			}
+			if (confirmMismatch) changes.confirm_mismatch = true;
 			const updated = await api.patchScrobble(editing.id, changes);
 			scrobbles = scrobbles.map((x) => (x.id === updated.id ? updated : x));
 			editing = null;
-		} catch (e) { alert('Failed to save: ' + e); }
+		} catch (e) {
+			// The recording MBID is another song by MusicBrainz's account: say
+			// which, and let the person keep it if they know better (#110).
+			if (e instanceof ApiError && e.status === 409) editMismatch = e.reason;
+			else alert('Failed to save: ' + e);
+		}
 		saving = false;
 	}
 
@@ -751,7 +763,13 @@
 						<div class="field" style="flex:1;min-width:200px;"><label for="ea">Artist</label><input id="ea" class="input" bind:value={edit.artist}></div>
 					</div>
 					<div class="field"><label for="eal">Album</label><input id="eal" class="input" bind:value={edit.album}></div>
-					<div class="field"><label for="em">Recording MBID</label><input id="em" class="input" bind:value={edit.mbid_recording} placeholder="e.g. b9ad642e-b012-…"></div>
+					<div class="field"><label for="em">Recording MBID</label><input id="em" class="input" bind:value={edit.mbid_recording} on:input={() => (editMismatch = '')} placeholder="e.g. b9ad642e-b012-…"></div>
+					{#if editMismatch}
+						<div class="mbid-mismatch" role="alert">
+							<div>{editMismatch.replace(/ Check the id, or send confirm_mismatch: true to keep it anyway\.$/, '')}</div>
+							<div style="margin-top:4px;">Check the id, or keep it if you know this listen was that recording.</div>
+						</div>
+					{/if}
 					<div style="display:flex;gap:12px;flex-wrap:wrap;">
 						<div class="field" style="flex:1;min-width:180px;"><label for="ec">Signal chain</label>
 							<select id="ec" class="input" bind:value={edit.signal_chain_id}>
@@ -779,7 +797,11 @@
 				<button class="btn btn-ghost" style="color:#b2622d;" on:click={() => { confirmDelete = editing; editing = null; }}>Delete</button>
 				<div style="display:flex;gap:8px;">
 					<button class="btn btn-secondary" on:click={() => (editing = null)}>Cancel</button>
-					<button class="btn btn-primary" on:click={saveEdit} disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>
+					{#if editMismatch}
+						<button class="btn btn-danger" on:click={() => saveEdit(true)} disabled={saving}>{saving ? 'Saving…' : 'Keep it anyway'}</button>
+					{:else}
+						<button class="btn btn-primary" on:click={() => saveEdit()} disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>
+					{/if}
 				</div>
 			</div>
 		</div>
@@ -814,4 +836,12 @@
 		font-size: 12.5px; padding: 6px 14px; border-radius: 999px; font-family: inherit;
 	}
 	.seg-btn.on { background: var(--td-accent); color: #fbf5ea; }
+	.mbid-mismatch {
+		font-size: 12.5px;
+		line-height: 1.45;
+		padding: 10px 12px;
+		border-radius: 12px;
+		background: var(--td-bad-bg);
+		color: var(--td-bad-fg);
+	}
 </style>

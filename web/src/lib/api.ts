@@ -3188,6 +3188,8 @@ class TapedeckAPI {
 	async patchScrobble(id: number, changes: Partial<{
 		title: string; artist: string; album: string; mbid_recording: string;
 		signal_chain_id: number; listening_context: string; format_type: string; codec: string;
+		/** Keep an `mbid_recording` the server answered 409 for (another song). */
+		confirm_mismatch: boolean;
 	}>): Promise<Scrobble> {
 		return this.patch(`/api/v1/scrobbles/${id}`, changes);
 	}

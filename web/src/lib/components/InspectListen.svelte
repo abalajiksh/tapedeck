@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { api, type Scrobble, type ListenAnnotations } from '#lib/api.js';
+	import { ApiError } from '#lib/errors.js';
 	import { createEventDispatcher, onMount } from 'svelte';
 
 	export let scrobble: Scrobble;
@@ -69,11 +70,14 @@
 	let saveMsg = '';
 	let editRec = '';
 	let editRel = '';
+	/** The server's word that the recording id is another song (a 409). */
+	let mismatch = '';
 
 	function startEdit() {
 		editRec = scrobble.mbid_recording ?? '';
 		editRel = scrobble.mbid_release ?? '';
 		saveMsg = '';
+		mismatch = '';
 		editing = true;
 	}
 
@@ -82,11 +86,12 @@
 	$: recValid = !editRec.trim() || UUID.test(editRec.trim());
 	$: relValid = !editRel.trim() || UUID.test(editRel.trim());
 
-	async function saveMbids() {
+	async function saveMbids(confirmMismatch = false) {
 		if (!recValid || !relValid) return;
 		saving = true;
 		saveMsg = '';
-		const patch: Record<string, string> = {};
+		mismatch = '';
+		const patch: Record<string, string | boolean> = {};
 		if (editRec.trim() && editRec.trim() !== scrobble.mbid_recording) patch.mbid_recording = editRec.trim();
 		if (editRel.trim() && editRel.trim() !== scrobble.mbid_release) patch.mbid_release = editRel.trim();
 		if (!Object.keys(patch).length) {
@@ -94,6 +99,7 @@
 			saving = false;
 			return;
 		}
+		if (confirmMismatch) patch.confirm_mismatch = true;
 		try {
 			const updated = await api.patchScrobble(scrobble.id, patch);
 			scrobble = updated;
@@ -103,7 +109,10 @@
 				: 'Saved.';
 			editing = false;
 		} catch (e) {
-			saveMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
+			// MusicBrainz says that id is another song: say which, and let the
+			// person keep it anyway — they may know better (Tapedeck #110).
+			if (e instanceof ApiError && e.status === 409) mismatch = e.reason;
+			else saveMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
 		}
 		saving = false;
 	}
@@ -182,11 +191,23 @@
 							Changing the release clears this listen's cached cover so the right one is fetched.
 							To fix a whole album at once, use Settings → Maintenance → Metadata Sanitiser.
 						</p>
+						{#if mismatch}
+							<div class="mismatch" role="alert">
+								<div>{mismatch.replace(/ Check the id, or send confirm_mismatch: true to keep it anyway\.$/, '')}</div>
+								<div style="margin-top:4px;">Check the id, or keep it if you know this listen was that recording.</div>
+							</div>
+						{/if}
 						<div style="display:flex;gap:8px;">
 							<button class="btn btn-secondary notes-btn" on:click={() => (editing = false)}>Cancel</button>
-							<button class="btn btn-primary notes-btn" on:click={saveMbids} disabled={saving || !recValid || !relValid}>
-								{saving ? 'Saving…' : 'Save'}
-							</button>
+							{#if mismatch}
+								<button class="btn btn-danger notes-btn" on:click={() => saveMbids(true)} disabled={saving}>
+									{saving ? 'Saving…' : 'Keep it anyway'}
+								</button>
+							{:else}
+								<button class="btn btn-primary notes-btn" on:click={() => saveMbids()} disabled={saving || !recValid || !relValid}>
+									{saving ? 'Saving…' : 'Save'}
+								</button>
+							{/if}
 						</div>
 					</div>
 				{:else if links.length}
@@ -254,6 +275,14 @@
 	}
 	.notes-btn { font-size: 12.5px; padding: 5px 12px; }
 	.warn { font-size: 11.5px; color: #b2622d; margin-top: 4px; }
+	.mismatch {
+		font-size: 12.5px;
+		line-height: 1.45;
+		padding: 10px 12px;
+		border-radius: 12px;
+		background: var(--td-bad-bg);
+		color: var(--td-bad-fg);
+	}
 
 	.inspect-json {
 		margin: 0;

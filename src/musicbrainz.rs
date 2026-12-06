@@ -2098,6 +2098,148 @@ impl MusicBrainzClient {
     }
 }
 
+// ── Who a recording MBID names ──
+//
+// Asked when a listen is edited by hand (`PATCH /api/v1/scrobbles/:id`): an
+// MBID pasted into the Recording field is checked against the listen it is
+// being given to, so a wrong paste cannot quietly turn one song into another
+// wherever MBIDs decide (loves, works, the classical pieces, genres). Tapedeck
+// #110. "Can't tell" is always an answer — no cache, no mirror and no contact
+// means the edit goes through as it always did.
+
+/// A recording's title and everyone its artist credit names.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RecordingIdentity {
+    pub title: String,
+    /// The artists as this recording credits them, in credit order — for the
+    /// message only. Empty when no tier could read the credit.
+    pub artists: Vec<String>,
+}
+
+impl RecordingIdentity {
+    /// "Get Lucky" by Daft Punk, Pharrell Williams & Nile Rodgers — for a person.
+    pub fn describe(&self) -> String {
+        match self.artists.as_slice() {
+            [] => format!("\u{201c}{}\u{201d}", self.title),
+            [one] => format!("\u{201c}{}\u{201d} by {one}", self.title),
+            [init @ .., last] => {
+                format!("\u{201c}{}\u{201d} by {} & {last}", self.title, init.join(", "))
+            }
+        }
+    }
+
+    /// Does this recording plainly name another song than the listen's?
+    ///
+    /// **The title decides; the artists do not.** "Agree" is loose on
+    /// purpose, because the field exists for corrections: case, accents,
+    /// punctuation, a version suffix ("(Live)", "- Remastered 2011"), a
+    /// featuring credit and a few characters of junk around the name all still
+    /// agree ("Joga (corrected)" is Jóga). The artist is left out because a
+    /// right MBID so often disagrees with the sent artist: a soundtrack sent as
+    /// "A.R. Rahman" or "Victorious Cast" that MusicBrainz credits to the
+    /// singers (the album-artist rule), and a cover, which performs the same
+    /// work and so files the same everywhere a work decides.
+    pub fn names_another_song(&self, title: &str) -> bool {
+        !self.title.trim().is_empty() && !titles_agree(title, &self.title)
+    }
+}
+
+/// The forms a title is compared in: whole, without a featuring credit, and
+/// without a version suffix.
+fn title_forms(t: &str) -> Vec<String> {
+    let stripped = crate::db::strip_featuring(t);
+    let cut = [" - ", " (", " ["].iter().filter_map(|sep| stripped.find(sep)).min();
+    let base = cut.map_or(stripped, |i| &stripped[..i]);
+    let mut forms: Vec<String> = Vec::new();
+    for f in [t, stripped, base] {
+        let n = crate::db::normalise_artist(f);
+        if !n.is_empty() && !forms.contains(&n) {
+            forms.push(n);
+        }
+    }
+    forms
+}
+
+fn titles_agree(a: &str, b: &str) -> bool {
+    let (fa, fb) = (title_forms(a), title_forms(b));
+    fa.iter().any(|x| fb.iter().any(|y| contains_either(x, y, 4)))
+}
+
+/// Equal, or the shorter (at least `min` characters, so "Up" is not inside
+/// every title with an "up" in it) is inside the longer.
+fn contains_either(x: &str, y: &str, min: usize) -> bool {
+    if x.is_empty() || y.is_empty() {
+        return false;
+    }
+    if x == y {
+        return true;
+    }
+    let (short, long) = if x.chars().count() <= y.chars().count() { (x, y) } else { (y, x) };
+    short.chars().count() >= min && long.contains(short)
+}
+
+/// Is this a MusicBrainz id — a UUID in its hyphenated form?
+pub fn is_mbid(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+impl MusicBrainzClient {
+    /// Who `mbid` names: the cache, then the mirror, then the API when this
+    /// instance may ask it. `None` is "can't tell" — not cached, no mirror, no
+    /// contact, MusicBrainz down, or a recording it does not know — and never
+    /// a reason to refuse anything.
+    pub async fn recording_identity(&self, mbid: &str) -> Option<RecordingIdentity> {
+        if !is_mbid(mbid) {
+            return None;
+        }
+        // `recording_facts` refuses the API by itself without a contact, so
+        // `true` here costs nothing on an instance that may not ask.
+        let facts = self.recording_facts(mbid, true).await.ok()?.into_value()?;
+        if facts.title.trim().is_empty() {
+            return None;
+        }
+        Some(RecordingIdentity { title: facts.title, artists: self.credit_names(mbid).await })
+    }
+
+    /// A recording's artist credit as it is written; empty when no tier could
+    /// say.
+    async fn credit_names(&self, mbid: &str) -> Vec<String> {
+        if let Some(pool) = &self.postgres_pool {
+            if let Ok(names) = mirror_credit_names(pool, mbid).await {
+                if !names.is_empty() {
+                    return names;
+                }
+            }
+        }
+        match self.fetch_recording_credits(mbid).await {
+            Ok(c) => c
+                .artists
+                .into_iter()
+                .map(|a| if a.credited_as.is_empty() { a.name } else { a.credited_as })
+                .collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+}
+
+async fn mirror_credit_names(pool: &Pool<Postgres>, mbid: &str) -> Result<Vec<String>> {
+    let rows: Vec<(String,)> = sqlx::query_as(&crate::sql!(
+        "SELECT acn.name FROM recording r
+           JOIN artist_credit_name acn ON acn.artist_credit = r.artist_credit
+          WHERE r.gid = $1::uuid
+          ORDER BY acn.position"
+    ))
+    .bind(mbid)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(n,)| n).collect())
+}
+
 // The mirror's answers to the same four questions. Plain SQL against the
 // MusicBrainz schema (`search_path` names it), `$1` placeholders because this
 // pool is always Postgres. Link types by name rather than id, so a schema
@@ -2473,5 +2615,189 @@ mod facts_parse_tests {
         assert!(crate::classify::ambient_album(&saw));
         let tron = parse_group_facts(&fixture("mb_release_group_tron_legacy.json"));
         assert!(!crate::classify::ambient_album(&tron));
+    }
+}
+
+/// Tapedeck #110: which hand-pasted recording MBIDs are another song.
+#[cfg(test)]
+mod recording_identity_tests {
+    use super::*;
+
+    fn fixture(name: &str) -> serde_json::Value {
+        let path = format!("{}/src/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// Read from a captured lookup, the way the API tier would see it.
+    fn identity(name: &str) -> RecordingIdentity {
+        let v = fixture(name);
+        let facts = parse_recording_facts(&v);
+        let credits = parse_recording_credits(&v);
+        RecordingIdentity {
+            title: facts.title,
+            artists: credits.artists.into_iter().map(|a| a.credited_as).collect(),
+        }
+    }
+
+    fn get_lucky() -> RecordingIdentity {
+        RecordingIdentity { title: "Get Lucky".into(), artists: vec!["Daft Punk".into()] }
+    }
+
+    /// The issue's own case: Get Lucky's id on a made-up track.
+    #[test]
+    fn another_title_is_another_song() {
+        assert!(get_lucky().names_another_song("Made Up Song k3x"));
+        // The same artist doesn't rescue a different song.
+        assert!(get_lucky().names_another_song("Around the World"));
+    }
+
+    /// What the field is for: a listen sent with poor tags, given its id.
+    #[test]
+    fn a_correction_of_a_misspelt_title_is_kept() {
+        let joga = RecordingIdentity { title: "Jóga".into(), artists: vec!["Björk".into()] };
+        assert!(!joga.names_another_song("Joga (corrected)"));
+        assert!(!joga.names_another_song("JOGA"));
+        assert!(!joga.names_another_song("Jóga - Remastered 2011"));
+        assert!(!get_lucky().names_another_song("Get Lucky (feat. Pharrell Williams)"));
+        assert!(!get_lucky().names_another_song("Get Lucky [Radio Edit]"));
+    }
+
+    /// A movement sent by its tempo marking alone is the recording MusicBrainz
+    /// titles with the whole concerto in front.
+    #[test]
+    fn a_movement_sent_by_its_tempo_marking_is_the_same_recording() {
+        let hahn = identity("mb_recording_hahn_mendelssohn.json");
+        assert!(!hahn.names_another_song("I. Allegro molto appassionato"));
+        assert!(!hahn.names_another_song("Allegro Molto Appassionato"));
+        assert!(hahn.names_another_song("II. Andante"));
+    }
+
+    /// The album-artist rule's case: sent as "Victorious Cast", credited by
+    /// MusicBrainz to the singers. Right id, other artists — kept.
+    #[test]
+    fn other_artists_on_the_same_title_are_not_refused() {
+        let give = identity("mb_recording_victorious_give_it_up.json");
+        assert!(!give.names_another_song("Give It Up"));
+        assert!(give.names_another_song("Freak the Freak Out"));
+    }
+
+    /// Two letters is in half the titles there are: "Up" is not "Give It Up".
+    #[test]
+    fn a_short_title_is_not_found_inside_a_long_one() {
+        let give = identity("mb_recording_victorious_give_it_up.json");
+        assert!(give.names_another_song("Up"));
+        assert!(get_lucky().names_another_song("Get"));
+    }
+
+    /// A recording MusicBrainz no longer has (a cached 404) can't be compared.
+    #[test]
+    fn an_unknown_recording_never_refuses() {
+        assert!(!RecordingIdentity::default().names_another_song("Anything"));
+    }
+
+    #[test]
+    fn the_message_names_the_song_and_who_it_is_by() {
+        assert_eq!(get_lucky().describe(), "\u{201c}Get Lucky\u{201d} by Daft Punk");
+        // As the recording credits her, not her canonical "Liz Gillies".
+        assert_eq!(
+            identity("mb_recording_victorious_give_it_up.json").describe(),
+            "\u{201c}Give It Up\u{201d} by Elizabeth Gillies & Ariana Grande"
+        );
+        assert_eq!(
+            identity("mb_recording_dans_la_nuit.json").describe(),
+            "\u{201c}Dans la nuit\u{201d} by Cœur de pirate & Loud"
+        );
+    }
+
+    #[test]
+    fn only_a_hyphenated_uuid_is_an_mbid() {
+        assert!(is_mbid("b9ad642e-b012-41c7-b72a-42cf4911f9ff"));
+        assert!(is_mbid("B9AD642E-B012-41C7-B72A-42CF4911F9FF"));
+        assert!(!is_mbid("b9ad642eb01241c7b72a42cf4911f9ff"));
+        assert!(!is_mbid("https://musicbrainz.org/recording/b9ad642e-b012-41c7-b72a-42cf4911f9ff"));
+        assert!(!is_mbid("b9ad642e-b012-41c7-b72a-42cf4911f9fg"));
+        assert!(!is_mbid(""));
+    }
+}
+
+/// The tiers `recording_identity` reads, against a real client.
+#[cfg(all(test, not(feature = "postgres")))]
+mod identity_lookup_tests {
+    use super::*;
+
+    const GET_LUCKY: &str = "b2a2f4a5-8c4b-4f4a-9b2f-6e0f2e3f8a11";
+
+    /// No contact, an unreachable API: only the cache can answer.
+    async fn client() -> MusicBrainzClient {
+        let pool: Pool<Db> = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let c = MusicBrainzClient::new(
+            MusicBrainzConfig {
+                api_base_url: "http://127.0.0.1:1/ws/2".into(),
+                user_agent: "Tapedeck/1.0 ( your-email@example.com )".into(),
+                rate_limit_per_second: 1000,
+                postgres_url: None,
+                enable_postgres: false,
+            },
+            pool,
+        )
+        .await
+        .unwrap();
+        c.initialize_schema().await.unwrap();
+        c
+    }
+
+    #[tokio::test]
+    async fn a_cached_recording_is_named_with_its_credit() {
+        let c = client().await;
+        let facts = RecordingFacts { title: "Get Lucky".into(), ..Default::default() };
+        c.facts_store("recording", GET_LUCKY, &facts).await;
+        let credits = RecordingCredits {
+            artists: vec![CreditedArtist {
+                name: "Daft Punk".into(),
+                mbid: "056e4f3e-d505-4dad-8ec1-d04f521cbb56".into(),
+                join: String::new(),
+                credited_as: "Daft Punk".into(),
+            }],
+            composers: vec![],
+        };
+        sqlx::query(&crate::sql!(
+            "INSERT INTO mb_credit_cache (recording_mbid, credits, fetched_at) VALUES (?, ?, 0)",
+        ))
+        .bind(GET_LUCKY)
+        .bind(serde_json::to_string(&credits).unwrap())
+        .execute(&c.sqlite_pool)
+        .await
+        .unwrap();
+
+        let known = c.recording_identity(GET_LUCKY).await.expect("the cache knows it");
+        assert_eq!(known.title, "Get Lucky");
+        assert!(known.artists.iter().any(|a| a == "Daft Punk"));
+        assert!(known.names_another_song("Made Up Song"));
+    }
+
+    /// Nothing cached, no mirror, no contact: "can't tell", and no request.
+    /// That `None` is what lets the edit through as before.
+    #[tokio::test]
+    async fn an_instance_that_cannot_ask_cannot_tell() {
+        let c = client().await;
+        assert_eq!(c.recording_identity(GET_LUCKY).await, None);
+    }
+
+    /// A cached title with no cached credit still decides; the message just
+    /// names no one.
+    #[tokio::test]
+    async fn the_title_decides_without_a_credit() {
+        let c = client().await;
+        let facts = RecordingFacts { title: "Get Lucky".into(), ..Default::default() };
+        c.facts_store("recording", GET_LUCKY, &facts).await;
+        let known = c.recording_identity(GET_LUCKY).await.unwrap();
+        assert!(known.artists.is_empty());
+        assert_eq!(known.describe(), "\u{201c}Get Lucky\u{201d}");
+    }
+
+    #[tokio::test]
+    async fn something_that_is_not_an_mbid_is_never_looked_up() {
+        let c = client().await;
+        assert_eq!(c.recording_identity("not-an-id").await, None);
     }
 }
