@@ -4957,6 +4957,14 @@ class TapedeckAPI {
 	async approveAuthorization(body: Record<string, string | null>): Promise<{ redirect_to: string }> {
 		return this.post('/api/v1/oauth/approve', body);
 	}
+	/** Where to send the browser after the user declines — checked by the server. */
+	async denyAuthorization(body: {
+		client_id: string;
+		redirect_uri: string;
+		state: string | null;
+	}): Promise<{ redirect_to: string }> {
+		return this.post('/api/v1/oauth/deny', body);
+	}
 
 	// ── Saved playlists ──
 	async getSavedPlaylists(): Promise<{ playlists: SavedPlaylist[] }> {

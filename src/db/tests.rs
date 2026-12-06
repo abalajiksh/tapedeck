@@ -3042,6 +3042,130 @@ async fn a_rebuild_groups_by_the_gap_and_keeps_the_aggregates_honest() {
     assert_eq!(db.list_sessions(uid, 50, 0).await.unwrap().len(), 2);
 }
 
+/// A rebuild lets other writes in while it runs, and no listen is without a
+/// session at any point in it (#87).
+#[tokio::test]
+async fn a_rebuild_is_written_in_batches_that_are_each_a_whole_history() {
+    let db = testdb().await;
+    let uid = db.create_user("hana", None, "x", "user").await.unwrap();
+
+    // Three batches of sittings, two listens each, 100 minutes apart.
+    let sittings = SESSION_REBUILD_BATCH as u64 * 2 + 50;
+    for n in 0..sittings {
+        for i in 0..2 {
+            let mut p = play(&format!("t{n}-{i}"), "A", 1_000_000 + n * 6_000 + i * 200);
+            p.duration = Some(180);
+            db.save_scrobble(
+                uid,
+                &p,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                ListenDisposition::LIVE,
+            )
+            .await
+            .unwrap();
+        }
+    }
+    let (first, _) = db.rebuild_sessions(uid, 1800).await.unwrap();
+    assert_eq!(first, sittings);
+    let before = db.list_sessions(uid, 1000, 0).await.unwrap();
+
+    // Every listen becomes a sitting of its own, so every batch has listens to
+    // move out of the sittings the first rebuild made.
+    let db = Arc::new(db);
+    let rebuild = tokio::spawn({
+        let db = db.clone();
+        async move { db.rebuild_sessions(uid, 10).await }
+    });
+    let mut seen = HashSet::new();
+    while !rebuild.is_finished() {
+        let (loose, count): (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM scrobbles WHERE session_id IS NULL),
+                    (SELECT COUNT(*) FROM sessions)",
+        )
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(loose, 0, "a listen lost its session partway through");
+        seen.insert(count);
+        sqlx::query("UPDATE users SET display_name = 'H' WHERE id = ?")
+            .bind(uid)
+            .execute(&db.pool)
+            .await
+            .expect("another write waits its turn, and gets one");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let (second, linked) = rebuild.await.unwrap().unwrap();
+    assert_eq!((second, linked), (sittings * 2, sittings * 2));
+    assert!(seen.len() > 1, "the batches were committed one at a time: {seen:?}");
+
+    // The opening half of each split sitting is the sitting it was.
+    let after = db.list_sessions(uid, 1000, 0).await.unwrap();
+    assert_eq!(after.len() as u64, sittings * 2);
+    assert!(after.iter().all(|s| s.track_count == 1 && s.total_duration == 180));
+    let kept: HashSet<i64> = after.iter().map(|s| s.id).collect();
+    assert!(before.iter().all(|s| kept.contains(&s.id)));
+
+    // And folding everything together leaves one, with nothing left over.
+    assert_eq!(db.rebuild_sessions(uid, 24 * 3600).await.unwrap().0, 1);
+    let one = db.list_sessions(uid, 1000, 0).await.unwrap();
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].track_count as u64, sittings * 2);
+}
+
+/// A history imported into a new install is planned as the size it is, on
+/// every connection, without a restart (#87).
+#[tokio::test]
+async fn statistics_refreshed_after_an_import_reach_the_whole_pool() {
+    let db = testdb().await;
+    let uid = db.create_user("hana", None, "x", "user").await.unwrap();
+
+    // Open the whole pool first, so every connection has read the statistics
+    // of an empty database.
+    let mut open = Vec::new();
+    for _ in 0..5 {
+        open.push(db.pool.acquire().await.unwrap());
+    }
+    drop(open);
+
+    let mut tx = db.pool.begin().await.unwrap();
+    for n in 0..3_000i64 {
+        sqlx::query(
+            "INSERT INTO scrobbles (user_id, title, artist, timestamp, source_id, source_name)
+             VALUES (?, ?, 'A', ?, ?, 'import')",
+        )
+        .bind(uid)
+        .bind(format!("t{n}"))
+        .bind(1_000_000 + n * 200)
+        .bind(format!("s{n}"))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    db.refresh_plan_stats().await;
+
+    let mut open = Vec::new();
+    for _ in 0..5 {
+        let mut conn = db.pool.acquire().await.unwrap();
+        let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(
+            "EXPLAIN QUERY PLAN
+             UPDATE scrobbles SET company = 'x' WHERE user_id = 1 AND id IN (1, 2, 3)",
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+        assert!(plan[0].3.contains("PRIMARY KEY"), "planned as an empty table: {}", plan[0].3);
+        open.push(conn);
+    }
+}
+
 #[tokio::test]
 async fn sessions_merge_and_split_and_keep_their_aggregates_honest() {
     let db = testdb().await;
@@ -3274,7 +3398,7 @@ async fn a_token_relays_imports_only_once_it_is_told_to() {
 #[tokio::test]
 async fn disabled_user_cannot_authenticate_by_password_token_or_session() {
     let db = testdb().await;
-    let hash = Database::hash_password("password123").unwrap();
+    let hash = Database::hash_password("password123").await.unwrap();
     let uid = db.create_user("carol", None, &hash, "user").await.unwrap();
     let token = db.create_token(uid, "t", "submit", None, false).await.unwrap();
     let session = db.create_web_session(uid).await.unwrap();
@@ -3295,16 +3419,40 @@ async fn disabled_user_cannot_authenticate_by_password_token_or_session() {
 /// A user must be able to change the password on an account somebody else
 /// created for them, and must not be able to do it without proving they
 /// know the current one.
+/// An unknown username takes as long as a wrong password for a real one:
+/// both run one verify. Measured as a ratio, which survives a slow or
+/// busy machine; before the dummy it was well under one-tenth.
+#[tokio::test]
+async fn an_unknown_username_takes_as_long_as_a_real_one() {
+    let db = testdb().await;
+    let hash = Database::hash_password("right").await.unwrap();
+    db.create_user("carol", None, &hash, "member").await.unwrap();
+    let time = |user: &'static str| {
+        let db = &db;
+        async move {
+            let t = std::time::Instant::now();
+            for _ in 0..3 {
+                assert!(db.authenticate(user, "wrong").await.unwrap().is_none());
+            }
+            t.elapsed().as_secs_f64()
+        }
+    };
+    let real = time("carol").await;
+    let unknown = time("nobody-here").await;
+    let ratio = unknown / real;
+    assert!(ratio > 0.5, "unknown {unknown:.3}s vs real {real:.3}s: ratio {ratio:.2}");
+}
+
 #[tokio::test]
 async fn a_user_can_change_their_own_password_but_only_with_the_old_one() {
     let db = testdb().await;
-    let hash = Database::hash_password("original-pw").unwrap();
+    let hash = Database::hash_password("original-pw").await.unwrap();
     let uid = db.create_user("colin", None, &hash, "user").await.unwrap();
 
     assert!(db.check_user_password(uid, "original-pw").await);
     assert!(!db.check_user_password(uid, "not-the-password").await);
 
-    let next = Database::hash_password("a-better-one").unwrap();
+    let next = Database::hash_password("a-better-one").await.unwrap();
     assert!(db.update_user_password(uid, &next).await.unwrap());
     assert!(db.authenticate("colin", "a-better-one").await.unwrap().is_some());
     assert!(db.authenticate("colin", "original-pw").await.unwrap().is_none());
@@ -3315,7 +3463,7 @@ async fn a_user_can_change_their_own_password_but_only_with_the_old_one() {
 #[tokio::test]
 async fn changing_a_password_drops_the_sessions_opened_with_the_old_one() {
     let db = testdb().await;
-    let hash = Database::hash_password("original-pw").unwrap();
+    let hash = Database::hash_password("original-pw").await.unwrap();
     let uid = db.create_user("colin", None, &hash, "user").await.unwrap();
     let elsewhere = db.create_web_session(uid).await.unwrap();
     assert!(db.validate_session(&elsewhere).await.unwrap().is_some());
@@ -13766,6 +13914,12 @@ async fn chart_ties_rank_by_key_at_any_limit() {
 async fn an_old_preset_table_learns_web_stations() {
     let db = testdb().await;
     let me = db.create_user("ashwin", None, "x", "admin").await.unwrap();
+    // One connection for the whole old shape. Each pooled connection caches
+    // the schema, and a plain CREATE INDEX checks its name against that cache
+    // before noticing it is stale: on a connection last used before the DROP,
+    // the old index still "exists" (flaky in v0.137.0's CI; see
+    // `ddl_on_another_connection_sees_a_stale_schema` below).
+    let mut conn = db.pool.acquire().await.unwrap();
     for stmt in [
         "DROP TABLE radio_presets",
         "CREATE TABLE radio_presets (
@@ -13782,16 +13936,17 @@ async fn an_old_preset_table_learns_web_stations() {
         )",
         "CREATE UNIQUE INDEX idx_radio_presets_station ON radio_presets(user_id, station_id, band)",
     ] {
-        sqlx::query(stmt).execute(&db.pool).await.unwrap();
+        sqlx::query(stmt).execute(&mut *conn).await.unwrap();
     }
     sqlx::query(
         "INSERT INTO radio_presets (user_id, station_id, name, band, dial, position, created_at)
          VALUES (?, 'de0.d3c3', 'MDR KULTUR', 'fm', '94.4', 1, 1000)",
     )
     .bind(me)
-    .execute(&db.pool)
+    .execute(&mut *conn)
     .await
     .unwrap();
+    drop(conn);
 
     db.migrate().await.unwrap();
 
@@ -13813,6 +13968,7 @@ async fn an_old_preset_table_learns_web_stations() {
         .unwrap()
         .expect("a web station can be saved after the upgrade");
     assert_eq!(soma.position, 2);
+    assert!(db.web_presets_supported().await);
     assert!(
         db.add_radio_preset(me, "de0.d3c3", "MDR KULTUR", None, "fm", None, None)
             .await
@@ -13971,4 +14127,303 @@ async fn a_partial_format_is_never_completed_from_another_copy() {
         .await
         .unwrap();
     assert!(!db.fill_quality_blanks(them, bare_id, &flac).await.unwrap());
+}
+
+/// The same listen sent again by the same source (same `source_id`) fills
+/// the stored copy's format blanks too, not just a copy from another path; a
+/// row holding any one quality column is never written over; and the
+/// listen's session average learns the new score (#66).
+#[tokio::test]
+async fn an_exact_duplicate_fills_blanks_and_the_session_follows() {
+    let db = testdb().await;
+    let me = db.setup_admin("tester", None, "x").await.unwrap();
+    let save = |p: Play, q: Option<AudioQuality>| {
+        let db = &db;
+        async move {
+            db.save_scrobble(
+                me,
+                &p,
+                q.as_ref(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let mut first = play("Xtal", "Aphex Twin", 1_700_000_000);
+    first.duration = Some(290);
+    assert!(save(first.clone(), None).await);
+    let (id,): (i64,) =
+        sqlx::query_as("SELECT id FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+    // A session holding just this listen, its average unknown.
+    let (sid,): (i64,) = sqlx::query_as(
+        "INSERT INTO sessions (user_id, started_at, ended_at, track_count, total_duration, updated_at)
+         VALUES (?, 1700000000, 1700000290, 1, 290, 0) RETURNING id",
+    )
+    .bind(me)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE scrobbles SET session_id = ? WHERE id = ?")
+        .bind(sid)
+        .bind(id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let flac = AudioQuality {
+        codec: Some("flac".into()),
+        bit_depth: Some(24),
+        sample_rate: Some(96_000),
+        is_lossless: Some(true),
+        quality_score: Some(90.0),
+        ..Default::default()
+    };
+    assert!(!save(first.clone(), Some(flac.clone())).await, "still a duplicate");
+    let (codec,): (Option<String>,) = sqlx::query_as("SELECT codec FROM scrobbles WHERE id = ?")
+        .bind(id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(codec.as_deref(), Some("flac"), "the exact copy filled the blanks");
+    let (avg,): (Option<f64>,) =
+        sqlx::query_as("SELECT avg_quality_score FROM sessions WHERE id = ?")
+            .bind(sid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(avg, Some(90.0), "the session's average followed");
+
+    // A row with only a channel count (or a delivery codec, or is_lossless)
+    // keeps it: every column the fill writes must be blank.
+    for (n, (col, val)) in [("channels", "2"), ("delivery_codec", "'opus'"), ("is_lossless", "0")]
+        .into_iter()
+        .enumerate()
+    {
+        let mut p = play("Tha", "Aphex Twin", 1_700_010_000 + 10_000 * n as u64);
+        p.source_id = format!("partial-{col}");
+        assert!(save(p.clone(), None).await);
+        let (pid,): (i64,) = sqlx::query_as("SELECT id FROM scrobbles WHERE source_id = ?")
+            .bind(&p.source_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        sqlx::query(&format!("UPDATE scrobbles SET {col} = {val} WHERE id = ?"))
+            .bind(pid)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        assert!(!db.fill_quality_blanks(me, pid, &flac).await.unwrap(), "{col}");
+        let (codec,): (Option<String>,) =
+            sqlx::query_as("SELECT codec FROM scrobbles WHERE id = ?")
+                .bind(pid)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        assert_eq!(codec, None, "{col} kept the row from being filled");
+    }
+}
+
+/// Anonymous OAuth clients nothing came of are forgotten after a day; one a
+/// person connected through, one with a code pending, one identified by its
+/// own URL, and a fresh one all stay (#73).
+#[tokio::test]
+async fn unclaimed_oauth_clients_are_purged_and_claimed_ones_kept() {
+    let db = testdb().await;
+    let me = db.create_user("ashwin", None, "x", "admin").await.unwrap();
+    for id in ["tdc_stale", "tdc_connected", "tdc_pending", "tdc_fresh"] {
+        db.register_oauth_client(id, "e2e", "[\"https://c.example/cb\"]", false).await.unwrap();
+    }
+    db.register_oauth_client("https://c.example/meta.json", "cimd", "[]", true).await.unwrap();
+    // Everything but the fresh one was registered two days ago.
+    sqlx::query(
+        "UPDATE oauth_clients SET created_at = created_at - 172800 WHERE client_id <> 'tdc_fresh'",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    db.create_mcp_connection(me, "claude", "read", Some("tdc_connected"), None).await.unwrap();
+    db.create_oauth_code("tdc_pending", me, "https://c.example/cb", "read", "x", None, 600)
+        .await
+        .unwrap();
+    assert_eq!(db.count_unclaimed_oauth_clients().await.unwrap(), 3, "stale, pending, fresh");
+
+    let cutoff = Database::now_secs() - 86_400;
+    assert_eq!(db.purge_unclaimed_oauth_clients(cutoff).await.unwrap(), 1);
+    assert!(db.get_oauth_client("tdc_stale").await.unwrap().is_none());
+    for kept in ["tdc_connected", "tdc_pending", "tdc_fresh", "https://c.example/meta.json"] {
+        assert!(db.get_oauth_client(kept).await.unwrap().is_some(), "{kept}");
+    }
+    assert_eq!(db.count_unclaimed_oauth_clients().await.unwrap(), 2);
+}
+
+/// An upgrade that can't complete leaves FM and DAB working and refuses a web
+/// station with a reason, not a CHECK failure (#65); the next start completes
+/// it.
+#[tokio::test]
+async fn a_failed_preset_upgrade_refuses_web_stations_with_a_reason() {
+    let db = testdb().await;
+    let me = db.create_user("ashwin", None, "x", "admin").await.unwrap();
+    assert!(db.web_presets_supported().await, "a fresh database holds web stations");
+    let mut conn = db.pool.acquire().await.unwrap();
+    for stmt in [
+        "DROP TABLE radio_presets",
+        "CREATE TABLE radio_presets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            station_id TEXT NOT NULL, name TEXT NOT NULL, short_name TEXT,
+            band TEXT NOT NULL CHECK (band IN ('fm','dab')),
+            dial TEXT, city TEXT, position INTEGER NOT NULL, created_at INTEGER NOT NULL
+        )",
+        // In the way of the rebuild's CREATE TABLE: the upgrade fails.
+        "CREATE TABLE radio_presets_new (x INTEGER)",
+    ] {
+        sqlx::query(stmt).execute(&mut *conn).await.unwrap();
+    }
+    drop(conn);
+
+    db.migrate().await.unwrap();
+    assert!(!db.web_presets_supported().await);
+    let web = NewWebStation {
+        station_id: "web-0123456789ab",
+        name: "Groove Salad",
+        stream_url: "https://a.example/s",
+        homepage: None,
+        logo: None,
+    };
+    let refused = db.add_web_preset(me, &web).await.unwrap_err();
+    assert!(
+        matches!(&refused, sqlx::Error::Protocol(m) if m == WEB_PRESETS_UNAVAILABLE),
+        "{refused}"
+    );
+    assert!(
+        db.add_radio_preset(me, "de0.d3c3", "MDR KULTUR", None, "fm", Some("94.4"), None)
+            .await
+            .unwrap()
+            .is_some(),
+        "FM still saves"
+    );
+
+    // What was in the way is gone; the next start completes the upgrade.
+    sqlx::query("DROP TABLE radio_presets_new").execute(&db.pool).await.unwrap();
+    db.migrate().await.unwrap();
+    assert!(db.web_presets_supported().await);
+    assert!(db.add_web_preset(me, &web).await.unwrap().is_some());
+    assert_eq!(db.radio_presets(me).await.unwrap().len(), 2, "the FM preset came through");
+}
+
+/// Why the test above keeps to one connection, and why every index the
+/// migrations create says IF NOT EXISTS: SQLite checks a plain CREATE INDEX's
+/// name against the connection's cached schema, which another connection's
+/// DROP TABLE has made stale; IF NOT EXISTS verifies the schema first and does
+/// the right thing.
+#[tokio::test]
+async fn ddl_on_another_connection_sees_a_stale_schema() {
+    let db = testdb().await;
+    let mut a = db.pool.acquire().await.unwrap();
+    let mut b = db.pool.acquire().await.unwrap();
+    for c in [&mut a, &mut b] {
+        sqlx::query("SELECT 1 FROM radio_presets LIMIT 1").execute(&mut **c).await.unwrap();
+    }
+    sqlx::query("DROP TABLE radio_presets").execute(&mut *a).await.unwrap();
+    sqlx::query("CREATE TABLE radio_presets (id INTEGER PRIMARY KEY, user_id INTEGER, station_id TEXT, band TEXT)")
+        .execute(&mut *a)
+        .await
+        .unwrap();
+    let index = "idx_radio_presets_station ON radio_presets(user_id, station_id, band)";
+    let plain = sqlx::query(&format!("CREATE UNIQUE INDEX {index}")).execute(&mut *b).await;
+    assert!(plain.is_err_and(|e| e.to_string().contains("already exists")));
+    sqlx::query(&format!("CREATE UNIQUE INDEX IF NOT EXISTS {index}"))
+        .execute(&mut *b)
+        .await
+        .unwrap();
+    let (n,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_radio_presets_station'",
+    )
+    .fetch_one(&mut *a)
+    .await
+    .unwrap();
+    assert_eq!(n, 1, "IF NOT EXISTS created it on the new table");
+}
+
+/// A preset edit writes only the fields it names (#64). It used to read the
+/// row and write every field back, so a rename overlapping a logo change put
+/// the old logo back. A trigger records every write to a column, whatever the
+/// value, which is what makes "never touched" observable.
+#[tokio::test]
+async fn a_preset_edit_writes_only_the_fields_it_names() {
+    let db = testdb().await;
+    let me = db.create_user("ashwin", None, "x", "admin").await.unwrap();
+    let web = db
+        .add_web_preset(
+            me,
+            &NewWebStation {
+                station_id: "web-0123456789ab",
+                name: "Groove Salad",
+                stream_url: "https://a.example/s",
+                homepage: Some("https://soma.example"),
+                logo: Some("https://soma.example/logo.png"),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let fm = db
+        .add_radio_preset(me, "de0.d3c3", "MDR KULTUR", None, "fm", Some("94.4"), Some("Leipzig"))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut conn = db.pool.acquire().await.unwrap();
+    for stmt in [
+        "CREATE TABLE preset_writes (col TEXT)",
+        "CREATE TRIGGER w_name AFTER UPDATE OF name ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('name'); END",
+        "CREATE TRIGGER w_home AFTER UPDATE OF homepage ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('homepage'); END",
+        "CREATE TRIGGER w_logo AFTER UPDATE OF logo ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('logo'); END",
+        "CREATE TRIGGER w_dial AFTER UPDATE OF dial ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('dial'); END",
+        "CREATE TRIGGER w_city AFTER UPDATE OF city ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('city'); END",
+        "CREATE TRIGGER w_pos AFTER UPDATE OF position ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('position'); END",
+    ] {
+        sqlx::query(stmt).execute(&mut *conn).await.unwrap();
+    }
+    drop(conn);
+    let writes = || async {
+        let rows: Vec<(String,)> =
+            sqlx::query_as("SELECT col FROM preset_writes").fetch_all(&db.pool).await.unwrap();
+        sqlx::query("DELETE FROM preset_writes").execute(&db.pool).await.unwrap();
+        rows.into_iter().map(|(c,)| c).collect::<Vec<_>>()
+    };
+
+    let rename =
+        WebStationChange { name: Some("Groove Salad (SomaFM)"), homepage: None, logo: None };
+    assert!(db.update_web_preset(me, web.id, &rename).await.unwrap());
+    assert_eq!(writes().await, ["name"]);
+
+    let clear_logo = WebStationChange { name: None, homepage: None, logo: Some(None) };
+    assert!(db.update_web_preset(me, web.id, &clear_logo).await.unwrap());
+    assert_eq!(writes().await, ["logo"]);
+    let now = db.radio_preset(me, web.id).await.unwrap().unwrap();
+    assert_eq!(now.name, "Groove Salad (SomaFM)");
+    assert_eq!(now.homepage.as_deref(), Some("https://soma.example"));
+    assert_eq!(now.logo, None);
+
+    assert!(db.update_radio_preset(me, fm.id, None, None, Some(7)).await.unwrap());
+    assert_eq!(writes().await, ["position"]);
+    assert!(db.update_radio_preset(me, fm.id, Some(Some("95.8")), None, None).await.unwrap());
+    assert_eq!(writes().await, ["dial"]);
+    let fm = db.radio_preset(me, fm.id).await.unwrap().unwrap();
+    assert_eq!(
+        (fm.dial.as_deref(), fm.city.as_deref(), fm.position),
+        (Some("95.8"), Some("Leipzig"), 7)
+    );
+
+    // An FM preset is not a web preset; another user's preset is nobody's.
+    assert!(!db.update_web_preset(me, fm.id, &rename).await.unwrap());
+    assert!(!db.update_radio_preset(me + 1, fm.id, None, None, Some(1)).await.unwrap());
+    assert!(writes().await.is_empty());
 }

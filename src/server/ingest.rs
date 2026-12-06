@@ -413,7 +413,7 @@ pub async fn submit_listens(
             info_ref.and_then(|ai| ai.skipped).unwrap_or(false),
         );
 
-        let duration = info_ref.and_then(|ai| ai.duration_ms).map(|ms| (ms / 1000) as u64);
+        let duration = info_ref.and_then(AdditionalInfo::duration_secs);
         let track_number = info_ref.and_then(|ai| ai.track_number);
 
         // Pre-populate MBIDs. A submitting client puts them in `additional_info`
@@ -546,19 +546,10 @@ pub async fn submit_listens(
             }
             ListenType::PlayingNow => false,
         };
-        let mut witnessed_by = None;
-        if live && !quality.has_data() {
-            if let Some((seen, source)) = state.now_playing.witnessed_quality(user.user_id, &play) {
-                quality = seen;
-                // Every polled source scores its own report today; this keeps
-                // the session's score honest if one ever stops.
-                if quality.quality_score.is_none() {
-                    quality.compute_score();
-                }
-                witnessed_by = Some(source);
-            }
-        }
-        let quality_opt = if quality.has_data() { Some(&quality) } else { None };
+        let witnessed_by = borrow_witnessed_quality(&mut quality, live, || {
+            state.now_playing.witnessed_quality(user.user_id, &play)
+        });
+        let quality_opt = if quality.is_blank() { None } else { Some(&quality) };
 
         // ── Phase 2: Resolve device ──
         // `upsert_device` writes (it bumps `last_seen` and `total_listens`), so
@@ -1127,6 +1118,29 @@ fn ingest_source_id(user_id: i64, timestamp: i64, track_name: &str, skipped: boo
     format!("ingest-{}-{}-{}{}", user_id, timestamp, track_name, if skipped { "-skip" } else { "" })
 }
 
+/// Fill a live listen's format from what one of the user's polled sources
+/// witnessed, when the client sent **no** format field at all; returns the
+/// witnessing source. A report naming only a bit depth or only `is_lossless`
+/// is the client's claim and stands as sent (#67): `has_data` asks whether
+/// there is enough to score, not whether anything was said.
+fn borrow_witnessed_quality(
+    quality: &mut AudioQuality,
+    live: bool,
+    witness: impl FnOnce() -> Option<(AudioQuality, String)>,
+) -> Option<String> {
+    if !live || !quality.is_blank() {
+        return None;
+    }
+    let (seen, source) = witness()?;
+    *quality = seen;
+    // Every polled source scores its own report today; this keeps the
+    // session's score honest if one ever stops.
+    if quality.quality_score.is_none() {
+        quality.compute_score();
+    }
+    Some(source)
+}
+
 /// What the client said about the audio, made fit to store and to score.
 ///
 /// Three steps that were inline in the handler, which is where the untested
@@ -1195,6 +1209,52 @@ mod relay_tests {
 
     const NOW: i64 = 1_800_000_000;
     const DAY: i64 = 24 * 60 * 60;
+
+    fn plex_flac() -> Option<(AudioQuality, String)> {
+        let mut q = AudioQuality {
+            codec: Some("flac".into()),
+            bit_depth: Some(24),
+            sample_rate: Some(96_000),
+            ..Default::default()
+        };
+        q.fill_classification();
+        Some((q, "Plex".into()))
+    }
+
+    /// A client that named any format field keeps it, and no witness is
+    /// asked for; only a listen that said nothing borrows one (#67).
+    #[test]
+    fn a_partial_report_is_never_swapped_for_a_witness() {
+        for sent in [
+            AudioQuality { bit_depth: Some(16), ..Default::default() },
+            AudioQuality { is_lossless: Some(false), ..Default::default() },
+            AudioQuality { channels: Some(2), ..Default::default() },
+        ] {
+            let mut q = sent.clone();
+            let by = borrow_witnessed_quality(&mut q, true, || {
+                panic!("no witness for a partial report")
+            });
+            assert_eq!(by, None);
+            assert_eq!(
+                (q.bit_depth, q.is_lossless, q.channels),
+                (sent.bit_depth, sent.is_lossless, sent.channels)
+            );
+            assert!(!q.is_blank(), "and it is filed, not dropped");
+        }
+
+        let mut q = AudioQuality::default();
+        assert_eq!(borrow_witnessed_quality(&mut q, true, plex_flac).as_deref(), Some("Plex"));
+        assert_eq!(q.codec.as_deref(), Some("flac"));
+        assert!(q.quality_score.is_some(), "scored when the witness was not");
+
+        let mut q = AudioQuality::default();
+        assert_eq!(
+            borrow_witnessed_quality(&mut q, false, plex_flac),
+            None,
+            "never for a backfill"
+        );
+        assert!(q.is_blank());
+    }
 
     /// The default, and the one that must never regress: an `import` from a
     /// client nobody has vouched for is stored and never forwarded, however

@@ -26,18 +26,20 @@
 
 use crate::logging::OrWarn;
 use axum::{
-    extract::{Path, State},
+    extract::{ConnectInfo, Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Json},
     routing::{get, post},
     Router,
 };
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing::{info, warn};
 use utoipa::ToSchema;
 
 use super::auth::AuthUser;
+use super::forwarded::ProxyTrust;
 use super::models::{ErrorResponse, OkResponse};
 use super::AppState;
 use crate::db::{Database, PairingApproval, PairingPoll};
@@ -67,25 +69,14 @@ fn err(code: u16, msg: impl Into<String>) -> axum::response::Response {
 /// header is right too: that is the name the client used to reach us, which is
 /// the name that will work for whoever reads the screen.
 fn verification_uri(state: &AppState, headers: &HeaderMap) -> String {
-    build_verification_uri(state.trust_proxy, headers)
+    build_verification_uri(state.proxy, headers)
 }
 
-fn build_verification_uri(trust_proxy: bool, headers: &HeaderMap) -> String {
-    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
-    // A forwarded header may be a comma-separated chain; the first hop is the
-    // client's.
-    let first = |v: &str| v.split(',').next().unwrap_or("").trim().to_string();
-
-    let scheme = trust_proxy
-        .then(|| header("x-forwarded-proto").map(first))
-        .flatten()
-        .filter(|s| s == "http" || s == "https")
-        .unwrap_or_else(|| "http".into());
-
-    let host = trust_proxy
-        .then(|| header("x-forwarded-host").map(first))
-        .flatten()
-        .or_else(|| header("host").map(str::to_string))
+fn build_verification_uri(proxy: ProxyTrust, headers: &HeaderMap) -> String {
+    let scheme = proxy.scheme(headers).unwrap_or_else(|| "http".into());
+    let host = proxy
+        .host(headers)
+        .or_else(|| headers.get("host").and_then(|v| v.to_str().ok()).map(str::to_string))
         .filter(|h| !h.is_empty());
 
     match host {
@@ -96,17 +87,10 @@ fn build_verification_uri(trust_proxy: bool, headers: &HeaderMap) -> String {
     }
 }
 
-/// The client's address, for rate limiting. Mirrors the login endpoint: the
-/// forwarded header is only believed behind a proxy the operator has declared.
-fn client_key(state: &AppState, headers: &HeaderMap) -> String {
-    if state.trust_proxy {
-        if let Some(fwd) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-            if let Some(first) = fwd.split(',').next() {
-                return first.trim().to_string();
-            }
-        }
-    }
-    "pairing".to_string()
+/// The client's address, for rate limiting: the socket's, or what the trusted
+/// proxies appended to `X-Forwarded-For` (`server::forwarded`, #72).
+fn client_key(state: &AppState, headers: &HeaderMap, peer: SocketAddr) -> String {
+    state.proxy.client_ip(headers, peer.ip())
 }
 
 /// Both fields are optional, and so is the body.
@@ -196,11 +180,12 @@ fn requested_scopes(asked: Option<&str>) -> String {
 )]
 pub async fn start(
     State(state): State<Arc<AppState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     starter: Option<AuthUser>,
     headers: HeaderMap,
     body: Option<Json<StartBody>>,
 ) -> impl IntoResponse {
-    let key = format!("pair-start:{}", client_key(&state, &headers));
+    let key = format!("pair-start:{}", client_key(&state, &headers, peer));
     if let Some(retry) = state.login_limiter.blocked_for(&key) {
         return err(429, format!("Too many pairing attempts. Try again in {retry}s"));
     }
@@ -286,7 +271,7 @@ mod tests {
     fn the_verification_uri_is_somewhere_you_can_actually_go() {
         let plain = hdrs(&[("host", "tapedeck.lan:8080")]);
         assert_eq!(
-            build_verification_uri(false, &plain),
+            build_verification_uri(ProxyTrust::NONE, &plain),
             "http://tapedeck.lan:8080/settings#tokens"
         );
 
@@ -295,11 +280,11 @@ mod tests {
         // applies to the session cookie.
         let proxied = hdrs(&[
             ("host", "127.0.0.1:8080"),
-            ("x-forwarded-proto", "https,http"),
+            ("x-forwarded-proto", "https"),
             ("x-forwarded-host", "music.example.com"),
         ]);
         assert_eq!(
-            build_verification_uri(true, &proxied),
+            build_verification_uri(ProxyTrust::new(true, 1), &proxied),
             "https://music.example.com/settings#tokens"
         );
 
@@ -307,12 +292,12 @@ mod tests {
         // be ignored — otherwise anyone could make the device display a host
         // of their choosing.
         assert_eq!(
-            build_verification_uri(false, &proxied),
+            build_verification_uri(ProxyTrust::NONE, &proxied),
             "http://127.0.0.1:8080/settings#tokens"
         );
 
         // No Host at all: a path is still better than nothing.
-        assert_eq!(build_verification_uri(false, &hdrs(&[])), "/settings#tokens");
+        assert_eq!(build_verification_uri(ProxyTrust::NONE, &hdrs(&[])), "/settings#tokens");
     }
 }
 
@@ -374,10 +359,11 @@ pub struct PairingPending {
 )]
 pub async fn poll(
     State(state): State<Arc<AppState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Json(body): Json<PollBody>,
 ) -> impl IntoResponse {
-    let key = format!("pair-poll:{}", client_key(&state, &headers));
+    let key = format!("pair-poll:{}", client_key(&state, &headers, peer));
     if let Some(retry) = state.login_limiter.blocked_for(&key) {
         return err(429, format!("Polling too fast. Try again in {retry}s"));
     }

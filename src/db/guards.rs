@@ -47,6 +47,11 @@ use std::path::PathBuf;
 /// A reason is mandatory. "It looked fine" is not one — every entry here is a
 /// claim that the query is *not* about how much someone listened.
 const EXEMPT: &[(&str, &str)] = &[
+    (
+        "fill_quality_blanks",
+        "reads the session of the one row it just wrote, by id, to recompute \
+         that session; not a count of anything",
+    ),
     // ── Dedup: a skipped listen still occupies its source_id ──────────────
     (
         "existing_id",
@@ -167,7 +172,7 @@ const EXEMPT: &[(&str, &str)] = &[
                      a session to one",
     ),
     ("list_sessions", "the session list, joined on session_id — same reason"),
-    ("recompute_session", "recomputes a session's aggregates from its own rows"),
+    ("recompute_session_on", "recomputes a session's aggregates from its own rows"),
     ("session_scrobbles", "one session's listens by session_id"),
     (
         "session_has_a_gap",

@@ -32,7 +32,8 @@
 	 * because `/api/get` returns one record with no version history. Both would
 	 * be controls over data that does not exist.
 	 */
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount } from 'svelte';
+	import { lifetime } from '#lib/lifetime.js';
 	import { page } from '#lib/page.js';
 	import { api, lyricKey, romanOriginal } from '#lib/api.js';
 	import type { LyricDoc, LyricLine } from '#lib/api.js';
@@ -131,7 +132,6 @@
 	/** Set by pointing at a line by hand: the deck stops driving the cursor, or
 	 *  the next tick would drag the reader back and it would look broken. */
 	let steering = false;
-	let unwatch: (() => void) | undefined;
 
 	const clean = (e: unknown) => String(e).replace(/^API \d+: /, '');
 
@@ -330,6 +330,7 @@
 	 *  below re-run — they cannot see time passing on their own. */
 	let handTick = 0;
 	let handTimer: ReturnType<typeof setInterval> | null = null;
+	const life = lifetime();
 	let handKey = '';
 	let dragging = false;
 	let trackEl: HTMLDivElement;
@@ -368,14 +369,13 @@
 
 	function startTimer() {
 		if (handTimer) return;
-		handTimer = setInterval(() => {
+		handTimer = life.every(() => {
 			handTick++;
 			if (hand?.from != null && handNow() >= handScale) pauseHand();
 		}, 250);
 	}
 	function stopTimer() {
-		if (handTimer) clearInterval(handTimer);
-		handTimer = null;
+		handTimer = life.stop(handTimer);
 	}
 	function dropHand() {
 		hand = null;
@@ -718,15 +718,12 @@
 		else await loadAddressed();
 		wanted = live ? (doc ? lyricKey(doc.artist, doc.title) : '') : addressed;
 		ready = true;
-		unwatch = watchNowPlaying();
-	});
-
-	// An async `onMount` returns a promise, which Svelte cannot use as a
-	// teardown — so the watch would outlive the page and hold the shared poll
-	// open for ever. Released here instead, the same trap v0.80.0 records.
-	onDestroy(() => {
-		unwatch?.();
-		stopTimer();
+		// Not returned from here: an async `onMount` returns a promise, which
+		// Svelte cannot use as a teardown, so the watch would hold the shared
+		// poll open for ever (the trap v0.80.0 records). Held by `life`, which
+		// also releases it at once if the page was left while the first load
+		// was still out (#75).
+		life.hold(watchNowPlaying());
 	});
 </script>
 

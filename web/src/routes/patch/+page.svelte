@@ -6,7 +6,8 @@
 	// Everything here is **local**: both ends of every patch are accounts on this
 	// instance, so nothing is signed and nothing is delivered. Outbound delivery
 	// is the whole of what is left of the phase.
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount } from 'svelte';
+	import { lifetime } from '#lib/lifetime.js';
 	import { api, humanError } from '#lib/api.js';
 	import type {
 		SentSitting,
@@ -870,16 +871,17 @@
 		// would otherwise learn one had arrived. Only while a sitting is
 		// running — there is nothing to poll for otherwise.
 		//
-		// Cleared in `onDestroy` rather than returned from here: an *async*
-		// `onMount` returns a promise, and Svelte cannot use that as a teardown
-		// — the timer would outlive the page and keep polling forever.
-		timer = setInterval(() => {
+		// Through `life` rather than returned from here: an *async* `onMount`
+		// returns a promise, which Svelte cannot use as a teardown, and a page
+		// left before the loads above finish has already been destroyed — a
+		// bare interval started now would poll forever (#75).
+		life.every(() => {
 			if (spool) void loadSpool();
 		}, 15000);
 		// The elapsed clock. Separate from the poll because it is a second a
 		// tick rather than fifteen, and it assigns only while a sitting is
 		// open — an idle page re-renders nothing.
-		tick = setInterval(() => {
+		life.every(() => {
 			if (spool) nowSec = Math.floor(Date.now() / 1000);
 			// The strip's bars are extrapolated between polls, the same way the
 			// dashboard deck does it — otherwise a progress bar only moves every
@@ -888,21 +890,14 @@
 		}, 1000);
 		// Only on the Reel, where the strip is drawn. Somebody reading the
 		// Instance tab does not need the registry polled at them.
-		liveTimer = setInterval(() => {
+		life.every(() => {
 			if (tab === 'reel') void loadLive();
 		}, LIVE_POLL_MS);
 	});
 
 	const LIVE_POLL_MS = 10_000;
 	let livesSec = Math.floor(Date.now() / 1000);
-	let timer: ReturnType<typeof setInterval> | undefined;
-	let tick: ReturnType<typeof setInterval> | undefined;
-	let liveTimer: ReturnType<typeof setInterval> | undefined;
-	onDestroy(() => {
-		clearInterval(timer);
-		clearInterval(tick);
-		clearInterval(liveTimer);
-	});
+	const life = lifetime();
 
 	/**
 	 * Where the bar is *now*, extrapolated from the last poll.

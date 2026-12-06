@@ -546,6 +546,54 @@ impl AudioQuality {
             || self.bitrate.is_some()
             || self.sample_rate.is_some()
     }
+
+    /// Whether the report says nothing at all. Unlike [`Self::has_data`],
+    /// which asks whether there is enough to score, this is every field: a
+    /// client that sent only a bit depth or only `is_lossless` made a claim,
+    /// and that claim is filed and never swapped for another source's (#67).
+    pub fn is_blank(&self) -> bool {
+        // Destructured so that a new field cannot be left out of this test.
+        let Self {
+            format_type,
+            codec,
+            bitrate,
+            sample_rate,
+            bit_depth,
+            channels,
+            container,
+            is_lossless,
+            dsd_rate,
+            dsd_multiplier,
+            delivery_codec,
+            delivery_bitrate,
+            delivery_sample_rate,
+            delivery_bit_depth,
+            source_quality,
+            dsd_to_pcm_converted,
+            is_transcoded,
+            transcode_reason,
+            // Derived, never sent.
+            quality_score: _,
+        } = self;
+        format_type.is_none()
+            && codec.is_none()
+            && bitrate.is_none()
+            && sample_rate.is_none()
+            && bit_depth.is_none()
+            && channels.is_none()
+            && container.is_none()
+            && is_lossless.is_none()
+            && dsd_rate.is_none()
+            && dsd_multiplier.is_none()
+            && delivery_codec.is_none()
+            && delivery_bitrate.is_none()
+            && delivery_sample_rate.is_none()
+            && delivery_bit_depth.is_none()
+            && source_quality.is_none()
+            && dsd_to_pcm_converted.is_none()
+            && is_transcoded.is_none()
+            && transcode_reason.is_none()
+    }
 }
 
 // ── Phase 2: Signal Chains ──
@@ -892,6 +940,51 @@ impl PublicNpFields {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Any one field sent makes a report not blank; only the derived score
+    /// does not (#67).
+    #[test]
+    fn a_report_with_any_one_field_is_not_blank() {
+        assert!(AudioQuality::default().is_blank());
+        let scored = AudioQuality { quality_score: Some(80.0), ..Default::default() };
+        assert!(scored.is_blank(), "the score is derived, not sent");
+        let s = || Some("x".to_string());
+        let one: Vec<(&str, AudioQuality)> = vec![
+            ("format_type", AudioQuality { format_type: s(), ..Default::default() }),
+            ("codec", AudioQuality { codec: s(), ..Default::default() }),
+            ("bitrate", AudioQuality { bitrate: Some(320), ..Default::default() }),
+            ("sample_rate", AudioQuality { sample_rate: Some(44_100), ..Default::default() }),
+            ("bit_depth", AudioQuality { bit_depth: Some(24), ..Default::default() }),
+            ("channels", AudioQuality { channels: Some(2), ..Default::default() }),
+            ("container", AudioQuality { container: s(), ..Default::default() }),
+            ("is_lossless", AudioQuality { is_lossless: Some(false), ..Default::default() }),
+            ("dsd_rate", AudioQuality { dsd_rate: Some(2_822_400), ..Default::default() }),
+            ("dsd_multiplier", AudioQuality { dsd_multiplier: Some(64), ..Default::default() }),
+            ("delivery_codec", AudioQuality { delivery_codec: s(), ..Default::default() }),
+            (
+                "delivery_bitrate",
+                AudioQuality { delivery_bitrate: Some(990), ..Default::default() },
+            ),
+            (
+                "delivery_sample_rate",
+                AudioQuality { delivery_sample_rate: Some(48_000), ..Default::default() },
+            ),
+            (
+                "delivery_bit_depth",
+                AudioQuality { delivery_bit_depth: Some(24), ..Default::default() },
+            ),
+            ("source_quality", AudioQuality { source_quality: s(), ..Default::default() }),
+            (
+                "dsd_to_pcm_converted",
+                AudioQuality { dsd_to_pcm_converted: Some(true), ..Default::default() },
+            ),
+            ("is_transcoded", AudioQuality { is_transcoded: Some(false), ..Default::default() }),
+            ("transcode_reason", AudioQuality { transcode_reason: s(), ..Default::default() }),
+        ];
+        for (field, q) in one {
+            assert!(!q.is_blank(), "{field} alone");
+        }
+    }
 
     /// `active-mobile` is one spelling everywhere: what is stored, what is
     /// served, and what a save may send — and the underscore form a client

@@ -327,11 +327,18 @@
 	}
 
 	async function load() {
+		// Album → "more from this artist" → another album, clicked quickly:
+		// a slow answer for the first must not land under the second's URL,
+		// where love and cover upload would act on the wrong record (#77).
+		const want = id;
 		loading = true;
 		error = '';
 		try {
-			album = await api.getAlbum(id);
+			const a = await api.getAlbum(want);
+			if (want !== id) return;
+			album = a;
 		} catch (e) {
+			if (want !== id) return;
 			error = errorText(e) || 'Could not load this album';
 		}
 		loading = false;

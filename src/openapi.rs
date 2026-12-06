@@ -319,7 +319,8 @@ fn security_schemes(doc: &mut OpenApi) {
                 "td_session",
                 "Set by `POST /api/v1/auth/login`. `HttpOnly`, `SameSite=Lax`, and\n\
                  `Secure` when the instance can tell the browser used HTTPS (derived\n\
-                 from `X-Forwarded-Proto`, and only trusted when `trust_proxy` is set —\n\
+                 from `X-Forwarded-Proto`, trusted only when `trust_proxy` is set and\n\
+                 only as far as the declared proxy hops vouch for it —\n\
                  behind a tunnel the origin sees plain HTTP while the client is on TLS).\n\
                  Expires hard at 7 days with no sliding renewal.",
             ))),

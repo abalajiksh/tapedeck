@@ -82,7 +82,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.137.0
+  version: 0.137.3
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -285,7 +285,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '429':
-          description: Too many failed attempts from this address. `Retry-After` says how long to wait.
+          description: Too many failed attempts from this address, or on this account. `Retry-After` says how long to wait.
           content:
             application/json:
               schema:
@@ -2838,9 +2838,9 @@ paths:
         exists.
 
         The registry is in memory, so a job is lost if the process restarts.
-        That is safe rather than merely tolerable: the rebuild is one
-        transaction, so a process that dies mid-pass rolls back instead of
-        leaving half a regrouping behind — only the progress report is lost.
+        That is safe: the rebuild is written in batches, and every listen has a
+        session after each one. A process that dies partway leaves the older part
+        of the history regrouped and the rest as it was; start it again to finish.
       operationId: rebuild_status
       parameters:
       - name: job_id
@@ -9709,7 +9709,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/ClientRegistered'
         '400':
-          description: A redirect_uri was missing or not acceptable.
+          description: A redirect_uri was missing or not acceptable, or there were more than ten.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+        '413':
+          description: The registration was larger than 32 KiB.
+        '429':
+          description: Too many registrations from this address in the last hour, or too many clients nothing has connected through yet. `Retry-After` says how long to wait.
           content:
             application/json:
               schema:
@@ -9786,6 +9794,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthorizeInfo'
+        '400':
+          description: 'invalid_request: the redirect_uri is not one this client registered, or not one Tapedeck will send a browser to.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -9824,6 +9838,40 @@ paths:
                 $ref: '#/components/schemas/Approved'
         '400':
           description: invalid_client, invalid_request or invalid_target.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/oauth/deny:
+    post:
+      tags:
+      - OAuth
+      summary: The user said no.
+      description: |-
+        Session-only. Answers where to send the browser: the client's own
+        `redirect_uri` with `error=access_denied`, so the client can say it was
+        declined rather than wait. The `redirect_uri` is checked against the
+        client's registration exactly as `approve` checks it — the consent page
+        used to build this address itself from its own query string, which let a
+        crafted link send a "Deny" anywhere, `javascript:` included.
+      operationId: oauth_deny
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OAuthDenial'
+        required: true
+      responses:
+        '200':
+          description: Where to send the browser next.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Approved'
+        '400':
+          description: invalid_client or invalid_request.
           content:
             application/json:
               schema:
@@ -11283,6 +11331,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503':
+          description: This database's upgrade to web stations did not complete; FM and DAB presets work.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       security:
       - apiToken:
         - write
@@ -11317,6 +11371,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '503':
+          description: This database's upgrade to web stations did not complete; FM and DAB presets work.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       security:
       - apiToken:
         - write
@@ -13709,6 +13769,11 @@ components:
           - integer
           - string
           - 'null'
+        duration:
+          type:
+          - integer
+          - string
+          - 'null'
         isrc:
           type:
           - string
@@ -15840,8 +15905,9 @@ components:
           items:
             type: string
           description: |-
-            At least one. `https`, loopback `http`, or a private-use scheme; no
-            fragment.
+            One to ten, each at most 2,048 bytes. `https`, loopback `http`, or a
+            private-use scheme; no fragment.
+          maxItems: 10
           minItems: 1
     Collection:
       type: object
@@ -22534,6 +22600,21 @@ components:
           type:
           - string
           - 'null'
+    OAuthDenial:
+      type: object
+      description: The authorization request being declined.
+      required:
+      - client_id
+      - redirect_uri
+      properties:
+        client_id:
+          type: string
+        redirect_uri:
+          type: string
+        state:
+          type:
+          - string
+          - 'null'
     OAuthError:
       type: object
       description: An OAuth error, as RFC 6749 shapes it.
@@ -26864,7 +26945,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ServerStationList'
-          description: One entry per Navidrome source you have, enabled or not.
+          description: |-
+            One entry per enabled Navidrome source you have. A disabled source is
+            left alone: switching it off stops Tapedeck signing in with it.
     ServiceImport:
       type: object
       required:
@@ -31734,7 +31817,8 @@ components:
       description: |-
         Set by `POST /api/v1/auth/login`. `HttpOnly`, `SameSite=Lax`, and
         `Secure` when the instance can tell the browser used HTTPS (derived
-        from `X-Forwarded-Proto`, and only trusted when `trust_proxy` is set —
+        from `X-Forwarded-Proto`, trusted only when `trust_proxy` is set and
+        only as far as the declared proxy hops vouch for it —
         behind a tunnel the origin sees plain HTTP while the client is on TLS).
         Expires hard at 7 days with no sliding renewal.
 security:

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount } from 'svelte';
+	import { lifetime } from '#lib/lifetime.js';
 	import { syncUrl } from '#lib/url.js';
 	import { api, lyricKey } from '#lib/api.js';
 	import { ApiError } from '#lib/errors.js';
@@ -378,7 +379,8 @@
 	// 1 follows along: on an older page new listens would shuffle rows under
 	// the reader, so it stays put and the total catches up on the next turn.
 	const REFRESH_MS = 20_000;
-	let refreshTimer: ReturnType<typeof setInterval> | null = null;
+	// Ends with the page, however long the loads before it take (#75).
+	const life = lifetime();
 	const onWake = () => { if (!document.hidden) refreshHead(); };
 
 	/** Refreshing under an open dialog or a half-finished bulk edit moves the
@@ -521,22 +523,15 @@
 		void loadPeers();
 		await load();
 
-		refreshTimer = setInterval(refreshHead, REFRESH_MS);
+		// Not a `return` out of this `onMount`: it is `async`, so Svelte gets a
+		// Promise and no teardown. `life` ends these with the page, and starts
+		// none if the page was already left while the loads above were out.
+		life.every(refreshHead, REFRESH_MS);
 		// Coming back to the tab is the moment the list is most obviously stale,
 		// and the interval skipped its ticks while it was hidden anyway — a
 		// backgrounded tab must not poll for an hour.
-		document.addEventListener('visibilitychange', onWake);
-		window.addEventListener('focus', onWake);
-	});
-
-	// Not a `return` out of `onMount` above: that only registers a teardown when
-	// the callback is synchronous, and this one is `async` — Svelte gets a
-	// Promise and ignores it, so the interval would outlive the page.
-	onDestroy(() => {
-		if (refreshTimer) clearInterval(refreshTimer);
-		if (typeof document === 'undefined') return;
-		document.removeEventListener('visibilitychange', onWake);
-		window.removeEventListener('focus', onWake);
+		life.on(document, 'visibilitychange', onWake);
+		life.on(window, 'focus', onWake);
 	});
 </script>
 
