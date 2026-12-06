@@ -927,7 +927,18 @@ pub struct UpdateScrobble {
     pub title: Option<String>,
     pub artist: Option<String>,
     pub album: Option<String>,
+    /// A hand correction: the recording this listen really was. Checked
+    /// against the listen when it changes — an id whose recording MusicBrainz
+    /// titles differently (case, accents, a version suffix or a featuring
+    /// credit aside) is a 409 naming that song, unless `confirm_mismatch` is
+    /// set. An id Tapedeck cannot look up (no cache, no mirror, no MusicBrainz
+    /// contact) is taken as sent. Must be a MusicBrainz id: anything else is a
+    /// 400.
     pub mbid_recording: Option<String>,
+    /// `true` keeps an `mbid_recording` that names another song: the answer to
+    /// this endpoint's 409, once a person has looked. Absent means `false`.
+    #[serde(default)]
+    pub confirm_mismatch: bool,
     /// Fixing this also clears the resolved artwork, so the cover is re-fetched
     /// for the release you actually meant.
     pub mbid_release: Option<String>,
@@ -955,10 +966,11 @@ pub struct UpdateScrobble {
     request_body = UpdateScrobble,
     responses(
         (status = 200, description = "Updated. The fresh row, so a client can re-render without a refetch.", body = EditedListen),
-        (status = 400, description = "Not one of your chains, a variant without a chain, or one belonging to another chain.", body = ErrorResponse),
+        (status = 400, description = "Not one of your chains, a variant without a chain, one belonging to another chain, or an `mbid_recording` that isn't a MusicBrainz id.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
         (status = 404, response = NotFound),
+        (status = 409, description = "The new `mbid_recording` is another song: the error names it. Nothing was changed; send again with `confirm_mismatch: true` to keep it anyway.", body = ErrorResponse),
     )
 )]
 async fn update_scrobble(
@@ -985,6 +997,9 @@ async fn update_scrobble(
             Ok(false) => return bad_request("That setup belongs to a different chain"),
             Err(e) => return server_error(e.to_string()),
         }
+    }
+    if let Some(refused) = refuse_another_song(&state, user.user_id, id, &body).await {
+        return refused;
     }
 
     let updated = state
@@ -1013,6 +1028,54 @@ async fn update_scrobble(
         Ok(false) => not_found(),
         Err(e) => server_error(e.to_string()),
     }
+}
+
+// Tapedeck #110: a recording MBID pasted onto a listen used to be stored as
+// sent, so Get Lucky's id on a made-up track got a 200 and the listen counted
+// as Get Lucky wherever MBIDs decide. Checked only when the id *changes* —
+// History → Edit sends the field on every save, and a stored id a source
+// wrote must not block an edit to the title. The listen is compared as it will
+// be after this edit (a title fixed in the same request counts), and by title
+// only — `RecordingIdentity::names_another_song` says why.
+async fn refuse_another_song(
+    state: &AppState,
+    user_id: i64,
+    id: i64,
+    body: &UpdateScrobble,
+) -> Option<axum::response::Response> {
+    let mbid = body.mbid_recording.as_deref()?.trim();
+    if mbid.is_empty() {
+        return None;
+    }
+    // A missing listen is the update's 404 to give; a failed read is a 500,
+    // never a reason to skip the check.
+    let row = match state.db.get_scrobble(user_id, id).await {
+        Ok(row) => row?,
+        Err(e) => return Some(super::read_failed("the listen being edited", &e).into_response()),
+    };
+    if row.mbid_recording.as_deref().is_some_and(|m| m.trim().eq_ignore_ascii_case(mbid)) {
+        return None;
+    }
+    if !crate::musicbrainz::is_mbid(mbid) {
+        return Some(bad_request(
+            "mbid_recording isn't a MusicBrainz id (a UUID like b9ad642e-b012-41c7-b72a-42cf4911f9ff)",
+        ));
+    }
+    if body.confirm_mismatch {
+        return None;
+    }
+    let known = state.mb_client.recording_identity(mbid).await?;
+    let title = body.title.as_deref().unwrap_or(&row.title);
+    if !known.names_another_song(title) {
+        return None;
+    }
+    let artist = body.artist.as_deref().unwrap_or(&row.artist);
+    let msg = format!(
+        "That recording MBID is {}, not \u{201c}{title}\u{201d} by {artist}. Check the id, or \
+         send confirm_mismatch: true to keep it anyway.",
+        known.describe(),
+    );
+    Some(err_response(StatusCode::CONFLICT, msg))
 }
 
 /// The fallback answer to an edit whose fresh row could not be read back.

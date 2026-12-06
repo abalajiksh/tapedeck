@@ -1427,7 +1427,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/EditedListen'
         '400':
-          description: Not one of your chains, a variant without a chain, or one belonging to another chain.
+          description: Not one of your chains, a variant without a chain, one belonging to another chain, or an `mbid_recording` that isn't a MusicBrainz id.
           content:
             application/json:
               schema:
@@ -1438,6 +1438,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: 'The new `mbid_recording` is another song: the error names it. Nothing was changed; send again with `confirm_mismatch: true` to keep it anyway.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       security:
       - apiToken:
         - write
@@ -31167,6 +31173,19 @@ components:
           type:
           - string
           - 'null'
+          description: |-
+            A hand correction: the recording this listen really was. Checked
+            against the listen when it changes — an id whose recording MusicBrainz
+            titles differently (case, accents, a version suffix or a featuring
+            credit aside) is a 409 naming that song, unless `confirm_mismatch` is
+            set. An id Tapedeck cannot look up (no cache, no mirror, no MusicBrainz
+            contact) is taken as sent. Must be a MusicBrainz id: anything else is a
+            400.
+        confirm_mismatch:
+          type: boolean
+          description: |-
+            `true` keeps an `mbid_recording` that names another song: the answer to
+            this endpoint's 409, once a person has looked. Absent means `false`.
         mbid_release:
           type:
           - string
