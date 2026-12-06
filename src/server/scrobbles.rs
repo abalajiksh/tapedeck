@@ -1047,8 +1047,12 @@ async fn refuse_another_song(
     if mbid.is_empty() {
         return None;
     }
-    // A missing listen is the update's 404 to give.
-    let row = state.db.get_scrobble(user_id, id).await.ok()??;
+    // A missing listen is the update's 404 to give; a failed read is a 500,
+    // never a reason to skip the check.
+    let row = match state.db.get_scrobble(user_id, id).await {
+        Ok(row) => row?,
+        Err(e) => return Some(super::read_failed("the listen being edited", &e).into_response()),
+    };
     if row.mbid_recording.as_deref().is_some_and(|m| m.trim().eq_ignore_ascii_case(mbid)) {
         return None;
     }
