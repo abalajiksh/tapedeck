@@ -13763,6 +13763,11 @@ components:
           - integer
           - string
           - 'null'
+        duration:
+          type:
+          - integer
+          - string
+          - 'null'
         isrc:
           type:
           - string

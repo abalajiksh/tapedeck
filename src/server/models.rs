@@ -72,6 +72,10 @@ pub struct AdditionalInfo {
     #[serde(default, deserialize_with = "lenient_millis")]
     #[schema(schema_with = integer_or_string)]
     pub duration_ms: Option<i64>,
+    /// The track's length in seconds. A number or a numeric string.
+    #[serde(default, deserialize_with = "lenient_millis")]
+    #[schema(schema_with = integer_or_string)]
+    pub duration: Option<i64>,
     /// The recording's ISRC, when the client knows it — a tag read off the
     /// file usually does. It survives crossing between a library, a streaming
     /// catalogue and MusicBrainz, so a listen that arrives with one never needs
@@ -180,6 +184,20 @@ pub struct AdditionalInfo {
     pub tapedeck_playback: Option<TapedeckPlayback>,
     #[serde(default, deserialize_with = "lenient")]
     pub tapedeck_source: Option<TapedeckSource>,
+}
+
+impl AdditionalInfo {
+    /// The track's length in whole seconds: `duration_ms` when the client sent
+    /// it, otherwise `duration`, which is already in seconds.
+    // `duration_ms` wins because it is the ListenBrainz spec's field; `duration`
+    // is what multi-scrobbler and some players send instead (issue 105). The
+    // lenient parser has already turned a negative or unreadable value into
+    // `None`, so both casts are from a non-negative number.
+    pub fn duration_secs(&self) -> Option<u64> {
+        self.duration_ms
+            .map(|ms| (ms / 1000) as u64)
+            .or_else(|| self.duration.map(|secs| secs as u64))
+    }
 }
 
 /// The schema of a field that takes a number or a numeric string.
@@ -882,5 +900,75 @@ mod tests {
         assert_eq!(src("navidrome", "../rest/deleteUser").navidrome_song_id(), None);
         assert_eq!(src("navidrome", "a&u=admin").navidrome_song_id(), None);
         assert_eq!(src("navidrome", &"a".repeat(129)).navidrome_song_id(), None);
+    }
+
+    fn info(additional_info: &str) -> AdditionalInfo {
+        let body = format!(
+            r#"{{"artist_name": "Aphex Twin", "track_name": "Xtal", "additional_info": {additional_info}}}"#
+        );
+        serde_json::from_str::<TrackMetadata>(&body)
+            .expect("no duration value may fail the listen")
+            .additional_info
+            .unwrap()
+    }
+
+    /// `duration` (seconds) is what multi-scrobbler and some players send in
+    /// place of `duration_ms`. It is read as seconds, never divided by 1000,
+    /// and like every key in the bag a bad value costs the field, not the listen.
+    #[test]
+    fn additional_info_duration_is_read_as_seconds() {
+        assert_eq!(info(r#"{"duration": 294}"#).duration, Some(294));
+        assert_eq!(info(r#"{"duration": 294}"#).duration_secs(), Some(294));
+        assert_eq!(info(r#"{"duration": " 247 "}"#).duration_secs(), Some(247));
+
+        for unreadable in [r#""four minutes""#, "247.5", "-3", "true", "[]", r#"{"s":1}"#, "null"] {
+            let info = info(&format!(r#"{{"duration": {unreadable}}}"#));
+            assert_eq!(info.duration, None, "{unreadable}");
+            assert_eq!(info.duration_secs(), None, "{unreadable}");
+        }
+    }
+
+    /// `duration_ms` is the spec's field and keeps winning; `duration` only
+    /// fills the gap when `duration_ms` is absent or unreadable.
+    #[test]
+    fn duration_ms_wins_and_duration_is_the_fallback() {
+        // Only the spec's field: unchanged, milliseconds truncated to seconds.
+        assert_eq!(info(r#"{"duration_ms": 294999}"#).duration_secs(), Some(294));
+        // Both: duration_ms wins even where the two disagree.
+        assert_eq!(info(r#"{"duration_ms": 294000, "duration": 1}"#).duration_secs(), Some(294));
+        // duration_ms present but unreadable: the fallback steps in.
+        assert_eq!(info(r#"{"duration_ms": "soon", "duration": 247}"#).duration_secs(), Some(247));
+        assert_eq!(info(r#"{"duration_ms": -5, "duration": 247}"#).duration_secs(), Some(247));
+        // Neither: no duration, as before.
+        assert_eq!(info("{}").duration_secs(), None);
+        assert_eq!(AdditionalInfo::default().duration_secs(), None);
+    }
+
+    /// The body from issue 105, as multi-scrobbler sends it from Rhythmbox:
+    /// `duration` in seconds and no `duration_ms`. It used to arrive with no
+    /// duration at all.
+    #[test]
+    fn the_multi_scrobbler_listen_from_issue_105_keeps_its_duration() {
+        let info = info(
+            r#"{
+              "artist_names": ["Michael Jackson"],
+              "discnumber": 1,
+              "duration": 247,
+              "isrc": "USSM19909065",
+              "music_service": "spotify.com",
+              "music_service_name": "Spotify",
+              "origin_url": "https://open.spotify.com/track/5dQ51PaLQPl1vkL4wFBYON",
+              "release_artist_name": "Michael Jackson",
+              "spotify_album_id": null,
+              "spotify_id": "https://open.spotify.com/track/5dQ51PaLQPl1vkL4wFBYON",
+              "media_player": "Rhythmbox",
+              "submission_client": "multi-scrobbler",
+              "submission_client_version": "0.20.1",
+              "tracknumber": 1
+            }"#,
+        );
+        assert_eq!(info.duration_ms, None);
+        assert_eq!(info.duration_secs(), Some(247));
+        assert_eq!(info.submission_client.as_deref(), Some("multi-scrobbler"));
     }
 }
