@@ -14465,3 +14465,111 @@ async fn a_preset_edit_writes_only_the_fields_it_names() {
     assert!(!db.update_radio_preset(me + 1, fm.id, None, None, Some(1)).await.unwrap());
     assert!(writes().await.is_empty());
 }
+
+/// A listen's client report fills blanks, never overwrites, and what a
+/// ListenBrainz sink passes on comes from it (#105).
+#[tokio::test]
+async fn a_client_report_fills_blanks_and_is_forwarded() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let p = play("Song", "Artist", 1_700_000_000);
+    db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+        .await
+        .unwrap();
+
+    let first = crate::models::ClientReport::from_additional_info(&serde_json::json!({
+        "music_service": "spotify.com",
+        "origin_url": "https://open.spotify.com/track/abc",
+        "media_player": "Pano Scrobbler"
+    }));
+    db.set_listen_client(uid, &p.source_id, &p.source_name, &first).await.unwrap();
+    // A second report never changes what the first one said, only adds.
+    let second = crate::models::ClientReport::from_additional_info(&serde_json::json!({
+        "music_service": "deezer.com",
+        "music_service_name": "Spotify",
+        "media_player": "Other"
+    }));
+    db.set_listen_client(uid, &p.source_id, &p.source_name, &second).await.unwrap();
+
+    let stored: ScrobbleRecord =
+        sqlx::query_as("SELECT * FROM scrobbles WHERE user_id = ? AND title = ?")
+            .bind(uid)
+            .bind("Song")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored.music_service.as_deref(), Some("spotify.com"));
+    assert_eq!(stored.music_service_name.as_deref(), Some("Spotify"), "a blank is filled");
+    assert_eq!(stored.media_player.as_deref(), Some("Pano Scrobbler"));
+    assert_eq!(stored.origin_url.as_deref(), Some("https://open.spotify.com/track/abc"));
+    assert!(stored.additional_info.as_deref().unwrap().contains("Pano Scrobbler"));
+
+    // Another user's listen with the same source id is not touched.
+    let other = db.create_user("other", None, "y", "user").await.unwrap();
+    db.set_listen_client(other, &p.source_id, &p.source_name, &second).await.unwrap();
+
+    let pending = db.get_pending_scrobbles().await.unwrap();
+    let mine = pending.iter().find(|ps| ps.user_id == uid).expect("the listen is pending");
+    assert_eq!(mine.forward.get("music_service"), Some(&serde_json::json!("spotify.com")));
+    assert_eq!(
+        mine.forward.get("origin_url"),
+        Some(&serde_json::json!("https://open.spotify.com/track/abc"))
+    );
+    assert_eq!(mine.forward.get("media_player"), Some(&serde_json::json!("Pano Scrobbler")));
+}
+
+/// "Where you listened" counts the listens whose client named a service or a
+/// player, never skips, and each share is of its own known count (#105).
+#[tokio::test]
+async fn where_listened_shares_are_of_the_listens_that_said() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let report = |svc: Option<&str>, name: Option<&str>, player: Option<&str>| {
+        let mut m = serde_json::Map::new();
+        if let Some(s) = svc {
+            m.insert("music_service".into(), s.into());
+        }
+        if let Some(s) = name {
+            m.insert("music_service_name".into(), s.into());
+        }
+        if let Some(s) = player {
+            m.insert("media_player".into(), s.into());
+        }
+        crate::models::ClientReport::from_additional_info(&serde_json::Value::Object(m))
+    };
+    let listens = [
+        (1_700_000_000u64, report(Some("spotify.com"), Some("Spotify"), Some("Pano"))),
+        (1_700_000_400, report(Some("Spotify.com "), None, Some("Pano"))),
+        (1_700_000_800, report(Some("youtube.com"), Some("YouTube"), None)),
+        (1_700_001_200, report(None, None, None)),
+        (1_700_001_600, report(Some("youtube.com"), None, Some("Web"))),
+    ];
+    for (i, (ts, r)) in listens.iter().enumerate() {
+        let mut p = play(&format!("t{i}"), "Artist", *ts);
+        p.duration = Some(180);
+        db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap();
+        db.set_listen_client(uid, &p.source_id, &p.source_name, r).await.unwrap();
+    }
+    // The last one was skipped: stored, never counted.
+    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE user_id = ? AND title = 't4'")
+        .bind(uid)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let w = db.where_listened(uid, None).await.unwrap();
+    assert_eq!(w.service_known, 3);
+    let names: Vec<(&str, i64, i64)> =
+        w.services.iter().map(|s| (s.name.as_str(), s.plays, s.pct)).collect();
+    assert_eq!(names, vec![("Spotify", 2, 67), ("YouTube", 1, 33)], "one row per domain, named");
+    assert_eq!(w.services[0].hours, 0.1);
+    assert_eq!(w.player_known, 2);
+    assert_eq!(w.players.len(), 1);
+    assert_eq!((w.players[0].name.as_str(), w.players[0].pct), ("Pano", 100));
+
+    // A range that starts after them all has nothing to say.
+    let later = db.where_listened(uid, Some(1_800_000_000)).await.unwrap();
+    assert_eq!((later.service_known, later.services.len()), (0, 0));
+}

@@ -57,6 +57,152 @@ impl ListenBrainzSink {
         }
     }
 
+    /// One listen as ListenBrainz takes it, with `forward`'s keys added to
+    /// its `additional_info` where Tapedeck has not set the key itself.
+    fn listen_item(
+        play: &Play,
+        forward: &serde_json::Map<String, serde_json::Value>,
+    ) -> serde_json::Value {
+        debug!(
+            "Preparing ListenBrainz payload for: {} - {} (MBIDs: rec={:?}, rel={:?}, art={:?}, caa={:?})",
+            play.artist, play.title, play.mbid_recording, play.mbid_release, play.mbid_artist, play.caa_id
+        );
+        let mut track_meta = Self::build_track_metadata(play);
+        if let Some(serde_json::Value::Object(info)) = track_meta.get_mut("additional_info") {
+            for (key, value) in forward {
+                info.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        json!({
+            "listened_at": play.timestamp,
+            "track_metadata": track_meta
+        })
+    }
+
+    /// Submit listens, a hundred at a time, as `import`s.
+    async fn submit(
+        &self,
+        payload_items: Vec<serde_json::Value>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if payload_items.is_empty() {
+            return Ok(());
+        }
+        info!("Submitting {} plays to ListenBrainz...", payload_items.len());
+
+        for chunk in payload_items.chunks(100) {
+            let body = json!({
+                "listen_type": "import",
+                "payload": chunk
+            });
+
+            let endpoint = if self.base_url.ends_with("submit-listens") {
+                self.base_url.clone()
+            } else {
+                format!("{}/1/submit-listens", self.base_url)
+            };
+
+            let auth_header_value = format!("Token {}", self.token);
+
+            // Two budgets, not one — see the constants. A rate limit is worth
+            // waiting out; an unreachable host is not, and treating them alike
+            // is what cost the engine ~18 hours of sleeping on 2026-08-24.
+            let mut rate_limit_retries = 0;
+            let mut network_retries = 0;
+            let mut backoff = 2;
+
+            loop {
+                debug!("Submitting chunk of {} plays to ListenBrainz", chunk.len());
+
+                let resp = self
+                    .client
+                    .post(&endpoint)
+                    .header("Authorization", &auth_header_value)
+                    .header("Content-Type", "application/json")
+                    .json(&body)
+                    .send()
+                    .await;
+
+                match resp {
+                    Ok(response) => {
+                        if response.status().is_success() {
+                            info!(
+                                "✅ Successfully submitted {} plays to ListenBrainz",
+                                chunk.len()
+                            );
+                            break;
+                        } else if response.status() == 429 {
+                            let reset_in = response
+                                .headers()
+                                .get("X-RateLimit-Reset-In")
+                                .and_then(|h| h.to_str().ok())
+                                .and_then(|s| s.parse::<u64>().ok());
+
+                            let remaining = response
+                                .headers()
+                                .get("X-RateLimit-Remaining")
+                                .and_then(|h| h.to_str().ok())
+                                .unwrap_or("?");
+
+                            // Capped: the service may legitimately ask for a
+                            // long wait, but this is awaited on the engine tick,
+                            // so a longer one is left for the flush deadline to
+                            // abandon and pick up again next tick.
+                            let wait_time = reset_in.unwrap_or(backoff).min(MAX_WAIT);
+
+                            warn!("ListenBrainz rate limit exceeded (remaining: {}). Waiting {}s before retry...", remaining, wait_time);
+
+                            sleep(Duration::from_secs(wait_time + 1)).await;
+
+                            rate_limit_retries += 1;
+                            if rate_limit_retries > RATE_LIMIT_RETRIES {
+                                let error_text = response.text().await.unwrap_or_default();
+                                error!(
+                                    "Max retries exceeded for ListenBrainz. Last error: {}",
+                                    error_text
+                                );
+                                return Err(format!(
+                                    "Rate limit exceeded after retries: {}",
+                                    error_text
+                                )
+                                .into());
+                            }
+
+                            if reset_in.is_none() {
+                                backoff *= 2;
+                            }
+                            continue;
+                        } else {
+                            let status = response.status();
+                            let error_text = response.text().await.unwrap_or_default();
+                            error!(
+                                "ListenBrainz submission failed. Status: {}, Response: {}",
+                                status, error_text
+                            );
+                            return Err(format!("ListenBrainz API Error: {}", error_text).into());
+                        }
+                    }
+                    Err(e) => {
+                        network_retries += 1;
+                        if network_retries > NETWORK_RETRIES {
+                            // Logged at debug because `sinks::guarded` reports
+                            // this once when the breaker opens, and the one
+                            // thing it must not do is write a line per listen:
+                            // on 2026-08-24 this exact `error!` produced 6,096
+                            // of the day's 7,317 error lines — one fact,
+                            // repeated until nothing else could be found.
+                            debug!("Network error sending to ListenBrainz: {}", e);
+                            return Err(format!("Network error after retries: {}", e).into());
+                        }
+                        sleep(Duration::from_secs(2)).await;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    }
+
     /// Build track metadata with proper mbid_mapping structure
     fn build_track_metadata(play: &Play) -> serde_json::Map<String, serde_json::Value> {
         let mut track_meta = serde_json::Map::new();
@@ -279,135 +425,44 @@ impl ScrobbleSink for ListenBrainzSink {
     }
 
     async fn scrobble(&self, plays: &[Play]) -> Result<(), Box<dyn std::error::Error>> {
-        if plays.is_empty() {
-            return Ok(());
-        }
+        let empty = serde_json::Map::new();
+        let items = plays.iter().map(|play| Self::listen_item(play, &empty)).collect();
+        self.submit(items).await
+    }
 
-        info!("Submitting {} plays to ListenBrainz...", plays.len());
+    async fn scrobble_listen(
+        &self,
+        play: &Play,
+        forward: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.submit(vec![Self::listen_item(play, forward)]).await
+    }
+}
 
-        let payload_items: Vec<serde_json::Value> = plays.iter().map(|play| {
-            debug!("Preparing ListenBrainz payload for: {} - {} (MBIDs: rec={:?}, rel={:?}, art={:?}, caa={:?})",
-                play.artist, play.title, play.mbid_recording, play.mbid_release, play.mbid_artist, play.caa_id);
+#[cfg(test)]
+mod forward_tests {
+    use super::*;
 
-            let track_meta = Self::build_track_metadata(play);
+    /// What the client said about where it played reaches ListenBrainz, but
+    /// never in place of what Tapedeck states itself (#105).
+    #[test]
+    fn a_relayed_listen_carries_the_clients_service_without_overriding_ours() {
+        let mut play =
+            Play::new("Song".into(), "Artist".into(), 1_700_000_000, "s1".into(), "test".into());
+        play.duration = Some(200);
+        let mut forward = serde_json::Map::new();
+        forward.insert("music_service".into(), json!("spotify.com"));
+        forward.insert("origin_url".into(), json!("https://open.spotify.com/track/abc"));
+        forward.insert("submission_client".into(), json!("someone else"));
+        let item = ListenBrainzSink::listen_item(&play, &forward);
+        let info = &item["track_metadata"]["additional_info"];
+        assert_eq!(info["music_service"], "spotify.com");
+        assert_eq!(info["origin_url"], "https://open.spotify.com/track/abc");
+        assert_eq!(info["submission_client"], env!("CARGO_PKG_NAME"), "ours stands");
+        assert_eq!(info["duration_ms"], 200_000);
 
-            json!({
-                "listened_at": play.timestamp,
-                "track_metadata": track_meta
-            })
-        }).collect();
-
-        for chunk in payload_items.chunks(100) {
-            let body = json!({
-                "listen_type": "import",
-                "payload": chunk
-            });
-
-            let endpoint = if self.base_url.ends_with("submit-listens") {
-                self.base_url.clone()
-            } else {
-                format!("{}/1/submit-listens", self.base_url)
-            };
-
-            let auth_header_value = format!("Token {}", self.token);
-
-            // Two budgets, not one — see the constants. A rate limit is worth
-            // waiting out; an unreachable host is not, and treating them alike
-            // is what cost the engine ~18 hours of sleeping on 2026-08-24.
-            let mut rate_limit_retries = 0;
-            let mut network_retries = 0;
-            let mut backoff = 2;
-
-            loop {
-                debug!("Submitting chunk of {} plays to ListenBrainz", chunk.len());
-
-                let resp = self
-                    .client
-                    .post(&endpoint)
-                    .header("Authorization", &auth_header_value)
-                    .header("Content-Type", "application/json")
-                    .json(&body)
-                    .send()
-                    .await;
-
-                match resp {
-                    Ok(response) => {
-                        if response.status().is_success() {
-                            info!(
-                                "✅ Successfully submitted {} plays to ListenBrainz",
-                                chunk.len()
-                            );
-                            break;
-                        } else if response.status() == 429 {
-                            let reset_in = response
-                                .headers()
-                                .get("X-RateLimit-Reset-In")
-                                .and_then(|h| h.to_str().ok())
-                                .and_then(|s| s.parse::<u64>().ok());
-
-                            let remaining = response
-                                .headers()
-                                .get("X-RateLimit-Remaining")
-                                .and_then(|h| h.to_str().ok())
-                                .unwrap_or("?");
-
-                            // Capped: the service may legitimately ask for a
-                            // long wait, but this is awaited on the engine tick,
-                            // so a longer one is left for the flush deadline to
-                            // abandon and pick up again next tick.
-                            let wait_time = reset_in.unwrap_or(backoff).min(MAX_WAIT);
-
-                            warn!("ListenBrainz rate limit exceeded (remaining: {}). Waiting {}s before retry...", remaining, wait_time);
-
-                            sleep(Duration::from_secs(wait_time + 1)).await;
-
-                            rate_limit_retries += 1;
-                            if rate_limit_retries > RATE_LIMIT_RETRIES {
-                                let error_text = response.text().await.unwrap_or_default();
-                                error!(
-                                    "Max retries exceeded for ListenBrainz. Last error: {}",
-                                    error_text
-                                );
-                                return Err(format!(
-                                    "Rate limit exceeded after retries: {}",
-                                    error_text
-                                )
-                                .into());
-                            }
-
-                            if reset_in.is_none() {
-                                backoff *= 2;
-                            }
-                            continue;
-                        } else {
-                            let status = response.status();
-                            let error_text = response.text().await.unwrap_or_default();
-                            error!(
-                                "ListenBrainz submission failed. Status: {}, Response: {}",
-                                status, error_text
-                            );
-                            return Err(format!("ListenBrainz API Error: {}", error_text).into());
-                        }
-                    }
-                    Err(e) => {
-                        network_retries += 1;
-                        if network_retries > NETWORK_RETRIES {
-                            // Logged at debug because `sinks::guarded` reports
-                            // this once when the breaker opens, and the one
-                            // thing it must not do is write a line per listen:
-                            // on 2026-08-24 this exact `error!` produced 6,096
-                            // of the day's 7,317 error lines — one fact,
-                            // repeated until nothing else could be found.
-                            debug!("Network error sending to ListenBrainz: {}", e);
-                            return Err(format!("Network error after retries: {}", e).into());
-                        }
-                        sleep(Duration::from_secs(2)).await;
-                        continue;
-                    }
-                }
-            }
-        }
-
-        Ok(())
+        // Nothing to forward is the payload it always was.
+        let plain = ListenBrainzSink::listen_item(&play, &serde_json::Map::new());
+        assert!(plain["track_metadata"]["additional_info"].get("music_service").is_none());
     }
 }

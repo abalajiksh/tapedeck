@@ -14540,7 +14540,16 @@ components:
 
         **No field in here can fail a submission.** A value of the wrong type
         costs that field — or, for a `tapedeck_*` object, that object — and the
-        listen is still stored. Unknown keys are ignored.
+        listen is still stored.
+
+        **The whole object is stored as sent**, unknown keys included, and shown
+        back in the listen's `additional_info`. Also read into fields of their own:
+        `music_service` (`spotify.com`), `music_service_name` (`Spotify`),
+        `origin_url` (an `http`/`https` link to the track; a `spotify_id` or
+        `youtube_id` link stands in for it), `media_player` and
+        `media_player_version` (the program that played it, when the submitter
+        relays for it), and `submission_client_version`. A ListenBrainz connection
+        forwards the service, link and player keys on.
       properties:
         submission_client:
           type:
@@ -16702,6 +16711,27 @@ components:
             private-use scheme; no fragment.
           maxItems: 10
           minItems: 1
+    ClientShare:
+      type: object
+      required:
+      - name
+      - plays
+      - hours
+      - pct
+      properties:
+        name:
+          type: string
+        plays:
+          type: integer
+          format: int64
+        hours:
+          type: number
+          format: double
+          description: Summed over the listens with a known length, so a floor.
+        pct:
+          type: integer
+          format: int64
+          description: A whole percentage of the list's own `*_known` count.
     Collection:
       type: object
       description: 'One collection: rows, and the reason they are together.'
@@ -21184,6 +21214,45 @@ components:
           description: |-
             JSON array of the sinks this has already reached, so a retry only hits
             the ones that have not. A string, not an array.
+        music_service:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The service the client said this was played on, as ListenBrainz names
+            it (`spotify.com`), and its display name (`Spotify`).
+        music_service_name:
+          type:
+          - string
+          - 'null'
+        origin_url:
+          type:
+          - string
+          - 'null'
+          description: A link to the track on that service; always `http`/`https`.
+        media_player:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The program that played it, when the submitter was a relay
+            (multi-scrobbler reporting Rhythmbox).
+        media_player_version:
+          type:
+          - string
+          - 'null'
+        submission_client_version:
+          type:
+          - string
+          - 'null'
+        additional_info:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The listen's `additional_info` object exactly as the client sent it,
+            as JSON text: every key, including those with no column of their own.
+            Null for polled listens and for anything stored before v0.137.4.
     ListenPage:
       type: object
       description: A page of the history, newest first.
@@ -25782,6 +25851,7 @@ components:
       - languages
       - regions
       - heatmap
+      - where_listened
       properties:
         totals:
           $ref: '#/components/schemas/RangedTotals'
@@ -25849,6 +25919,12 @@ components:
               Absent until the genre map is fetched and genres backfilled — "you play
               0 genres" would be a lie about the listening rather than a statement
               about the data.
+        where_listened:
+          $ref: '#/components/schemas/WhereListened'
+          description: |-
+            Where the listening happened, as the clients said: the music service
+            and the player. Only a client that reports them fills these, so each
+            list is a share of its own `*_known` count, never of `plays`.
     RangedTotals:
       type: object
       required:
@@ -32486,6 +32562,35 @@ components:
           format: int64
           description: How many counted plays were filed. Zero unless asked.
           minimum: 0
+    WhereListened:
+      type: object
+      description: |-
+        Listens by music service and by player, over the listens whose client
+        named one (`additional_info.music_service` / `media_player`).
+      required:
+      - service_known
+      - services
+      - player_known
+      - players
+      properties:
+        service_known:
+          type: integer
+          format: int64
+          description: Listens in the range with a service named. `services[].pct` is of this.
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClientShare'
+          description: The twelve services with the most listens.
+        player_known:
+          type: integer
+          format: int64
+          description: Listens in the range with a player named. `players[].pct` is of this.
+        players:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClientShare'
+          description: The twelve players with the most listens.
     Word:
       type: object
       description: 'A word: parts written together, words separated by a space.'

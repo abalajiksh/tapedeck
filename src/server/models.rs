@@ -43,7 +43,7 @@ pub struct TrackMetadata {
     pub artist_name: String,
     pub track_name: String,
     pub release_name: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "additional_info_with_report")]
     pub additional_info: Option<AdditionalInfo>,
     /// The shape ListenBrainz **returns** its MBIDs in. Read as a fallback;
     /// a submitting client should put them in `additional_info`.
@@ -55,12 +55,25 @@ pub struct TrackMetadata {
 ///
 /// **No field in here can fail a submission.** A value of the wrong type
 /// costs that field — or, for a `tapedeck_*` object, that object — and the
-/// listen is still stored. Unknown keys are ignored.
+/// listen is still stored.
+///
+/// **The whole object is stored as sent**, unknown keys included, and shown
+/// back in the listen's `additional_info`. Also read into fields of their own:
+/// `music_service` (`spotify.com`), `music_service_name` (`Spotify`),
+/// `origin_url` (an `http`/`https` link to the track; a `spotify_id` or
+/// `youtube_id` link stands in for it), `media_player` and
+/// `media_player_version` (the program that played it, when the submitter
+/// relays for it), and `submission_client_version`. A ListenBrainz connection
+/// forwards the service, link and player keys on.
 // Every field is lenient for the reason `lenient` states: ListenBrainz imposes
 // no schema on this bag and serde has no per-field recovery, so one strict
 // field would fail the whole body with a 422 before the handler ran.
 #[derive(Debug, Deserialize, Default, ToSchema)]
 pub struct AdditionalInfo {
+    /// What the bag says about where the listen was played, and the bag
+    /// itself, read once from the raw object by `additional_info_with_report`.
+    #[serde(skip)]
+    pub report: crate::models::ClientReport,
     #[serde(default, deserialize_with = "lenient")]
     pub submission_client: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -480,6 +493,25 @@ pub struct TapedeckPlayback {
 /// On a nested extension object this costs the whole object rather than one
 /// field, which is still the right trade: an unreadable `tapedeck_audio` should
 /// lose the audio detail, not the listen it describes.
+/// `additional_info`, read twice from one parse: into [`AdditionalInfo`] for
+/// the fields the handler acts on, and into a
+/// [`crate::models::ClientReport`] that keeps the object as it was sent.
+/// `null` or an absent key is no bag. Anything [`AdditionalInfo`] refuses
+/// fails the body exactly as before.
+fn additional_info_with_report<'de, D>(deserializer: D) -> Result<Option<AdditionalInfo>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let Some(value) =
+        Option::<serde_json::Value>::deserialize(deserializer)?.filter(|v| !v.is_null())
+    else {
+        return Ok(None);
+    };
+    let mut info = AdditionalInfo::deserialize(&value).map_err(serde::de::Error::custom)?;
+    info.report = crate::models::ClientReport::from_additional_info(&value);
+    Ok(Some(info))
+}
+
 fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,

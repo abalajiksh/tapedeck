@@ -51,6 +51,17 @@ function jsonList(v: unknown): unknown {
 	}
 }
 
+/** A JSON-encoded object (the stored `additional_info`), or nothing. */
+function jsonObject(v: unknown): Record<string, unknown> | undefined {
+	if (typeof v !== 'string') return undefined;
+	try {
+		const parsed = JSON.parse(v);
+		return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /** `"Lady Gaga; Bruno Mars"` → both names; a single artist names no list. */
 function artistNames(credit: unknown): string[] | undefined {
 	if (typeof credit !== 'string') return undefined;
@@ -81,9 +92,20 @@ export function groupListen(row: Row): Group {
 		['isrc', 'isrc'],
 		['listened_ms', 'listened_ms'],
 		['submission_client', 'submission_client'],
+		['submission_client_version', 'submission_client_version'],
+		['music_service', 'music_service'],
+		['music_service_name', 'music_service_name'],
+		['origin_url', 'origin_url'],
+		['media_player', 'media_player'],
+		['media_player_version', 'media_player_version'],
 		['is_shuffle', 'is_shuffle'],
 		['queue_source', 'queue_source']
 	]);
+	// The client's own object, as sent: what Tapedeck kept a column for is
+	// above under the same key, and everything else it sent follows it.
+	placed.add('additional_info');
+	const sent = jsonObject(row.additional_info);
+	if (sent) for (const [k, v] of Object.entries(sent)) if (!(k in additional) && present(v)) additional[k] = v;
 	placed.add('artist_credit');
 	const names = artistNames(row.artist_credit);
 	if (names) additional.artist_names = names;

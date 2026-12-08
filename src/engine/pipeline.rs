@@ -2041,7 +2041,7 @@ impl ScrobbleEngine {
                     // listen — the 978-listens-×-66s arithmetic that took the
                     // engine out. A skipped sink returns `Err`, which is right:
                     // nothing was delivered, so the row stays pending.
-                    match sinks::guarded(&name, sink.scrobble(&[ps.play.clone()])).await {
+                    match sinks::guarded(&name, sink.scrobble_listen(&ps.play, &ps.forward)).await {
                         Ok(_) => {
                             ps.delivered.push(name.clone());
                             if let Err(e) = self.db.mark_sink_delivered(ps.id, &name).await {

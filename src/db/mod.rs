@@ -178,7 +178,41 @@ pub struct ScrobbleRecord {
     /// the ones that have not. A string, not an array.
     #[serde(default)]
     pub delivered_sinks: Option<String>,
+    /// The service the client said this was played on, as ListenBrainz names
+    /// it (`spotify.com`), and its display name (`Spotify`).
+    #[sqlx(default)]
+    pub music_service: Option<String>,
+    #[sqlx(default)]
+    pub music_service_name: Option<String>,
+    /// A link to the track on that service; always `http`/`https`.
+    #[sqlx(default)]
+    pub origin_url: Option<String>,
+    /// The program that played it, when the submitter was a relay
+    /// (multi-scrobbler reporting Rhythmbox).
+    #[sqlx(default)]
+    pub media_player: Option<String>,
+    #[sqlx(default)]
+    pub media_player_version: Option<String>,
+    #[sqlx(default)]
+    pub submission_client_version: Option<String>,
+    /// The listen's `additional_info` object exactly as the client sent it,
+    /// as JSON text: every key, including those with no column of their own.
+    /// Null for polled listens and for anything stored before v0.137.4.
+    #[sqlx(default)]
+    pub additional_info: Option<String>,
 }
+
+/// The `scrobbles` columns a [`crate::models::ClientReport`] fills, all TEXT.
+/// One list for both migration arms and every writer.
+pub(crate) const CLIENT_COLUMNS: &[&str] = &[
+    "music_service",
+    "music_service_name",
+    "origin_url",
+    "media_player",
+    "media_player_version",
+    "submission_client_version",
+    "additional_info",
+];
 
 /// A deck on this instance that plays a given artist.
 #[derive(Debug, FromRow, serde::Serialize, utoipa::ToSchema)]
@@ -305,6 +339,9 @@ pub struct PendingScrobble {
     pub user_id: i64,
     pub play: Play,
     pub delivered: Vec<String>,
+    /// The `additional_info` keys a ListenBrainz sink passes on as the client
+    /// sent them ([`crate::models::ClientReport::FORWARDED`]). Empty for most.
+    pub forward: serde_json::Map<String, serde_json::Value>,
 }
 
 /// One distinct track of a history, ordered by how much it was played, with a
@@ -3129,6 +3166,13 @@ struct SparseColumns {
     isrc: Option<String>,
     spotify_track_id: Option<String>,
     listened_ms: Option<i64>,
+    music_service: Option<String>,
+    music_service_name: Option<String>,
+    origin_url: Option<String>,
+    media_player: Option<String>,
+    media_player_version: Option<String>,
+    submission_client_version: Option<String>,
+    additional_info: Option<String>,
 }
 
 pub fn normalise_artist(s: &str) -> String {

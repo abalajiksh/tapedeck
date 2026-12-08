@@ -209,6 +209,20 @@ pub fn start_of_play(end: i64, ms_played: u64) -> i64 {
     end - ((ms_played + 500) / 1000) as i64
 }
 
+/// What a Spotify export says about where a play happened, in the shape the
+/// live API stores (`additional_info`'s `music_service`, `origin_url`): so a
+/// history imported from the export and one relayed live through a client
+/// sit in the same row of the service breakdown, with the same link.
+pub fn client_report(track_id: &str) -> crate::models::ClientReport {
+    let link = format!("https://open.spotify.com/track/{track_id}");
+    crate::models::ClientReport {
+        music_service: Some("spotify.com".into()),
+        music_service_name: Some("Spotify".into()),
+        origin_url: crate::models::ClientReport::http_link(&link).map(str::to_string),
+        ..Default::default()
+    }
+}
+
 /// The stable key of one Spotify play: the same play, imported from the
 /// export or relayed through ListenBrainz, must produce the same string.
 ///

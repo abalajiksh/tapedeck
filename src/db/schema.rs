@@ -547,6 +547,18 @@ impl Database {
                 listened_ms INTEGER,
                 is_shuffle BOOLEAN,
                 queue_source TEXT,
+                -- What the client said about where it was played, out of
+                -- `additional_info` (`models::ClientReport`): the service, a
+                -- link to the track there, the player, and the whole bag as
+                -- sent. NULL for anything polled and for listens before
+                -- v0.137.4. Not indexed: only the stats breakdown reads them.
+                music_service TEXT,
+                music_service_name TEXT,
+                origin_url TEXT,
+                media_player TEXT,
+                media_player_version TEXT,
+                submission_client_version TEXT,
+                additional_info TEXT,
                 -- The Shared Spool this listen belonged to, as the spool's
                 -- uuid. A joint listen is N rows sharing this, one per
                 -- listener — never one row with several owners, because every

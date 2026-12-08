@@ -15,7 +15,7 @@
 //! and it kept no Spotify id, which is also how a row written by the fixed
 //! importer is recognised and left alone.
 
-use super::import::{fill_blanks, play_from_sparse, sparse_columns};
+use super::import::{client_from_sparse, fill_blanks, play_from_sparse, sparse_columns};
 use super::*;
 use chrono::Datelike;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -340,7 +340,11 @@ impl Database {
                 // holds: blanks only, and release facts only with their album.
                 if let Some(known) = sparse_columns(&mut tx, copy.id).await? {
                     let what = play_from_sparse(&copy.title, &known);
-                    fill_blanks(&mut tx, kept.id, &what, &ImportProvenance::default()).await?;
+                    let provenance = ImportProvenance {
+                        client: client_from_sparse(&known),
+                        ..Default::default()
+                    };
+                    fill_blanks(&mut tx, kept.id, &what, &provenance).await?;
                 }
 
                 if noted.contains(&copy.id) {

@@ -106,6 +106,16 @@ impl Database {
             }
         }
 
+        // v0.137.4 (#105): what a client said about where a listen was played.
+        for column in super::CLIENT_COLUMNS {
+            if !has_column(&self.pool, "scrobbles", column).await? {
+                info!("⚙️ Migrating: scrobbles.{column}...");
+                sqlx::query(&format!("ALTER TABLE scrobbles ADD COLUMN {column} TEXT"))
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+
         // v0.132.0: the JSON-typed columns become TEXT, as `init()` now makes
         // them (see `dialect::DDL_PHRASES`). A `json` column refused every
         // text bind and would not decode into a `String`, so signal chains,
@@ -1494,6 +1504,20 @@ impl Database {
             info!("⚙️ Migrating: recording how much of a track was actually heard...");
             for col in &["listened_ms INTEGER", "is_shuffle BOOLEAN", "queue_source TEXT"] {
                 let _ = sqlx::query(&format!("ALTER TABLE scrobbles ADD COLUMN {col}"))
+                    .execute(&self.pool)
+                    .await;
+            }
+        }
+
+        // Migration (v0.137.4, #105): what a client said about where a listen
+        // was played — the service, a link to the track, the player — and the
+        // whole `additional_info` bag as sent, which was read for a handful of
+        // keys and otherwise dropped. Nullable, no default, not indexed, like
+        // the playback columns above.
+        if !has_column(&self.pool, "scrobbles", "additional_info").await {
+            info!("⚙️ Migrating: keeping what a client said about where it played...");
+            for col in super::CLIENT_COLUMNS {
+                let _ = sqlx::query(&format!("ALTER TABLE scrobbles ADD COLUMN {col} TEXT"))
                     .execute(&self.pool)
                     .await;
             }

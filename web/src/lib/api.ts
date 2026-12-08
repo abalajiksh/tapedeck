@@ -58,6 +58,17 @@ export interface Scrobble {
 	caa_release_mbid: string | null;
 	/** Resolved cover image from whichever provider answered. */
 	artwork_url: string | null;
+	/** What the client said about where it played (`additional_info`): the
+	 *  service's domain and name, the page to open it on, and the player. */
+	music_service?: string | null;
+	music_service_name?: string | null;
+	/** Never used as a link without `serviceLink()` checking it is http(s). */
+	origin_url?: string | null;
+	media_player?: string | null;
+	media_player_version?: string | null;
+	submission_client_version?: string | null;
+	/** The client's whole `additional_info` object as JSON text, as sent. */
+	additional_info?: string | null;
 }
 
 // ── Radio ─────────────────────────────────────────────────────────────────
@@ -405,7 +416,17 @@ export interface RangedStats {
 	regions: { name: string; pct: number }[];
 	decades: { name: string; plays: number; pct: number }[];
 	heatmap: number[][]; // 7 days × 24 hours
+	/** By music service and by player, as the clients reported them. Each
+	 *  list's `pct` is of its own `*_known`, never of `plays`. */
+	where_listened?: {
+		service_known: number;
+		services: ClientShare[];
+		player_known: number;
+		players: ClientShare[];
+	};
 }
+
+export interface ClientShare { name: string; plays: number; hours: number; pct: number }
 
 /** One period card on the Reports feed. */
 export interface ReportPeriod {

@@ -149,3 +149,16 @@ rules:
           - pattern: std::env::var_os(...)
           - pattern: env::var_os(...)
       - pattern-not-inside: mod tests { ... }
+
+  - id: sink-scrobble-drops-client-report
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      Forward a stored listen with sink.scrobble_listen(&ps.play, &ps.forward),
+      not sink.scrobble(...). scrobble() sends only what a Play holds, so the
+      service, link and player the client reported (#105) never reach
+      ListenBrainz. The sinks themselves may call it.
+    paths:
+      include: ["src/**"]
+      exclude: ["src/sinks/**"]
+    pattern: $SINK.scrobble(...)
