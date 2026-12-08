@@ -51,6 +51,12 @@ pub fn init_process(config: &Config) -> Result<LogLevelHandle, Box<dyn std::erro
     }
     // Before anything builds a source client — the engine's first tick does.
     sources::egress::set_networks(&config.source_networks);
+    crate::metadata::set_lookups_allowed_by_env(config.artwork_lookups);
+    if !config.artwork_lookups {
+        info!(
+            "🖼️ Artwork lookups are off (TAPEDECK_ARTWORK_LOOKUPS): no picture is asked of anyone"
+        );
+    }
     if config.source_networks.is_empty() {
         info!(
             "🔒 Members' sources reach the public internet only (TAPEDECK_SOURCE_NETWORKS unset)"

@@ -106,6 +106,25 @@ impl Database {
             }
         }
 
+        // v0.137.4 (#105): what a client said about where a listen was played.
+        for column in super::CLIENT_COLUMNS {
+            if !has_column(&self.pool, "scrobbles", column).await? {
+                info!("⚙️ Migrating: scrobbles.{column}...");
+                sqlx::query(&format!("ALTER TABLE scrobbles ADD COLUMN {column} TEXT"))
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+
+        // v0.137.4 (#106): when the portrait pass may look again.
+        if !has_column(&self.pool, "artists", "image_retry_after").await? {
+            info!("⚙️ Migrating: artists.image_retry_after...");
+            sqlx::query("ALTER TABLE artists ADD COLUMN image_retry_after BIGINT")
+                .execute(&self.pool)
+                .await?;
+        }
+        self.requeue_artwork_tombstones_once().await;
+
         // v0.132.0: the JSON-typed columns become TEXT, as `init()` now makes
         // them (see `dialect::DDL_PHRASES`). A `json` column refused every
         // text bind and would not decode into a `String`, so signal chains,
@@ -1499,6 +1518,31 @@ impl Database {
             }
         }
 
+        // Migration (v0.137.4, #105): what a client said about where a listen
+        // was played — the service, a link to the track, the player — and the
+        // whole `additional_info` bag as sent, which was read for a handful of
+        // keys and otherwise dropped. Nullable, no default, not indexed, like
+        // the playback columns above.
+        if !has_column(&self.pool, "scrobbles", "additional_info").await {
+            info!("⚙️ Migrating: keeping what a client said about where it played...");
+            for col in super::CLIENT_COLUMNS {
+                let _ = sqlx::query(&format!("ALTER TABLE scrobbles ADD COLUMN {col} TEXT"))
+                    .execute(&self.pool)
+                    .await;
+            }
+        }
+
+        // v0.137.4 (#106): when the portrait pass may look for a picture
+        // again. A miss used to stay NULL, so the five most-played artists
+        // without one were the only five ever asked, every pass, forever.
+        if !has_column(&self.pool, "artists", "image_retry_after").await {
+            info!("⚙️ Migrating: remembering when a portrait was last looked for...");
+            let _ = sqlx::query("ALTER TABLE artists ADD COLUMN image_retry_after INTEGER")
+                .execute(&self.pool)
+                .await;
+        }
+        self.requeue_artwork_tombstones_once().await;
+
         // Migration: a sitting is a thing you can come back to.
         //
         // Everything a Shared Spool needed for a page of its own was already
@@ -1891,5 +1935,48 @@ impl Database {
         }
 
         Ok(())
+    }
+}
+
+impl Database {
+    /// Put every "nothing found" artwork tombstone back in the queue, once
+    /// (#106).
+    ///
+    /// Until v0.137.4 the backfill tombstoned a listen whenever MusicBrainz
+    /// returned an error, and a refusal is an error: an instance without
+    /// `MUSICBRAINZ_CONTACT` marked its whole history "looked everywhere,
+    /// nothing there" without asking anyone, and so did a breaker that was
+    /// open or a lookup that timed out. Those tombstones cannot be told from
+    /// real ones, so all of them go back. That is cheap now: the queue asks
+    /// once per release, and MusicBrainz's own negative cache answers a real
+    /// miss again without a request.
+    ///
+    /// Marker-guarded, so it runs once per database.
+    pub(super) async fn requeue_artwork_tombstones_once(&self) {
+        const MARKER: &str = "artwork_tombstones_requeued";
+        if self.get_app_setting(MARKER).await.ok().flatten().is_some() {
+            return;
+        }
+        match sqlx::query(&crate::sql!(
+            "UPDATE scrobbles SET artwork_url = NULL WHERE artwork_url = ''"
+        ))
+        .execute(&self.pool)
+        .await
+        {
+            Ok(r) => {
+                if r.rows_affected() > 0 {
+                    info!(
+                        "⚙️ Migrating: {} listen(s) marked \"no artwork anywhere\" go back in the \
+                         artwork queue — some were marked when MusicBrainz was never asked",
+                        r.rows_affected()
+                    );
+                }
+                let _ = self.set_app_setting(MARKER, "1").await;
+            }
+            Err(e) => warn!(
+                "⚠️ Could not requeue the artwork tombstones: {}",
+                crate::logging::error_chain(&e)
+            ),
+        }
     }
 }

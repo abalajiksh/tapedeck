@@ -1638,7 +1638,7 @@ async fn the_placeholder_reaches_no_artist_shaped_readout() {
     assert!(!va(&found), "Search: {found:?}");
 
     // ── The portrait backfill, which would spend a lookup on it ──
-    let wanted = db.artists_without_images(uid, 20).await.unwrap();
+    let wanted = db.artists_without_images(uid, 20, 0).await.unwrap();
     assert!(!va(&wanted), "portrait queue: {wanted:?}");
 
     // ── And the plays are still every bit as real ──
@@ -1732,7 +1732,7 @@ async fn a_skip_reaches_no_counting_readout() {
 
     // Coverage readouts: both halves must count the same population, or the
     // progress bar reports a fraction of the wrong whole.
-    let (art_total, _) = db.artwork_coverage(uid).await.unwrap();
+    let (art_total, _, _) = db.artwork_coverage(uid).await.unwrap();
     assert_eq!(art_total, 1, "artwork coverage counts only real listens");
     let (lang_total, _) = db.language_coverage().await.unwrap();
     assert_eq!(lang_total, 1, "language coverage counts only what the backfill will process");
@@ -14464,4 +14464,329 @@ async fn a_preset_edit_writes_only_the_fields_it_names() {
     assert!(!db.update_web_preset(me, fm.id, &rename).await.unwrap());
     assert!(!db.update_radio_preset(me + 1, fm.id, None, None, Some(1)).await.unwrap());
     assert!(writes().await.is_empty());
+}
+
+/// A listen's client report fills blanks, never overwrites, and what a
+/// ListenBrainz sink passes on comes from it (#105).
+#[tokio::test]
+async fn a_client_report_fills_blanks_and_is_forwarded() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let p = play("Song", "Artist", 1_700_000_000);
+    db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+        .await
+        .unwrap();
+
+    let first = crate::models::ClientReport::from_additional_info(&serde_json::json!({
+        "music_service": "spotify.com",
+        "origin_url": "https://open.spotify.com/track/abc",
+        "media_player": "Pano Scrobbler"
+    }));
+    db.set_listen_client(uid, &p.source_id, &p.source_name, &first).await.unwrap();
+    // A second report never changes what the first one said, only adds.
+    let second = crate::models::ClientReport::from_additional_info(&serde_json::json!({
+        "music_service": "deezer.com",
+        "music_service_name": "Spotify",
+        "media_player": "Other"
+    }));
+    db.set_listen_client(uid, &p.source_id, &p.source_name, &second).await.unwrap();
+
+    let stored: ScrobbleRecord =
+        sqlx::query_as("SELECT * FROM scrobbles WHERE user_id = ? AND title = ?")
+            .bind(uid)
+            .bind("Song")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored.music_service.as_deref(), Some("spotify.com"));
+    assert_eq!(stored.music_service_name.as_deref(), Some("Spotify"), "a blank is filled");
+    assert_eq!(stored.media_player.as_deref(), Some("Pano Scrobbler"));
+    assert_eq!(stored.origin_url.as_deref(), Some("https://open.spotify.com/track/abc"));
+    assert!(stored.additional_info.as_deref().unwrap().contains("Pano Scrobbler"));
+
+    // Another user's listen with the same source id is not touched.
+    let other = db.create_user("other", None, "y", "user").await.unwrap();
+    db.set_listen_client(other, &p.source_id, &p.source_name, &second).await.unwrap();
+
+    let pending = db.get_pending_scrobbles().await.unwrap();
+    let mine = pending.iter().find(|ps| ps.user_id == uid).expect("the listen is pending");
+    assert_eq!(mine.forward.get("music_service"), Some(&serde_json::json!("spotify.com")));
+    assert_eq!(
+        mine.forward.get("origin_url"),
+        Some(&serde_json::json!("https://open.spotify.com/track/abc"))
+    );
+    assert_eq!(mine.forward.get("media_player"), Some(&serde_json::json!("Pano Scrobbler")));
+}
+
+/// "Where you listened" counts the listens whose client named a service or a
+/// player, never skips, and each share is of its own known count (#105).
+#[tokio::test]
+async fn where_listened_shares_are_of_the_listens_that_said() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let report = |svc: Option<&str>, name: Option<&str>, player: Option<&str>| {
+        let mut m = serde_json::Map::new();
+        if let Some(s) = svc {
+            m.insert("music_service".into(), s.into());
+        }
+        if let Some(s) = name {
+            m.insert("music_service_name".into(), s.into());
+        }
+        if let Some(s) = player {
+            m.insert("media_player".into(), s.into());
+        }
+        crate::models::ClientReport::from_additional_info(&serde_json::Value::Object(m))
+    };
+    let listens = [
+        (1_700_000_000u64, report(Some("spotify.com"), Some("Spotify"), Some("Pano"))),
+        (1_700_000_400, report(Some("Spotify.com "), None, Some("Pano"))),
+        (1_700_000_800, report(Some("youtube.com"), Some("YouTube"), None)),
+        (1_700_001_200, report(None, None, None)),
+        (1_700_001_600, report(Some("youtube.com"), None, Some("Web"))),
+    ];
+    for (i, (ts, r)) in listens.iter().enumerate() {
+        let mut p = play(&format!("t{i}"), "Artist", *ts);
+        p.duration = Some(180);
+        db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap();
+        db.set_listen_client(uid, &p.source_id, &p.source_name, r).await.unwrap();
+    }
+    // The last one was skipped: stored, never counted.
+    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE user_id = ? AND title = 't4'")
+        .bind(uid)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let w = db.where_listened(uid, None).await.unwrap();
+    assert_eq!(w.service_known, 3);
+    let names: Vec<(&str, i64, i64)> =
+        w.services.iter().map(|s| (s.name.as_str(), s.plays, s.pct)).collect();
+    assert_eq!(names, vec![("Spotify", 2, 67), ("YouTube", 1, 33)], "one row per domain, named");
+    assert_eq!(w.services[0].hours, 0.1);
+    assert_eq!(w.player_known, 2);
+    assert_eq!(w.players.len(), 1);
+    assert_eq!((w.players[0].name.as_str(), w.players[0].pct), ("Pano", 100));
+
+    // A range that starts after them all has nothing to say.
+    let later = db.where_listened(uid, Some(1_800_000_000)).await.unwrap();
+    assert_eq!((later.service_known, later.services.len()), (0, 0));
+}
+
+/// A provider that answers from a script and counts what it was asked.
+struct ScriptedArt {
+    answer: Option<&'static str>,
+    fail: bool,
+    asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl crate::metadata::ArtworkProvider for ScriptedArt {
+    fn name(&self) -> &'static str {
+        "scripted"
+    }
+    async fn lookup(
+        &self,
+        _artist: &str,
+        _title: &str,
+        _album: Option<&str>,
+    ) -> Result<Option<crate::metadata::TrackArtwork>, Box<dyn std::error::Error + Send + Sync>>
+    {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        if self.fail {
+            return Err("rate limited".into());
+        }
+        Ok(self.answer.map(|u| crate::metadata::TrackArtwork {
+            image_url: Some(u.to_string()),
+            provider: "scripted",
+            ..Default::default()
+        }))
+    }
+}
+
+async fn art_setup() -> (Database, i64, crate::musicbrainz::MusicBrainzClient) {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    // A client that may not ask the API: no contact, so it refuses — the
+    // instance #106 was reported from.
+    let mb = crate::musicbrainz::MusicBrainzClient::new(Default::default(), db.pool.clone())
+        .await
+        .unwrap();
+    mb.initialize_schema().await.unwrap();
+    (db, uid, mb)
+}
+
+async fn listen_on(db: &Database, uid: i64, title: &str, album: &str, ts: u64) {
+    let mut p = play(title, "The White Stripes", ts);
+    p.album = Some(album.into());
+    db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+        .await
+        .unwrap();
+}
+
+async fn artwork_of(db: &Database, title: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT artwork_url FROM scrobbles WHERE title = ?")
+        .bind(title)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+}
+
+fn scripted(
+    answer: Option<&'static str>,
+    fail: bool,
+) -> (Vec<Box<dyn crate::metadata::ArtworkProvider>>, std::sync::Arc<std::sync::atomic::AtomicUsize>)
+{
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    (vec![Box::new(ScriptedArt { answer, fail, asked: asked.clone() })], asked)
+}
+
+/// One lookup per release, not per listen; the answer reaches every listen
+/// of it (#106).
+#[tokio::test]
+async fn artwork_is_looked_up_once_per_release() {
+    let (db, uid, mb) = art_setup().await;
+    for (i, t) in ["Seven Nation Army", "Black Math", "Ball and Biscuit"].iter().enumerate() {
+        listen_on(&db, uid, t, "Elephant", 1_700_000_000 + i as u64 * 300).await;
+    }
+    listen_on(&db, uid, "Seven Nation Army", "elephant ", 1_700_001_000).await;
+    let (providers, asked) = scripted(Some("https://cdn.example/elephant.jpg"), false);
+    assert_eq!(crate::enrich::backfill_artwork(&db, &mb, &providers, 50, 0).await, 4);
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "one release, one question");
+    let urls: Vec<Option<String>> =
+        sqlx::query_scalar("SELECT artwork_url FROM scrobbles").fetch_all(&db.pool).await.unwrap();
+    assert!(
+        urls.iter().all(|u| u.as_deref() == Some("https://cdn.example/elephant.jpg")),
+        "{urls:?}"
+    );
+
+    // A later listen of it reads the answer without asking.
+    listen_on(&db, uid, "The Hardest Button to Button", "Elephant", 1_700_002_000).await;
+    crate::enrich::backfill_artwork(&db, &mb, &providers, 50, 0).await;
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert!(artwork_of(&db, "The Hardest Button to Button").await.is_some());
+}
+
+/// A miss is remembered, and a refused MusicBrainz is not an answer: the
+/// listen stays in the queue rather than being marked "nothing anywhere".
+#[tokio::test]
+async fn a_miss_is_remembered_and_a_refusal_is_not_a_tombstone() {
+    let (db, uid, mb) = art_setup().await;
+    listen_on(&db, uid, "Seven Nation Army", "Elephant", 1_700_000_000).await;
+    let (providers, asked) = scripted(None, false);
+
+    crate::enrich::backfill_artwork(&db, &mb, &providers, 50, 8).await;
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert_eq!(artwork_of(&db, "Seven Nation Army").await, None, "refused is not a tombstone");
+
+    // Both providers wait out their retry dates now: nothing is asked again,
+    // and the listen is not even picked.
+    let now = chrono::Utc::now().timestamp();
+    assert!(db.scrobbles_needing_artwork(50, now, true).await.unwrap().is_empty());
+    crate::enrich::backfill_artwork(&db, &mb, &providers, 50, 8).await;
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "the miss is remembered");
+    let known =
+        db.artwork_lookup("the white stripes", "elephant").await.unwrap().expect("remembered");
+    assert_eq!(known.url, None);
+    assert!(known.deezer_after.unwrap() > now + 20 * 86_400, "a miss waits weeks");
+    assert!(known.musicbrainz_after.unwrap() < now + 86_400, "a refusal waits hours");
+
+    // Asking by hand forgets the waits.
+    assert_eq!(db.forget_artwork_misses().await.unwrap(), 1);
+    crate::enrich::backfill_artwork(&db, &mb, &providers, 50, 0).await;
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+}
+
+/// A provider that failed is asked again within the hour, not in a month.
+#[tokio::test]
+async fn a_failed_provider_is_not_a_miss() {
+    let (db, uid, mb) = art_setup().await;
+    listen_on(&db, uid, "Seven Nation Army", "Elephant", 1_700_000_000).await;
+    let (providers, _) = scripted(None, true);
+    crate::enrich::backfill_artwork(&db, &mb, &providers, 50, 0).await;
+    let known = db.artwork_lookup("the white stripes", "elephant").await.unwrap().unwrap();
+    let now = chrono::Utc::now().timestamp();
+    assert!(known.deezer_after.unwrap() <= now + 3_600);
+}
+
+/// Switched off, nothing is asked of anyone, and what needs no request still
+/// fills in.
+#[tokio::test]
+async fn switched_off_asks_nobody() {
+    let (db, uid, mb) = art_setup().await;
+    listen_on(&db, uid, "Seven Nation Army", "Elephant", 1_700_000_000).await;
+    let mut p = play("Library track", "Someone", 1_700_000_500);
+    p.source_name = "navidrome".into();
+    db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+        .await
+        .unwrap();
+    db.set_app_setting(crate::metadata::LOOKUPS_SETTING, "off").await.unwrap();
+    assert!(!crate::metadata::lookups_enabled(&db).await);
+
+    let (providers, asked) = scripted(Some("https://cdn.example/x.jpg"), false);
+    assert_eq!(crate::enrich::backfill_artwork(&db, &mb, &providers, 50, 8).await, 1);
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+    assert!(artwork_of(&db, "Library track").await.unwrap().starts_with("/api/v1/art/"));
+    assert_eq!(artwork_of(&db, "Seven Nation Army").await, None);
+
+    db.set_app_setting(crate::metadata::LOOKUPS_SETTING, "").await.unwrap();
+    assert!(crate::metadata::lookups_enabled(&db).await);
+}
+
+/// "With artwork" counts covers, not the "nothing anywhere" tombstone; and
+/// the tombstones go back in the queue once, because some were written when
+/// MusicBrainz had refused rather than answered (#106).
+#[tokio::test]
+async fn tombstones_are_not_artwork_and_are_requeued_once() {
+    let (db, uid, _) = art_setup().await;
+    for (i, t) in ["a", "b", "c"].iter().enumerate() {
+        listen_on(&db, uid, t, "R", 1_700_000_000 + i as u64).await;
+    }
+    sqlx::query("UPDATE scrobbles SET artwork_url = '' WHERE title IN ('a', 'b')")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE scrobbles SET artwork_url = 'https://x/c.jpg' WHERE title = 'c'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(db.artwork_coverage(uid).await.unwrap(), (3, 1, 2));
+
+    // A fresh database ran the step already and set its marker.
+    db.requeue_artwork_tombstones_once().await;
+    assert_eq!(db.artwork_coverage(uid).await.unwrap(), (3, 1, 2), "once per database");
+    db.set_app_setting("artwork_tombstones_requeued", "").await.unwrap();
+    db.requeue_artwork_tombstones_once().await;
+    assert_eq!(db.artwork_coverage(uid).await.unwrap(), (3, 1, 0));
+}
+
+/// A portrait miss waits; the artists below it get their turn (#106).
+#[tokio::test]
+async fn a_portrait_miss_waits_and_lets_the_next_artist_through() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    for (i, artist) in ["Often", "Often", "Often", "Seldom"].iter().enumerate() {
+        db.save_scrobble(
+            uid,
+            &play(&format!("t{i}"), artist, 1_700_000_000 + i as u64),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    }
+    let now = 1_800_000_000;
+    assert_eq!(db.artists_without_images(uid, 1, now).await.unwrap(), vec!["Often".to_string()]);
+    let id = db.artist_row_id("Often").await.unwrap().unwrap();
+    db.set_artist_image_retry(id, now + 86_400).await.unwrap();
+    assert_eq!(db.artists_without_images(uid, 1, now).await.unwrap(), vec!["Seldom".to_string()]);
+    let later = db.artists_without_images(uid, 5, now + 86_400).await.unwrap();
+    assert!(later.contains(&"Often".to_string()), "{later:?}");
 }

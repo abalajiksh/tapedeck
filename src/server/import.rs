@@ -950,6 +950,7 @@ async fn run_spotify_archive(
             spotify_track_id: Some(e.track_id.clone()),
             ended_at: Some(e.ended_at),
             listened_ms: i64::try_from(e.ms_played).ok(),
+            client: crate::spotify::client_report(&e.track_id),
             ..Default::default()
         };
 
@@ -1404,6 +1405,9 @@ fn listen_to_play(l: &serde_json::Value) -> Option<ImportedListen> {
         provenance: ImportProvenance {
             submission_client: client,
             listened_ms,
+            // The bag itself and what it says about where the music played,
+            // read by the same function the live API uses.
+            client: crate::models::ClientReport::from_additional_info(info),
             ..Default::default()
         },
     };

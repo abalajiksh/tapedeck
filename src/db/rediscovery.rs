@@ -553,6 +553,15 @@ impl Database {
         .await?;
         Ok(())
     }
+    /// When the portrait pass may look for this artist's picture again.
+    pub async fn set_artist_image_retry(&self, id: i64, at: i64) -> Result<(), sqlx::Error> {
+        sqlx::query(&crate::sql!("UPDATE artists SET image_retry_after = ? WHERE id = ?"))
+            .bind(at)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
     pub async fn artist_row_id(&self, name: &str) -> Result<Option<i64>, sqlx::Error> {
         let key = Self::artist_key(name);
         if key.is_empty() {
@@ -706,10 +715,15 @@ impl Database {
     /// Ordered by play count so the ones actually visible on the charts are
     /// resolved first — a backfill that starts alphabetically spends its first
     /// run on artists nobody sees.
+    ///
+    /// Leaves out an artist waiting out `image_retry_after` (#106): before
+    /// it, a miss stayed NULL, so the same five were picked every pass and
+    /// nobody below them was ever looked for.
     pub async fn artists_without_images(
         &self,
         user_id: i64,
         limit: i64,
+        now: i64,
     ) -> Result<Vec<String>, sqlx::Error> {
         // Over the credits, so the artists the charts actually show — featured
         // artists and soloists included — are the ones that get a portrait.
@@ -721,11 +735,13 @@ impl Database {
                 AND TRIM(sa.name) != ''
                 AND sa.artist_key {NOT_VARIOUS}
                 AND (a.image_url IS NULL)
+                AND (a.image_retry_after IS NULL OR a.image_retry_after <= ?)
               GROUP BY sa.artist_key
               ORDER BY COUNT(*) DESC
               LIMIT ?"
         )))
         .bind(user_id)
+        .bind(now)
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;

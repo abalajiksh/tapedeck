@@ -1856,6 +1856,19 @@ async fn backfill_languages_now(
     (StatusCode::ACCEPTED, OkResponse::new("started")).into_response()
 }
 
+/// How far the artwork backfill has got. `total = resolved + none_found +
+/// pending`, all over the same listens (skips excluded).
+#[derive(Serialize, ToSchema)]
+pub struct ArtworkCoverage {
+    pub total: i64,
+    /// Listens with a cover.
+    pub resolved: i64,
+    /// Listens looked for everywhere, with no cover found.
+    pub none_found: i64,
+    /// Listens still in the queue.
+    pub pending: i64,
+}
+
 /// How far a backfill has got.
 #[derive(Serialize, ToSchema)]
 pub struct Coverage {
@@ -3633,16 +3646,22 @@ async fn backfill_mbids_now(
     path = "/api/v1/artwork/status",
     tag = "Maintenance",
     responses(
-        (status = 200, description = "OK.", body = Coverage),
+        (status = 200, description = "OK.", body = ArtworkCoverage),
         (status = 401, response = Unauthorized),
     )
 )]
 async fn artwork_status(State(state): State<Arc<AppState>>, user: AuthUser) -> impl IntoResponse {
     match state.db.artwork_coverage(user.user_id).await {
-        Ok((total, resolved)) => {
-            (StatusCode::OK, Json(Coverage { total, resolved, pending: total - resolved }))
-                .into_response()
-        }
+        Ok((total, resolved, none_found)) => (
+            StatusCode::OK,
+            Json(ArtworkCoverage {
+                total,
+                resolved,
+                none_found,
+                pending: total - resolved - none_found,
+            }),
+        )
+            .into_response(),
         Err(e) => server_error(e.to_string()),
     }
 }
@@ -3652,7 +3671,10 @@ async fn artwork_status(State(state): State<Arc<AppState>>, user: AuthUser) -> i
 // a while; the status endpoint is the progress bar.
 /// Run the artwork backfill now.
 ///
-/// Session-only. Providers return **URLs, never bytes** — Deezer's terms
+/// Session-only. Asks again about every release still waiting out a retry
+/// date. With artwork lookups switched off (Settings → Operations, or
+/// `TAPEDECK_ARTWORK_LOOKUPS=off`) only covers that need no request fill in:
+/// a library listen's own, and Cover Art Archive ids already held. Providers return **URLs, never bytes** — Deezer's terms
 /// discourage persisting artwork. The queue keys on `artwork_url` **only**;
 /// `caa_id` is written by three other paths, so keying on it silently marks
 /// rows done that have no URL.
@@ -3676,6 +3698,12 @@ async fn backfill_artwork_now(
             Json(ErrorResponse { code: 403, error: "Admin only".into() }),
         )
             .into_response();
+    }
+    // Asked for by hand, so every release still waiting out a retry date is
+    // asked again now (#106). Settled answers stay: a release with a cover, or
+    // one both providers said they have none for, is not asked twice.
+    if let Err(e) = state.db.forget_artwork_misses().await {
+        return server_error(e.to_string());
     }
     let (db, mb) = (state.db.clone(), state.mb_client.clone());
     tokio::spawn(async move {

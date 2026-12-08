@@ -250,6 +250,50 @@ impl Database {
         .await?;
         Ok(())
     }
+    /// Record what the client said about where a listen was played
+    /// ([`crate::models::ClientReport`]), beside the listen `save_scrobble`
+    /// just stored.
+    ///
+    /// Written apart from `save_scrobble` for the reason `set_listen_playback`
+    /// is: a note about the listen, read by nothing that decides anything, and
+    /// skipped entirely when the client said none of it. **Fills blanks only**
+    /// (`COALESCE(column, ?)`), the rule every merge of one listen follows, so
+    /// a resend can never rewrite what the first copy said.
+    pub async fn set_listen_client(
+        &self,
+        user_id: i64,
+        source_id: &str,
+        source_name: &str,
+        report: &crate::models::ClientReport,
+    ) -> Result<(), sqlx::Error> {
+        if report.is_empty() {
+            return Ok(());
+        }
+        sqlx::query(&crate::sql!(
+            "UPDATE scrobbles SET
+                music_service             = COALESCE(music_service, ?),
+                music_service_name        = COALESCE(music_service_name, ?),
+                origin_url                = COALESCE(origin_url, ?),
+                media_player              = COALESCE(media_player, ?),
+                media_player_version      = COALESCE(media_player_version, ?),
+                submission_client_version = COALESCE(submission_client_version, ?),
+                additional_info           = COALESCE(additional_info, ?)
+             WHERE user_id = ? AND source_id = ? AND source_name = ?"
+        ))
+        .bind(report.music_service.as_deref())
+        .bind(report.music_service_name.as_deref())
+        .bind(report.origin_url.as_deref())
+        .bind(report.media_player.as_deref())
+        .bind(report.media_player_version.as_deref())
+        .bind(report.submission_client_version.as_deref())
+        .bind(report.additional_info.as_deref())
+        .bind(user_id)
+        .bind(source_id)
+        .bind(source_name)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
     /// Record every artist credited on a listen, primary first.
     ///
     /// Looks the row back up by its `(user_id, source_id, source_name)` unique
@@ -662,6 +706,7 @@ impl Database {
         Ok(records
             .into_iter()
             .map(|r| {
+                let forward = forwarded_info(&r);
                 let mbid_artist =
                     r.mbid_artist.and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok());
                 let delivered = r
@@ -673,6 +718,7 @@ impl Database {
                     id: r.id,
                     user_id: r.user_id,
                     delivered,
+                    forward,
                     play: Play {
                         title: r.title,
                         artist: displays.get(&r.id).cloned().unwrap_or(r.artist),
@@ -1110,4 +1156,39 @@ impl Database {
             })
             .collect())
     }
+}
+
+/// The `additional_info` keys a ListenBrainz sink passes on, as the client
+/// sent them: read from the stored bag, and from the columns for a listen
+/// whose bag was too large to keep.
+fn forwarded_info(r: &ScrobbleRecord) -> serde_json::Map<String, serde_json::Value> {
+    use crate::models::ClientReport;
+    let mut out = serde_json::Map::new();
+    let sent = r
+        .additional_info
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        .and_then(|v| match v {
+            serde_json::Value::Object(m) => Some(m),
+            _ => None,
+        })
+        .unwrap_or_default();
+    // `origin_url` comes from its column, which holds only an http(s) link.
+    for key in ClientReport::FORWARDED.iter().filter(|k| **k != "origin_url") {
+        if let Some(v) = sent.get(*key).filter(|v| v.is_string()) {
+            out.insert((*key).to_string(), v.clone());
+        }
+    }
+    for (key, column) in [
+        ("music_service", &r.music_service),
+        ("music_service_name", &r.music_service_name),
+        ("origin_url", &r.origin_url),
+        ("media_player", &r.media_player),
+        ("media_player_version", &r.media_player_version),
+    ] {
+        if let Some(v) = column.as_deref() {
+            out.entry(key).or_insert_with(|| serde_json::Value::String(v.to_string()));
+        }
+    }
+    out
 }

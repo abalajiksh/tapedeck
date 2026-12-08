@@ -259,7 +259,8 @@ impl Database {
             || play.isrc.is_some()
             || play.artists.as_ref().is_some_and(|a| a.len() > 1)
             || provenance.spotify_track_id.is_some()
-            || provenance.listened_ms.is_some();
+            || provenance.listened_ms.is_some()
+            || !provenance.client.is_empty();
         if !has_anything {
             return Ok(false);
         }
@@ -340,8 +341,10 @@ impl Database {
                 source_name, status, mbid_recording, mbid_release, mbid_release_group, mbid_artist,
                 mbid_release_track, mbid_work, mbid_album_artist, album_artist, album_filed_under,
                 caa_id, caa_release_mbid, isrc, submission_client, track_number, skipped,
-                spotify_track_id, listened_ms
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'imported', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                spotify_track_id, listened_ms, music_service, music_service_name, origin_url,
+                media_player, media_player_version, submission_client_version, additional_info
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'imported', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                      ?, ?, ?, ?, ?, ?, ?)"
         ))
         .bind(user_id)
         .bind(&play.title)
@@ -370,6 +373,13 @@ impl Database {
         .bind(skipped)
         .bind(&provenance.spotify_track_id)
         .bind(provenance.listened_ms)
+        .bind(&provenance.client.music_service)
+        .bind(&provenance.client.music_service_name)
+        .bind(&provenance.client.origin_url)
+        .bind(&provenance.client.media_player)
+        .bind(&provenance.client.media_player_version)
+        .bind(&provenance.client.submission_client_version)
+        .bind(&provenance.client.additional_info)
         .execute(&self.pool)
         .await?;
 
@@ -458,7 +468,8 @@ pub(super) async fn sparse_columns(
         "SELECT artist, artist_credit, album, duration, mbid_recording, mbid_release,
                 mbid_release_group, mbid_release_track, mbid_work, mbid_album_artist,
                 album_artist, mbid_artist, caa_id, caa_release_mbid, track_number, isrc,
-                spotify_track_id, listened_ms
+                spotify_track_id, listened_ms, music_service, music_service_name, origin_url,
+                media_player, media_player_version, submission_client_version, additional_info
            FROM scrobbles WHERE id = ?",
     ))
     .bind(id)
@@ -609,6 +620,28 @@ pub(super) fn blanks_to_fill(
             fills.push(Fill::Int("listened_ms", ms));
         }
     }
+    // Where it was played and what played it: true of this playing whichever
+    // record it was on, like the amount heard.
+    let client = &provenance.client;
+    for (column, held_value, given_value) in [
+        ("music_service", &held.music_service, &client.music_service),
+        ("music_service_name", &held.music_service_name, &client.music_service_name),
+        ("origin_url", &held.origin_url, &client.origin_url),
+        ("media_player", &held.media_player, &client.media_player),
+        ("media_player_version", &held.media_player_version, &client.media_player_version),
+        (
+            "submission_client_version",
+            &held.submission_client_version,
+            &client.submission_client_version,
+        ),
+        ("additional_info", &held.additional_info, &client.additional_info),
+    ] {
+        if blank(held_value) {
+            if let Some(v) = given(given_value) {
+                fills.push(Fill::Text(column, v));
+            }
+        }
+    }
 
     // ── The release: only with the album it describes ──
     let incoming_album = given(&play.album);
@@ -702,6 +735,21 @@ pub(super) fn blanks_to_fill(
 /// A stored listen as a `Play`, carrying the columns a merge reads — so the
 /// repair can hand a copy it is about to delete to the same rule an import
 /// uses.
+/// What a stored copy says about where it was played, so a repair that
+/// removes the copy keeps it on the listen it keeps (blanks only, like
+/// everything else `fill_blanks` merges).
+pub(super) fn client_from_sparse(s: &SparseColumns) -> crate::models::ClientReport {
+    crate::models::ClientReport {
+        music_service: s.music_service.clone(),
+        music_service_name: s.music_service_name.clone(),
+        origin_url: s.origin_url.clone(),
+        media_player: s.media_player.clone(),
+        media_player_version: s.media_player_version.clone(),
+        submission_client_version: s.submission_client_version.clone(),
+        additional_info: s.additional_info.clone(),
+    }
+}
+
 pub(super) fn play_from_sparse(title: &str, s: &SparseColumns) -> Play {
     let mut p = Play::new(title.into(), s.artist.clone(), 0, String::new(), String::new());
     p.album = s.album.clone();
@@ -753,6 +801,13 @@ mod merge_tests {
             isrc: None,
             spotify_track_id: Some("7ixCRBD0FZMRBeOBhTu2KD".into()),
             listened_ms: None,
+            music_service: None,
+            music_service_name: None,
+            origin_url: None,
+            media_player: None,
+            media_player_version: None,
+            submission_client_version: None,
+            additional_info: None,
         }
     }
 
@@ -787,6 +842,27 @@ mod merge_tests {
         let (fills, credits) = blanks_to_fill(&held(), &relayed(), &ImportProvenance::default());
         assert_eq!(columns(&fills), vec!["mbid_recording", "mbid_artist"]);
         assert!(credits.is_empty());
+    }
+
+    /// A second copy of a listen brings what its client said about where it
+    /// played only into blanks: what the held copy already says stands (#105).
+    #[test]
+    fn client_facts_fill_blanks_only() {
+        let mut h = held();
+        h.music_service = Some("spotify.com".into());
+        let provenance = ImportProvenance {
+            client: crate::models::ClientReport::from_additional_info(&serde_json::json!({
+                "music_service": "youtube.com",
+                "media_player": "Pano Scrobbler",
+                "origin_url": "https://open.spotify.com/track/7ixCRBD0FZMRBeOBhTu2KD"
+            })),
+            ..Default::default()
+        };
+        let (fills, _) = blanks_to_fill(&h, &relayed(), &provenance);
+        let cols = columns(&fills);
+        assert!(!cols.contains(&"music_service"), "held: {cols:?}");
+        assert!(fills.contains(&Fill::Text("media_player", "Pano Scrobbler".into())));
+        assert!(cols.contains(&"origin_url") && cols.contains(&"additional_info"), "{cols:?}");
     }
 
     /// The same album however it is spelled, or none held at all: the release

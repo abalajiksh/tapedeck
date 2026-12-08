@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! TAPEDECK_TEST_POSTGRES_URL=postgres://user:pass@host/db \
-//!   cargo test --features postgres --bin tapedeck -- --ignored pg_live
+//!   cargo test --features postgres --lib -- --ignored pg_live
 //! ```
 //!
 //! Each run drops and recreates a **schema** of its own and works only inside

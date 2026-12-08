@@ -322,6 +322,125 @@ pub struct ImportProvenance {
     /// the live API writes from `additional_info.listened_ms`. Spotify's
     /// `ms_played`; a Deezer export's listening time. Never the track length.
     pub listened_ms: Option<i64>,
+    /// What the submitting client said about itself and where the music was
+    /// played from, read from the listen's `additional_info` the same way the
+    /// live API reads it.
+    pub client: ClientReport,
+}
+
+/// What a client said about where a listen was played, out of ListenBrainz's
+/// `additional_info` bag: the service, a link to the track there, the player,
+/// and the bag itself as it was sent.
+///
+/// Nothing here decides anything: it is never forwarded as a decision, never
+/// counted as a listen, and a bad value costs that field only. Stored by
+/// `Database::set_listen_client` for a live listen and through
+/// `blanks_to_fill` for an import, both filling blanks and never overwriting.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClientReport {
+    /// ListenBrainz's canonical domain for the service: `spotify.com`.
+    pub music_service: Option<String>,
+    /// The service's display name, when the client gave one: `Spotify`.
+    pub music_service_name: Option<String>,
+    /// A link to the track on the service. Only `http`/`https`: the UI renders
+    /// it as a link, and a `javascript:` URL there is script on our origin.
+    pub origin_url: Option<String>,
+    /// The program that played it, as distinct from the one that submitted
+    /// it (multi-scrobbler relaying Rhythmbox).
+    pub media_player: Option<String>,
+    pub media_player_version: Option<String>,
+    pub submission_client_version: Option<String>,
+    /// The whole `additional_info` object as received, re-serialised: every
+    /// key, including the ones Tapedeck has no column for (`spotify_album_id`,
+    /// a client's own extensions). `None` for anything over
+    /// [`ClientReport::RAW_LIMIT`] bytes, which no conformant client sends.
+    pub additional_info: Option<String>,
+}
+
+impl ClientReport {
+    /// ListenBrainz refuses a listen over 10,240 bytes in total, so a bag
+    /// bigger than that did not come from a conformant client and is not kept.
+    pub const RAW_LIMIT: usize = 10_240;
+    /// A name or version longer than this is not one.
+    const TEXT_LIMIT: usize = 200;
+    const URL_LIMIT: usize = 2_048;
+
+    /// The `additional_info` keys a ListenBrainz sink passes on as received.
+    /// Only facts about where the music was played: MBIDs, durations and the
+    /// submitting client are Tapedeck's own to state, and a client's MBID may
+    /// since have been corrected here.
+    pub const FORWARDED: &'static [&'static str] = &[
+        "music_service",
+        "music_service_name",
+        "origin_url",
+        "spotify_id",
+        "youtube_id",
+        "media_player",
+        "media_player_version",
+    ];
+
+    /// Read the report out of an `additional_info` object. Anything that is
+    /// not an object reports nothing.
+    pub fn from_additional_info(info: &serde_json::Value) -> Self {
+        let Some(map) = info.as_object().filter(|m| !m.is_empty()) else {
+            return Self::default();
+        };
+        let text = |key: &str| {
+            map.get(key)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.chars().count() <= Self::TEXT_LIMIT)
+                .filter(|s| !s.chars().any(char::is_control))
+                .map(str::to_string)
+        };
+        let raw = serde_json::to_string(info).ok().filter(|s| s.len() <= Self::RAW_LIMIT);
+        Self {
+            music_service: text("music_service"),
+            music_service_name: text("music_service_name"),
+            origin_url: Self::origin_url(map),
+            media_player: text("media_player"),
+            media_player_version: text("media_player_version"),
+            submission_client_version: text("submission_client_version"),
+            additional_info: raw,
+        }
+    }
+
+    /// `origin_url`, else a `spotify_id` or `youtube_id` that is itself a
+    /// link (ListenBrainz's examples send both as URLs), else a bare
+    /// eleven-character YouTube id made into one.
+    fn origin_url(map: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+        let get = |k: &str| map.get(k).and_then(|v| v.as_str()).map(str::trim);
+        let link = |s: &str| Self::http_link(s).map(str::to_string);
+        get("origin_url")
+            .and_then(link)
+            .or_else(|| get("spotify_id").and_then(link))
+            .or_else(|| get("youtube_id").and_then(link))
+            .or_else(|| {
+                get("youtube_id")
+                    .filter(|id| {
+                        id.len() == 11
+                            && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                    })
+                    .map(|id| format!("https://www.youtube.com/watch?v={id}"))
+            })
+    }
+
+    /// `s` when it is an absolute `http`/`https` URL with a host and nothing
+    /// that could break out of an attribute.
+    pub fn http_link(s: &str) -> Option<&str> {
+        let s = s.trim();
+        let rest = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://"))?;
+        let ok = s.len() <= Self::URL_LIMIT
+            && !rest.is_empty()
+            && !rest.starts_with('/')
+            && s.chars().all(|c| c.is_ascii_graphic())
+            && !s.contains(['"', '\'', '<', '>', '`']);
+        ok.then_some(s)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Does this codec string name a DSD stream?
@@ -940,6 +1059,75 @@ impl PublicNpFields {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a client says about where it played is kept, and a link is only
+    /// ever an http(s) address (#105).
+    #[test]
+    fn a_client_report_keeps_the_service_and_only_safe_links() {
+        let info = serde_json::json!({
+            "music_service": "spotify.com",
+            "music_service_name": "Spotify",
+            "origin_url": "https://open.spotify.com/track/3n3Ppam7vgaVa1iaRUc9Lp",
+            "media_player": "  Pano Scrobbler ",
+            "media_player_version": "4.2",
+            "submission_client_version": "1.0",
+            "something_else": [1, 2, 3]
+        });
+        let r = ClientReport::from_additional_info(&info);
+        assert_eq!(r.music_service.as_deref(), Some("spotify.com"));
+        assert_eq!(r.music_service_name.as_deref(), Some("Spotify"));
+        assert_eq!(r.media_player.as_deref(), Some("Pano Scrobbler"), "trimmed");
+        assert_eq!(
+            r.origin_url.as_deref(),
+            Some("https://open.spotify.com/track/3n3Ppam7vgaVa1iaRUc9Lp")
+        );
+        let raw: serde_json::Value =
+            serde_json::from_str(r.additional_info.as_deref().unwrap()).unwrap();
+        assert_eq!(raw, info, "the whole object is kept as sent");
+
+        // Not an object, or an empty one, reports nothing.
+        assert!(ClientReport::from_additional_info(&serde_json::json!("x")).is_empty());
+        assert!(ClientReport::from_additional_info(&serde_json::json!({})).is_empty());
+
+        // A YouTube id becomes a watch link; a Spotify id that is a link is one.
+        let yt =
+            ClientReport::from_additional_info(&serde_json::json!({"youtube_id": "dQw4w9WgXcQ"}));
+        assert_eq!(yt.origin_url.as_deref(), Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        let sp = ClientReport::from_additional_info(
+            &serde_json::json!({"spotify_id": "https://open.spotify.com/track/abc"}),
+        );
+        assert_eq!(sp.origin_url.as_deref(), Some("https://open.spotify.com/track/abc"));
+
+        // Nothing that is not plainly http(s) becomes a link.
+        for bad in [
+            "javascript:alert(1)",
+            "data:text/html,<b>x</b>",
+            "https://",
+            "https:///path",
+            "https://example.com/\"onmouseover=x",
+            "https://example.com/<script>",
+            "https://exa mple.com/",
+            "ftp://example.com/",
+        ] {
+            assert_eq!(ClientReport::http_link(bad), None, "{bad}");
+            let r = ClientReport::from_additional_info(&serde_json::json!({"origin_url": bad}));
+            assert_eq!(r.origin_url, None, "{bad}");
+        }
+
+        // A name too long, or one with control characters, is not a name.
+        let long = "x".repeat(201);
+        let r = ClientReport::from_additional_info(
+            &serde_json::json!({"media_player": long, "music_service_name": "a\u{0007}b"}),
+        );
+        assert_eq!((r.media_player, r.music_service_name), (None, None));
+
+        // A bag bigger than ListenBrainz accepts keeps its fields, not its text.
+        let big = ClientReport::from_additional_info(
+            &serde_json::json!({"music_service": "deezer.com", "pad": "y".repeat(ClientReport::RAW_LIMIT)}),
+        );
+        assert_eq!(big.music_service.as_deref(), Some("deezer.com"));
+        assert_eq!(big.additional_info, None);
+    }
 
     /// Any one field sent makes a report not blank; only the derived score
     /// does not (#67).

@@ -16,7 +16,7 @@
 //! and [`OVERRUN_SECS`]. The live row is the one kept — it carries the audio
 //! quality and the track artist, which a history row never has.
 
-use super::import::{fill_blanks, play_from_sparse, sparse_columns};
+use super::import::{client_from_sparse, fill_blanks, play_from_sparse, sparse_columns};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -236,7 +236,11 @@ impl Database {
                 }
                 if let Some(known) = sparse_columns(&mut tx, copy.id).await? {
                     let what = play_from_sparse(&copy.title, &known);
-                    fill_blanks(&mut tx, kept.id, &what, &ImportProvenance::default()).await?;
+                    let provenance = ImportProvenance {
+                        client: client_from_sparse(&known),
+                        ..Default::default()
+                    };
+                    fill_blanks(&mut tx, kept.id, &what, &provenance).await?;
                 }
                 if noted.contains(&copy.id) {
                     sqlx::query(&crate::sql!(

@@ -547,6 +547,18 @@ impl Database {
                 listened_ms INTEGER,
                 is_shuffle BOOLEAN,
                 queue_source TEXT,
+                -- What the client said about where it was played, out of
+                -- `additional_info` (`models::ClientReport`): the service, a
+                -- link to the track there, the player, and the whole bag as
+                -- sent. NULL for anything polled and for listens before
+                -- v0.137.4. Not indexed: only the stats breakdown reads them.
+                music_service TEXT,
+                music_service_name TEXT,
+                origin_url TEXT,
+                media_player TEXT,
+                media_player_version TEXT,
+                submission_client_version TEXT,
+                additional_info TEXT,
                 -- The Shared Spool this listen belonged to, as the spool's
                 -- uuid. A joint listen is N rows sharing this, one per
                 -- listener — never one row with several owners, because every
@@ -1014,7 +1026,11 @@ impl Database {
                 -- because the two are different photographs, not two framings.
                 landscape_url TEXT,
                 genres TEXT,
-                updated_at INTEGER NOT NULL DEFAULT 0
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                -- When the portrait pass may look for a picture again, after
+                -- the library and Deezer both had none (#106). NULL: never
+                -- looked, or found one.
+                image_retry_after INTEGER
             )",
         )
         .await?;
@@ -1371,6 +1387,7 @@ impl Database {
         self.init_crate().await?;
         self.init_radio().await?;
         self.init_artist_pictures().await?;
+        self.init_artwork_lookups().await?;
         self.init_facets().await?;
 
         Ok(())
@@ -1414,6 +1431,36 @@ impl Database {
                 url TEXT NOT NULL,
                 updated_at INTEGER NOT NULL,
                 PRIMARY KEY (user_id, artist_id, kind)
+            )",
+        )
+        .await?;
+        Ok(())
+    }
+    /// What the artwork backfill has learned about each release (#106).
+    ///
+    /// One row per release: `artist_key` is `LOWER(TRIM(artist))` and
+    /// `release_key` the same of the album, or of the title when a listen
+    /// names no album — computed by the SQL that reads and writes them, so
+    /// each backend agrees with itself. Every listen of a release asks once:
+    /// the first one's answer is kept here and the rest read it.
+    ///
+    /// `url` is the answer — a cover, or `''` for "Deezer and MusicBrainz
+    /// both had none". NULL means not settled yet, and then the two `*_after`
+    /// columns say when each provider may be asked again: a miss waits about
+    /// a month, a failure (rate limit, timeout, a refusal for want of
+    /// `MUSICBRAINZ_CONTACT`) hours. A failure is never an answer.
+    async fn init_artwork_lookups(&self) -> Result<(), sqlx::Error> {
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS artwork_lookups (
+                artist_key TEXT NOT NULL,
+                release_key TEXT NOT NULL,
+                url TEXT,
+                caa_id INTEGER,
+                caa_release_mbid TEXT,
+                deezer_after INTEGER,
+                musicbrainz_after INTEGER,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (artist_key, release_key)
             )",
         )
         .await?;

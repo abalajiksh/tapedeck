@@ -475,6 +475,38 @@
 		<BarChart bars={stats.decades.map((d) => ({ label: d.name, value: d.plays }))} />
 	{/if}
 
+	<!-- Where you listened: the service and player the client named. Only
+	     some clients say, so each list is a share of the listens that did and
+	     says how many that is — never a share of every play. -->
+	{#if stats.where_listened && (stats.where_listened.services.length || stats.where_listened.players.length)}
+		<h3 class="h-display" style="font-size:19px;margin:0 0 12px;">Where You Listened</h3>
+		<div class="panel where" style="border-radius:22px;padding:22px;margin-bottom:16px;">
+			{#each [
+				{ title: 'Service', rows: stats.where_listened.services, known: stats.where_listened.service_known },
+				{ title: 'Player', rows: stats.where_listened.players, known: stats.where_listened.player_known }
+			] as part}
+				{#if part.rows.length}
+					<div>
+						<div style="font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--td-muted-2);margin-bottom:10px;">{part.title}</div>
+						{#each part.rows as r}
+							<div style="margin-bottom:12px;">
+								<div style="display:flex;justify-content:space-between;gap:10px;font-size:13px;margin-bottom:5px;">
+									<span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{r.name}</span>
+									<span style="color:var(--td-muted-2);flex:none;">{r.pct}% · {r.plays} · {r.hours} h</span>
+								</div>
+								<div style="height:10px;border-radius:999px;background:var(--td-track);overflow:hidden;"><div style="width:{r.pct}%;height:100%;background:var(--td-accent);border-radius:999px;"></div></div>
+							</div>
+						{/each}
+						<p style="color:var(--td-muted-3);font-size:12px;margin:4px 0 0;">
+							Of the {part.known.toLocaleString()} of {stats.totals.plays.toLocaleString()} listens
+							whose client named a {part.title.toLowerCase()}.
+						</p>
+					</div>
+				{/if}
+			{/each}
+		</div>
+	{/if}
+
 	<!-- Heatmap -->
 	<h3 class="h-display" style="font-size:19px;margin:0 0 12px;">Listening Clock</h3>
 	<div class="panel" style="border-radius:22px;padding:22px;overflow-x:auto;">
@@ -668,6 +700,11 @@
 {/if}
 
 <style>
+	.where {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+		gap: 22px;
+	}
 	/* The line that says what the share is *of*. Small on purpose — it is a
 	   qualifier, not a second number. */
 	/* Four across, stepping down rather than repacking. `auto-fit` would put

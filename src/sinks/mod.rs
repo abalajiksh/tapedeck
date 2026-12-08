@@ -19,6 +19,18 @@ pub const LISTENBRAINZ_DEFAULT_URL: &str = "https://api.listenbrainz.org";
 pub trait ScrobbleSink: Any + Send + Sync {
     fn name(&self) -> &str;
     async fn scrobble(&self, plays: &[Play]) -> Result<(), Box<dyn std::error::Error>>;
+
+    /// Forward one stored listen, with the `additional_info` keys its client
+    /// sent that a service may want passed on (the music service, the link,
+    /// the player: `ClientReport::FORWARDED`). Defaults to [`Self::scrobble`]
+    /// with them dropped: only ListenBrainz has anywhere to put them.
+    async fn scrobble_listen(
+        &self,
+        play: &Play,
+        _forward: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.scrobble(std::slice::from_ref(play)).await
+    }
     fn as_any(&self) -> &dyn Any;
 
     /// Tell the service what's playing right now.

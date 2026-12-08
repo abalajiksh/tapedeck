@@ -87,7 +87,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.137.3
+  version: 0.137.4
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -2562,7 +2562,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Coverage'
+                $ref: '#/components/schemas/ArtworkCoverage'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /api/v1/artwork/backfill:
@@ -2571,7 +2571,10 @@ paths:
       - Maintenance
       summary: Run the artwork backfill now.
       description: |-
-        Session-only. Providers return **URLs, never bytes** — Deezer's terms
+        Session-only. Asks again about every release still waiting out a retry
+        date. With artwork lookups switched off (Settings → Operations, or
+        `TAPEDECK_ARTWORK_LOOKUPS=off`) only covers that need no request fill in:
+        a library listen's own, and Cover Art Archive ids already held. Providers return **URLs, never bytes** — Deezer's terms
         discourage persisting artwork. The queue keys on `artwork_url` **only**;
         `caa_id` is written by three other paths, so keying on it silently marks
         rows done that have no URL.
@@ -8412,6 +8415,50 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /admin/ops/artwork-lookups:
+    put:
+      tags:
+      - Admin
+      summary: Switch artwork lookups on or off.
+      description: |-
+        Session-only, admin role, instance-wide. Off stops every request for a
+        picture: Deezer covers and portraits, Cover Art Archive lookups through
+        MusicBrainz, and the portrait pass's searches of media servers. Covers
+        that need no request still fill in (a library listen's own, a Cover Art
+        Archive id already held). Takes effect on the engine's next pass.
+
+        `TAPEDECK_ARTWORK_LOOKUPS=off` overrides the toggle: switching on while
+        it is set is a **409** and changes nothing.
+      operationId: set_artwork_lookups
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArtworkLookupsChange'
+        required: true
+      responses:
+        '200':
+          description: OK. The state now in force.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtworkLookups'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: The environment keeps lookups off.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
   /api/v1/sources/test:
     post:
       tags:
@@ -14540,7 +14587,16 @@ components:
 
         **No field in here can fail a submission.** A value of the wrong type
         costs that field — or, for a `tapedeck_*` object, that object — and the
-        listen is still stored. Unknown keys are ignored.
+        listen is still stored.
+
+        **The whole object is stored as sent**, unknown keys included, and shown
+        back in the listen's `additional_info`. Also read into fields of their own:
+        `music_service` (`spotify.com`), `music_service_name` (`Spotify`),
+        `origin_url` (an `http`/`https` link to the track; a `spotify_id` or
+        `youtube_id` link stands in for it), `media_player` and
+        `media_player_version` (the program that played it, when the submitter
+        relays for it), and `submission_client_version`. A ListenBrainz connection
+        forwards the service, link and player keys on.
       properties:
         submission_client:
           type:
@@ -15817,6 +15873,58 @@ components:
         plays:
           type: integer
           format: int64
+    ArtworkCoverage:
+      type: object
+      description: |-
+        How far the artwork backfill has got. `total = resolved + none_found +
+        pending`, all over the same listens (skips excluded).
+      required:
+      - total
+      - resolved
+      - none_found
+      - pending
+      properties:
+        total:
+          type: integer
+          format: int64
+        resolved:
+          type: integer
+          format: int64
+          description: Listens with a cover.
+        none_found:
+          type: integer
+          format: int64
+          description: Listens looked for everywhere, with no cover found.
+        pending:
+          type: integer
+          format: int64
+          description: Listens still in the queue.
+    ArtworkLookups:
+      type: object
+      description: |-
+        Whether covers and portraits are looked up from Deezer, MusicBrainz's
+        Cover Art Archive and the users' media servers (#106).
+      required:
+      - enabled
+      - off_by_environment
+      properties:
+        enabled:
+          type: boolean
+          description: 'Lookups run: the admin''s toggle is on and the environment allows it.'
+        off_by_environment:
+          type: boolean
+          description: |-
+            `TAPEDECK_ARTWORK_LOOKUPS=off` is set: off whatever the toggle says,
+            until the operator removes it and restarts.
+    ArtworkLookupsChange:
+      type: object
+      description: Switch artwork lookups on or off for the whole instance.
+      required:
+      - enabled
+      properties:
+        enabled:
+          type: boolean
+      additionalProperties: false
     AtTop:
       type: object
       description: Is somebody your number one, and how often.
@@ -16702,6 +16810,27 @@ components:
             private-use scheme; no fragment.
           maxItems: 10
           minItems: 1
+    ClientShare:
+      type: object
+      required:
+      - name
+      - plays
+      - hours
+      - pct
+      properties:
+        name:
+          type: string
+        plays:
+          type: integer
+          format: int64
+        hours:
+          type: number
+          format: double
+          description: Summed over the listens with a known length, so a floor.
+        pct:
+          type: integer
+          format: int64
+          description: A whole percentage of the list's own `*_known` count.
     Collection:
       type: object
       description: 'One collection: rows, and the reason they are together.'
@@ -21184,6 +21313,45 @@ components:
           description: |-
             JSON array of the sinks this has already reached, so a retry only hits
             the ones that have not. A string, not an array.
+        music_service:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The service the client said this was played on, as ListenBrainz names
+            it (`spotify.com`), and its display name (`Spotify`).
+        music_service_name:
+          type:
+          - string
+          - 'null'
+        origin_url:
+          type:
+          - string
+          - 'null'
+          description: A link to the track on that service; always `http`/`https`.
+        media_player:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The program that played it, when the submitter was a relay
+            (multi-scrobbler reporting Rhythmbox).
+        media_player_version:
+          type:
+          - string
+          - 'null'
+        submission_client_version:
+          type:
+          - string
+          - 'null'
+        additional_info:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The listen's `additional_info` object exactly as the client sent it,
+            as JSON text: every key, including those with no column of their own.
+            Null for polled listens and for anything stored before v0.137.4.
     ListenPage:
       type: object
       description: A page of the history, newest first.
@@ -23561,6 +23729,7 @@ components:
       - sinks
       - sources
       - logs_enabled
+      - artwork_lookups
       properties:
         version:
           type: string
@@ -23582,6 +23751,8 @@ components:
         logs_enabled:
           type: boolean
           description: File logging is on, so `/admin/logs` has something to show.
+        artwork_lookups:
+          $ref: '#/components/schemas/ArtworkLookups'
     OverrideBody:
       type: object
       required:
@@ -25782,6 +25953,7 @@ components:
       - languages
       - regions
       - heatmap
+      - where_listened
       properties:
         totals:
           $ref: '#/components/schemas/RangedTotals'
@@ -25849,6 +26021,12 @@ components:
               Absent until the genre map is fetched and genres backfilled — "you play
               0 genres" would be a lie about the listening rather than a statement
               about the data.
+        where_listened:
+          $ref: '#/components/schemas/WhereListened'
+          description: |-
+            Where the listening happened, as the clients said: the music service
+            and the player. Only a client that reports them fills these, so each
+            list is a share of its own `*_known` count, never of `plays`.
     RangedTotals:
       type: object
       required:
@@ -32486,6 +32664,35 @@ components:
           format: int64
           description: How many counted plays were filed. Zero unless asked.
           minimum: 0
+    WhereListened:
+      type: object
+      description: |-
+        Listens by music service and by player, over the listens whose client
+        named one (`additional_info.music_service` / `media_player`).
+      required:
+      - service_known
+      - services
+      - player_known
+      - players
+      properties:
+        service_known:
+          type: integer
+          format: int64
+          description: Listens in the range with a service named. `services[].pct` is of this.
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClientShare'
+          description: The twelve services with the most listens.
+        player_known:
+          type: integer
+          format: int64
+          description: Listens in the range with a player named. `players[].pct` is of this.
+        players:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClientShare'
+          description: The twelve players with the most listens.
     Word:
       type: object
       description: 'A word: parts written together, words separated by a space.'

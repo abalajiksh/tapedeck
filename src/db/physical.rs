@@ -2006,25 +2006,24 @@ impl Database {
             .await?;
         Ok(())
     }
-    /// (total, with cover art) — drives the Settings artwork progress readout.
-    pub async fn artwork_coverage(&self, user_id: i64) -> Result<(i64, i64), sqlx::Error> {
-        let total: (i64,) = sqlx::query_as(&crate::sql!(
-            "SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND skipped = FALSE",
+    /// (total, with a cover, with none anywhere) — the Settings artwork
+    /// readout. All three over the same population (skips excluded), so the
+    /// queue is `total - with - none`.
+    ///
+    /// The tombstone `''` is its own figure (#106). It was counted as "with
+    /// artwork", so an instance whose every lookup had been tombstoned read
+    /// "n / n listens have artwork" while showing none.
+    pub async fn artwork_coverage(&self, user_id: i64) -> Result<(i64, i64, i64), sqlx::Error> {
+        let row: (i64, Option<i64>, Option<i64>) = sqlx::query_as(&crate::sql!(
+            "SELECT COUNT(*),
+                    CAST(SUM(CASE WHEN artwork_url IS NOT NULL AND artwork_url != '' THEN 1 ELSE 0 END) AS BIGINT),
+                    CAST(SUM(CASE WHEN artwork_url = '' THEN 1 ELSE 0 END) AS BIGINT)
+               FROM scrobbles WHERE user_id = ? AND skipped = FALSE"
         ))
         .bind(user_id)
         .fetch_one(&self.pool)
         .await?;
-        // Must match the total's population exactly. It didn't: the total
-        // excluded skips and this didn't, so a history with skipped listens
-        // that happened to have artwork reported more resolved than existed.
-        let with_art: (i64,) = sqlx::query_as(&crate::sql!(
-            "SELECT COUNT(*) FROM scrobbles
-              WHERE user_id = ? AND skipped = FALSE AND artwork_url IS NOT NULL"
-        ))
-        .bind(user_id)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok((total.0, with_art.0))
+        Ok((row.0, row.1.unwrap_or(0), row.2.unwrap_or(0)))
     }
     /// The artwork queue: listens whose artwork has never been resolved.
     ///
@@ -2034,25 +2033,103 @@ impl Database {
     /// through MusicBrainz was treated as "artwork done" and never got a URL.
     /// `artwork_url = ''` is the tombstone for "looked, found nothing".
     ///
+    /// Left out (#106): a listen whose release is waiting out both providers'
+    /// retry dates in `artwork_lookups` — it has nothing to try until then,
+    /// and picking it would only re-ask. With `external` false (lookups
+    /// switched off) only what needs no request at all: a library listen, or
+    /// one already holding a Cover Art Archive id.
+    ///
     /// Returns any Cover Art Archive ids already on the row so the backfill can
     /// build a URL from them for free rather than looking anything up.
-    #[allow(clippy::type_complexity)]
     pub async fn scrobbles_needing_artwork(
         &self,
         limit: i64,
-    ) -> Result<
-        Vec<(i64, String, String, Option<String>, Option<i64>, Option<String>, String)>,
-        sqlx::Error,
-    > {
-        sqlx::query_as(&crate::sql!(
-            "SELECT id, title, artist, album, caa_id, caa_release_mbid, source_name
-             FROM scrobbles
-             WHERE artwork_url IS NULL AND skipped = FALSE
-             ORDER BY timestamp DESC LIMIT ?",
-        ))
+        now: i64,
+        external: bool,
+    ) -> Result<Vec<ArtworkQueued>, sqlx::Error> {
+        let only_free = if external {
+            String::new()
+        } else {
+            format!(
+                "AND (s.source_name IN ({LIBRARY_ART_SOURCES}) \
+                      OR (s.caa_id > 0 AND s.caa_release_mbid IS NOT NULL))"
+            )
+        };
+        sqlx::query_as(&crate::sql!(&format!(
+            "SELECT s.id, s.title, s.artist, s.album, s.caa_id, s.caa_release_mbid, s.source_name,
+                    {ARTWORK_ARTIST_KEY} AS artist_key, {ARTWORK_RELEASE_KEY} AS release_key
+               FROM scrobbles s
+              WHERE s.artwork_url IS NULL AND s.skipped = FALSE {only_free}
+                AND NOT EXISTS (
+                    SELECT 1 FROM artwork_lookups l
+                     WHERE l.artist_key = {ARTWORK_ARTIST_KEY}
+                       AND l.release_key = {ARTWORK_RELEASE_KEY}
+                       AND l.url IS NULL
+                       AND COALESCE(l.deezer_after, 0) > ?
+                       AND COALESCE(l.musicbrainz_after, 0) > ?)
+              ORDER BY s.timestamp DESC LIMIT ?"
+        )))
+        .bind(now)
+        .bind(now)
         .bind(limit)
         .fetch_all(&self.pool)
         .await
+    }
+    /// What the backfill already knows about one release.
+    pub async fn artwork_lookup(
+        &self,
+        artist_key: &str,
+        release_key: &str,
+    ) -> Result<Option<ArtworkLookup>, sqlx::Error> {
+        sqlx::query_as(&crate::sql!(
+            "SELECT url, caa_id, caa_release_mbid, deezer_after, musicbrainz_after
+               FROM artwork_lookups WHERE artist_key = ? AND release_key = ?"
+        ))
+        .bind(artist_key)
+        .bind(release_key)
+        .fetch_optional(&self.pool)
+        .await
+    }
+    /// Remember what a lookup for this release learned. Fills, never
+    /// clears: a column the memo leaves `None` keeps what it held.
+    pub async fn remember_artwork(
+        &self,
+        artist_key: &str,
+        release_key: &str,
+        memo: &ArtworkLookup,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(&crate::sql!(
+            "INSERT INTO artwork_lookups
+                (artist_key, release_key, url, caa_id, caa_release_mbid,
+                 deezer_after, musicbrainz_after, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (artist_key, release_key) DO UPDATE SET
+                url = COALESCE(excluded.url, artwork_lookups.url),
+                caa_id = COALESCE(excluded.caa_id, artwork_lookups.caa_id),
+                caa_release_mbid = COALESCE(excluded.caa_release_mbid, artwork_lookups.caa_release_mbid),
+                deezer_after = COALESCE(excluded.deezer_after, artwork_lookups.deezer_after),
+                musicbrainz_after = COALESCE(excluded.musicbrainz_after, artwork_lookups.musicbrainz_after),
+                updated_at = excluded.updated_at"
+        ))
+        .bind(artist_key)
+        .bind(release_key)
+        .bind(memo.url.as_deref())
+        .bind(memo.caa_id)
+        .bind(memo.caa_release_mbid.as_deref())
+        .bind(memo.deezer_after)
+        .bind(memo.musicbrainz_after)
+        .bind(Self::now_secs())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+    /// Forget every release still waiting on a retry date, so an admin's
+    /// "Backfill now" asks again at once. Settled answers stay.
+    pub async fn forget_artwork_misses(&self) -> Result<u64, sqlx::Error> {
+        let r = sqlx::query(&crate::sql!("DELETE FROM artwork_lookups WHERE url IS NULL"))
+            .execute(&self.pool)
+            .await?;
+        Ok(r.rows_affected())
     }
     /// Record artwork for a listen. Pass `""` to tombstone a row whose artwork
     /// could not be found anywhere, so later passes skip it instead of re-asking
@@ -2263,4 +2340,39 @@ fn period_binds(tz_offset_hours: f64, by_month: bool) -> (&'static str, String) 
     #[cfg(feature = "postgres")]
     let fmt = if by_month { "YYYY-MM" } else { "YYYY" };
     (fmt, format!("{tz_offset_hours} hours"))
+}
+
+/// Where a listen's cover can come from its own media server, through the
+/// proxy, with no lookup. Must agree with `enrich::backfill_artwork`'s step 0a.
+pub(crate) const LIBRARY_ART_SOURCES: &str = "'navidrome', 'Plex', 'plex', 'jellyfin', 'Jellyfin'";
+/// The release a listen's cover belongs to, as `artwork_lookups` keys it:
+/// the artist, and the album — or the title, for a listen that names none.
+/// SQL rather than Rust, so the key written and the key read are the same
+/// backend's `LOWER`.
+const ARTWORK_ARTIST_KEY: &str = "LOWER(TRIM(s.artist))";
+const ARTWORK_RELEASE_KEY: &str = "LOWER(TRIM(COALESCE(NULLIF(TRIM(s.album), ''), s.title)))";
+
+/// One listen in the artwork queue.
+#[derive(Debug, sqlx::FromRow)]
+pub struct ArtworkQueued {
+    pub id: i64,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub caa_id: Option<i64>,
+    pub caa_release_mbid: Option<String>,
+    pub source_name: String,
+    pub artist_key: String,
+    pub release_key: String,
+}
+
+/// A release's row in `artwork_lookups`, or a memo to fill one.
+#[derive(Debug, Default, Clone, PartialEq, sqlx::FromRow)]
+pub struct ArtworkLookup {
+    /// The cover, or `""` for none anywhere. `None`: not settled.
+    pub url: Option<String>,
+    pub caa_id: Option<i64>,
+    pub caa_release_mbid: Option<String>,
+    pub deezer_after: Option<i64>,
+    pub musicbrainz_after: Option<i64>,
 }

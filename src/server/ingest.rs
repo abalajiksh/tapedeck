@@ -951,6 +951,23 @@ pub async fn submit_listens(
                             // already hold.
                             debug!("Could not record playback detail: {}", e);
                         }
+                        // What the client said about where it was played, and
+                        // the bag as sent. Another note: losing it costs the
+                        // note, never the listen.
+                        if let Some(report) = info_ref.map(|ai| &ai.report) {
+                            if let Err(e) = state
+                                .db
+                                .set_listen_client(
+                                    user.user_id,
+                                    &play.source_id,
+                                    &play.source_name,
+                                    report,
+                                )
+                                .await
+                            {
+                                debug!("Could not record the client's additional_info: {}", e);
+                            }
+                        }
 
                         // Assign to a session, and — the part that was missing —
                         // point the listen back at it. `assign_session` has

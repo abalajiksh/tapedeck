@@ -33,6 +33,7 @@ use super::models::ErrorResponse;
 use super::AppState;
 use crate::db::SourceHealth;
 use crate::openapi::{Forbidden, Unauthorized};
+use crate::server::JsonObject;
 
 /// Engine, sink and source health. Times are Unix seconds.
 #[derive(Serialize, ToSchema)]
@@ -45,6 +46,25 @@ pub struct OpsHealth {
     pub sources: Vec<SourceHealth>,
     /// File logging is on, so `/admin/logs` has something to show.
     pub logs_enabled: bool,
+    pub artwork_lookups: ArtworkLookups,
+}
+
+/// Whether covers and portraits are looked up from Deezer, MusicBrainz's
+/// Cover Art Archive and the users' media servers (#106).
+#[derive(Serialize, ToSchema)]
+pub struct ArtworkLookups {
+    /// Lookups run: the admin's toggle is on and the environment allows it.
+    pub enabled: bool,
+    /// `TAPEDECK_ARTWORK_LOOKUPS=off` is set: off whatever the toggle says,
+    /// until the operator removes it and restarts.
+    pub off_by_environment: bool,
+}
+
+/// Switch artwork lookups on or off for the whole instance.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArtworkLookupsChange {
+    pub enabled: bool,
 }
 
 /// The engine's tick.
@@ -153,7 +173,7 @@ fn secs(t: SystemTime) -> i64 {
 }
 
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(ops, log_tail, log_files, log_download, restart))]
+#[openapi(paths(ops, log_tail, log_files, log_download, restart, set_artwork_lookups))]
 pub struct Api;
 
 pub fn create_ops_router() -> Router<Arc<AppState>> {
@@ -163,6 +183,67 @@ pub fn create_ops_router() -> Router<Arc<AppState>> {
         .route("/admin/logs/files", get(log_files))
         .route("/admin/logs/download", get(log_download))
         .route("/admin/restart", post(restart))
+        .route("/admin/ops/artwork-lookups", axum::routing::put(set_artwork_lookups))
+}
+
+async fn artwork_lookups_view(state: &AppState) -> ArtworkLookups {
+    ArtworkLookups {
+        enabled: crate::metadata::lookups_enabled(&state.db).await,
+        off_by_environment: !crate::metadata::lookups_allowed_by_env(),
+    }
+}
+
+// The toggle #106 asked for: a large library was looking pictures up from
+// Deezer and MusicBrainz faster than its owner was comfortable with, and the
+// only way to stop it was to stop the server.
+/// Switch artwork lookups on or off.
+///
+/// Session-only, admin role, instance-wide. Off stops every request for a
+/// picture: Deezer covers and portraits, Cover Art Archive lookups through
+/// MusicBrainz, and the portrait pass's searches of media servers. Covers
+/// that need no request still fill in (a library listen's own, a Cover Art
+/// Archive id already held). Takes effect on the engine's next pass.
+///
+/// `TAPEDECK_ARTWORK_LOOKUPS=off` overrides the toggle: switching on while
+/// it is set is a **409** and changes nothing.
+#[utoipa::path(
+    put,
+    path = "/admin/ops/artwork-lookups",
+    tag = "Admin",
+    request_body = ArtworkLookupsChange,
+    responses(
+        (status = 200, description = "OK. The state now in force.", body = ArtworkLookups),
+        (status = 400, response = crate::openapi::BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+        (status = 409, description = "The environment keeps lookups off.", body = ErrorResponse),
+    )
+)]
+async fn set_artwork_lookups(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    JsonObject(body): JsonObject<ArtworkLookupsChange>,
+) -> Response {
+    if !user.is_admin {
+        return err(403, "Admin only");
+    }
+    if body.enabled && !crate::metadata::lookups_allowed_by_env() {
+        return err(
+            409,
+            "TAPEDECK_ARTWORK_LOOKUPS=off is set on the server, which keeps artwork lookups \
+             off whatever this says. Remove it and restart to use the toggle.",
+        );
+    }
+    let value = if body.enabled { "" } else { "off" };
+    if let Err(e) = state.db.set_app_setting(crate::metadata::LOOKUPS_SETTING, value).await {
+        return err(500, format!("Could not save the setting: {e}"));
+    }
+    tracing::info!(
+        "🖼️ Artwork lookups switched {} by {}",
+        if body.enabled { "on" } else { "off" },
+        user.username
+    );
+    (StatusCode::OK, Json(artwork_lookups_view(&state).await)).into_response()
 }
 
 // One request answering "is this instance healthy?".
@@ -244,6 +325,7 @@ async fn ops(State(state): State<Arc<AppState>>, user: AuthUser) -> Response {
             },
             sinks,
             sources,
+            artwork_lookups: artwork_lookups_view(&state).await,
             logs_enabled: !state.log_dir.is_empty(),
         }),
     )

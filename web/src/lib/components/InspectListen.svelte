@@ -2,6 +2,7 @@
 	import { api, type Scrobble, type ListenAnnotations } from '#lib/api.js';
 	import { ApiError } from '#lib/errors.js';
 	import { groupListen, highlightJson } from '#lib/listen-shape.js';
+	import { serviceLink, serviceName } from '#lib/service.js';
 	import { createEventDispatcher, onMount } from 'svelte';
 
 	export let scrobble: Scrobble;
@@ -59,6 +60,14 @@
 		2
 	);
 	$: highlighted = highlightJson(pretty);
+
+	// What the client said about where this played: the service and player it
+	// named, and the page it sent, checked to be http(s) before it is a link.
+	$: service = serviceLink(scrobble);
+	$: serviceLabel = serviceName(scrobble);
+	$: player = scrobble.media_player
+		? `${scrobble.media_player}${scrobble.media_player_version ? ` ${scrobble.media_player_version}` : ''}`
+		: null;
 
 	// MBIDs are the thing you actually want to click through on when a listen
 	// looks mismatched.
@@ -169,6 +178,20 @@
 								{ann.listen_note_id ? 'Read note' : 'Write note'}
 							</a>
 						</div>
+					</div>
+				</div>
+			{/if}
+
+			{#if service || serviceLabel || player}
+				<div class="notes-block">
+					<div class="notes-head">Where it played</div>
+					<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;">
+						{#if serviceLabel}<span class="tag tag-outline">{serviceLabel}</span>{/if}
+						{#if player}<span class="tag tag-outline">{player}</span>{/if}
+						{#if service}
+							<a class="tag tag-outline" style="text-decoration:none;" href={service.href}
+								target="_blank" rel="noopener noreferrer">Open on {service.label} →</a>
+						{/if}
 					</div>
 				</div>
 			{/if}

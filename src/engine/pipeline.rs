@@ -1828,20 +1828,30 @@ impl ScrobbleEngine {
         }
     }
 
-    /// Fill in artist portraits from the users' own libraries.
+    /// Fill in artist portraits: from the users' own libraries, else Deezer.
     ///
     /// A separate pass because portraits used to arrive only as a side effect
     /// of the artwork chain — Deezer hands one back alongside a cover — so an
     /// artist whose covers were already resolved never got a picture at all.
     /// That is why a well-played artist could sit on a lettered tile forever.
     ///
-    /// Deliberately small per pass. Each miss is a search against someone's own
-    /// media server, and the row is only claimed on a *hit*: a miss stays NULL
-    /// and is retried later, because the answer changes when they add the
-    /// artist to their library.
+    /// Deliberately small per pass. **A miss is remembered (#106)**: when
+    /// neither the library nor Deezer has a picture, the artist waits
+    /// `ARTWORK_MISS_RETRY_SECS` before being looked for again (the answer
+    /// changes when they add the artist to their library). It used to stay
+    /// NULL, and since the pass takes the most-played artists without a
+    /// picture, the same five were searched every pass and nobody below them
+    /// ever was. A Deezer *failure* waits an hour instead: not an answer.
+    ///
+    /// Off entirely when artwork lookups are (`metadata::lookups_enabled`):
+    /// both halves are a request to someone.
     async fn backfill_artist_images(&mut self) {
         const PER_PASS: i64 = 5;
+        const FAILURE_RETRY_SECS: i64 = 3_600;
 
+        if !crate::metadata::lookups_enabled(&self.db).await {
+            return;
+        }
         let users = match self.db.list_users().await {
             Ok(u) => u,
             Err(e) => {
@@ -1849,8 +1859,10 @@ impl ScrobbleEngine {
                 return;
             }
         };
+        let deezer = crate::metadata::deezer::DeezerProvider::new();
         for user in users {
-            let names = match self.db.artists_without_images(user.id, PER_PASS).await {
+            let now = chrono::Utc::now().timestamp();
+            let names = match self.db.artists_without_images(user.id, PER_PASS, now).await {
                 Ok(n) if !n.is_empty() => n,
                 Ok(_) => continue,
                 Err(e) => {
@@ -1858,7 +1870,7 @@ impl ScrobbleEngine {
                     continue;
                 }
             };
-            debug!("🖼️ Looking for portraits: {:?}", names);
+            debug!("🖼️ Looking for {} portrait(s)", names.len());
             for name in names {
                 let Ok(Some(id)) = self.db.artist_row_id(&name).await else { continue };
                 // The stored value is a path to our own proxy rather than the
@@ -1869,7 +1881,24 @@ impl ScrobbleEngine {
                     if self.db.set_artist_image(id, Some(&path)).await.is_ok() {
                         debug!("🖼️ Portrait for {} from the library", name);
                     }
+                    continue;
                 }
+                let retry = match deezer.artist_pictures(&name).await {
+                    Ok(pics) => match pics.into_iter().next() {
+                        Some(url) => {
+                            if self.db.set_artist_image(id, Some(&url)).await.is_ok() {
+                                debug!("🖼️ Portrait for {} from Deezer", name);
+                            }
+                            continue;
+                        }
+                        None => crate::enrich::ARTWORK_MISS_RETRY_SECS,
+                    },
+                    Err(e) => {
+                        debug!("🖼️ Deezer could not be asked about {}: {}", name, e);
+                        FAILURE_RETRY_SECS
+                    }
+                };
+                let _ = self.db.set_artist_image_retry(id, now + retry).await;
             }
         }
     }
@@ -2041,7 +2070,7 @@ impl ScrobbleEngine {
                     // listen — the 978-listens-×-66s arithmetic that took the
                     // engine out. A skipped sink returns `Err`, which is right:
                     // nothing was delivered, so the row stays pending.
-                    match sinks::guarded(&name, sink.scrobble(&[ps.play.clone()])).await {
+                    match sinks::guarded(&name, sink.scrobble_listen(&ps.play, &ps.forward)).await {
                         Ok(_) => {
                             ps.delivered.push(name.clone());
                             if let Err(e) = self.db.mark_sink_delivered(ps.id, &name).await {

@@ -38,6 +38,10 @@ pub struct RangedStats {
     /// about the data.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub breadth: Option<crate::server::everynoise::Breadth>,
+    /// Where the listening happened, as the clients said: the music service
+    /// and the player. Only a client that reports them fills these, so each
+    /// list is a share of its own `*_known` count, never of `plays`.
+    pub where_listened: WhereListened,
 }
 
 #[derive(Debug, serde::Serialize, utoipa::ToSchema)]
@@ -125,6 +129,30 @@ pub struct Share {
     pub plays: i64,
     /// A whole percentage of the breakdown's own total — which total, each
     /// breakdown says.
+    pub pct: i64,
+}
+
+/// Listens by music service and by player, over the listens whose client
+/// named one (`additional_info.music_service` / `media_player`).
+#[derive(Debug, Default, serde::Serialize, utoipa::ToSchema)]
+pub struct WhereListened {
+    /// Listens in the range with a service named. `services[].pct` is of this.
+    pub service_known: i64,
+    /// The twelve services with the most listens.
+    pub services: Vec<ClientShare>,
+    /// Listens in the range with a player named. `players[].pct` is of this.
+    pub player_known: i64,
+    /// The twelve players with the most listens.
+    pub players: Vec<ClientShare>,
+}
+
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct ClientShare {
+    pub name: String,
+    pub plays: i64,
+    /// Summed over the listens with a known length, so a floor.
+    pub hours: f64,
+    /// A whole percentage of the list's own `*_known` count.
     pub pct: i64,
 }
 
@@ -462,6 +490,8 @@ impl Database {
             })
             .collect();
 
+        let where_listened = self.where_listened(user_id, after).await?;
+
         Ok(RangedStats {
             totals: RangedTotals {
                 plays: total,
@@ -500,7 +530,74 @@ impl Database {
             // heatmap is filled in by the handler in the user's local timezone
             heatmap: Vec::new(),
             breadth: None,
+            where_listened,
         })
+    }
+
+    /// Listens by service and by player since `after`. Both lists and both
+    /// `*_known` counts come from one grouped scan each, so a share and its
+    /// denominator are over exactly the same listens.
+    pub async fn where_listened(
+        &self,
+        user_id: i64,
+        after: Option<i64>,
+    ) -> Result<WhereListened, sqlx::Error> {
+        // A service is grouped by its domain when the client sent one, so
+        // "Spotify" from one client and "spotify" from another are one row.
+        let services = self
+            .client_shares(
+                user_id,
+                after,
+                "COALESCE(MAX(music_service_name), MAX(music_service))",
+                "LOWER(TRIM(COALESCE(music_service, music_service_name)))",
+            )
+            .await?;
+        let players = self
+            .client_shares(user_id, after, "MAX(media_player)", "LOWER(TRIM(media_player))")
+            .await?;
+        Ok(WhereListened {
+            service_known: services.0,
+            services: services.1,
+            player_known: players.0,
+            players: players.1,
+        })
+    }
+
+    async fn client_shares(
+        &self,
+        user_id: i64,
+        after: Option<i64>,
+        name: &str,
+        key: &str,
+    ) -> Result<(i64, Vec<ClientShare>), sqlx::Error> {
+        // `name` and `key` are the two fixed expressions above, never input.
+        let rows: Vec<(Option<String>, i64, Option<i64>)> = sqlx::query_as(&crate::sql!(&format!(
+            "SELECT {name}, COUNT(*), CAST(SUM(duration) AS BIGINT)
+               FROM scrobbles
+              WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
+                AND {key} IS NOT NULL AND {key} != ''
+              GROUP BY {key}"
+        )))
+        .bind(user_id)
+        .bind(after)
+        .bind(after)
+        .fetch_all(&self.pool)
+        .await?;
+        let known: i64 = rows.iter().map(|r| r.1).sum();
+        let mut shares: Vec<ClientShare> = rows
+            .into_iter()
+            .filter_map(|(name, plays, secs)| {
+                Some(ClientShare {
+                    name: name?.trim().to_string(),
+                    plays,
+                    hours: (secs.unwrap_or(0) as f64 / 3600.0 * 10.0).round() / 10.0,
+                    pct: if known > 0 { (plays * 100 + known / 2) / known } else { 0 },
+                })
+            })
+            .collect();
+        shares.sort_by(|a, b| b.plays.cmp(&a.plays).then_with(|| a.name.cmp(&b.name)));
+        shares.truncate(12);
+        Ok((known, shares))
     }
 }
 

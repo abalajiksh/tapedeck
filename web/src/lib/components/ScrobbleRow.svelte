@@ -9,6 +9,7 @@
 	import { lovedKeys, isLoved, toggleLove, albumArtistOf } from '#lib/loves.js';
 	import { openAlbum } from '#lib/entities.js';
 	import { creditedNames } from '#lib/credits.js';
+	import { serviceLink } from '#lib/service.js';
 
 	export let scrobble: Scrobble;
 	export let showMenu = false;
@@ -42,6 +43,8 @@
 	// Any form the row can be recognised by — the same song from another player
 	// spells its artist differently, so an exact match alone left the heart empty.
 	$: loved = isLoved($lovedKeys, scrobble, 'track');
+	// Where the client said it played, when it sent a page to open it on.
+	$: service = serviceLink(scrobble);
 </script>
 
 <div class="row" style="border-bottom:1px solid var(--td-border);{selected ? 'background:color-mix(in srgb, var(--td-accent) 8%, transparent);' : ''}">
@@ -93,6 +96,22 @@
 					{scrobble.company}
 				</span>
 			{/if}
+			{#if service && linkable}
+				<a
+					class="onservice"
+					href={service.href}
+					target="_blank"
+					rel="noopener noreferrer"
+					title={`Open on ${service.label}`}
+					aria-label={`Open on ${service.label}`}
+					on:click|stopPropagation
+				>
+					<svg viewBox="0 0 24 24" width="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<path d="M14 4h6v6" /><path d="M20 4l-9 9" /><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+					</svg>
+					{service.label}
+				</a>
+			{/if}
 		</div>
 	</div>
 	{#if showLove && !selectable}
@@ -121,6 +140,19 @@
 </div>
 
 <style>
+	/* The page the client said it came from: as quiet as who it was heard
+	   with, and only coloured on hover, so it never reads as a second title. */
+	.onservice {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		flex: none;
+		color: var(--td-muted-2);
+		text-decoration: none;
+		font-size: 12px;
+	}
+	.onservice:hover { color: var(--td-accent); }
+	.onservice svg { flex: none; }
 	/* Deliberately quiet: it is context, not a rating. The same accent the
 	   spool glyph uses elsewhere, at the subline's own size. */
 	.withwho {

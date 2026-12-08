@@ -195,7 +195,8 @@ Some of this project's rules are written down as [Opengrep](https://github.com/o
 rules in `.opengrep/`, so a tool holds every change to them rather than a reviewer's
 memory: an HTTP client without a timeout, a source reaching the network outside its
 `Egress`, a request value spliced into SQL text, a query outside the database layer, a
-sink built outside `sinks_for_user`, the `log` crate, `history.replaceState`, startup or
+sink built outside `sinks_for_user`, a stored listen forwarded with `scrobble()` instead
+of `scrobble_listen()` (which drops what the client reported), the `log` crate, `history.replaceState`, startup or
 `AppState` built outside `app::build` and `server::state::build`. Each rule's message
 says why it exists. `src/`, `tests/` and `web/src/` are scanned.
 

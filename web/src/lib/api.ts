@@ -58,6 +58,17 @@ export interface Scrobble {
 	caa_release_mbid: string | null;
 	/** Resolved cover image from whichever provider answered. */
 	artwork_url: string | null;
+	/** What the client said about where it played (`additional_info`): the
+	 *  service's domain and name, the page to open it on, and the player. */
+	music_service?: string | null;
+	music_service_name?: string | null;
+	/** Never used as a link without `serviceLink()` checking it is http(s). */
+	origin_url?: string | null;
+	media_player?: string | null;
+	media_player_version?: string | null;
+	submission_client_version?: string | null;
+	/** The client's whole `additional_info` object as JSON text, as sent. */
+	additional_info?: string | null;
 }
 
 // ── Radio ─────────────────────────────────────────────────────────────────
@@ -284,10 +295,19 @@ export interface SourceHealth {
 	plugin: boolean;
 }
 
+export interface ArtworkLookups {
+	/** Lookups run: the toggle is on and the environment allows it. */
+	enabled: boolean;
+	/** `TAPEDECK_ARTWORK_LOOKUPS=off` on the server: off whatever the toggle says. */
+	off_by_environment: boolean;
+}
+
 export interface OpsStatus {
 	version: string;
 	uptime_secs: number;
 	logs_enabled: boolean;
+	/** Covers and portraits looked up from Deezer, MusicBrainz and media servers (#106). */
+	artwork_lookups: ArtworkLookups;
 	tick: {
 		interval_secs: number;
 		ticks: number;
@@ -405,7 +425,17 @@ export interface RangedStats {
 	regions: { name: string; pct: number }[];
 	decades: { name: string; plays: number; pct: number }[];
 	heatmap: number[][]; // 7 days × 24 hours
+	/** By music service and by player, as the clients reported them. Each
+	 *  list's `pct` is of its own `*_known`, never of `plays`. */
+	where_listened?: {
+		service_known: number;
+		services: ClientShare[];
+		player_known: number;
+		players: ClientShare[];
+	};
 }
+
+export interface ClientShare { name: string; plays: number; hours: number; pct: number }
 
 /** One period card on the Reports feed. */
 export interface ReportPeriod {
@@ -3171,7 +3201,9 @@ class TapedeckAPI {
 		return this.get('/api/v1/lyrics/status');
 	}
 
-	async getArtworkStatus(): Promise<{ total: number; resolved: number; pending: number }> {
+	/** `total = resolved + none_found + pending`: with a cover, looked for
+	 *  everywhere with none found, and still queued. */
+	async getArtworkStatus(): Promise<{ total: number; resolved: number; none_found: number; pending: number }> {
 		return this.get('/api/v1/artwork/status');
 	}
 	async backfillArtwork(): Promise<{ status: string }> {
@@ -4383,6 +4415,10 @@ class TapedeckAPI {
 	/// an attachment and the browser is better at saving one than we are.
 	logDownloadUrl(file?: string): string {
 		return `/admin/logs/download${file ? `?file=${encodeURIComponent(file)}` : ''}`;
+	}
+	/** 409 while `TAPEDECK_ARTWORK_LOOKUPS=off` keeps them off on the server. */
+	async setArtworkLookups(enabled: boolean): Promise<ArtworkLookups> {
+		return this.put('/admin/ops/artwork-lookups', { enabled });
 	}
 	async restartServer(): Promise<{ status: string; note: string }> {
 		return this.post('/admin/restart');
