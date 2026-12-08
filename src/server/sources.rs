@@ -221,8 +221,8 @@ async fn list_sources(State(state): State<Arc<AppState>>, user: AuthUser) -> imp
 #[schema(as = SourceSettings)]
 struct SourceUpdate {
     /// `plex`, `navidrome`, `jellyfin`, `emby` or `roon`. Required on create
-    /// and ignored afterwards; a source cannot change kind.
-    #[schema(pattern = "^(plex|navidrome|jellyfin|emby|roon)$")]
+    /// and ignored afterwards; a source cannot change kind. Not a published
+    /// pattern: this body is also the `PUT`'s, which reads no kind at all.
     kind: Option<String>,
     label: Option<String>,
     /// Enabling needs a complete set of credentials for the kind — a 400

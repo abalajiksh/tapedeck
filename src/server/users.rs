@@ -857,6 +857,7 @@ pub struct CreateTokenResponse {
         (status = 401, response = Unauthorized),
         (status = 403, description = "A token for another user, and the caller is not an admin.",
             body = ErrorResponse),
+        (status = 404, description = "No user has that `user_id`.", body = ErrorResponse),
     )
 )]
 async fn create_token(
@@ -869,6 +870,30 @@ async fn create_token(
     let target_user_id = body.user_id.unwrap_or(user.user_id);
     if target_user_id != user.user_id && !user.is_admin {
         return forbidden("issue tokens for another user");
+    }
+    // An admin can name anyone, including someone who is not there: that is a
+    // 404, not the foreign key's 500.
+    if target_user_id != user.user_id {
+        match state.db.get_user_role_disabled(target_user_id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(ErrorResponse { code: 404, error: "No such user".into() }),
+                )
+                    .into_response()
+            }
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(ErrorResponse {
+                        code: 500,
+                        error: format!("Failed to create token: {}", e),
+                    }),
+                )
+                    .into_response()
+            }
+        }
     }
     if body.name.trim().is_empty() {
         return (
@@ -1338,7 +1363,7 @@ pub struct UpdateProfileRequest {
     /// Must be an `http(s)` URL. A relative value is refused with 400 — only
     /// the upload endpoint may write a path this server serves.
     #[serde(default, deserialize_with = "double_option_str")]
-    #[schema(value_type = Option<String>)]
+    #[schema(value_type = Option<String>, pattern = "^https?://")]
     pub avatar_url: Option<Option<String>>,
 }
 

@@ -521,6 +521,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '404':
+          description: No user has that `user_id`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -25016,6 +25022,7 @@ components:
         credit_primary:
           type: string
           description: 'Who a classical listen is filed under when MusicBrainz names both the performers and the work''s composer: `performer` (the default) or `composer`. Only reorders who is credited; changing it re-files the MusicBrainz-credited listens in the background.'
+          pattern: ^(performer|composer)$
         split_classical:
           type: boolean
           description: Keep classical out of Top Charts and rank it in the Classical tab instead. `true` when unset. Statistics, Dashboard and Reports always count everything.
@@ -29304,8 +29311,8 @@ components:
           - 'null'
           description: |-
             `plex`, `navidrome`, `jellyfin`, `emby` or `roon`. Required on create
-            and ignored afterwards; a source cannot change kind.
-          pattern: ^(plex|navidrome|jellyfin|emby|roon)$
+            and ignored afterwards; a source cannot change kind. Not a published
+            pattern: this body is also the `PUT`'s, which reads no kind at all.
         label:
           type:
           - string
@@ -31983,6 +31990,7 @@ components:
           description: |-
             Must be an `http(s)` URL. A relative value is refused with 400 — only
             the upload endpoint may write a path this server serves.
+          pattern: ^https?://
     UpdateRoomRequest:
       type: object
       properties:

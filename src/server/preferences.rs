@@ -51,7 +51,8 @@ impl utoipa::PartialSchema for Preferences {
                      performers and the work's composer: `performer` (the default) or \
                      `composer`. Only reorders who is credited; changing it re-files the \
                      MusicBrainz-credited listens in the background.",
-                ),
+                )
+                .pattern(Some("^(performer|composer)$")),
             )
             .property(
                 "split_classical",
