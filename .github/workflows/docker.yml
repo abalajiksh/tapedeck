@@ -21,6 +21,11 @@
 #   run by hand on a tag →  as the tag push    (no :test — the way to publish a
 #                                              tag that arrived without a run)
 #
+# Once both images of a tag are up, the tag becomes a GitHub release: titled
+# with the tag message's first line, the rest of the message as its notes, and
+# the image names under them. A prerelease tag makes a prerelease. A trial run
+# makes none, and a re-run rewrites the notes rather than failing.
+#
 # Actions are pinned to commit SHAs, since this workflow holds packages: write.
 
 name: Publish container image
@@ -202,3 +207,51 @@ jobs:
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
         run: docker buildx imagetools inspect "$(head -n1 <<< "$TAGS")"
+
+  release:
+    name: List the tag as a GitHub release
+    needs: merge
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      # The message comes from the API, not a checkout: actions/checkout
+      # re-fetches a pushed tag as a lightweight one, and would hand over the
+      # commit's message instead of the tag's.
+      - name: Publish the tag message as the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          read -r kind sha < <(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
+          if [ "$kind" = tag ]; then
+            gh api "repos/$GH_REPO/git/tags/$sha" --jq .message > message
+          else
+            # A lightweight tag has no message of its own; its commit's stands in.
+            gh api "repos/$GH_REPO/git/commits/$sha" --jq .message > message
+          fi
+          # A signed tag carries its signature at the end of the message.
+          sed -i '/^-----BEGIN [A-Z ]*SIGNATURE-----$/,$d' message
+
+          title=$(head -n1 message)
+          [ -n "$title" ] || title="Tapedeck $TAG"
+          version="${TAG#v}"
+          {
+            tail -n +2 message | sed '/./,$!d'
+            printf '\n---\n\n**Container images**\n\n'
+            printf '```\ndocker pull %s:%s\ndocker pull %s:%s-postgres\n```\n' \
+              "$IMAGE" "$version" "$IMAGE" "$version"
+          } > notes.md
+
+          flags=(--latest)
+          case "$TAG" in *-*) flags=(--prerelease --latest=false) ;; esac
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$title" --notes-file notes.md "${flags[@]}"
+          else
+            gh release create "$TAG" --verify-tag --title "$title" --notes-file notes.md "${flags[@]}"
+          fi
+          gh release view "$TAG" --json url --jq .url
