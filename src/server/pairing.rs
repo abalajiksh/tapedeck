@@ -25,6 +25,7 @@
 //!   nothing without an account.
 
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     extract::{ConnectInfo, Path, State},
     http::{HeaderMap, StatusCode},
@@ -361,7 +362,7 @@ pub async fn poll(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(body): Json<PollBody>,
+    JsonObject(body): JsonObject<PollBody>,
 ) -> impl IntoResponse {
     let key = format!("pair-poll:{}", client_key(&state, &headers, peer));
     if let Some(retry) = state.login_limiter.blocked_for(&key) {

@@ -34,6 +34,8 @@ pub mod ratelimit;
 mod ratings;
 pub mod rediscovery;
 mod rejections;
+/// Every JSON request body is read through this, not axum's `Json` (#114).
+pub(crate) use rejections::{speaks_oauth, JsonObject};
 pub mod report_image;
 pub mod report_mixdown;
 pub mod reports;

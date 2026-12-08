@@ -26,6 +26,7 @@
 //!   asked for.
 
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     extract::State,
     http::StatusCode,
@@ -292,7 +293,8 @@ pub async fn targets_for(state: &AppState, user_id: i64) -> Vec<TargetView> {
 struct PushRequest {
     /// From `/api/v1/playlist-targets`.
     source_id: i64,
-    /// Trimmed, and truncated to 120 characters.
+    /// Trimmed, and truncated to 120 characters. Not blank.
+    #[schema(pattern = "\\S")]
     name: String,
     /// In playlist order.
     #[schema(max_items = 100, min_items = 1)]
@@ -338,7 +340,7 @@ struct PushRequest {
 async fn push(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<PushRequest>,
+    JsonObject(body): JsonObject<PushRequest>,
 ) -> impl IntoResponse {
     match push_tracks(&state, user.user_id, body.source_id, &body.name, &body.tracks).await {
         Ok(pushed) => (StatusCode::OK, Json(pushed)).into_response(),
@@ -720,6 +722,8 @@ async fn get_saved(
 #[derive(Deserialize, ToSchema)]
 #[schema(as = PlaylistToSave)]
 struct SavePlaylistRequest {
+    /// Not blank.
+    #[schema(pattern = "\\S")]
     name: String,
     description: Option<String>,
     /// In playlist order. At least one.
@@ -746,7 +750,7 @@ struct SavePlaylistRequest {
 async fn save_saved(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<SavePlaylistRequest>,
+    JsonObject(body): JsonObject<SavePlaylistRequest>,
 ) -> impl IntoResponse {
     let name = body.name.trim();
     if name.is_empty() {
@@ -843,7 +847,7 @@ async fn push_saved(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     axum::extract::Path(id): axum::extract::Path<i64>,
-    Json(body): Json<PushSavedRequest>,
+    JsonObject(body): JsonObject<PushSavedRequest>,
 ) -> impl IntoResponse {
     let Ok(all) = state.db.list_playlists(user.user_id).await else {
         return err(500, "Could not read playlists");
@@ -957,7 +961,7 @@ pub struct MatchRequest {
 async fn set_match(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<MatchRequest>,
+    JsonObject(body): JsonObject<MatchRequest>,
 ) -> impl IntoResponse {
     let Some(remote_id) = body.remote_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
         return err(400, "A match needs the id of the track it resolves to");
@@ -1003,7 +1007,7 @@ async fn set_match(
 async fn clear_match(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<MatchRequest>,
+    JsonObject(body): JsonObject<MatchRequest>,
 ) -> impl IntoResponse {
     match state
         .db

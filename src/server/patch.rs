@@ -16,6 +16,7 @@
 //! the cache in front of that, and the shapes of the four responses.
 
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     body::Bytes,
     extract::{Path, Query, State},
@@ -630,7 +631,7 @@ async fn decks(State(state): State<Arc<AppState>>, user: super::auth::AuthUser) 
 async fn request(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
-    Json(body): Json<PatchRequestBody>,
+    JsonObject(body): JsonObject<PatchRequestBody>,
 ) -> Response {
     let target = match state.db.patchable_user_id(&body.username).await {
         Ok(Some(id)) => id,
@@ -716,7 +717,7 @@ async fn settle(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
     Path(uuid): Path<String>,
-    Json(body): Json<SettleBody>,
+    JsonObject(body): JsonObject<SettleBody>,
 ) -> Response {
     let Some(accept) = body.accept else {
         return refused(
@@ -841,7 +842,7 @@ async fn set_shared(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
     Path(chain_id): Path<i64>,
-    Json(body): Json<SharedBody>,
+    JsonObject(body): JsonObject<SharedBody>,
 ) -> Response {
     let Some(shared) = body.shared else {
         return refused(
@@ -1185,7 +1186,7 @@ struct DubBody {
     mbid: Option<String>,
     reason: Option<String>,
     /// **Required** — what in *their* listening prompted this.
-    #[schema(required, value_type = String)]
+    #[schema(required, value_type = String, pattern = "\\S")]
     because: Option<String>,
 }
 
@@ -1231,7 +1232,7 @@ struct DubBody {
 async fn dub(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
-    Json(body): Json<DubBody>,
+    JsonObject(body): JsonObject<DubBody>,
 ) -> Response {
     if !matches!(body.kind.as_str(), "artist" | "album" | "track") {
         return refused(StatusCode::BAD_REQUEST, "kind must be artist, album or track");
@@ -1336,7 +1337,12 @@ struct SpoolBody {
 // Every field is `Option<Option<_>>` so that an absent key and an explicit
 // null stay distinguishable — this endpoint decides between "change this" and
 // "leave it alone", which is exactly where a bare `Option` is the wrong type.
+//
+// At least one field, and only these (#117): `minProperties` alone would let
+// an unknown key stand in for a known one, and an `anyOf` of `required`s is a
+// union that generated clients have to be taught.
 #[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 #[schema(as = SpoolEdit)]
 struct SpoolEditBody {
     #[serde(default, deserialize_with = "double_option_str")]
@@ -1352,7 +1358,8 @@ struct SpoolEditBody {
 #[derive(Deserialize, ToSchema)]
 #[schema(as = SpoolMembers)]
 struct SpoolMembersBody {
-    /// Usernames to add. Required.
+    /// Usernames to add. Required, and at least one.
+    #[schema(required, value_type = Vec<String>, min_items = 1)]
     with: Option<Vec<String>>,
     /// When they arrived, or absent for "they were here all along".
     //
@@ -1363,7 +1370,9 @@ struct SpoolMembersBody {
 
 /// When you were in the room. An absent field is left alone; `null` clears
 /// it.
+/// Send at least one of the two, and no other field.
 #[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 #[schema(as = SpoolPresence)]
 struct PresenceBody {
     #[serde(default, deserialize_with = "double_option_i64")]
@@ -1422,12 +1431,13 @@ struct SettleCapturesBody {
 #[schema(as = HandOver)]
 struct HandOverBody {
     /// The sitting's uuid, from `GET /api/v1/sessions`.
-    #[schema(required, value_type = String)]
+    #[schema(required, value_type = String, pattern = "\\S")]
     session: Option<String>,
     /// The username to hand it to.
-    #[schema(required, value_type = String)]
+    #[schema(required, value_type = String, pattern = "\\S")]
     to: Option<String>,
     /// At most 500 characters.
+    #[schema(max_length = 500)]
     note: Option<String>,
     /// **Which of the two gestures this is, and it is required.**
     ///
@@ -1448,8 +1458,8 @@ struct HandOverBody {
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 struct ArtistQuery {
-    /// The artist. Required.
-    #[param(required = true)]
+    /// The artist. Required, and not blank.
+    #[param(required = true, pattern = "\\S")]
     name: Option<String>,
 }
 
@@ -1784,7 +1794,7 @@ async fn sittings_sent(
 async fn hand_over(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
-    Json(body): Json<HandOverBody>,
+    JsonObject(body): JsonObject<HandOverBody>,
 ) -> Response {
     let Some(session) = body.session.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
         return refused(StatusCode::BAD_REQUEST, "`session` is required");
@@ -2042,7 +2052,7 @@ async fn spool(State(state): State<Arc<AppState>>, user: super::auth::AuthUser) 
 async fn start_spool(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
-    Json(body): Json<SpoolBody>,
+    JsonObject(body): JsonObject<SpoolBody>,
 ) -> Response {
     let mut ids = Vec::new();
     for name in body.with.unwrap_or_default() {
@@ -2119,7 +2129,7 @@ async fn join_spool(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
     Path(uuid): Path<String>,
-    Json(body): Json<SettleBody>,
+    JsonObject(body): JsonObject<SettleBody>,
 ) -> Response {
     let Some(join) = body.accept else {
         return refused(
@@ -2310,7 +2320,7 @@ async fn edit_spool(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
     Path(uuid): Path<String>,
-    Json(body): Json<SpoolEditBody>,
+    JsonObject(body): JsonObject<SpoolEditBody>,
 ) -> Response {
     if body.title.is_none() && body.notes.is_none() && body.guests.is_none() {
         return refused(
@@ -2379,7 +2389,7 @@ async fn add_spool_members(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
     Path(uuid): Path<String>,
-    Json(body): Json<SpoolMembersBody>,
+    JsonObject(body): JsonObject<SpoolMembersBody>,
 ) -> Response {
     let names = body.with.unwrap_or_default();
     if names.is_empty() {
@@ -2445,7 +2455,7 @@ async fn set_presence(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
     Path(uuid): Path<String>,
-    Json(body): Json<PresenceBody>,
+    JsonObject(body): JsonObject<PresenceBody>,
 ) -> Response {
     if body.present_from.is_none() && body.present_until.is_none() {
         return refused(
@@ -2554,7 +2564,7 @@ async fn edit_capture(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<CaptureTimeBody>,
+    JsonObject(body): JsonObject<CaptureTimeBody>,
 ) -> Response {
     let Some(played_at) = body.played_at else {
         return refused(StatusCode::BAD_REQUEST, "`played_at` is required.");
@@ -2626,7 +2636,7 @@ async fn get_spool_chain(
 async fn put_spool_chain(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
-    Json(body): Json<SpoolChainBody>,
+    JsonObject(body): JsonObject<SpoolChainBody>,
 ) -> Response {
     // Absent is a 400 rather than a guess. This decides where every play you
     // accept out of a room lands, so a misspelled key must not read as "clear
@@ -2864,10 +2874,12 @@ fn sitting_card(
 #[into_params(parameter_in = Query)]
 struct ImageQuery {
     /// `story` (1080×1920), `square` or `wide`.
+    #[param(pattern = "^(story|square|wide)$", default = "story")]
     size: Option<String>,
     /// `light` or `dark`. Anything else is the default rather than a 400.
     theme: Option<String>,
     /// `png` (the default) or `svg`.
+    #[param(pattern = "^(png|svg)$", default = "png")]
     format: Option<String>,
 }
 
@@ -2910,7 +2922,7 @@ struct ImageQuery {
 async fn settle_captures(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
-    Json(body): Json<SettleCapturesBody>,
+    JsonObject(body): JsonObject<SettleCapturesBody>,
 ) -> Response {
     let Some(accept) = body.accept else {
         return refused(
@@ -3125,7 +3137,7 @@ async fn get_share_all(
 async fn put_share_all(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
-    Json(body): Json<FederationRequest>,
+    JsonObject(body): JsonObject<FederationRequest>,
 ) -> Response {
     // Required, not an `Option<bool>` with a default: a body that merely
     // misspelled the key must not be read as an answer, and here the two
@@ -3199,7 +3211,7 @@ async fn put_federation(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
     headers: HeaderMap,
-    Json(body): Json<FederationRequest>,
+    JsonObject(body): JsonObject<FederationRequest>,
 ) -> Response {
     let Some(enabled) = body.enabled else {
         return refused(

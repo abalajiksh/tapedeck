@@ -5,6 +5,7 @@
 //! party — neither is a decision an ordinary account should be making.
 
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     extract::State,
     http::StatusCode,
@@ -252,6 +253,7 @@ pub async fn status(State(state): State<Arc<AppState>>, user: AuthUser) -> impl 
 pub struct ContactBody {
     /// An email address, sent in the scraper's `User-Agent` so the site's
     /// owner can reach whoever is fetching. Empty clears it.
+    #[schema(pattern = "^\\s*$|^\\s*[^@\\s]+@[^.@\\s][^@\\s]*\\.[^@\\s]*[^.@\\s]\\s*$")]
     pub contact: String,
 }
 
@@ -274,7 +276,7 @@ pub struct ContactBody {
 pub async fn set_contact(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<ContactBody>,
+    JsonObject(body): JsonObject<ContactBody>,
 ) -> impl IntoResponse {
     if !user.is_admin {
         return err(403, "Admin only");
@@ -334,7 +336,7 @@ pub struct StartBody {
 pub async fn start(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<StartBody>,
+    JsonObject(body): JsonObject<StartBody>,
 ) -> impl IntoResponse {
     if !user.is_admin {
         return err(403, "Admin only");

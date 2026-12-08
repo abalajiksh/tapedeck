@@ -12,6 +12,7 @@
 //! TIDAL account.
 
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     extract::{Query, State},
     http::{HeaderMap, StatusCode},
@@ -475,7 +476,7 @@ pub struct SettingsUpdate {
 async fn set_settings(
     State(state): State<std::sync::Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<SettingsUpdate>,
+    JsonObject(body): JsonObject<SettingsUpdate>,
 ) -> impl IntoResponse {
     if !user.is_admin {
         return err(403, "Admin only");

@@ -16,6 +16,7 @@
 //! secret on update leaves the stored one alone, so a user can change the URL or
 //! poll interval without re-pasting it.
 
+use crate::server::JsonObject;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -221,6 +222,7 @@ async fn list_sources(State(state): State<Arc<AppState>>, user: AuthUser) -> imp
 struct SourceUpdate {
     /// `plex`, `navidrome`, `jellyfin`, `emby` or `roon`. Required on create
     /// and ignored afterwards; a source cannot change kind.
+    #[schema(pattern = "^(plex|navidrome|jellyfin|emby|roon)$")]
     kind: Option<String>,
     label: Option<String>,
     /// Enabling needs a complete set of credentials for the kind — a 400
@@ -510,7 +512,7 @@ async fn resolve_save(
 async fn create_source(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(mut body): Json<SourceUpdate>,
+    JsonObject(mut body): JsonObject<SourceUpdate>,
 ) -> impl IntoResponse {
     let kind = body.kind.clone().unwrap_or_default();
     if !KINDS.contains(&kind.as_str()) {
@@ -572,7 +574,7 @@ async fn update_source(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(mut body): Json<SourceUpdate>,
+    JsonObject(mut body): JsonObject<SourceUpdate>,
 ) -> impl IntoResponse {
     let current = match state.db.get_source(user.user_id, id).await {
         Ok(Some(c)) => c,
@@ -682,7 +684,7 @@ async fn create_plugin_token(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<PluginTokenRequest>,
+    JsonObject(body): JsonObject<PluginTokenRequest>,
 ) -> impl IntoResponse {
     let source = match state.db.get_source(user.user_id, id).await {
         Ok(Some(s)) => s,
@@ -740,6 +742,7 @@ async fn delete_plugin_token(
 #[schema(as = SourceCredentials)]
 struct SourceTest {
     /// Required unless `id` is given.
+    #[schema(pattern = "^(plex|navidrome|jellyfin|emby|roon)$")]
     kind: Option<String>,
     /// Test an existing source, reusing its stored secret.
     id: Option<i64>,
@@ -776,7 +779,7 @@ struct SourceTest {
 async fn test_source(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<SourceTest>,
+    JsonObject(body): JsonObject<SourceTest>,
 ) -> impl IntoResponse {
     let stored = match body.id {
         Some(id) => match state.db.get_source(user.user_id, id).await {

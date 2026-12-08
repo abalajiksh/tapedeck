@@ -7,6 +7,7 @@
 //! on the next startup) rather than lost.
 
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     extract::{Multipart, Path, State},
     http::StatusCode,
@@ -272,7 +273,7 @@ pub struct ServiceImport {
 async fn import_listenbrainz(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<ServiceImport>,
+    JsonObject(body): JsonObject<ServiceImport>,
 ) -> impl IntoResponse {
     let id = start(&state.imports, &state.db, "listenbrainz", user.user_id).await;
     let (reg, db, uid) = (state.imports.clone(), state.db.clone(), user.user_id);
@@ -309,7 +310,7 @@ async fn import_listenbrainz(
 async fn import_lastfm(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<ServiceImport>,
+    JsonObject(body): JsonObject<ServiceImport>,
 ) -> impl IntoResponse {
     if crate::sinks::LASTFM_API_KEY.is_empty() {
         return (
@@ -1633,7 +1634,7 @@ pub struct RemoveSpotifyDuplicates {
 async fn spotify_duplicates_remove(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<RemoveSpotifyDuplicates>,
+    JsonObject(body): JsonObject<RemoveSpotifyDuplicates>,
 ) -> impl IntoResponse {
     let Some(expected) = body.copies else {
         return (
@@ -1739,7 +1740,7 @@ pub struct RemovePlexDuplicates {
 async fn plex_duplicates_remove(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<RemovePlexDuplicates>,
+    JsonObject(body): JsonObject<RemovePlexDuplicates>,
 ) -> impl IntoResponse {
     let Some(expected) = body.copies else {
         return (

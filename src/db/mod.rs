@@ -1299,6 +1299,15 @@ resolves_cover!(ChartRow);
 resolves_cover!(RediscoveryRow);
 resolves_cover!(AlbumAggregate);
 
+/// Whether a write failed on a unique constraint, on either engine.
+///
+/// SQLite says `UNIQUE constraint failed` and Postgres `duplicate key value
+/// violates unique constraint`; sqlx reads the error code of both, the
+/// message is not to be matched.
+pub(crate) fn is_unique_violation(e: &sqlx::Error) -> bool {
+    matches!(e, sqlx::Error::Database(d) if d.is_unique_violation())
+}
+
 /// The three artwork columns of one listen, unpacked from [`COVER_PICK`].
 /// A listen's `artwork_url` as it may go to somebody who is not its owner.
 ///
@@ -3393,8 +3402,9 @@ pub struct ListeningCoverage {
 #[schema(as = NewCrateEntry)]
 pub struct NewRecommendation {
     /// `artist`, `album` or `track`.
-    #[schema(example = "album")]
+    #[schema(example = "album", pattern = "^(artist|album|track)$")]
     pub kind: String,
+    #[schema(pattern = "\\S")]
     pub artist: String,
     /// Album or track title. Omitted for an artist, whose name is already in
     /// `artist`.
@@ -3408,7 +3418,7 @@ pub struct NewRecommendation {
     //
     // Optional in the type so the refusal is a sentence rather than a serde
     // error; `file` enforces it.
-    #[schema(required, value_type = String)]
+    #[schema(required, value_type = String, pattern = "\\S")]
     pub because: Option<String>,
 }
 

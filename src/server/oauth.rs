@@ -32,6 +32,7 @@
 //!   else's page an authorization code for this user's listening.
 
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use std::sync::Arc;
 
 use axum::{
@@ -271,13 +272,33 @@ async fn authorization_server(
 struct RegistrationRequest {
     /// Up to 80 characters. Shown on the consent screen as unverified.
     #[serde(default)]
+    #[schema(max_length = 80)]
     client_name: Option<String>,
     /// One to ten, each at most 2,048 bytes. `https`, loopback `http`, or a
     /// private-use scheme; no fragment.
     #[serde(default)]
-    #[schema(min_items = 1, max_items = 10, required)]
+    #[schema(min_items = 1, max_items = 10, required, value_type = Vec<RedirectUri>)]
     redirect_uris: Vec<String>,
 }
+
+/// One `redirect_uri` as `/oauth/register` reads it: absolute, with no
+/// whitespace and no fragment, at most 2,048 bytes (#117). Published as
+/// printable ASCII so that the length in characters is the length in bytes;
+/// which schemes are allowed is the handler's to say.
+struct RedirectUri;
+
+impl utoipa::PartialSchema for RedirectUri {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .pattern(Some("^[A-Za-z][A-Za-z0-9+.-]*:[!\"$-~]+$"))
+            .max_length(Some(MAX_REDIRECT_URI_LEN))
+            .examples(["https://client.example/callback"])
+            .into()
+    }
+}
+
+impl ToSchema for RedirectUri {}
 
 // The bounds on an open endpoint (#73). Registration needs no sign-in, so
 // before these anyone could write rows of any size (the router's 64 MiB body
@@ -350,7 +371,7 @@ async fn register(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(body): Json<RegistrationRequest>,
+    JsonObject(body): JsonObject<RegistrationRequest>,
 ) -> Response {
     let key = format!("oauth-register:{}", state.proxy.client_ip(&headers, peer.ip()));
     if let Some(retry) = state.oauth_register_limiter.blocked_for(&key) {
@@ -771,7 +792,7 @@ async fn approve(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     user: AuthUser,
-    Json(body): Json<ApproveRequest>,
+    JsonObject(body): JsonObject<ApproveRequest>,
 ) -> Response {
     let client = match state.db.get_oauth_client(&body.client_id).await {
         Ok(Some(c)) => c,
@@ -880,7 +901,7 @@ async fn deny(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     user: AuthUser,
-    Json(body): Json<DenyRequest>,
+    JsonObject(body): JsonObject<DenyRequest>,
 ) -> Response {
     let client = match state.db.get_oauth_client(&body.client_id).await {
         Ok(Some(c)) => c,

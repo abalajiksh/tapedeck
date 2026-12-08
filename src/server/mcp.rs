@@ -4,6 +4,7 @@
 //! `/api/v1/mcp/…` is the user's own view of it: which connections exist, what
 //! each was granted, what they have been doing, and how to revoke one.
 
+use crate::server::JsonObject;
 use std::sync::Arc;
 
 use axum::{
@@ -576,8 +577,15 @@ struct NewConnection {
     #[schema(example = "Claude Desktop")]
     name: Option<String>,
     /// Space- or comma-separated grants. Anything unrecognised is dropped
-    /// rather than stored. Omitted means the default read grants.
-    #[schema(example = "listening:read library:read")]
+    /// rather than stored, and at least one must be left. Omitted means the
+    /// default read grants.
+    //
+    // The pattern is the grants written out, since it must be a literal;
+    // `the_scopes_pattern_names_every_grant` keeps it in step with `scopes::ALL`.
+    #[schema(
+        example = "listening:read library:read",
+        pattern = "(^|[\\s,])(listening:read|library:read|playlists:write|playlists:push|loves:write|notes:write|crate:write|gear:write)($|[\\s,])"
+    )]
     scopes: Option<String>,
 }
 
@@ -608,7 +616,7 @@ struct NewConnection {
 async fn create_connection(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<NewConnection>,
+    JsonObject(body): JsonObject<NewConnection>,
 ) -> Response {
     let name = body
         .name
@@ -723,6 +731,22 @@ pub fn create_mcp_router() -> Router<Arc<AppState>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A grant added to `scopes::ALL` but not to the published pattern would
+    /// be refused by every validating client.
+    #[test]
+    fn the_scopes_pattern_names_every_grant() {
+        let schema =
+            serde_json::to_value(<NewConnection as utoipa::PartialSchema>::schema()).unwrap();
+        let pattern = schema["properties"]["scopes"]["pattern"].as_str().unwrap();
+        let (_, rest) = pattern.split_once(")(").unwrap();
+        let (names, _) = rest.split_once(")(").unwrap();
+        let mut published: Vec<&str> = names.split('|').collect();
+        let mut known: Vec<&str> = scopes::ALL.iter().map(|(g, _)| *g).collect();
+        published.sort_unstable();
+        known.sort_unstable();
+        assert_eq!(published, known);
+    }
 
     fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
         let mut h = HeaderMap::new();

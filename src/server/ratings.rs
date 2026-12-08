@@ -430,9 +430,9 @@ struct ApplyRequest {
 async fn apply_ratings(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    body: Option<Json<ApplyRequest>>,
+    super::rejections::OptionalJson(body): super::rejections::OptionalJson<ApplyRequest>,
 ) -> impl IntoResponse {
-    let Some(Json(req)) = body else {
+    let Some(req) = body else {
         return err(
             StatusCode::BAD_REQUEST,
             "dry_run is required: true to preview, false to apply",

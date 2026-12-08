@@ -32,6 +32,7 @@
 //! whose ceiling did not cover the tracks that were failing.
 
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     extract::{Query, State},
     http::StatusCode,
@@ -250,6 +251,7 @@ pub struct AmaiUpdate {
     /// `http://host:8000`. Empty clears it and switches the sidecar off. No
     /// scheme is a 400 rather than a guess.
     #[serde(default)]
+    #[schema(pattern = "^\\s*$|^\\s*https?://")]
     pub url: Option<String>,
     /// Their `API_TOKEN`. Empty clears it.
     #[serde(default)]
@@ -294,7 +296,7 @@ pub struct AmaiUpdate {
 async fn set_settings(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<AmaiUpdate>,
+    JsonObject(body): JsonObject<AmaiUpdate>,
 ) -> impl IntoResponse {
     if !user.is_admin {
         return err(403, "Admin only");

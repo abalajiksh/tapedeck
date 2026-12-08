@@ -1,4 +1,5 @@
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -604,7 +605,7 @@ pub struct SanitizeRequest {
 async fn sanitize_apply(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<SanitizeRequest>,
+    JsonObject(body): JsonObject<SanitizeRequest>,
 ) -> impl IntoResponse {
     let mut album_rows = 0u64;
     let mut albums_fixed = 0u64;
@@ -990,7 +991,7 @@ async fn update_scrobble(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
     Path(id): Path<i64>,
-    Json(body): Json<UpdateScrobble>,
+    JsonObject(body): JsonObject<UpdateScrobble>,
 ) -> impl IntoResponse {
     // The chain has to be the caller's own. Unchecked, a listen could be filed
     // under another household member's chain — their gear hours and their
@@ -1540,7 +1541,7 @@ where
 async fn bulk_set_chain(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<BulkChain>,
+    JsonObject(body): JsonObject<BulkChain>,
 ) -> impl IntoResponse {
     // Refused rather than treated as "clear". This endpoint is destructive by
     // nature — it overwrites the chain on every listen in `ids` — so a body
@@ -1648,7 +1649,7 @@ pub struct BulkCompany {
 async fn bulk_set_company(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<BulkCompany>,
+    JsonObject(body): JsonObject<BulkCompany>,
 ) -> impl IntoResponse {
     let Some(company) = body.company else {
         return bad_request(
@@ -1689,7 +1690,8 @@ pub struct BulkTime {
     ///
     // Required rather than defaulted: a body that failed to say how far to
     // move must not read as zero and report success at having done nothing.
-    #[schema(required = true, maximum = 31622400, minimum = -31622400)]
+    // `null` is refused like an absent field, so the schema is not nullable.
+    #[schema(required = true, value_type = i64, maximum = 31622400, minimum = -31622400)]
     pub offset_seconds: Option<i64>,
 }
 
@@ -1759,7 +1761,7 @@ pub struct BulkTime {
 async fn bulk_set_time(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<BulkTime>,
+    JsonObject(body): JsonObject<BulkTime>,
 ) -> impl IntoResponse {
     let Some(offset) = body.offset_seconds else {
         return bad_request(
@@ -2469,13 +2471,14 @@ pub struct FetchLyricsRequest {
     responses(
         (status = 200, description = "The whole document as it now stands, so the caller can replace what it is showing — or `unavailable` with a `why`.", body = FetchedLyrics),
         (status = 400, description = "An artist or a title that is blank.", body = ErrorResponse),
+        (status = 401, response = Unauthorized),
         (status = 422, description = "The body is missing `artist` or `title` outright."),
     )
 )]
 async fn fetch_lyrics_now(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<FetchLyricsRequest>,
+    JsonObject(body): JsonObject<FetchLyricsRequest>,
 ) -> impl IntoResponse {
     let Some(lyrics) = state.lyrics.clone() else {
         return server_error("This instance has no lyrics cache".to_string());
@@ -2679,6 +2682,7 @@ pub struct LibraryLyricsRequest {
     /// about a field name instead of the reason, which is the trap
     /// `additional_info` already documents. The requirement is unchanged; only
     /// the answer is legible.
+    #[schema(required, value_type = String, pattern = "\\S")]
     pub source: Option<String>,
 }
 
@@ -2729,7 +2733,7 @@ pub struct LibraryLyricsStored {
 async fn library_lyrics(
     State(state): State<Arc<AppState>>,
     auth: WriteAuth,
-    Json(body): Json<LibraryLyricsRequest>,
+    JsonObject(body): JsonObject<LibraryLyricsRequest>,
 ) -> impl IntoResponse {
     let Some(lyrics) = state.lyrics.clone() else {
         return server_error("This instance has no lyrics cache".to_string());
@@ -2831,12 +2835,13 @@ async fn library_lyrics(
     responses(
         (status = 200, description = "Saved.", body = LyricsCorrected),
         (status = 400, description = "No artist, no title, or no words.", body = ErrorResponse),
+        (status = 401, response = Unauthorized),
     )
 )]
 async fn fix_lyrics(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<FixLyricsRequest>,
+    JsonObject(body): JsonObject<FixLyricsRequest>,
 ) -> impl IntoResponse {
     let Some(lyrics) = state.lyrics.clone() else {
         return server_error("This instance has no lyrics cache".to_string());
@@ -3124,6 +3129,7 @@ async fn lyric_matches(
     responses(
         (status = 200, description = "Held — or `unavailable` with a `why`.", body = AdoptedLyrics),
         (status = 400, description = "A blank artist or title, a record with no words — or, keeping it as the original script, one that does not line up with the words held.", body = ErrorResponse),
+        (status = 401, response = Unauthorized),
         (status = 404, description = "LRCLIB has no record with that id.", body = ErrorResponse),
         (status = 422, description = "The body is missing a field outright."),
     )
@@ -3131,7 +3137,7 @@ async fn lyric_matches(
 async fn adopt_lyrics(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<AdoptLyricsRequest>,
+    JsonObject(body): JsonObject<AdoptLyricsRequest>,
 ) -> impl IntoResponse {
     let Some(lyrics) = state.lyrics.clone() else {
         return server_error("This instance has no lyrics cache".to_string());
@@ -3302,6 +3308,7 @@ async fn keep_companion(
     responses(
         (status = 200, description = "Forgotten, or there was none.", body = CompanionCleared),
         (status = 400, description = "Missing artist or title.", body = ErrorResponse),
+        (status = 401, response = Unauthorized),
     )
 )]
 async fn clear_companion(
@@ -3710,7 +3717,9 @@ pub struct MusicBrainzMisses {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct RetryLookup {
+    #[schema(pattern = "\\S")]
     pub artist: String,
+    #[schema(pattern = "\\S")]
     pub album: String,
 }
 
@@ -3777,7 +3786,7 @@ async fn musicbrainz_misses(
 async fn retry_musicbrainz_miss(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<RetryLookup>,
+    JsonObject(body): JsonObject<RetryLookup>,
 ) -> impl IntoResponse {
     if body.artist.trim().is_empty() || body.album.trim().is_empty() {
         return bad_request("artist and album are required");

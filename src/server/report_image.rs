@@ -108,6 +108,7 @@ pub struct ImageQuery {
     /// rasterised from: smaller, sharp at any size, and something a native
     /// client can draw itself. It is *not* a second renderer — if the two ever
     /// disagreed it would be because one of them was not this one.
+    #[param(pattern = "^(png|svg)$", default = "png")]
     pub format: Option<String>,
 }
 

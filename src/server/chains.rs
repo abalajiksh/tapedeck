@@ -1,3 +1,4 @@
+use crate::server::JsonObject;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -190,7 +191,7 @@ async fn promote_variant(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<PromoteVariant>,
+    JsonObject(body): JsonObject<PromoteVariant>,
 ) -> impl IntoResponse {
     let name = body
         .name
@@ -279,7 +280,7 @@ async fn list_variants(
 async fn create_variant(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<CreateVariantRequest>,
+    JsonObject(body): JsonObject<CreateVariantRequest>,
 ) -> impl IntoResponse {
     if body.name.trim().is_empty() {
         return bad("A variant needs a name");
@@ -325,7 +326,7 @@ async fn update_variant(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<UpdateVariantRequest>,
+    JsonObject(body): JsonObject<UpdateVariantRequest>,
 ) -> impl IntoResponse {
     if let Some(ref o) = body.overrides {
         if let Err(e) = check_gear(&state, user.user_id, o).await {
@@ -474,7 +475,7 @@ async fn fold_chain(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<FoldRequest>,
+    JsonObject(body): JsonObject<FoldRequest>,
 ) -> impl IntoResponse {
     let target = match (body.variant_id, body.variant_name.as_deref()) {
         (Some(_), Some(_)) => {
@@ -573,7 +574,7 @@ pub struct CreateChainRequest {
 async fn create_chain(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<CreateChainRequest>,
+    JsonObject(body): JsonObject<CreateChainRequest>,
 ) -> impl IntoResponse {
     let chain = SignalChain {
         id: None,
@@ -594,22 +595,12 @@ async fn create_chain(
 
     match state.db.create_chain(&chain).await {
         Ok(id) => (StatusCode::CREATED, Json(Created { id, status: "created" })).into_response(),
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("UNIQUE") {
-                (
-                    StatusCode::CONFLICT,
-                    Json(ErrorResponse {
-                        code: 409,
-                        error: format!("Chain '{}' already exists", chain.name),
-                    }),
-                )
-                    .into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse { code: 500, error: msg }))
-                    .into_response()
-            }
-        }
+        Err(e) if name_taken(&e) => chain_name_taken(&chain.name),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponse { code: 500, error: e.to_string() }),
+        )
+            .into_response(),
     }
 }
 
@@ -740,13 +731,14 @@ async fn get_chain(
         (status = 200, description = "Updated.", body = Updated),
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
+        (status = 409, description = "You already have another chain of that name.", body = ErrorResponse),
     )
 )]
 async fn update_chain(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<CreateChainRequest>,
+    JsonObject(body): JsonObject<CreateChainRequest>,
 ) -> impl IntoResponse {
     let ctx: &str = body.listening_context.as_str();
     match state
@@ -768,6 +760,7 @@ async fn update_chain(
             Json(ErrorResponse { code: 404, error: "Chain not found".into() }),
         )
             .into_response(),
+        Err(e) if name_taken(&e) => chain_name_taken(&body.name),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ErrorResponse { code: 500, error: e.to_string() }),
@@ -883,7 +876,7 @@ async fn set_device_chain(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<SetDeviceChainRequest>,
+    JsonObject(body): JsonObject<SetDeviceChainRequest>,
 ) -> impl IntoResponse {
     let Some(chain_id) = body.chain_id else {
         return bad("chain_id is required — send a chain id, or an explicit null to clear it");
@@ -950,7 +943,7 @@ pub struct CreateEquipmentRequest {
 async fn create_equipment(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<CreateEquipmentRequest>,
+    JsonObject(body): JsonObject<CreateEquipmentRequest>,
 ) -> impl IntoResponse {
     match state
         .db
@@ -1043,13 +1036,14 @@ pub struct UpdateEquipmentRequest {
         (status = 200, description = "Updated.", body = Updated),
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
+        (status = 409, description = "You already have other gear of that name.", body = ErrorResponse),
     )
 )]
 async fn update_equipment(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<UpdateEquipmentRequest>,
+    JsonObject(body): JsonObject<UpdateEquipmentRequest>,
 ) -> impl IntoResponse {
     match state
         .db
@@ -1077,6 +1071,14 @@ async fn update_equipment(
         Ok(false) => (
             StatusCode::NOT_FOUND,
             Json(ErrorResponse { code: 404, error: "Equipment not found".into() }),
+        )
+            .into_response(),
+        Err(e) if name_taken(&e) => (
+            StatusCode::CONFLICT,
+            Json(ErrorResponse {
+                code: 409,
+                error: format!("You already have gear called '{}'", body.name),
+            }),
         )
             .into_response(),
         Err(e) => (
@@ -1203,7 +1205,7 @@ pub struct SetBindingRequest {
 async fn set_binding(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<SetBindingRequest>,
+    JsonObject(body): JsonObject<SetBindingRequest>,
 ) -> impl IntoResponse {
     let Some(chain_id) = body.chain_id else {
         return bad("chain_id is required — send a chain id, or an explicit null to clear it");
@@ -1379,7 +1381,7 @@ pub struct SpoolFiled {
 async fn file_spool(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<FileSpoolRequest>,
+    JsonObject(body): JsonObject<FileSpoolRequest>,
 ) -> impl IntoResponse {
     match state.db.file_spool_plays(user.user_id, body.chain_id).await {
         Ok(Ok((moved, chain_id))) => {
@@ -1429,7 +1431,7 @@ async fn save_route(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<SaveRouteRequest>,
+    JsonObject(body): JsonObject<SaveRouteRequest>,
 ) -> impl IntoResponse {
     let keep = match body.past.as_str() {
         "keep" => true,
@@ -1516,7 +1518,7 @@ async fn fit_slot(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<FitRequest>,
+    JsonObject(body): JsonObject<FitRequest>,
 ) -> impl IntoResponse {
     match state
         .db
@@ -1564,7 +1566,7 @@ async fn merge_chain(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<MergeRequest>,
+    JsonObject(body): JsonObject<MergeRequest>,
 ) -> impl IntoResponse {
     match state.db.merge_as_option(user.user_id, id, body.from_chain_id).await {
         Ok(Ok(out)) => (StatusCode::OK, Json::<FoldOutcome>(out)).into_response(),
@@ -1598,7 +1600,7 @@ pub struct RetireMoodsRequest {
 async fn retire_moods(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<RetireMoodsRequest>,
+    JsonObject(body): JsonObject<RetireMoodsRequest>,
 ) -> impl IntoResponse {
     match state.db.retire_mood_setups(user.user_id, &body.variant_ids).await {
         Ok(out) => (StatusCode::OK, Json(out)).into_response(),
@@ -1722,7 +1724,7 @@ async fn chain_inbox(State(state): State<Arc<AppState>>, user: AuthUser) -> impl
 async fn answer_inbox_where(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<AnswerWhereRequest>,
+    JsonObject(body): JsonObject<AnswerWhereRequest>,
 ) -> impl IntoResponse {
     let Some(backfill) = body.backfill else {
         return bad("backfill is required — say whether to file the counted plays too");
@@ -1780,7 +1782,7 @@ async fn answer_inbox_where(
 async fn answer_inbox_box(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<AnswerBoxRequest>,
+    JsonObject(body): JsonObject<AnswerBoxRequest>,
 ) -> impl IntoResponse {
     match state.db.owns_equipment(user.user_id, body.equipment_id).await {
         Ok(true) => {}
@@ -1818,7 +1820,7 @@ async fn answer_inbox_box(
 async fn dismiss_inbox(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<DismissRequest>,
+    JsonObject(body): JsonObject<DismissRequest>,
 ) -> impl IntoResponse {
     match state.db.dismiss_inbox(user.user_id, &body.key).await {
         Ok(()) => (StatusCode::OK, OkResponse::new("ok")).into_response(),
@@ -1869,7 +1871,8 @@ pub struct RoomList {
 
 #[derive(Deserialize, ToSchema)]
 pub struct CreateRoomRequest {
-    /// Up to 60 characters; whitespace is collapsed.
+    /// Up to 60 characters; whitespace is collapsed. Not blank.
+    #[schema(pattern = "\\S", max_length = 60)]
     pub name: String,
     /// A glyph name from the UI's set. Not validated, like a chain's icon.
     #[serde(default)]
@@ -1878,8 +1881,10 @@ pub struct CreateRoomRequest {
 
 #[derive(Deserialize, ToSchema)]
 pub struct UpdateRoomRequest {
-    /// A new name. Absent leaves it; a built-in room cannot be renamed.
+    /// A new name, as for a new room. Absent leaves it; a built-in room
+    /// cannot be renamed.
     #[serde(default)]
+    #[schema(pattern = "\\S", max_length = 60)]
     pub name: Option<String>,
     /// A new icon, or `null` to clear it. Absent leaves it alone.
     #[serde(default, deserialize_with = "deserialize_some")]
@@ -1961,7 +1966,7 @@ pub async fn list_rooms(
 async fn create_room(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<CreateRoomRequest>,
+    JsonObject(body): JsonObject<CreateRoomRequest>,
 ) -> impl IntoResponse {
     match state.db.create_room(user.user_id, &body.name, body.icon.as_deref()).await {
         Ok(Ok(id)) => {
@@ -1994,7 +1999,7 @@ async fn update_room(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<UpdateRoomRequest>,
+    JsonObject(body): JsonObject<UpdateRoomRequest>,
 ) -> impl IntoResponse {
     let icon = body.icon.as_ref().map(|i| i.as_deref());
     match state.db.update_room(user.user_id, id, body.name.as_deref(), icon, body.sort).await {
@@ -2053,7 +2058,7 @@ async fn set_chain_rooms(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<SetChainRoomsRequest>,
+    JsonObject(body): JsonObject<SetChainRoomsRequest>,
 ) -> impl IntoResponse {
     let Some(room_ids) = body.room_ids else {
         return (
@@ -2112,6 +2117,22 @@ pub fn create_gear_router() -> Router<Arc<AppState>> {
         .route("/api/v1/equipment/:id", patch(update_equipment).delete(delete_equipment))
         .route("/api/v1/bindings", get(list_bindings).put(set_binding))
         .route("/api/v1/bindings/:id", axum::routing::delete(delete_binding))
+}
+
+/// Whether a write on a chain or gear failed because the name is taken:
+/// `(user_id, name)` is the only unique constraint a request can hit there.
+/// Matching "UNIQUE" in the message missed Postgres, and a rename onto a
+/// taken name was a 500 with the database's own words (#115).
+fn name_taken(e: &sqlx::Error) -> bool {
+    crate::db::is_unique_violation(e)
+}
+
+fn chain_name_taken(name: &str) -> axum::response::Response {
+    (
+        StatusCode::CONFLICT,
+        Json(ErrorResponse { code: 409, error: format!("Chain '{name}' already exists") }),
+    )
+        .into_response()
 }
 
 #[cfg(test)]

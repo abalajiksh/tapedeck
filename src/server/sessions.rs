@@ -16,6 +16,7 @@
 //! and these rewrite it.
 
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -197,7 +198,7 @@ pub struct MergeRequest {
 async fn merge(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<MergeRequest>,
+    JsonObject(body): JsonObject<MergeRequest>,
 ) -> impl IntoResponse {
     if body.ids.len() < 2 {
         return err(StatusCode::BAD_REQUEST, "Merging takes at least two sessions");
@@ -241,7 +242,7 @@ async fn split(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<SplitRequest>,
+    JsonObject(body): JsonObject<SplitRequest>,
 ) -> impl IntoResponse {
     match state.db.split_session(user.user_id, id, body.at_scrobble_id).await {
         Ok(None) => err(
@@ -330,7 +331,7 @@ async fn update_session(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<UpdateSession>,
+    JsonObject(body): JsonObject<UpdateSession>,
 ) -> impl IntoResponse {
     match state.db.get_session(user.user_id, id).await {
         Ok(Some(_)) => {}
@@ -495,7 +496,7 @@ fn now_secs() -> i64 {
 async fn rebuild(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<RebuildRequest>,
+    JsonObject(body): JsonObject<RebuildRequest>,
 ) -> impl IntoResponse {
     let gap = match super::bounded("gap_seconds", body.gap_seconds, 1800, 60..=24 * 3600) {
         Ok(g) => g,

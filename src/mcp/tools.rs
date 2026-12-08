@@ -1220,7 +1220,7 @@ pub async fn call(
                 loved: arg_bool(args, "loved"),
             };
             handler_json(
-                crate::server::notes::set_love(st(), write(), axum::Json(body))
+                crate::server::notes::set_love(st(), write(), crate::server::JsonObject(body))
                     .await
                     .into_response(),
             )
@@ -1567,7 +1567,7 @@ async fn write_note(
         crate::server::notes::save_note(
             axum::extract::State(state.clone()),
             crate::server::auth::WriteAuth { user },
-            axum::Json(body),
+            crate::server::JsonObject(body),
         )
         .await
         .into_response(),

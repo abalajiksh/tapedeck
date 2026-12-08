@@ -61,7 +61,12 @@ info:
 
     * Timestamps are **Unix seconds, UTC**, and always the *start* of play.
     * Errors are `{ "code": <int>, "error": "<message>" }` with a matching HTTP
-      status.
+      status. The OAuth endpoints, under `/oauth/` and `/api/v1/oauth/`, answer
+      in RFC 6749's `{ "error": "<code>", "error_description": "<message>" }`
+      instead.
+    * A request the HTTP server cannot read at all, such as a path too long to
+      parse, is refused by the server itself before any handler runs: an empty
+      body with its status (`414` for that one), documented on no operation.
     * Every user-scoped query is filtered by the caller's own `user_id`. Scopes
       widen *who may ask*, never *whose data is returned*.
     * Counting endpoints exclude skipped listens (`skipped = FALSE`).
@@ -103,11 +108,9 @@ paths:
       operationId: spec
       responses:
         '200':
-          description: The OpenAPI document.
+          description: The OpenAPI document, as YAML.
           content:
-            application/yaml:
-              schema:
-                type: string
+            application/yaml: {}
       security: []
   /health:
     get:
@@ -154,11 +157,11 @@ paths:
               schema:
                 type: string
         '401':
-          description: Neither the bearer token nor an **admin** session. A non-admin session is refused the same way — every gauge is instance-wide. The body is plain text saying how to get in, not the JSON error.
+          description: Neither the bearer token nor an **admin** session. A non-admin session is refused the same way — every gauge is instance-wide. The `error` says how to get in.
           content:
-            text/plain:
+            application/json:
               schema:
-                type: string
+                $ref: '#/components/schemas/Error'
       security:
       - metricsBearer: []
       - sessionCookie: []
@@ -2086,6 +2089,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -2225,6 +2230,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -2351,6 +2358,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           description: LRCLIB has no record with that id.
           content:
@@ -2398,6 +2407,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
       security:
       - sessionCookie: []
   /api/v1/lyrics/keys:
@@ -3665,6 +3676,8 @@ paths:
         required: false
         schema:
           type: string
+          default: png
+          pattern: ^(png|svg)$
       responses:
         '200':
           description: 'The image. `Cache-Control` is `private`: it is one person''s listening, and a shared cache must not hold it.'
@@ -4138,6 +4151,8 @@ paths:
         required: false
         schema:
           type: string
+          default: pieces
+          pattern: ^(pieces|movements|composers|performances|conductor|orchestra|ensemble|soloist)$
       - name: range
         in: query
         description: '`today`, `d7`, `month`, `year` or `all` (default), as on Top Charts.'
@@ -4219,6 +4234,8 @@ paths:
         required: false
         schema:
           type: string
+          default: all
+          pattern: ^(all|score|ambient)$
       - name: kind
         in: query
         description: '`tracks` (default), `albums` or `artists`.'
@@ -4327,6 +4344,8 @@ paths:
         required: false
         schema:
           type: string
+          default: songs
+          pattern: ^(songs|artists|albums)$
       - name: metric
         in: query
         description: '`plays` (default) or `hours`.'
@@ -5178,9 +5197,11 @@ paths:
           pattern: ^(track|recording|song|album|release|artist)$
       - name: name
         in: query
+        description: Not blank.
         required: true
         schema:
           type: string
+          pattern: \S
       - name: artist
         in: query
         description: |-
@@ -5459,16 +5480,18 @@ paths:
       parameters:
       - name: artist
         in: query
-        description: As you would submit it.
+        description: As you would submit it. Not blank.
         required: true
         schema:
           type: string
+          pattern: \S
       - name: album
         in: query
-        description: As you would submit it.
+        description: As you would submit it. Not blank.
         required: true
         schema:
           type: string
+          pattern: \S
       responses:
         '200':
           description: Whether a cover is already held.
@@ -6012,6 +6035,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: You already have another chain of that name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -6485,6 +6514,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: You already have other gear of that name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -10197,9 +10232,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/OAuthError'
         '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
+          $ref: '#/components/responses/OAuthInvalidRequest'
         '422':
-          $ref: '#/components/responses/UnprocessableEntity'
+          $ref: '#/components/responses/OAuthInvalidRequest'
       security: []
   /oauth/register:
     post:
@@ -10238,9 +10273,9 @@ paths:
         '413':
           description: The registration was larger than 32 KiB.
         '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
+          $ref: '#/components/responses/OAuthInvalidRequest'
         '422':
-          $ref: '#/components/responses/UnprocessableEntity'
+          $ref: '#/components/responses/OAuthInvalidRequest'
         '429':
           description: Too many registrations from this address in the last hour, or too many clients nothing has connected through yet. `Retry-After` says how long to wait.
           content:
@@ -10370,9 +10405,9 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
+          $ref: '#/components/responses/OAuthInvalidRequest'
         '422':
-          $ref: '#/components/responses/UnprocessableEntity'
+          $ref: '#/components/responses/OAuthInvalidRequest'
   /api/v1/oauth/deny:
     post:
       tags:
@@ -10408,9 +10443,9 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
+          $ref: '#/components/responses/OAuthInvalidRequest'
         '422':
-          $ref: '#/components/responses/UnprocessableEntity'
+          $ref: '#/components/responses/OAuthInvalidRequest'
   /api/v1/physical/lookup:
     get:
       tags:
@@ -12017,9 +12052,12 @@ paths:
           pattern: ^(m3u|m3u8|pls)?$
       responses:
         '200':
-          description: The list, as an attachment. `audio/x-scpls` for `format=pls`.
+          description: 'The list, as an attachment: `audio/x-mpegurl`, or `audio/x-scpls` for `format=pls`.'
           content:
             audio/x-mpegurl:
+              schema:
+                type: string
+            audio/x-scpls:
               schema:
                 type: string
         '400':
@@ -13753,6 +13791,8 @@ paths:
         required: false
         schema:
           type: string
+          default: story
+          pattern: ^(story|square|wide)$
       - name: theme
         in: query
         description: '`light` or `dark`. Anything else is the default rather than a 400.'
@@ -13765,6 +13805,8 @@ paths:
         required: false
         schema:
           type: string
+          default: png
+          pattern: ^(png|svg)$
       responses:
         '200':
           description: The card. `X-Tapedeck-Glyph-Coverage` is `partial` when a glyph had to be substituted.
@@ -14165,10 +14207,11 @@ paths:
       parameters:
       - name: name
         in: query
-        description: The artist. Required.
+        description: The artist. Required, and not blank.
         required: true
         schema:
           type: string
+          pattern: \S
       responses:
         '200':
           description: The decks, and your own chains.
@@ -15232,6 +15275,7 @@ components:
           description: |-
             `http://host:8000`. Empty clears it and switches the sidecar off. No
             scheme is a 400 rather than a guess.
+          pattern: ^\s*$|^\s*https?://
         token:
           type:
           - string
@@ -15636,6 +15680,7 @@ components:
             An `http(s)` URL, or a path on this server such as
             `/api/v1/artists/img/12` or `/api/v1/art/914` — which is how you point
             at your own library through the proxy. Empty clears it.
+          pattern: ^\s*$|^\s*(https?://|/)
     ArtistPage:
       type: object
       description: 'An artist page: your listening of one artist.'
@@ -16086,9 +16131,7 @@ components:
             skipped.
           minItems: 1
         offset_seconds:
-          type:
-          - integer
-          - 'null'
+          type: integer
           format: int64
           description: |
             Seconds to move these listens by. Negative moves them earlier.
@@ -16643,10 +16686,11 @@ components:
           - string
           - 'null'
           description: Up to 80 characters. Shown on the consent screen as unverified.
+          maxLength: 80
         redirect_uris:
           type: array
           items:
-            type: string
+            $ref: '#/components/schemas/RedirectUri'
           description: |-
             One to ten, each at most 2,048 bytes. `https`, loopback `http`, or a
             private-use scheme; no fragment.
@@ -17041,7 +17085,9 @@ components:
       properties:
         name:
           type: string
-          description: Up to 60 characters; whitespace is collapsed.
+          description: Up to 60 characters; whitespace is collapsed. Not blank.
+          maxLength: 60
+          pattern: \S
         icon:
           type:
           - string
@@ -17065,6 +17111,7 @@ components:
           description: |-
             Name it per device — that is what makes revocation meaningful when a
             phone is lost.
+          pattern: \S
         scopes:
           type: string
           description: |-
@@ -17115,6 +17162,8 @@ components:
       properties:
         username:
           type: string
+          description: Not blank.
+          pattern: \S
         display_name:
           type:
           - string
@@ -18418,6 +18467,7 @@ components:
           description: |-
             An email address, sent in the scraper's `User-Agent` so the site's
             owner can reach whoever is fetching. Empty clears it.
+          pattern: ^\s*$|^\s*[^@\s]+@[^.@\s][^@\s]*\.[^@\s]*[^.@\s]\s*$
     EveryNoiseDone:
       type: object
       required:
@@ -19212,14 +19262,17 @@ components:
         session:
           type: string
           description: The sitting's uuid, from `GET /api/v1/sessions`.
+          pattern: \S
         to:
           type: string
           description: The username to hand it to.
+          pattern: \S
         note:
           type:
           - string
           - 'null'
           description: At most 500 characters.
+          maxLength: 500
         kind:
           type: string
           description: |-
@@ -20631,10 +20684,12 @@ components:
       properties:
         artist:
           type: string
-          description: The album's artist, as you would submit it.
+          description: The album's artist, as you would submit it. Not blank.
+          pattern: \S
         album:
           type: string
-          description: The album, as you would submit it.
+          description: The album, as you would submit it. Not blank.
+          pattern: \S
         file:
           type: string
           format: binary
@@ -20662,6 +20717,7 @@ components:
       required:
       - artist
       - title
+      - source
       properties:
         artist:
           type: string
@@ -20685,9 +20741,7 @@ components:
           - string
           - 'null'
         source:
-          type:
-          - string
-          - 'null'
+          type: string
           description: |-
             Whose words these are, and **required**.
 
@@ -20704,6 +20758,7 @@ components:
             about a field name instead of the reason, which is the trap
             `additional_info` already documents. The requirement is unchanged; only
             the answer is legible.
+          pattern: \S
     LibraryLyricsStored:
       type: object
       description: What became of words a player offered.
@@ -21341,8 +21396,12 @@ components:
       properties:
         level:
           type: string
-          description: An `EnvFilter` directive — a level, or per-target levels.
-          example: tapedeck=debug,info
+          description: |-
+            One level for everything: `trace`, `debug`, `info`, `warn` or `error`,
+            in any case. Per-target directives are not taken here; they belong in
+            `RUST_LOG` at startup.
+          example: debug
+          pattern: ^(trace|debug|info|warn|error)$
     LogTail:
       type: object
       description: The newest matching lines of one log file.
@@ -22712,8 +22771,10 @@ components:
           type: string
           description: '`artist`, `album` or `track`.'
           example: album
+          pattern: ^(artist|album|track)$
         artist:
           type: string
+          pattern: \S
         name:
           type:
           - string
@@ -22736,6 +22797,7 @@ components:
             **Required.** What in *your own* listening prompted the suggestion. A
             recommendation with no grounding in the history is free association,
             and is refused.
+          pattern: \S
     NewDub:
       type: object
       description: A record passed to somebody you are patched with, filed in their crate.
@@ -22770,6 +22832,7 @@ components:
         because:
           type: string
           description: '**Required** — what in *their* listening prompted this.'
+          pattern: \S
     NewMcpConnection:
       type: object
       properties:
@@ -22785,8 +22848,10 @@ components:
           - 'null'
           description: |-
             Space- or comma-separated grants. Anything unrecognised is dropped
-            rather than stored. Omitted means the default read grants.
+            rather than stored, and at least one must be left. Omitted means the
+            default read grants.
           example: listening:read library:read
+          pattern: (^|[\s,])(listening:read|library:read|playlists:write|playlists:push|loves:write|notes:write|crate:write|gear:write)($|[\s,])
     NewPreset:
       type: object
       required:
@@ -22799,6 +22864,7 @@ components:
         band:
           type: string
           description: '`fm` or `dab` — which you listen to it on.'
+          pattern: ^(fm|dab)$
         dial:
           type:
           - string
@@ -22824,8 +22890,10 @@ components:
           pattern: ^(vinyl|cassette|cd|sacd)$
         artist:
           type: string
+          pattern: \S
         title:
           type: string
+          pattern: \S
         year:
           type:
           - integer
@@ -22956,7 +23024,9 @@ components:
           type: string
           description: |-
             `http://` or `https://`: the stream itself, or a `.pls` or `.m3u`
-            that names it — the tuner follows one.
+            that names it — the tuner follows one. At most 2048 characters.
+          maxLength: 2048
+          pattern: ^https?://
         homepage:
           type:
           - string
@@ -23521,8 +23591,10 @@ components:
             Scores suggestion's `key`); or `artist` (key: the artist's name) —
             everything they are credited on. Broadest first, most specific wins:
             artist, then album, then piece.
+          pattern: ^(work|album|artist)$
         target_key:
           type: string
+          pattern: \S
         facet:
           type: string
           description: |-
@@ -24626,7 +24698,8 @@ components:
           description: From `/api/v1/playlist-targets`.
         name:
           type: string
-          description: Trimmed, and truncated to 120 characters.
+          description: Trimmed, and truncated to 120 characters. Not blank.
+          pattern: \S
         tracks:
           type: array
           items:
@@ -24699,6 +24772,8 @@ components:
       properties:
         name:
           type: string
+          description: Not blank.
+          pattern: \S
         description:
           type:
           - string
@@ -26261,6 +26336,12 @@ components:
           - integer
           - 'null'
           format: int64
+    RedirectUri:
+      type: string
+      examples:
+      - https://client.example/callback
+      maxLength: 2048
+      pattern: ^[A-Za-z][A-Za-z0-9+.-]*:[!"$-~]+$
     Rediscovery:
       type: object
       description: Five lists — seven, now — all built from your own history.
@@ -26717,8 +26798,10 @@ components:
       properties:
         artist:
           type: string
+          pattern: \S
         album:
           type: string
+          pattern: \S
     Revision:
       type: object
       required:
@@ -27107,12 +27190,14 @@ components:
             type: string
             description: |-
               Markdown. `[[track:…]]`, `[[album:…]]`, `[[artist:…]]`, `[[gear:…]]` and
-              `[[line:12]]` shortcodes resolve against your own history.
+              `[[line:12]]` shortcodes resolve against your own history. Not blank.
+            pattern: \S
           visibility:
             type:
             - string
             - 'null'
-            description: '`private` by default.'
+            description: '`private` (the default), `patched` or `public`.'
+            pattern: ^(private|patched|public)$
       description: A note's target, flattened alongside its body.
     SaveRouteRequest:
       type: object
@@ -29089,6 +29174,7 @@ components:
           - string
           - 'null'
           description: Required unless `id` is given.
+          pattern: ^(plex|navidrome|jellyfin|emby|roon)$
         id:
           type:
           - integer
@@ -29219,6 +29305,7 @@ components:
           description: |-
             `plex`, `navidrome`, `jellyfin`, `emby` or `roon`. Required on create
             and ignored afterwards; a source cannot change kind.
+          pattern: ^(plex|navidrome|jellyfin|emby|roon)$
         label:
           type:
           - string
@@ -29834,6 +29921,8 @@ components:
           items:
             type: string
           description: Names of people in the room with no account here. Replaces the list.
+      additionalProperties: false
+      minProperties: 1
     SpoolEnded:
       type: object
       required:
@@ -30003,14 +30092,15 @@ components:
           description: When they left, or `None` for stayed to the end.
     SpoolMembers:
       type: object
+      required:
+      - with
       properties:
         with:
-          type:
-          - array
-          - 'null'
+          type: array
           items:
             type: string
-          description: Usernames to add. Required.
+          description: Usernames to add. Required, and at least one.
+          minItems: 1
         present_from:
           type:
           - integer
@@ -30116,6 +30206,7 @@ components:
       description: |-
         When you were in the room. An absent field is left alone; `null` clears
         it.
+        Send at least one of the two, and no other field.
       properties:
         present_from:
           type:
@@ -30127,6 +30218,8 @@ components:
           - integer
           - 'null'
           format: int64
+      additionalProperties: false
+      minProperties: 1
     SpoolReoffered:
       type: object
       description: Where a re-offered sitting's plays went.
@@ -31897,7 +31990,11 @@ components:
           type:
           - string
           - 'null'
-          description: A new name. Absent leaves it; a built-in room cannot be renamed.
+          description: |-
+            A new name, as for a new room. Absent leaves it; a built-in room
+            cannot be renamed.
+          maxLength: 60
+          pattern: \S
         icon:
           type:
           - string
@@ -32528,6 +32625,15 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    OAuthInvalidRequest:
+      description: 'The request could not be read: a parameter that does not parse, a body sent without the `Content-Type` this operation reads, or one that does not fit its schema. `error` is `invalid_request`.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/OAuthError'
+          example:
+            error: invalid_request
+            error_description: 'Failed to deserialize query string: missing field `redirect_uri`'
     Unauthorized:
       description: |-
         No valid session cookie or token. Also returned when a *token* is

@@ -33,6 +33,7 @@
 //! about the *past*, it stops being a now-playing widget and becomes a public
 //! profile, which is Phase 6's decision to make and not this file's.
 
+use crate::server::JsonObject;
 use axum::{
     extract::{Path, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -442,7 +443,7 @@ async fn get_publish(
 async fn put_publish(
     State(state): State<Arc<AppState>>,
     user: super::auth::AuthUser,
-    Json(body): Json<PublishRequest>,
+    JsonObject(body): JsonObject<PublishRequest>,
 ) -> impl IntoResponse {
     let Some(enabled) = body.enabled else {
         return (

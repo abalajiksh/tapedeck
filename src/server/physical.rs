@@ -13,6 +13,7 @@
 //! and the equipment wearing out.
 
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     body::Body,
     extract::{Multipart, Path, Query, State},
@@ -641,7 +642,9 @@ pub struct NewRelease {
     /// tracklist is one numbered unit per disc.
     #[schema(pattern = "^(vinyl|cassette|cd|sacd)$")]
     pub kind: String,
+    #[schema(pattern = "\\S")]
     pub artist: String,
+    #[schema(pattern = "\\S")]
     pub title: String,
     pub year: Option<i64>,
     pub mbid_release: Option<String>,
@@ -708,7 +711,7 @@ fn yes() -> bool {
 async fn add_release(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
-    Json(body): Json<NewRelease>,
+    JsonObject(body): JsonObject<NewRelease>,
 ) -> impl IntoResponse {
     if !matches!(body.kind.as_str(), "vinyl" | "cassette" | "cd" | "sacd") {
         return err(400, "kind must be vinyl, cassette, cd or sacd");
@@ -929,7 +932,7 @@ async fn update_release(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
     Path(id): Path<i64>,
-    Json(body): Json<ReleaseUpdate>,
+    JsonObject(body): JsonObject<ReleaseUpdate>,
 ) -> impl IntoResponse {
     // A chain or a piece of gear arriving in a body is checked against the
     // *owner's* rows before it is stored, the same rule ingest follows for a
@@ -1117,7 +1120,7 @@ async fn set_tracks(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
     Path(id): Path<i64>,
-    Json(body): Json<TracksUpdate>,
+    JsonObject(body): JsonObject<TracksUpdate>,
 ) -> impl IntoResponse {
     let Ok(Some(release)) = state.db.get_physical(user.user_id, id).await else {
         return err(404, "No such record");
@@ -1476,7 +1479,7 @@ async fn apply_durations(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<ApplyDurations>,
+    JsonObject(body): JsonObject<ApplyDurations>,
 ) -> impl IntoResponse {
     let Ok(Some(release)) = state.db.get_physical(user.user_id, id).await else {
         return err(404, "No such record");
@@ -2102,7 +2105,7 @@ async fn update_image(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
     Path(id): Path<i64>,
-    Json(body): Json<ImageUpdate>,
+    JsonObject(body): JsonObject<ImageUpdate>,
 ) -> impl IntoResponse {
     let kind = body.kind.as_deref().map(str::trim).filter(|k| !k.is_empty());
     match state
@@ -2280,7 +2283,7 @@ async fn play_side(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
     Path(id): Path<i64>,
-    Json(body): Json<PlaySide>,
+    JsonObject(body): JsonObject<PlaySide>,
 ) -> impl IntoResponse {
     let Ok(Some(release)) = state.db.get_physical(user.user_id, id).await else {
         return err(404, "No such record");
@@ -2656,7 +2659,7 @@ async fn set_now_playing(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
     Path(id): Path<i64>,
-    Json(body): Json<DeckState>,
+    JsonObject(body): JsonObject<DeckState>,
 ) -> impl IntoResponse {
     let Ok(Some(release)) = state.db.get_physical(user.user_id, id).await else {
         return err(404, "No such record");
@@ -2912,7 +2915,7 @@ async fn get_spin(
 async fn put_spin(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
-    Json(body): Json<SpinUpdate>,
+    JsonObject(body): JsonObject<SpinUpdate>,
 ) -> impl IntoResponse {
     // Every id in the body names something owned, and each must be the
     // caller's. The chain and the gear are not decoration: the deck hands them
@@ -3121,7 +3124,7 @@ pub struct DiscogsUpdate {
 async fn set_discogs(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<DiscogsUpdate>,
+    JsonObject(body): JsonObject<DiscogsUpdate>,
 ) -> impl IntoResponse {
     if !user.is_admin {
         return err(403, "Admin only");
