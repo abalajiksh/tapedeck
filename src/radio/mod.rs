@@ -122,6 +122,7 @@ pub struct RadioSettings {
     /// End the session by itself after `auto_stop_hours`.
     pub auto_stop: bool,
     /// 1–12.
+    #[schema(minimum = 1, maximum = 12)]
     pub auto_stop_hours: u8,
     /// File radio listens under `chain_id`.
     pub attach_chain: bool,

@@ -75,8 +75,13 @@ pub async fn list_scrobbles(
     ReadAuth { user }: ReadAuth,
     Query(params): Query<ScrobblesQuery>,
 ) -> impl IntoResponse {
-    let limit = params.limit.unwrap_or(50).clamp(1, 500);
-    let offset = params.offset.unwrap_or(0).max(0);
+    let (limit, offset) = match (
+        super::bounded("limit", params.limit, 50, 1..=500),
+        super::bounded("offset", params.offset, 0, 0..=i64::MAX),
+    ) {
+        (Ok(l), Ok(o)) => (l, o),
+        (Err(e), _) | (_, Err(e)) => return super::bad_input(e),
+    };
 
     let (artist, album, track) =
         (params.artist.as_deref(), params.album.as_deref(), params.track.as_deref());
@@ -261,8 +266,13 @@ pub async fn list_skips(
     ReadAuth { user }: ReadAuth,
     Query(params): Query<SkipsQuery>,
 ) -> impl IntoResponse {
-    let limit = params.limit.unwrap_or(25).clamp(1, 100);
-    let offset = params.offset.unwrap_or(0).max(0);
+    let (limit, offset) = match (
+        super::bounded("limit", params.limit, 25, 1..=100),
+        super::bounded("offset", params.offset, 0, 0..=i64::MAX),
+    ) {
+        (Ok(l), Ok(o)) => (l, o),
+        (Err(e), _) | (_, Err(e)) => return super::bad_input(e),
+    };
 
     let (total, rows) = match state.db.skips(user.user_id, limit, offset).await {
         Ok(v) => v,
@@ -346,8 +356,11 @@ pub async fn search(
     ReadAuth { user }: ReadAuth,
     Query(params): Query<SearchQuery>,
 ) -> impl IntoResponse {
+    let limit = match super::bounded("limit", params.limit, 10, 1..=50) {
+        Ok(n) => n,
+        Err(e) => return super::bad_input(e),
+    };
     let q = params.q.unwrap_or_default();
-    let limit = params.limit.unwrap_or(10).clamp(1, 50);
 
     match state.db.search_library(user.user_id, &q, limit).await {
         Ok((artists, albums, tracks)) => {
@@ -1176,7 +1189,7 @@ async fn clear_scrobbles(
 #[into_params(parameter_in = Query)]
 pub struct StatsQuery {
     /// The window, rolling back from now: `today`, `d7` (or `week`), `month`
-    /// (or `last30`), `year`, or `all`, the default. Anything else is all time.
+    /// (or `last30`), `year`, or `all`, the default. Anything else is a 400.
     #[param(pattern = "^(today|d7|week|month|last30|year|all)$", default = "all")]
     pub range: Option<String>,
     /// `plays` (default) or `hours`. How the three top lists are **ranked**,
@@ -1187,6 +1200,22 @@ pub struct StatsQuery {
     /// source reported no duration count as zero and sort last.
     #[param(pattern = "^(plays|hours)$", default = "plays")]
     pub metric: Option<String>,
+}
+
+impl StatsQuery {
+    /// `range` is one of the windows its pattern names and `metric` one of
+    /// its two, or absent (#91). An empty or misspelt range used to fall
+    /// through to all time, which reads as an answer to the question asked.
+    fn checked_range(&self) -> Result<(), &'static str> {
+        match self.range.as_deref() {
+            None | Some("today" | "d7" | "week" | "month" | "last30" | "year" | "all") => {}
+            Some(_) => return Err("range must be today, d7, week, month, last30, year or all"),
+        }
+        match self.metric.as_deref() {
+            None | Some("plays" | "hours") => Ok(()),
+            Some(_) => Err("metric must be plays or hours"),
+        }
+    }
 }
 
 /// Map a range label to a lower-bound timestamp (None = all time).
@@ -1276,6 +1305,9 @@ pub async fn ranged_stats(
     ReadAuth { user }: ReadAuth,
     Query(q): Query<StatsQuery>,
 ) -> impl IntoResponse {
+    if let Err(e) = q.checked_range() {
+        return super::bad_input(e);
+    }
     let after = range_after(q.range.as_deref());
     let by_hours = q.metric.as_deref() == Some("hours");
     let mut stats = match state.db.get_ranged_stats(user.user_id, after, by_hours).await {
@@ -1326,6 +1358,9 @@ async fn personality(
     ReadAuth { user }: ReadAuth,
     Query(q): Query<StatsQuery>,
 ) -> impl IntoResponse {
+    if let Err(e) = q.checked_range() {
+        return super::bad_input(e);
+    }
     match state
         .db
         .get_listen_rows(user.user_id, range_after(q.range.as_deref()), state.analytics_row_cap)
@@ -1344,7 +1379,7 @@ async fn personality(
 #[into_params(parameter_in = Query)]
 pub struct GraphsQuery {
     /// The window, rolling back from now: `week`, `month` (or `last30`),
-    /// `year`, or `all`, the default. Anything else is all time.
+    /// `year`, or `all`, the default. Anything else is a 400.
     #[param(pattern = "^(week|month|last30|year|all)$", default = "all")]
     pub range: Option<String>,
 }
@@ -1383,7 +1418,8 @@ pub async fn stats_graphs(
 ) -> impl IntoResponse {
     let range = match q.range.as_deref() {
         Some(r @ ("week" | "month" | "last30" | "year")) => r.to_string(),
-        _ => "all".to_string(),
+        None | Some("all") => "all".to_string(),
+        Some(_) => return bad_request("range must be week, month, last30, year or all"),
     };
     let after = range_after(Some(&range));
     let rows = match state.db.graph_rows(user.user_id, state.analytics_row_cap).await {
@@ -1638,6 +1674,7 @@ async fn bulk_set_company(
 pub struct BulkTime {
     /// The listens to move. Required and non-empty; anything not yours is
     /// skipped.
+    #[schema(min_items = 1)]
     pub ids: Vec<i64>,
     /// Seconds to move these listens by. Negative moves them earlier.
     /// **Required**, not zero, and at most a year either way.
@@ -1824,6 +1861,17 @@ pub struct Coverage {
     pub resolved: i64,
     /// `total - resolved`.
     pub pending: i64,
+}
+
+/// The track whose companion lyric is cleared. Unlike the reader, which
+/// answers any track with what it holds, this refuses a blank name (#90).
+#[derive(serde::Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct CompanionQuery {
+    #[param(pattern = "\\S")]
+    pub artist: String,
+    #[param(pattern = "\\S")]
+    pub title: String,
 }
 
 #[derive(serde::Deserialize, IntoParams)]
@@ -2357,7 +2405,9 @@ pub enum LiveLyrics {
 
 #[derive(serde::Deserialize, ToSchema)]
 pub struct FetchLyricsRequest {
+    #[schema(pattern = "\\S")]
     pub artist: String,
+    #[schema(pattern = "\\S")]
     pub title: String,
     /// Narrows the LRCLIB lookup when the caller knows it.
     pub album: Option<String>,
@@ -2582,7 +2632,9 @@ pub struct LyricKeys {
 
 #[derive(serde::Deserialize, ToSchema)]
 pub struct FixLyricsRequest {
+    #[schema(pattern = "\\S")]
     pub artist: String,
+    #[schema(pattern = "\\S")]
     pub title: String,
     /// The words, plain. Absent clears them.
     pub plain: Option<String>,
@@ -2602,7 +2654,9 @@ pub struct FixLyricsRequest {
 /// track already held, and ingest stays about the listening.
 #[derive(serde::Deserialize, ToSchema)]
 pub struct LibraryLyricsRequest {
+    #[schema(pattern = "\\S")]
     pub artist: String,
+    #[schema(pattern = "\\S")]
     pub title: String,
     /// Advisory. Not used to match — `track_key` is artist and title — and kept
     /// out of the store for the same reason.
@@ -2887,7 +2941,9 @@ pub struct LyricMatch {
 #[into_params(parameter_in = Query)]
 pub struct LyricMatchesQuery {
     /// The track, as it is filed here.
+    #[param(pattern = "\\S")]
     pub artist: String,
+    #[param(pattern = "\\S")]
     pub title: String,
     /// Search LRCLIB under a different artist than the track's — for tags that
     /// name it differently (a romanised name, a "feat." credit).
@@ -3158,7 +3214,9 @@ async fn adopt_lyrics(
 #[derive(serde::Deserialize, ToSchema)]
 pub struct AdoptLyricsRequest {
     /// The track, as it is filed here — not necessarily the record's own names.
+    #[schema(pattern = "\\S")]
     pub artist: String,
+    #[schema(pattern = "\\S")]
     pub title: String,
     /// The LRCLIB record, from `GET /api/v1/lyrics/matches`.
     pub id: i64,
@@ -3240,7 +3298,7 @@ async fn keep_companion(
     path = "/api/v1/lyrics/companion",
     tag = "Statistics",
     security(("sessionCookie" = [])),
-    params(LyricsQuery),
+    params(CompanionQuery),
     responses(
         (status = 200, description = "Forgotten, or there was none.", body = CompanionCleared),
         (status = 400, description = "Missing artist or title.", body = ErrorResponse),
@@ -3249,7 +3307,7 @@ async fn keep_companion(
 async fn clear_companion(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Query(q): Query<LyricsQuery>,
+    Query(q): Query<CompanionQuery>,
 ) -> impl IntoResponse {
     let Some(lyrics) = state.lyrics.clone() else {
         return server_error("This instance has no lyrics cache".to_string());
@@ -3335,6 +3393,7 @@ pub enum AdoptedLyrics {
     security(("sessionCookie" = [])),
     responses(
         (status = 200, description = "OK.", body = LyricsCoverage),
+        (status = 401, response = Unauthorized),
     )
 )]
 async fn lyrics_status(State(state): State<Arc<AppState>>, user: AuthUser) -> impl IntoResponse {
@@ -3812,6 +3871,33 @@ pub fn create_scrobbles_router() -> Router<Arc<AppState>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An empty or unknown `range` used to read as all time (#91).
+    #[test]
+    fn an_unknown_range_is_refused_not_read_as_all_time() {
+        let q = |r: Option<&str>| StatsQuery { range: r.map(String::from), metric: None };
+        for ok in [None, Some("today"), Some("d7"), Some("week"), Some("last30"), Some("all")] {
+            assert!(q(ok).checked_range().is_ok(), "{ok:?}");
+        }
+        for bad in ["", "forever", "ALL"] {
+            assert!(q(Some(bad)).checked_range().is_err(), "{bad:?}");
+        }
+        let m = |metric: &str| StatsQuery { range: None, metric: Some(metric.into()) };
+        assert!(m("hours").checked_range().is_ok());
+        assert!(m("").checked_range().is_err());
+    }
+
+    /// `limit=0` and `offset=-2797` used to be clamped into an answer (#91).
+    #[test]
+    fn a_number_outside_its_bounds_is_refused_not_clamped() {
+        use crate::server::bounded;
+        assert_eq!(bounded("limit", None, 25, 1..=100).ok(), Some(25));
+        assert_eq!(bounded("limit", Some(100), 25, 1..=100).ok(), Some(100));
+        assert_eq!(bounded("offset", Some(0), 0, 0..=i64::MAX).ok(), Some(0));
+        for (v, range) in [(0, 1..=100), (101, 1..=100), (-57, 1..=100), (-2797, 0..=i64::MAX)] {
+            assert!(bounded("n", Some(v), 1, range).is_err(), "{v}");
+        }
+    }
 
     /// A destructive endpoint must not read a typo as an instruction.
     ///

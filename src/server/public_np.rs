@@ -341,7 +341,7 @@ async fn resolve_artwork(
 struct PublishRequest {
     /// **Required** — a body that does not say true or false explicitly is a
     /// 400, never read as either.
-    #[schema(required = true)]
+    #[schema(required = true, value_type = bool)]
     enabled: Option<bool>,
     /// The extra disclosures to grant: any of `artwork`, `position`,
     /// `fidelity`, `gear`. Unknown names are dropped rather than rejected, so a

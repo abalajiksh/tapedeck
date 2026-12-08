@@ -639,6 +639,7 @@ async fn get_one(
 pub struct NewRelease {
     /// `vinyl`, `cassette`, `cd` or `sacd`. A **disc has no sides**: its
     /// tracklist is one numbered unit per disc.
+    #[schema(pattern = "^(vinyl|cassette|cd|sacd)$")]
     pub kind: String,
     pub artist: String,
     pub title: String,

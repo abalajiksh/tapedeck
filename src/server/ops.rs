@@ -307,7 +307,7 @@ async fn log_files(State(state): State<Arc<AppState>>, user: AuthUser) -> Respon
 #[into_params(parameter_in = Query)]
 pub struct TailQuery {
     /// Newest N matching lines. Default 300, at most 2000.
-    #[param(maximum = 2000)]
+    #[param(minimum = 1, maximum = 2000, default = 300)]
     lines: Option<usize>,
     /// `error` | `warn` | `info` | `debug`, meaning "this and worse".
     #[param(example = "warn")]
@@ -405,7 +405,12 @@ async fn log_tail(
         Err(e) => return err(500, format!("Could not read the log: {e}")),
     };
 
-    let want = q.lines.unwrap_or(300).clamp(1, MAX_TAIL);
+    // `as i64` saturates nothing, but a usize past i64::MAX wraps negative,
+    // which is out of range either way.
+    let want = match super::bounded("lines", q.lines.map(|n| n as i64), 300, 1..=MAX_TAIL as i64) {
+        Ok(n) => n as usize,
+        Err(e) => return super::bad_input(e),
+    };
     let floor = floor_for(q.level.as_deref());
     let needle = q.q.as_deref().map(|s| s.to_lowercase()).filter(|s| !s.is_empty());
 

@@ -9,6 +9,15 @@
 
 use super::titles::Season;
 use chrono::{Datelike, Duration, NaiveDate};
+use std::ops::RangeInclusive;
+
+/// The years a client may ask for a season or an anniversary in. Wide enough
+/// for any recorded music and any history someone will keep, and narrow
+/// enough that every date `bounds` builds, and every subtraction the
+/// anniversaries make, stays far inside what chrono and `i32` can hold. The
+/// handlers answer 400 outside it (#88); `bounds` itself still `expect`s,
+/// because inside this range it cannot fail.
+pub const YEARS: RangeInclusive<i32> = 1900..=2300;
 
 /// Western Easter Sunday — the anonymous Gregorian algorithm (Meeus/Jones/Butcher).
 pub fn easter_sunday(year: i32) -> NaiveDate {
@@ -99,6 +108,18 @@ pub fn opened(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every year a client may ask for builds every season without the
+    /// `expect`s firing (#88).
+    #[test]
+    fn every_allowed_year_has_every_season() {
+        for year in YEARS {
+            for season in [Season::Christmas, Season::Halloween, Season::Easter] {
+                let (start, end) = bounds(season, year);
+                assert!(start < end, "{season:?} {year}");
+            }
+        }
+    }
 
     fn d(y: i32, m: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, day).unwrap()

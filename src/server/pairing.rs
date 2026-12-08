@@ -172,7 +172,7 @@ fn requested_scopes(asked: Option<&str>) -> String {
     // Optional: anonymous is the device case; a session is recorded as the
     // only account allowed to approve.
     security((), ("sessionCookie" = [])),
-    request_body(content = StartBody, description = "Optional."),
+    request_body(content = Option<StartBody>, description = "Optional. Send no body at all, or valid JSON."),
     responses(
         (status = 200, description = "Pairing started.", body = PairingStarted),
         (status = 429, description = "Rate limited.", body = ErrorResponse),
@@ -183,14 +183,14 @@ pub async fn start(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     starter: Option<AuthUser>,
     headers: HeaderMap,
-    body: Option<Json<StartBody>>,
+    super::rejections::OptionalJson(body): super::rejections::OptionalJson<StartBody>,
 ) -> impl IntoResponse {
     let key = format!("pair-start:{}", client_key(&state, &headers, peer));
     if let Some(retry) = state.login_limiter.blocked_for(&key) {
         return err(429, format!("Too many pairing attempts. Try again in {retry}s"));
     }
 
-    let body = body.map(|Json(b)| b).unwrap_or(StartBody { client_name: None, scopes: None });
+    let body = body.unwrap_or(StartBody { client_name: None, scopes: None });
     let name = body
         .client_name
         .as_deref()
@@ -519,7 +519,7 @@ pub struct ApproveBody {
     path = "/api/v1/pair/{user_code}/approve",
     tag = "Pairing",
     params(("user_code" = String, Path, description = "As shown on the device, `XXXX-XXXX`.")),
-    request_body(content = ApproveBody, description = "Optional."),
+    request_body(content = Option<ApproveBody>, description = "Optional. Send no body at all, or valid JSON."),
     responses(
         (status = 200, description = "Approved. `status` is `approved`.", body = OkResponse),
         (status = 400, description = "Not one of your chains.", body = ErrorResponse),
@@ -533,9 +533,9 @@ pub async fn approve(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(user_code): Path<String>,
-    body: Option<Json<ApproveBody>>,
+    super::rejections::OptionalJson(body): super::rejections::OptionalJson<ApproveBody>,
 ) -> impl IntoResponse {
-    let chain = body.and_then(|Json(b)| b.default_chain_id);
+    let chain = body.and_then(|b| b.default_chain_id);
 
     // A chain named in the request has to be the approving user's own.
     if let Some(cid) = chain {

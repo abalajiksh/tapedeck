@@ -413,6 +413,8 @@ pub struct SignedIn {
     post,
     path = "/api/v1/auth/logout",
     tag = "Auth",
+    // Open: with no session it only clears the cookie (#92).
+    security(),
     responses((status = 200, description = "Signed out. `status` is `logged out`.", body = OkResponse))
 )]
 async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {

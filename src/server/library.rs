@@ -806,7 +806,10 @@ pub async fn charts(
         "tracks" => "tracks",
         _ => return err(StatusCode::BAD_REQUEST, "kind must be artists, albums or tracks"),
     };
-    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    let limit = match super::bounded("limit", q.limit, 100, 1..=500) {
+        Ok(n) => n,
+        Err(e) => return super::bad_input(e),
+    };
     let after = crate::server::scrobbles::range_after(q.range.as_deref());
 
     let by_hours = q.metric.as_deref() == Some("hours");
@@ -833,6 +836,7 @@ pub async fn charts(
 #[into_params(parameter_in = Query)]
 pub struct ResolveQuery {
     /// `album` / `release`, `artist`, or `track` / `recording`.
+    #[param(pattern = "^(track|recording|song|album|release|artist)$")]
     pub kind: String,
     pub name: String,
     /// Required for an album or a track: the same title by two artists is two

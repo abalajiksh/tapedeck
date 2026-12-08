@@ -83,6 +83,7 @@ pub struct TargetSpec {
     /// With `kind: track`, prefer the album this listen was filed under.
     pub from_scrobble: Option<i64>,
     /// `track`/`recording`, `album`/`release` or `artist`.
+    #[schema(pattern = "^(track|recording|song|album|release|artist)$")]
     pub kind: Option<String>,
     pub name: Option<String>,
     pub artist: Option<String>,

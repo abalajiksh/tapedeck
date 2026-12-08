@@ -711,7 +711,8 @@ async fn import_web_stations(
 #[derive(Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ExportQuery {
-    /// `m3u` (the default) or `pls`.
+    /// `m3u` (the default, also `m3u8`) or `pls`.
+    #[param(pattern = "^(m3u|m3u8|pls)?$", default = "m3u")]
     pub format: Option<String>,
 }
 
@@ -1044,7 +1045,10 @@ async fn air_log(
     ReadAuth { user }: ReadAuth,
     Query(q): Query<LogQuery>,
 ) -> impl IntoResponse {
-    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let limit = match super::bounded("limit", q.limit, 50, 1..=200) {
+        Ok(n) => n,
+        Err(e) => return super::bad_input(e),
+    };
     let entries = state.db.air_log(user.user_id, limit).await;
     let review = state.db.air_review_queue(user.user_id).await;
     match (entries, review) {
@@ -1197,9 +1201,11 @@ async fn get_settings(
 async fn put_settings(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
-    Json(mut body): Json<RadioSettings>,
+    Json(body): Json<RadioSettings>,
 ) -> impl IntoResponse {
-    body.auto_stop_hours = body.auto_stop_hours.clamp(1, 12);
+    if !(1..=12).contains(&body.auto_stop_hours) {
+        return err(400, "auto_stop_hours must be between 1 and 12");
+    }
     if let Some(cid) = body.chain_id {
         if !matches!(state.db.get_chain(user.user_id, cid).await, Ok(Some(_))) {
             return err(400, "No such signal chain");

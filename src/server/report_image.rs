@@ -98,6 +98,7 @@ pub struct ImageQuery {
     /// How many periods back from the newest, matching the Reports stepper.
     pub offset: Option<usize>,
     /// `story` (default), `square` or `wide`.
+    #[param(pattern = "^(story|square|wide)$", default = "story")]
     pub size: Option<String>,
     /// `dark` (default) or `light`. **Asked at export time, not inherited** — a
     /// share lands on somebody else's feed rather than inside the app, so the

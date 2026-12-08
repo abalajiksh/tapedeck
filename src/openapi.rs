@@ -268,6 +268,20 @@ shared_response!(
 );
 shared_response!(NotFound, "No such resource, or it belongs to another user.", None);
 shared_response!(BadRequest, "Malformed or rejected input.", None);
+shared_response!(
+    UnsupportedMediaType,
+    "The body was sent without the `Content-Type` this operation reads.",
+    Some(serde_json::json!({
+        "code": 415,
+        "error": "Expected request with `Content-Type: application/json`"
+    }))
+);
+shared_response!(
+    UnprocessableEntity,
+    "The body parsed but does not fit the schema: a field missing or of the\n\
+     wrong type.",
+    None
+);
 
 /// Raw bytes — an image, an archive, a log file. Used as a response body
 /// with the content type of what is actually sent.
@@ -303,7 +317,7 @@ pub struct FileUpload {
 #[openapi(
     components(
         schemas(crate::server::models::ErrorResponse, crate::server::models::OkResponse),
-        responses(Unauthorized, Forbidden, NotFound, BadRequest)
+        responses(Unauthorized, Forbidden, NotFound, BadRequest, UnsupportedMediaType, UnprocessableEntity)
     ),
     paths(spec),
     security(("sessionCookie" = []))
@@ -427,6 +441,7 @@ fn build() -> (OpenApi, Vec<String>) {
         doc.merge(module);
     }
     overlapping_unions(&mut doc);
+    input_errors(&mut doc);
     (doc, collisions)
 }
 
@@ -436,11 +451,13 @@ fn build() -> (OpenApi, Vec<String>) {
 /// "exactly one branch". That is only true when the branches exclude each
 /// other. In `Words` they cannot: the no-words branch is `lines` alone, and
 /// every answer has `lines`, so an answer *with* words matched two branches and
-/// failed validation (media lab, 2026-11-21: LYRICS_ONEOF). Serde takes the
+/// failed validation (media lab, 2026-11-21: LYRICS_ONEOF). `EditedListen`
+/// is the same: `ListenUpdated` is `id` and `status`, and a full listen has
+/// both, so the edited row matched both branches (#92). Serde takes the
 /// first branch that fits, which is what `anyOf` says. Listed by name rather
 /// than applied to every union, because a `oneOf` that holds is a stronger
 /// promise worth keeping.
-const OVERLAPPING_UNIONS: &[&str] = &["Words"];
+const OVERLAPPING_UNIONS: &[&str] = &["Words", "EditedListen"];
 
 fn overlapping_unions(doc: &mut OpenApi) {
     use utoipa::openapi::schema::{AnyOfBuilder, Schema};
@@ -458,6 +475,62 @@ fn overlapping_unions(doc: &mut OpenApi) {
             .description(one.description.clone())
             .build();
         components.schemas.insert((*name).to_string(), RefOr::T(Schema::AnyOf(any)));
+    }
+}
+
+/// The errors any operation that reads input can answer before its handler
+/// runs (#89).
+///
+/// axum rejects a path or query parameter that does not parse with a 400, and
+/// a body with the wrong `Content-Type` (415), invalid syntax (400) or the
+/// wrong shape (422); `server::rejections` gives them the `Error` body. They
+/// are the framework's, not any handler's, so they are added here rather than
+/// written into 280 `#[utoipa::path]`s. An operation that already documents
+/// one of these statuses keeps its own, more specific description.
+fn input_errors(doc: &mut OpenApi) {
+    use utoipa::openapi::path::ParameterIn;
+
+    let shared = |name: &str| RefOr::Ref(Ref::from_response_name(name));
+    for item in doc.paths.paths.values_mut() {
+        let item_params = item.parameters.as_ref().is_some_and(|ps| {
+            ps.iter().any(|p| matches!(p.parameter_in, ParameterIn::Path | ParameterIn::Query))
+        });
+        for op in [
+            &mut item.get,
+            &mut item.put,
+            &mut item.post,
+            &mut item.delete,
+            &mut item.patch,
+            &mut item.head,
+            &mut item.options,
+            &mut item.trace,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let params = item_params
+                || op.parameters.as_ref().is_some_and(|ps| {
+                    ps.iter()
+                        .any(|p| matches!(p.parameter_in, ParameterIn::Path | ParameterIn::Query))
+                });
+            // Only JSON and form bodies are deserialised into a type, so only
+            // they can be refused for their media type or their shape. A
+            // multipart or raw upload can still be malformed: a 400.
+            let typed_body = op.request_body.as_ref().is_some_and(|b| {
+                b.content.keys().any(|ct| {
+                    ct.starts_with("application/json")
+                        || ct.starts_with("application/x-www-form-urlencoded")
+                })
+            });
+            let responses = &mut op.responses.responses;
+            if params || op.request_body.is_some() {
+                responses.entry("400".into()).or_insert_with(|| shared("BadRequest"));
+            }
+            if typed_body {
+                responses.entry("415".into()).or_insert_with(|| shared("UnsupportedMediaType"));
+                responses.entry("422".into()).or_insert_with(|| shared("UnprocessableEntity"));
+            }
+        }
     }
 }
 
@@ -885,8 +958,6 @@ mod tests {
         ("endpoint", "mcpBearer"),
         // Reads whatever token it is given; an invalid one is `valid: false`.
         ("validate_token", "apiToken"),
-        // Clears whatever cookie arrived; with none it is a no-op.
-        ("logout", "sessionCookie"),
     ];
 
     /// The credential the document names for an operation is the one its
@@ -1168,6 +1239,40 @@ mod tests {
     /// a truncated or hand-edited snapshot and the website.
     /// Every name in `OVERLAPPING_UNIONS` is still a schema, and rendered as an
     /// `anyOf` — a rename would otherwise leave the `oneOf` back in silently.
+    /// The framework's own rejections are documented wherever they can
+    /// happen (#89): a typed body can be a 415 or a 422, and any input a 400.
+    #[test]
+    fn every_operation_that_reads_input_documents_its_rejections() {
+        let doc = serde_json::to_value(super::document()).unwrap();
+        let mut missing = Vec::new();
+        for (path, item) in doc["paths"].as_object().unwrap() {
+            for (method, op) in item.as_object().unwrap() {
+                let Some(responses) = op.get("responses").and_then(|r| r.as_object()) else {
+                    continue;
+                };
+                let json_body = op["requestBody"]["content"]
+                    .as_object()
+                    .is_some_and(|c| c.keys().any(|k| k.starts_with("application/json")));
+                let params = op["parameters"].as_array().is_some_and(|ps| {
+                    ps.iter().any(|p| matches!(p["in"].as_str(), Some("path" | "query")))
+                });
+                let mut want = Vec::new();
+                if json_body || params {
+                    want.push("400");
+                }
+                if json_body {
+                    want.extend(["415", "422"]);
+                }
+                for code in want {
+                    if !responses.contains_key(code) {
+                        missing.push(format!("{} {path}: {code}", method.to_uppercase()));
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "undocumented rejections:\n  {}", missing.join("\n  "));
+    }
+
     #[test]
     fn overlapping_unions_are_any_of() {
         let doc = serde_json::to_value(super::document()).unwrap();
