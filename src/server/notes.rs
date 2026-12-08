@@ -18,6 +18,7 @@
 //!   the same way `sources.rs` does it.
 
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -786,9 +787,11 @@ pub struct SaveNoteRequest {
     #[serde(flatten)]
     pub target: TargetSpec,
     /// Markdown. `[[track:…]]`, `[[album:…]]`, `[[artist:…]]`, `[[gear:…]]` and
-    /// `[[line:12]]` shortcodes resolve against your own history.
+    /// `[[line:12]]` shortcodes resolve against your own history. Not blank.
+    #[schema(pattern = "\\S")]
     pub body_md: String,
-    /// `private` by default.
+    /// `private` (the default), `patched` or `public`.
+    #[schema(pattern = "^(private|patched|public)$")]
     pub visibility: Option<String>,
 }
 
@@ -828,7 +831,7 @@ pub struct SaveNoteRequest {
 pub async fn save_note(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
-    Json(body): Json<SaveNoteRequest>,
+    JsonObject(body): JsonObject<SaveNoteRequest>,
 ) -> impl IntoResponse {
     let visibility = body.visibility.unwrap_or_else(|| "private".into());
     if !VISIBILITIES.contains(&visibility.as_str()) {
@@ -1130,7 +1133,7 @@ struct PreviewRequest {
 async fn preview(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
-    Json(body): Json<PreviewRequest>,
+    JsonObject(body): JsonObject<PreviewRequest>,
 ) -> impl IntoResponse {
     // The target only supplies context here; a preview never creates a note,
     // and an unresolvable target just means no album/artist in scope.
@@ -1498,7 +1501,7 @@ pub struct EntityView {
 pub async fn set_love(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
-    Json(body): Json<LoveRequest>,
+    JsonObject(body): JsonObject<LoveRequest>,
 ) -> impl IntoResponse {
     let entity_id = match resolve_target(&state.db, user.user_id, &body.target).await {
         Ok(NoteTarget::Entity(id)) => id,

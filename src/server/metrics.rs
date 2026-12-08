@@ -68,9 +68,8 @@ fn esc(s: &str) -> String {
         (status = 200, description = "Prometheus text exposition format.", body = String,
             content_type = "text/plain"),
         (status = 401, description = "Neither the bearer token nor an **admin** session. A \
-            non-admin session is refused the same way — every gauge is instance-wide. The body \
-            is plain text saying how to get in, not the JSON error.", body = String,
-            content_type = "text/plain"),
+            non-admin session is refused the same way — every gauge is instance-wide. The \
+            `error` says how to get in.", body = super::models::ErrorResponse),
     )
 )]
 async fn metrics(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {

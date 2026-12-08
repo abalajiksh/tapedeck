@@ -1,4 +1,5 @@
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     extract::{Query, State},
     http::{HeaderMap, StatusCode},
@@ -335,7 +336,7 @@ pub async fn submit_listens(
     State(state): State<Arc<AppState>>,
     IngestAuth { user, token_chain_id, token_id, imports_are_live, source_ref: token_source }: IngestAuth,
     Query(q): Query<SubmitQuery>,
-    Json(body): Json<SubmitListensRequest>,
+    JsonObject(body): JsonObject<SubmitListensRequest>,
 ) -> impl IntoResponse {
     let dry_run = truthy(&q.dry_run);
     let listen_count = body.payload.len();

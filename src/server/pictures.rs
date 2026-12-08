@@ -24,6 +24,7 @@
 //!   backfill could still supply.
 
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     body::Body,
     extract::{Multipart, Path, Query, State},
@@ -520,7 +521,7 @@ async fn choose_picture(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path((id, kind)): Path<(i64, String)>,
-    Json(body): Json<PictureChoose>,
+    JsonObject(body): JsonObject<PictureChoose>,
 ) -> Response {
     if !kind_ok(&kind) {
         return bad_kind();

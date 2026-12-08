@@ -111,7 +111,12 @@ Two ways, and neither asks anyone to type a token by hand:
 
 * Timestamps are **Unix seconds, UTC**, and always the *start* of play.
 * Errors are `{ "code": <int>, "error": "<message>" }` with a matching HTTP
-  status.
+  status. The OAuth endpoints, under `/oauth/` and `/api/v1/oauth/`, answer
+  in RFC 6749's `{ "error": "<code>", "error_description": "<message>" }`
+  instead.
+* A request the HTTP server cannot read at all, such as a path too long to
+  parse, is refused by the server itself before any handler runs: an empty
+  body with its status (`414` for that one), documented on no operation.
 * Every user-scoped query is filtered by the caller's own `user_id`. Scopes
   widen *who may ask*, never *whose data is returned*.
 * Counting endpoints exclude skipped listens (`skipped = FALSE`).
@@ -283,6 +288,33 @@ shared_response!(
     None
 );
 
+/// A refusal before an OAuth handler runs: the same 400, 415 or 422 as
+/// anywhere else, in RFC 6749's shape, as every OAuth endpoint answers (#116).
+pub struct OAuthInvalidRequest;
+
+impl<'s> utoipa::ToResponse<'s> for OAuthInvalidRequest {
+    fn response() -> (&'s str, RefOr<Response>) {
+        let body = ResponseBuilder::new()
+            .description(
+                "The request could not be read: a parameter that does not parse, a body \
+                 sent without the `Content-Type` this operation reads, or one that does not \
+                 fit its schema. `error` is `invalid_request`.",
+            )
+            .content(
+                "application/json",
+                ContentBuilder::new()
+                    .schema(Some(Ref::from_schema_name("OAuthError")))
+                    .example(Some(serde_json::json!({
+                        "error": "invalid_request",
+                        "error_description": "Failed to deserialize query string: missing field `redirect_uri`"
+                    })))
+                    .build(),
+            )
+            .build();
+        ("OAuthInvalidRequest", body.into())
+    }
+}
+
 /// Raw bytes — an image, an archive, a log file. Used as a response body
 /// with the content type of what is actually sent.
 pub struct Bytes;
@@ -317,7 +349,15 @@ pub struct FileUpload {
 #[openapi(
     components(
         schemas(crate::server::models::ErrorResponse, crate::server::models::OkResponse),
-        responses(Unauthorized, Forbidden, NotFound, BadRequest, UnsupportedMediaType, UnprocessableEntity)
+        responses(
+            Unauthorized,
+            Forbidden,
+            NotFound,
+            BadRequest,
+            UnsupportedMediaType,
+            UnprocessableEntity,
+            OAuthInvalidRequest
+        )
     ),
     paths(spec),
     security(("sessionCookie" = []))
@@ -441,6 +481,7 @@ fn build() -> (OpenApi, Vec<String>) {
         doc.merge(module);
     }
     overlapping_unions(&mut doc);
+    at_least_one_field(&mut doc);
     input_errors(&mut doc);
     (doc, collisions)
 }
@@ -478,6 +519,22 @@ fn overlapping_unions(doc: &mut OpenApi) {
     }
 }
 
+/// Bodies that must name at least one of their fields (#117). Each also
+/// refuses unknown keys, so `minProperties: 1` says exactly that. Set here
+/// because utoipa's derive does not carry `min_properties` on a struct.
+const AT_LEAST_ONE_FIELD: &[&str] = &["SpoolEdit", "SpoolPresence"];
+
+fn at_least_one_field(doc: &mut OpenApi) {
+    use utoipa::openapi::schema::Schema;
+    use utoipa::openapi::RefOr;
+    let Some(components) = doc.components.as_mut() else { return };
+    for name in AT_LEAST_ONE_FIELD {
+        if let Some(RefOr::T(Schema::Object(object))) = components.schemas.get_mut(*name) {
+            object.min_properties = Some(1);
+        }
+    }
+}
+
 /// The errors any operation that reads input can answer before its handler
 /// runs (#89).
 ///
@@ -486,12 +543,16 @@ fn overlapping_unions(doc: &mut OpenApi) {
 /// wrong shape (422); `server::rejections` gives them the `Error` body. They
 /// are the framework's, not any handler's, so they are added here rather than
 /// written into 280 `#[utoipa::path]`s. An operation that already documents
-/// one of these statuses keeps its own, more specific description.
+/// one of these statuses keeps its own, more specific description. On the
+/// OAuth endpoints all three are `OAuthInvalidRequest`, the shape
+/// `server::rejections` gives them there.
 fn input_errors(doc: &mut OpenApi) {
     use utoipa::openapi::path::ParameterIn;
 
     let shared = |name: &str| RefOr::Ref(Ref::from_response_name(name));
-    for item in doc.paths.paths.values_mut() {
+    for (path, item) in doc.paths.paths.iter_mut() {
+        let oauth = crate::server::speaks_oauth(path);
+        let pick = |api: &str| shared(if oauth { "OAuthInvalidRequest" } else { api });
         let item_params = item.parameters.as_ref().is_some_and(|ps| {
             ps.iter().any(|p| matches!(p.parameter_in, ParameterIn::Path | ParameterIn::Query))
         });
@@ -524,11 +585,11 @@ fn input_errors(doc: &mut OpenApi) {
             });
             let responses = &mut op.responses.responses;
             if params || op.request_body.is_some() {
-                responses.entry("400".into()).or_insert_with(|| shared("BadRequest"));
+                responses.entry("400".into()).or_insert_with(|| pick("BadRequest"));
             }
             if typed_body {
-                responses.entry("415".into()).or_insert_with(|| shared("UnsupportedMediaType"));
-                responses.entry("422".into()).or_insert_with(|| shared("UnprocessableEntity"));
+                responses.entry("415".into()).or_insert_with(|| pick("UnsupportedMediaType"));
+                responses.entry("422".into()).or_insert_with(|| pick("UnprocessableEntity"));
             }
         }
     }
@@ -559,7 +620,9 @@ pub fn yaml() -> &'static str {
     path = "/api/openapi.yaml",
     tag = "Ops",
     security(),
-    responses((status = 200, description = "The OpenAPI document.", body = String, content_type = "application/yaml"))
+    // No schema: a client that parses YAML reads an object, one that does not
+    // reads text, and `type: string` was wrong for the first (#116).
+    responses((status = 200, description = "The OpenAPI document, as YAML.", content_type = "application/yaml"))
 )]
 pub async fn spec() -> impl IntoResponse {
     (
@@ -1271,6 +1334,49 @@ mod tests {
             }
         }
         assert!(missing.is_empty(), "undocumented rejections:\n  {}", missing.join("\n  "));
+    }
+
+    /// The OAuth endpoints are refused in OAuth's shape (#116), and say so.
+    #[test]
+    fn oauth_operations_document_their_rejections_in_oauth_shape() {
+        let doc = serde_json::to_value(super::document()).unwrap();
+        let mut wrong = Vec::new();
+        let mut seen = 0;
+        for (path, item) in doc["paths"].as_object().unwrap() {
+            if !crate::server::speaks_oauth(path) {
+                continue;
+            }
+            for (method, op) in item.as_object().unwrap() {
+                let Some(responses) = op.get("responses").and_then(|r| r.as_object()) else {
+                    continue;
+                };
+                for code in ["400", "415", "422"] {
+                    let Some(r) = responses.get(code) else { continue };
+                    seen += 1;
+                    let oauth_ref = r["$ref"] == "#/components/responses/OAuthInvalidRequest";
+                    let oauth_body = r["content"]["application/json"]["schema"]["$ref"]
+                        == "#/components/schemas/OAuthError";
+                    if !oauth_ref && !oauth_body {
+                        wrong.push(format!("{} {path}: {code}", method.to_uppercase()));
+                    }
+                }
+            }
+        }
+        assert!(seen > 0, "no OAuth operation documents a rejection");
+        assert!(wrong.is_empty(), "not in OAuth's shape:\n  {}", wrong.join("\n  "));
+    }
+
+    #[test]
+    fn at_least_one_field_bodies_say_so() {
+        let doc = serde_json::to_value(super::document()).unwrap();
+        for name in super::AT_LEAST_ONE_FIELD {
+            let schema = &doc["components"]["schemas"][*name];
+            assert_eq!(schema["minProperties"], 1, "{name}: {schema}");
+            assert_eq!(
+                schema["additionalProperties"], false,
+                "{name}: unknown keys must be refused too"
+            );
+        }
     }
 
     #[test]

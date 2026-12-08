@@ -24,6 +24,7 @@
 //! `search/users` (which would also be a user-enumeration hole here).
 
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -570,7 +571,7 @@ pub struct LatestImportBody {
 async fn set_latest_import(
     State(state): State<Arc<AppState>>,
     IngestAuth { user: caller, .. }: IngestAuth,
-    Json(body): Json<LatestImportBody>,
+    JsonObject(body): JsonObject<LatestImportBody>,
 ) -> impl IntoResponse {
     if body.ts < 0 {
         return error(400, "ts must be a positive integer");

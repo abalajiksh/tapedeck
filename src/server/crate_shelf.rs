@@ -24,6 +24,7 @@
 //!   — the vision doc's pipeline (analytics, candidate selection, explanation)
 //!   held to at the door rather than asked for in a prompt.
 
+use crate::server::JsonObject;
 use std::sync::Arc;
 
 use axum::{
@@ -256,7 +257,7 @@ struct CrateAddBody {
 async fn add(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<CrateAddBody>,
+    JsonObject(body): JsonObject<CrateAddBody>,
 ) -> Response {
     // Absent is "I found this myself", which is what the Crate has always
     // called `user`. Present means the caller is claiming they got it off
@@ -306,7 +307,7 @@ async fn set_status(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<StatusBody>,
+    JsonObject(body): JsonObject<StatusBody>,
 ) -> Response {
     if !matches!(body.status.as_str(), "open" | "acquired" | "dismissed") {
         return err(400, "status must be open, acquired or dismissed");

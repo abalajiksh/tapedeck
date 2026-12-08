@@ -5,6 +5,7 @@
 //! There is no server-wide equivalent — a listen is only ever forwarded to the
 //! accounts its own user connected here.
 
+use crate::server::JsonObject;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -169,7 +170,7 @@ async fn get_spool_forwarding(
 async fn put_spool_forwarding(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<SpoolForwardingRequest>,
+    JsonObject(body): JsonObject<SpoolForwardingRequest>,
 ) -> impl IntoResponse {
     let Some(enabled) = body.enabled else {
         return err(400, "`enabled` is required — say true or false explicitly.");
@@ -315,7 +316,7 @@ struct LbConnect {
 async fn connect_listenbrainz(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<LbConnect>,
+    JsonObject(body): JsonObject<LbConnect>,
 ) -> impl IntoResponse {
     let token = body.token.trim().to_string();
     if token.is_empty() {
@@ -533,7 +534,7 @@ struct LastfmComplete {
 async fn lastfm_complete(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<LastfmComplete>,
+    JsonObject(body): JsonObject<LastfmComplete>,
 ) -> impl IntoResponse {
     scrobbler_complete(&state, &user, &LASTFM, "lastfm", body.token.trim()).await
 }
@@ -556,7 +557,7 @@ async fn lastfm_complete(
 async fn librefm_complete(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<LastfmComplete>,
+    JsonObject(body): JsonObject<LastfmComplete>,
 ) -> impl IntoResponse {
     scrobbler_complete(&state, &user, &LIBREFM, "librefm", body.token.trim()).await
 }

@@ -1,4 +1,5 @@
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     extract::{ConnectInfo, Multipart, Path, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -182,7 +183,7 @@ struct SetupResponse {
 async fn setup(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Json(body): Json<SetupRequest>,
+    JsonObject(body): JsonObject<SetupRequest>,
 ) -> impl IntoResponse {
     // Guard: only works if no user has a real password yet
     match state.db.needs_setup().await {
@@ -331,7 +332,7 @@ async fn login(
     State(state): State<Arc<AppState>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(body): Json<LoginRequest>,
+    JsonObject(body): JsonObject<LoginRequest>,
 ) -> impl IntoResponse {
     let keys = login_keys(&headers, addr, state.proxy, &body.username);
     if let Some(retry_after) = keys.iter().filter_map(|k| state.login_limiter.blocked_for(k)).max()
@@ -453,6 +454,8 @@ async fn me(user: AuthUser) -> impl IntoResponse {
 
 #[derive(Deserialize, ToSchema)]
 pub struct CreateUserRequest {
+    /// Not blank.
+    #[schema(pattern = "\\S")]
     pub username: String,
     pub display_name: Option<String>,
     /// Optional. Without one the account cannot sign in until an admin sets a
@@ -490,7 +493,7 @@ pub struct CreateUserResponse {
 async fn create_user(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<CreateUserRequest>,
+    JsonObject(body): JsonObject<CreateUserRequest>,
 ) -> impl IntoResponse {
     if !user.is_admin {
         return forbidden("create users");
@@ -633,7 +636,7 @@ async fn update_user(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<UpdateUserRequest>,
+    JsonObject(body): JsonObject<UpdateUserRequest>,
 ) -> impl IntoResponse {
     if !user.is_admin {
         return forbidden("modify users");
@@ -800,6 +803,7 @@ pub struct CreateTokenRequest {
     pub user_id: Option<i64>,
     /// Name it per device — that is what makes revocation meaningful when a
     /// phone is lost.
+    #[schema(pattern = "\\S")]
     pub name: String,
     /// Space- or comma-separated: `submit`, `read`, `write`, or `all`. None
     /// implies another.
@@ -853,18 +857,43 @@ pub struct CreateTokenResponse {
         (status = 401, response = Unauthorized),
         (status = 403, description = "A token for another user, and the caller is not an admin.",
             body = ErrorResponse),
+        (status = 404, description = "No user has that `user_id`.", body = ErrorResponse),
     )
 )]
 async fn create_token(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<CreateTokenRequest>,
+    JsonObject(body): JsonObject<CreateTokenRequest>,
 ) -> impl IntoResponse {
     // Minting a token *for someone else* is an account takeover, so it is
     // admin-only. Without this, any user can hand themselves an admin token.
     let target_user_id = body.user_id.unwrap_or(user.user_id);
     if target_user_id != user.user_id && !user.is_admin {
         return forbidden("issue tokens for another user");
+    }
+    // An admin can name anyone, including someone who is not there: that is a
+    // 404, not the foreign key's 500.
+    if target_user_id != user.user_id {
+        match state.db.get_user_role_disabled(target_user_id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(ErrorResponse { code: 404, error: "No such user".into() }),
+                )
+                    .into_response()
+            }
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(ErrorResponse {
+                        code: 500,
+                        error: format!("Failed to create token: {}", e),
+                    }),
+                )
+                    .into_response()
+            }
+        }
     }
     if body.name.trim().is_empty() {
         return (
@@ -972,7 +1001,7 @@ async fn update_token(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(token_id): Path<i64>,
-    Json(body): Json<UpdateTokenRequest>,
+    JsonObject(body): JsonObject<UpdateTokenRequest>,
 ) -> impl IntoResponse {
     let existing = match state.db.list_tokens(user.user_id).await {
         Ok(tokens) => tokens.into_iter().find(|t| t.id == token_id),
@@ -1149,8 +1178,10 @@ async fn revoke_token(
 
 #[derive(Deserialize, ToSchema)]
 struct LogLevelRequest {
-    /// An `EnvFilter` directive — a level, or per-target levels.
-    #[schema(example = "tapedeck=debug,info")]
+    /// One level for everything: `trace`, `debug`, `info`, `warn` or `error`,
+    /// in any case. Per-target directives are not taken here; they belong in
+    /// `RUST_LOG` at startup.
+    #[schema(pattern = "^(trace|debug|info|warn|error)$", example = "debug")]
     level: String,
 }
 
@@ -1200,7 +1231,7 @@ async fn get_log_level(State(state): State<Arc<AppState>>, user: AuthUser) -> im
 async fn set_log_level(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<LogLevelRequest>,
+    JsonObject(body): JsonObject<LogLevelRequest>,
 ) -> impl IntoResponse {
     if !user.is_admin {
         return forbidden("set the log level");
@@ -1332,7 +1363,7 @@ pub struct UpdateProfileRequest {
     /// Must be an `http(s)` URL. A relative value is refused with 400 — only
     /// the upload endpoint may write a path this server serves.
     #[serde(default, deserialize_with = "double_option_str")]
-    #[schema(value_type = Option<String>)]
+    #[schema(value_type = Option<String>, pattern = "^https?://")]
     pub avatar_url: Option<Option<String>>,
 }
 
@@ -1370,7 +1401,7 @@ const MAX_DISPLAY_NAME_LEN: usize = 80;
 async fn patch_profile(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<UpdateProfileRequest>,
+    JsonObject(body): JsonObject<UpdateProfileRequest>,
 ) -> impl IntoResponse {
     let too_long = |what: &str, max: usize| {
         (
@@ -1478,7 +1509,7 @@ async fn change_password(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     user: AuthUser,
-    Json(body): Json<ChangePasswordRequest>,
+    JsonObject(body): JsonObject<ChangePasswordRequest>,
 ) -> impl IntoResponse {
     if body.new_password.chars().count() < 8 {
         return (

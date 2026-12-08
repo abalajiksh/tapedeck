@@ -1,4 +1,5 @@
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     extract::State,
     http::StatusCode,
@@ -50,7 +51,8 @@ impl utoipa::PartialSchema for Preferences {
                      performers and the work's composer: `performer` (the default) or \
                      `composer`. Only reorders who is credited; changing it re-files the \
                      MusicBrainz-credited listens in the background.",
-                ),
+                )
+                .pattern(Some("^(performer|composer)$")),
             )
             .property(
                 "split_classical",
@@ -118,6 +120,37 @@ impl utoipa::PartialSchema for Preferences {
 }
 
 impl ToSchema for Preferences {}
+
+/// The first key of a preferences patch whose value is not the JSON type the
+/// published schema gives it, with that type's name.
+///
+/// The blob is free-form and merged as sent, so without this
+/// `"credit_primary": {}` was stored and every later `GET` served a value the
+/// spec says cannot be there (#114). The types are read from
+/// [`Preferences::schema`] itself, so a key added there is checked too. Keys
+/// the schema does not list are the UI's own and stay free-form.
+fn mistyped_key(
+    patch: &serde_json::Map<String, serde_json::Value>,
+) -> Option<(String, &'static str)> {
+    use utoipa::openapi::schema::SchemaType;
+    use utoipa::PartialSchema;
+    let RefOr::T(Schema::Object(schema)) = Preferences::schema() else { return None };
+    for (key, value) in patch {
+        let Some(RefOr::T(Schema::Object(prop))) = schema.properties.get(key) else { continue };
+        let SchemaType::Type(want) = &prop.schema_type else { continue };
+        let (fits, name) = match want {
+            Type::String => (value.is_string(), "a string"),
+            Type::Boolean => (value.is_boolean(), "true or false"),
+            Type::Integer => (value.is_i64() || value.is_u64(), "a whole number"),
+            Type::Number => (value.is_number(), "a number"),
+            _ => continue,
+        };
+        if !fits {
+            return Some((key.clone(), name));
+        }
+    }
+    None
+}
 
 /// When a listen counts, as the server applies it.
 #[derive(Serialize, ToSchema)]
@@ -200,12 +233,12 @@ async fn get_preferences(State(state): State<Arc<AppState>>, user: AuthUser) -> 
 async fn put_preferences(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<serde_json::Value>,
+    JsonObject(body): JsonObject<serde_json::Value>,
 ) -> impl IntoResponse {
-    if !body.is_object() {
+    if let Some((key, want)) = body.as_object().and_then(mistyped_key) {
         return (
             StatusCode::BAD_REQUEST,
-            Json(ErrorResponse { code: 400, error: "Body must be a JSON object".into() }),
+            Json(ErrorResponse { code: 400, error: format!("{key} must be {want}") }),
         )
             .into_response();
     }
@@ -378,4 +411,42 @@ pub fn create_preferences_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/preferences", get(get_preferences).put(put_preferences))
         .route("/api/v1/scrobble-settings", get(get_scrobble_settings))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    fn check(v: serde_json::Value) -> Option<(String, &'static str)> {
+        super::mistyped_key(v.as_object().unwrap())
+    }
+
+    /// One wrongly typed value was stored and then served back against the
+    /// spec on every read (#114).
+    #[test]
+    fn a_preference_must_be_the_type_the_spec_gives_it() {
+        assert_eq!(
+            check(json!({ "credit_primary": {} })),
+            Some(("credit_primary".into(), "a string"))
+        );
+        assert_eq!(check(json!({ "timezone": null })).map(|k| k.0), Some("timezone".into()));
+        assert_eq!(check(json!({ "week_start": 1.5 })).map(|k| k.1), Some("a whole number"));
+        assert_eq!(check(json!({ "split_classical": "yes" })).map(|k| k.1), Some("true or false"));
+        assert_eq!(
+            check(json!({ "scrobble_threshold_percent": 50 })),
+            None,
+            "a whole number is a number"
+        );
+        assert_eq!(
+            check(
+                json!({ "credit_primary": "composer", "week_start": 0, "theme": "dark", "lyrics_macrons": true })
+            ),
+            None
+        );
+        assert_eq!(
+            check(json!({ "show_artwork": { "any": "thing" } })),
+            None,
+            "the UI's own keys stay free-form"
+        );
+    }
 }

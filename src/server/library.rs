@@ -838,6 +838,8 @@ pub struct ResolveQuery {
     /// `album` / `release`, `artist`, or `track` / `recording`.
     #[param(pattern = "^(track|recording|song|album|release|artist)$")]
     pub kind: String,
+    /// Not blank.
+    #[param(pattern = "\\S")]
     pub name: String,
     /// Required for an album or a track: the same title by two artists is two
     /// different records.

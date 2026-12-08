@@ -9,6 +9,7 @@
 //! The model is `crate::radio`; read its module docs before changing what
 //! becomes a listen.
 
+use crate::server::JsonObject;
 use axum::{
     extract::{Path, Query, State},
     http::{header, StatusCode},
@@ -224,6 +225,7 @@ pub struct NewPreset {
     /// A station list id, e.g. `de0.d3c3`.
     pub station_id: String,
     /// `fm` or `dab` — which you listen to it on.
+    #[schema(pattern = "^(fm|dab)$")]
     pub band: String,
     /// MHz for FM (`95.8`), the channel block for DAB (`5C`).
     pub dial: Option<String>,
@@ -252,7 +254,7 @@ pub struct NewPreset {
 async fn add_preset(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
-    Json(body): Json<NewPreset>,
+    JsonObject(body): JsonObject<NewPreset>,
 ) -> impl IntoResponse {
     let band = body.band.trim().to_ascii_lowercase();
     if band == "web" {
@@ -360,7 +362,7 @@ async fn update_preset(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
     Path(id): Path<i64>,
-    Json(body): Json<PresetUpdate>,
+    JsonObject(body): JsonObject<PresetUpdate>,
 ) -> impl IntoResponse {
     let Ok(Some(current)) = state.db.radio_preset(user.user_id, id).await else {
         return err(404, "No such preset");
@@ -545,7 +547,8 @@ pub struct NewWebStationBody {
     /// At most 120 characters. The stream's host when absent.
     pub name: Option<String>,
     /// `http://` or `https://`: the stream itself, or a `.pls` or `.m3u`
-    /// that names it — the tuner follows one.
+    /// that names it — the tuner follows one. At most 2048 characters.
+    #[schema(pattern = "^https?://", max_length = 2048)]
     pub stream_url: String,
     /// `http(s)`, optional.
     pub homepage: Option<String>,
@@ -578,7 +581,7 @@ pub struct NewWebStationBody {
 async fn add_web_station(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
-    Json(body): Json<NewWebStationBody>,
+    JsonObject(body): JsonObject<NewWebStationBody>,
 ) -> impl IntoResponse {
     let draft = match web_draft(
         Egress::for_owner(user.is_admin),
@@ -651,7 +654,7 @@ pub struct RefusedStation {
 async fn import_web_stations(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
-    Json(body): Json<ImportStationsBody>,
+    JsonObject(body): JsonObject<ImportStationsBody>,
 ) -> impl IntoResponse {
     if body.text.len() > listing::LISTING_LIMIT {
         return err(400, "That file is larger than a station list should be (256 KB)");
@@ -731,7 +734,8 @@ pub struct ExportQuery {
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
     params(ExportQuery),
     responses(
-        (status = 200, description = "The list, as an attachment. `audio/x-scpls` for `format=pls`.", body = String, content_type = "audio/x-mpegurl"),
+        (status = 200, description = "The list, as an attachment: `audio/x-mpegurl`, or `audio/x-scpls` for `format=pls`.",
+            content((String = "audio/x-mpegurl"), (String = "audio/x-scpls"))),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
@@ -929,7 +933,7 @@ pub struct TuneRequest {
 async fn tune(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
-    Json(body): Json<TuneRequest>,
+    JsonObject(body): JsonObject<TuneRequest>,
 ) -> impl IntoResponse {
     let Ok(Some(preset)) = state.db.radio_preset(user.user_id, body.preset_id).await else {
         return err(404, "No such preset");
@@ -1201,7 +1205,7 @@ async fn get_settings(
 async fn put_settings(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
-    Json(body): Json<RadioSettings>,
+    JsonObject(body): JsonObject<RadioSettings>,
 ) -> impl IntoResponse {
     if !(1..=12).contains(&body.auto_stop_hours) {
         return err(400, "auto_stop_hours must be between 1 and 12");

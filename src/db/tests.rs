@@ -5507,6 +5507,44 @@ async fn the_actor_collections_count_patches_rather_than_identities() {
     assert_eq!(db.patch_count(quiet, true).await.unwrap(), 0, "pending is not accepted");
 }
 
+/// A rename onto a name you already use fails in a way the server can tell
+/// apart from a broken database, so it answers 409 rather than 500 (#115).
+/// `pg_live` checks the same on Postgres, which words it differently.
+#[tokio::test]
+async fn a_rename_onto_a_taken_name_is_a_unique_violation() {
+    let db = testdb().await;
+    let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
+    let mut chains = Vec::new();
+    for name in ["Desk", "Sofa"] {
+        chains.push(
+            sqlx::query_scalar::<_, i64>(
+                "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, ?, 0) RETURNING id",
+            )
+            .bind(uid)
+            .bind(name)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap(),
+        );
+    }
+    let e = db.update_chain(uid, chains[0], "Sofa", None, &[], "focused", None).await.unwrap_err();
+    assert!(super::is_unique_violation(&e), "{e}");
+
+    let hd650 =
+        db.upsert_equipment(uid, "HD 650", "headphones", None, None, 0.0, None).await.unwrap();
+    db.upsert_equipment(uid, "SL-1200", "turntable", None, None, 0.0, None).await.unwrap();
+    let e = db
+        .update_equipment(uid, hd650, "SL-1200", "headphones", None, None, None, None, None)
+        .await
+        .unwrap_err();
+    assert!(super::is_unique_violation(&e), "{e}");
+
+    // Anything else that fails is not mistaken for a clash.
+    db.pool.close().await;
+    let e = db.update_chain(uid, chains[0], "Hall", None, &[], "focused", None).await.unwrap_err();
+    assert!(!super::is_unique_violation(&e), "{e}");
+}
+
 /// Editing a chain must not un-publish it.
 ///
 /// `update_chain` is a whole-record replace of everything the editor owns,

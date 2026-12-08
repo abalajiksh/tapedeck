@@ -14,11 +14,20 @@
 //! It only touches a **4xx whose body is `text/plain`**. Handlers never answer
 //! an error in plain text, so in practice that is exactly the rejections; a
 //! JSON error, an empty 405 and every success pass through untouched.
+//!
+//! The OAuth endpoints speak RFC 6749, not the API's shape: every error they
+//! send themselves is `{"error", "error_description"}`, so their rejections
+//! are given that shape instead (#116). [`speaks_oauth`] decides which, and
+//! the spec documents the same split.
+//!
+//! Request *bodies* are the one place a crate-local extractor is needed:
+//! [`JsonObject`] instead of axum's `Json`, because what serde accepts is
+//! wider than what the spec publishes (#114). Responses keep axum's `Json`.
 
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     extract::{FromRequest, Request},
-    http::{header, HeaderValue},
+    http::{header, HeaderValue, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     Json,
@@ -30,7 +39,15 @@ use super::models::ErrorResponse;
 /// a longer body was not written by axum, and is cut rather than buffered.
 const MAX_MESSAGE: usize = 4 * 1024;
 
+/// Whether a path's errors are OAuth's `{"error", "error_description"}`
+/// rather than `{"code", "error"}`: the authorization server under `/oauth/`
+/// and the consent screen's own calls under `/api/v1/oauth/`.
+pub(crate) fn speaks_oauth(path: &str) -> bool {
+    path.starts_with("/oauth/") || path.starts_with("/api/v1/oauth/")
+}
+
 pub(crate) async fn json_rejections(req: Request, next: Next) -> Response {
+    let oauth = speaks_oauth(req.uri().path());
     let res = next.run(req).await;
     if !res.status().is_client_error() || !is_plain_text(res.headers().get(header::CONTENT_TYPE)) {
         return res;
@@ -46,7 +63,14 @@ pub(crate) async fn json_rejections(req: Request, next: Next) -> Response {
     } else {
         text
     };
-    let rewritten = (status, Json(ErrorResponse { code: status.as_u16(), error })).into_response();
+    let rewritten = if oauth {
+        // Every refusal before the handler is the request's fault, which
+        // RFC 6749 names `invalid_request`.
+        let body = serde_json::json!({ "error": "invalid_request", "error_description": error });
+        (status, Json(body)).into_response()
+    } else {
+        (status, Json(ErrorResponse { code: status.as_u16(), error })).into_response()
+    };
     // Keep whatever else the response carried (Retry-After, Allow, CORS);
     // only the body and what describes it change.
     let (new_parts, new_body) = rewritten.into_parts();
@@ -62,13 +86,63 @@ pub(crate) async fn json_rejections(req: Request, next: Next) -> Response {
     Response::from_parts(parts, Body::new(new_body))
 }
 
+/// A JSON request body whose top level is an object, as every body in the
+/// spec is.
+///
+/// axum's `Json<T>` hands the body to serde, and a derived struct also
+/// deserialises from a JSON *array* of its fields in order. `[null, null]`
+/// was therefore read as an object with its first two fields `null`: a
+/// `PATCH /api/v1/rooms/{id}` with it cleared the room's icon, and ten other
+/// operations answered 2xx to it (#114). Anything but an object is refused
+/// here with a 422, after `Json` has had its say on the content type (415)
+/// and the syntax (400), so those keep their status. The refusal is plain
+/// text like axum's own, and [`json_rejections`] shapes it with the rest.
+pub struct JsonObject<T>(pub T);
+
+#[axum::async_trait]
+impl<T, S> FromRequest<S> for JsonObject<T>
+where
+    T: serde::de::DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = Response;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let (parts, body) = req.into_parts();
+        let headers = parts.headers.clone();
+        // Through `Bytes` so the router's body limit still applies.
+        let bytes = Bytes::from_request(Request::from_parts(parts, body), state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let again = |bytes: Bytes| {
+            let mut r = Request::new(Body::from(bytes));
+            *r.headers_mut() = headers.clone();
+            r
+        };
+        if bytes.trim_ascii_start().first() != Some(&b'{') {
+            let _: Json<serde::de::IgnoredAny> = Json::from_request(again(bytes), state)
+                .await
+                .map_err(IntoResponse::into_response)?;
+            return Err(not_an_object());
+        }
+        let Json(value) = Json::<T>::from_request(again(bytes), state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        Ok(Self(value))
+    }
+}
+
+fn not_an_object() -> Response {
+    (StatusCode::UNPROCESSABLE_ENTITY, "The body must be a JSON object").into_response()
+}
+
 /// A JSON body that may be left out, but not sent broken.
 ///
 /// `Option<Json<T>>` turns *every* rejection into `None`, so a body that did
 /// not parse, or was sent as text, was silently treated as no body: approving
 /// a pairing with `{"default_chain_id": "two"}` approved it with no chain
 /// (#91). Here only an empty body or `null` is absent; anything else must be the JSON
-/// `Json<T>` would accept, and gets its 400, 415 or 422 when it is not.
+/// [`JsonObject<T>`] would accept, and gets its 400, 415 or 422 when it is not.
 pub struct OptionalJson<T>(pub Option<T>);
 
 #[axum::async_trait]
@@ -83,7 +157,7 @@ where
         let (parts, body) = req.into_parts();
         let headers = parts.headers.clone();
         // Through `Bytes` so the router's body limit still applies.
-        let bytes = axum::body::Bytes::from_request(Request::from_parts(parts, body), state)
+        let bytes = Bytes::from_request(Request::from_parts(parts, body), state)
             .await
             .map_err(IntoResponse::into_response)?;
         // No body, or JSON `null`: the published schema for an optional body
@@ -94,8 +168,7 @@ where
         }
         let mut again = Request::new(Body::from(bytes));
         *again.headers_mut() = headers;
-        let Json(value) =
-            Json::<T>::from_request(again, state).await.map_err(IntoResponse::into_response)?;
+        let JsonObject(value) = JsonObject::<T>::from_request(again, state).await?;
         Ok(Self(Some(value)))
     }
 }
@@ -227,6 +300,107 @@ mod tests {
             assert_eq!(status, want, "{body}");
             assert!(text.starts_with(r#"{"code":"#), "{body}: {text}");
         }
+    }
+
+    #[derive(Deserialize)]
+    #[allow(dead_code)]
+    struct Two {
+        a: Option<i64>,
+        b: Option<i64>,
+    }
+
+    async fn obj(content_type: Option<&str>, body: &str) -> (StatusCode, serde_json::Value) {
+        let mut app = Router::new()
+            .route("/j", post(|super::JsonObject(_b): super::JsonObject<Two>| async { "ok" }))
+            .route(
+                "/o",
+                post(|super::OptionalJson(b): super::OptionalJson<Two>| async move {
+                    if b.is_some() {
+                        "some"
+                    } else {
+                        "none"
+                    }
+                }),
+            )
+            .layer(axum::middleware::from_fn(super::json_rejections));
+        let mut r = Request::post(if body.starts_with('?') { "/o" } else { "/j" });
+        if let Some(ct) = content_type {
+            r = r.header(header::CONTENT_TYPE, ct);
+        }
+        let body = body.trim_start_matches('?').to_string();
+        let res = app.call(r.body(Body::from(body)).unwrap()).await.unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    #[tokio::test]
+    async fn a_body_must_be_an_object_not_its_fields_in_order() {
+        const JSON: Option<&str> = Some("application/json");
+        // serde reads a struct from an array of its fields, so these were a
+        // `Two { a: None, b: None }` and the handler went ahead (#114).
+        for body in ["[null, null]", "  [1, 2]", "[]", r#""a""#, "7", "true", "?[null]"] {
+            let (status, json) = obj(JSON, body).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+            assert_eq!(json["code"], 422, "{body}: {json}");
+            assert_eq!(json["error"], "The body must be a JSON object", "{body}");
+        }
+        // What `Json` reports first keeps its own status.
+        assert_eq!(obj(None, "[null, null]").await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(obj(JSON, "[null,").await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(obj(JSON, "").await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(obj(JSON, r#"{"a":"one"}"#).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+        // An object is read as before, leading whitespace and all.
+        assert_eq!(obj(JSON, r#"{"a":1}"#).await.0, StatusCode::OK);
+        assert_eq!(obj(JSON, "\n\t {}").await.0, StatusCode::OK);
+        assert_eq!(obj(JSON, "? null").await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn oauth_routes_are_refused_in_oauth_shape() {
+        let mut app = Router::new()
+            .route(
+                "/api/v1/oauth/info",
+                get(|axum::extract::Query(_q): axum::extract::Query<Body1>| async { "ok" }),
+            )
+            .route(
+                "/oauth/register",
+                post(|super::JsonObject(_b): super::JsonObject<Body1>| async { "ok" }),
+            )
+            .layer(axum::middleware::from_fn(super::json_rejections));
+        let cases = [
+            (
+                Request::get("/api/v1/oauth/info").body(Body::empty()).unwrap(),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                Request::post("/oauth/register")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from("[1]"))
+                    .unwrap(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+        ];
+        for (req, want) in cases {
+            let what = req.uri().to_string();
+            let res = app.call(req).await.unwrap();
+            assert_eq!(res.status(), want, "{what}");
+            let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(json["error"], "invalid_request", "{what}: {json}");
+            assert!(
+                json["error_description"].as_str().is_some_and(|d| !d.is_empty()),
+                "{what}: {json}"
+            );
+            assert!(json.get("code").is_none(), "{what}: {json}");
+        }
+        assert!(
+            super::speaks_oauth("/oauth/token") && super::speaks_oauth("/api/v1/oauth/approve")
+        );
+        assert!(
+            !super::speaks_oauth("/api/v1/oauthx")
+                && !super::speaks_oauth("/.well-known/oauth-authorization-server")
+        );
     }
 
     #[tokio::test]

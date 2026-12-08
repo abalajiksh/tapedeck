@@ -149,6 +149,39 @@ mod tests {
         .await
     }
 
+    /// Postgres reports a taken name as `duplicate key value violates unique
+    /// constraint`, which the old `contains("UNIQUE")` never matched, so even
+    /// creating a chain twice was a 500 there (#115).
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn a_taken_name_is_a_unique_violation_on_postgres() {
+        let url = fresh("taken_name").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let desk = insert_chain(&db, uid, "Desk").await;
+        insert_chain(&db, uid, "Sofa").await;
+        let e = db.update_chain(uid, desk, "Sofa", None, &[], "focused", None).await.unwrap_err();
+        assert!(crate::db::is_unique_violation(&e), "{}", crate::logging::error_chain(&e));
+
+        let hd650 = db
+            .upsert_equipment(uid, "HD 650", "headphones", None, None, 0.0, None)
+            .await
+            .unwrap_or_else(die("upsert_equipment"));
+        db.upsert_equipment(uid, "SL-1200", "turntable", None, None, 0.0, None)
+            .await
+            .unwrap_or_else(die("upsert_equipment"));
+        let e = db
+            .update_equipment(uid, hd650, "SL-1200", "headphones", None, None, None, None, None)
+            .await
+            .unwrap_err();
+        assert!(crate::db::is_unique_violation(&e), "{}", crate::logging::error_chain(&e));
+    }
+
     /// What `main` does before it serves anything, against a database nobody
     /// has opened before.
     ///

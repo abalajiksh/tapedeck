@@ -17,6 +17,7 @@
 //!   `Cache-Control` keeps a scrolling history from re-proxying every row.
 
 use crate::logging::OrWarn;
+use crate::server::JsonObject;
 use axum::{
     body::Body,
     extract::{Multipart, Path, Query, State},
@@ -275,6 +276,7 @@ pub struct ArtistImageUpdate {
     /// An `http(s)` URL, or a path on this server such as
     /// `/api/v1/artists/img/12` or `/api/v1/art/914` — which is how you point
     /// at your own library through the proxy. Empty clears it.
+    #[schema(pattern = "^\\s*$|^\\s*(https?://|/)")]
     pub url: String,
 }
 
@@ -337,7 +339,7 @@ async fn set_album_cover(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
-    Json(body): Json<ArtistImageUpdate>,
+    JsonObject(body): JsonObject<ArtistImageUpdate>,
 ) -> Response {
     let _ = &user;
     let Some(value) = validate_image_url(&body.url) else {
@@ -626,9 +628,11 @@ async fn upload_album_cover(
 #[derive(serde::Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct AlbumArtQuery {
-    /// As you would submit it.
+    /// As you would submit it. Not blank.
+    #[param(pattern = "\\S")]
     pub artist: String,
-    /// As you would submit it.
+    /// As you would submit it. Not blank.
+    #[param(pattern = "\\S")]
     pub album: String,
 }
 
@@ -642,9 +646,11 @@ pub struct ArtHeld {
 #[derive(ToSchema)]
 #[allow(dead_code)] // describes a multipart body; never constructed
 pub struct LibraryArtUpload {
-    /// The album's artist, as you would submit it.
+    /// The album's artist, as you would submit it. Not blank.
+    #[schema(pattern = "\\S")]
     artist: String,
-    /// The album, as you would submit it.
+    /// The album, as you would submit it. Not blank.
+    #[schema(pattern = "\\S")]
     album: String,
     /// The image. Its declared `Content-Type` decides how it is stored.
     #[schema(value_type = String, format = Binary)]

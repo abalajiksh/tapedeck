@@ -11,6 +11,7 @@ use crate::db::{InsightFilter, InsightRow, RoleCoverage, SavedPlaylistTrack};
 use crate::logging::OrWarn;
 use crate::report_image::mixdown::{href_ok, Art, Mixdown};
 use crate::report_image::{card::Named, card::Titled, Card, SeasonCard, Size, Theme};
+use crate::server::JsonObject;
 use axum::{
     extract::{Path, Query, State},
     http::{header, HeaderMap, StatusCode},
@@ -80,6 +81,10 @@ fn metric_hours(m: Option<&str>) -> bool {
 pub struct ClassicalQuery {
     /// `pieces` (default), `movements` (needs `piece`), `composers`,
     /// `performances`, `conductor`, `orchestra`, `ensemble` or `soloist`.
+    #[param(
+        pattern = "^(pieces|movements|composers|performances|conductor|orchestra|ensemble|soloist)$",
+        default = "pieces"
+    )]
     pub rank: Option<String>,
     /// `today`, `d7`, `month`, `year` or `all` (default), as on Top Charts.
     pub range: Option<String>,
@@ -805,6 +810,7 @@ pub async fn anniversaries(
 #[into_params(parameter_in = Query)]
 pub struct ScoresQuery {
     /// `all` (default), `score` or `ambient`.
+    #[param(pattern = "^(all|score|ambient)$", default = "all")]
     pub section: Option<String>,
     /// `tracks` (default), `albums` or `artists`.
     #[param(pattern = "^(tracks|albums|artists)$", default = "tracks")]
@@ -1044,6 +1050,7 @@ pub struct LensQuery {
     #[param(pattern = "^(season|year|all)$", default = "season")]
     pub range: Option<String>,
     /// `songs` (default; covers of one song are one row), `artists` or `albums`.
+    #[param(pattern = "^(songs|artists|albums)$", default = "songs")]
     pub rank: Option<String>,
     /// `plays` (default) or `hours`.
     pub metric: Option<String>,
@@ -1938,7 +1945,9 @@ pub struct OverrideBody {
     /// Scores suggestion's `key`); or `artist` (key: the artist's name) —
     /// everything they are credited on. Broadest first, most specific wins:
     /// artist, then album, then piece.
+    #[schema(pattern = "^(work|album|artist)$")]
     pub target_kind: String,
+    #[schema(pattern = "\\S")]
     pub target_key: String,
     /// `classical`, `score`, `ambient`, `christmas`, `halloween`, `easter`
     /// or `score_suggested`.
@@ -1977,7 +1986,7 @@ pub struct OverrideResult {
 pub async fn set_override(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
-    Json(body): Json<OverrideBody>,
+    JsonObject(body): JsonObject<OverrideBody>,
 ) -> impl IntoResponse {
     let Some(value) = body.value else { return err(400, "value is required: true, false or null") };
     if !matches!(body.target_kind.as_str(), "work" | "album" | "artist") {
