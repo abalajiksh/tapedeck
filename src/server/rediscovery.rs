@@ -40,8 +40,8 @@ fn now() -> i64 {
 #[into_params(parameter_in = Query)]
 pub struct RediscoverQuery {
     /// How long is "not lately", in days. Defaults to six months — long enough
-    /// that a gap is meaningful rather than just a busy fortnight. Clamped to
-    /// between a week and ten years.
+    /// that a gap is meaningful rather than just a busy fortnight. Between a
+    /// week and ten years.
     #[param(minimum = 7, maximum = 3650, default = 180)]
     pub quiet_days: Option<i64>,
     /// Rows per list. 12 by default, at most 50.
@@ -144,8 +144,13 @@ pub async fn rediscover(
     ReadAuth { user }: ReadAuth,
     Query(q): Query<RediscoverQuery>,
 ) -> impl IntoResponse {
-    let limit = q.limit.unwrap_or(12).clamp(1, 50);
-    let quiet_days = q.quiet_days.unwrap_or(180).clamp(7, 3650);
+    let (limit, quiet_days) = match (
+        super::bounded("limit", q.limit, 12, 1..=50),
+        super::bounded("quiet_days", q.quiet_days, 180, 7..=3650),
+    ) {
+        (Ok(l), Ok(d)) => (l, d),
+        (Err(e), _) | (_, Err(e)) => return super::bad_input(e),
+    };
     let quiet_since = now() - quiet_days * 86_400;
     // A one-listen record needs longer to count as forgotten than a favourite
     // does — you haven't had the chance to come back to it yet.
@@ -344,7 +349,13 @@ async fn never_on_gear(
     Path(id): Path<i64>,
     Query(q): Query<RediscoverQuery>,
 ) -> impl IntoResponse {
-    let limit = q.limit.unwrap_or(12).clamp(1, 50);
+    let (limit, _) = match (
+        super::bounded("limit", q.limit, 12, 1..=50),
+        super::bounded("quiet_days", q.quiet_days, 180, 7..=3650),
+    ) {
+        (Ok(l), Ok(d)) => (l, d),
+        (Err(e), _) | (_, Err(e)) => return super::bad_input(e),
+    };
 
     // Scoped before the query rather than trusting the id: equipment is
     // per-user, and the list would otherwise describe someone else's shelf.

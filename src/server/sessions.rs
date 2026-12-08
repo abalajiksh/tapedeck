@@ -119,8 +119,13 @@ pub async fn list_sessions(
     ReadAuth { user }: ReadAuth,
     Query(q): Query<ListQuery>,
 ) -> impl IntoResponse {
-    let limit = q.limit.unwrap_or(50).clamp(1, 200);
-    let offset = q.offset.unwrap_or(0).max(0);
+    let (limit, offset) = match (
+        super::bounded("limit", q.limit, 50, 1..=200),
+        super::bounded("offset", q.offset, 0, 0..=i64::MAX),
+    ) {
+        (Ok(l), Ok(o)) => (l, o),
+        (Err(e), _) | (_, Err(e)) => return super::bad_input(e),
+    };
     let page = state.db.list_sessions(user.user_id, limit, offset);
     match tokio::try_join!(page, state.db.count_sessions(user.user_id)) {
         Ok((sessions, total)) => {
@@ -168,6 +173,7 @@ async fn get_session(
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct MergeRequest {
     /// Two or more session ids. The earliest survives.
+    #[schema(min_items = 2)]
     pub ids: Vec<i64>,
 }
 
@@ -381,7 +387,7 @@ async fn update_session(
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct RebuildRequest {
     /// Gap in seconds that starts a new session: 1800 (the 30 minutes the live
-    /// assigner uses) by default, clamped to between a minute and a day.
+    /// assigner uses) by default, between a minute and a day.
     // Exposed because that constant is a guess and a rebuild is the only place
     // it can be reconsidered.
     #[schema(minimum = 60, maximum = 86400, default = 1800)]
@@ -491,7 +497,10 @@ async fn rebuild(
     user: AuthUser,
     Json(body): Json<RebuildRequest>,
 ) -> impl IntoResponse {
-    let gap = body.gap_seconds.unwrap_or(1800).clamp(60, 24 * 3600);
+    let gap = match super::bounded("gap_seconds", body.gap_seconds, 1800, 60..=24 * 3600) {
+        Ok(g) => g,
+        Err(e) => return super::bad_input(e),
+    };
 
     let job_id = {
         use rand::Rng;

@@ -275,7 +275,7 @@ struct RegistrationRequest {
     /// One to ten, each at most 2,048 bytes. `https`, loopback `http`, or a
     /// private-use scheme; no fragment.
     #[serde(default)]
-    #[schema(min_items = 1, max_items = 10)]
+    #[schema(min_items = 1, max_items = 10, required)]
     redirect_uris: Vec<String>,
 }
 

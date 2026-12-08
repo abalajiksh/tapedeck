@@ -33,6 +33,7 @@ mod radio;
 pub mod ratelimit;
 mod ratings;
 pub mod rediscovery;
+mod rejections;
 pub mod report_image;
 pub mod report_mixdown;
 pub mod reports;
@@ -78,6 +79,36 @@ pub(crate) fn read_failed(
             error: format!("Could not read {what}"),
         }),
     )
+}
+
+/// A 400 with the standard error body.
+pub(crate) fn bad_input(msg: impl Into<String>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let status = axum::http::StatusCode::BAD_REQUEST;
+    (status, axum::Json(models::ErrorResponse { code: status.as_u16(), error: msg.into() }))
+        .into_response()
+}
+
+/// A numeric query parameter inside the bounds its `#[param]` publishes, or
+/// the 400's message naming them. `default` when it is absent.
+///
+/// These used to be clamped, so `limit=0` or `offset=-2797` quietly answered
+/// something the spec says cannot be asked for (#91). A client that sends a
+/// value out of range has a bug, and is told so.
+pub(crate) fn bounded(
+    name: &str,
+    value: Option<i64>,
+    default: i64,
+    range: std::ops::RangeInclusive<i64>,
+) -> Result<i64, String> {
+    match value {
+        None => Ok(default),
+        Some(v) if range.contains(&v) => Ok(v),
+        Some(_) if *range.end() == i64::MAX => {
+            Err(format!("{name} must be at least {}", range.start()))
+        }
+        Some(_) => Err(format!("{name} must be between {} and {}", range.start(), range.end())),
+    }
 }
 
 /// Shared application state available to all request handlers.
@@ -254,4 +285,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         // Allow large uploads (full history exports for import) — axum defaults
         // to 2MB, which rejects real Last.fm/ListenBrainz dumps.
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+        // Outermost, so it also sees the body limit's 413 and the admin
+        // router's rejections (#89).
+        .layer(axum::middleware::from_fn(rejections::json_rejections))
 }

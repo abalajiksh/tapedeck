@@ -295,7 +295,7 @@ struct PushRequest {
     /// Trimmed, and truncated to 120 characters.
     name: String,
     /// In playlist order.
-    #[schema(max_items = 100)]
+    #[schema(max_items = 100, min_items = 1)]
     tracks: Vec<PlaylistTrack>,
 }
 
@@ -723,6 +723,7 @@ struct SavePlaylistRequest {
     name: String,
     description: Option<String>,
     /// In playlist order. At least one.
+    #[schema(min_items = 1)]
     tracks: Vec<crate::db::SavedPlaylistTrack>,
 }
 

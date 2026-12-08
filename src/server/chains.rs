@@ -1401,6 +1401,7 @@ pub struct SaveRouteRequest {
     /// `rewrite`: every play ever logged here is read through the new route.
     /// Required: on an endpoint that can move every hour of a chain, "which
     /// one" must never be a default.
+    #[schema(pattern = "^(keep|rewrite)$")]
     pub past: String,
 }
 

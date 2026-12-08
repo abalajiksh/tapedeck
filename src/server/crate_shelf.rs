@@ -284,6 +284,7 @@ async fn add(
 struct StatusBody {
     /// `open`, `acquired` or `dismissed`.
     #[schema(example = "acquired")]
+    #[schema(pattern = "^(open|acquired|dismissed)$")]
     status: String,
 }
 

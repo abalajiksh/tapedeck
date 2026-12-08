@@ -344,7 +344,7 @@ pub struct PrevPeriod {
     pub sub: Vec<i64>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Unit {
     Week,
     Month,
@@ -352,11 +352,13 @@ enum Unit {
 }
 
 impl Unit {
-    fn parse(s: Option<&str>) -> Self {
+    /// `month` when absent; `None` for anything outside the three (#91).
+    fn parse(s: Option<&str>) -> Option<Self> {
         match s.unwrap_or("month") {
-            "week" => Unit::Week,
-            "year" => Unit::Year,
-            _ => Unit::Month,
+            "week" => Some(Unit::Week),
+            "month" => Some(Unit::Month),
+            "year" => Some(Unit::Year),
+            _ => None,
         }
     }
     fn as_str(self) -> &'static str {
@@ -677,8 +679,13 @@ pub async fn reports(
     ReadAuth { user }: ReadAuth,
     Query(q): Query<ReportQuery>,
 ) -> impl IntoResponse {
-    let unit = Unit::parse(q.unit.as_deref());
-    let limit = q.limit.unwrap_or(12).clamp(1, 60);
+    let Some(unit) = Unit::parse(q.unit.as_deref()) else {
+        return err(400, "unit must be week, month or year");
+    };
+    let limit = match super::bounded("limit", q.limit.map(|n| n as i64), 12, 1..=60) {
+        Ok(n) => n as usize,
+        Err(e) => return err(400, e),
+    };
     let offset = q.offset.unwrap_or(0);
 
     let rows: Vec<ReportRow> =
@@ -1458,6 +1465,16 @@ pub fn create_reports_router() -> Router<Arc<AppState>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An empty or unknown `unit` used to be a month (#91).
+    #[test]
+    fn only_the_three_units_parse() {
+        assert_eq!(Unit::parse(None), Some(Unit::Month));
+        assert_eq!(Unit::parse(Some("week")), Some(Unit::Week));
+        assert_eq!(Unit::parse(Some("year")), Some(Unit::Year));
+        assert_eq!(Unit::parse(Some("")), None);
+        assert_eq!(Unit::parse(Some("fortnight")), None);
+    }
 
     fn row(ts: i64, artist: &str, credit: Option<&str>, album: &str) -> crate::db::ReportRow {
         crate::db::ReportRow {

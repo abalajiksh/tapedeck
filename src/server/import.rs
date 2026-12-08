@@ -66,7 +66,7 @@ pub struct ImportUpload {
     #[schema(value_type = String, format = Binary)]
     pub file: Vec<u8>,
     /// IANA region. Required for a Rockbox log whose header says
-    /// `#TZ/UNKNOWN`.
+    /// `#TZ/UNKNOWN`; anything that is not a zone is a 400.
     #[schema(example = "Europe/Berlin")]
     pub timezone: Option<String>,
 }
@@ -394,7 +394,20 @@ async fn import_file(
     while let Ok(Some(field)) = multipart.next_field().await {
         match field.name().unwrap_or("") {
             "timezone" => {
-                device_tz = field.text().await.ok().filter(|t| !t.trim().is_empty());
+                // Checked here rather than when the log is read: a zone that
+                // is not one used to start the import and be ignored, so a
+                // `#TZ/UNKNOWN` log landed at the wrong hours (#91).
+                let text = field.text().await.unwrap_or_default();
+                let text = text.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                if text.parse::<chrono_tz::Tz>().is_err() {
+                    return super::bad_input(
+                        "timezone must be an IANA zone, such as Europe/Berlin",
+                    );
+                }
+                device_tz = Some(text.to_string());
             }
             _ => {
                 name = field.file_name().unwrap_or("").to_string();
@@ -1592,6 +1605,7 @@ async fn spotify_duplicates_preview(
 pub struct RemoveSpotifyDuplicates {
     /// `copies` from the preview. **Required** — this deletes listens, so
     /// an empty body is refused rather than read as "all of them".
+    #[schema(required, value_type = usize)]
     pub copies: Option<usize>,
 }
 
@@ -1695,6 +1709,7 @@ async fn plex_duplicates_preview(
 pub struct RemovePlexDuplicates {
     /// `copies` from the preview. **Required** — this deletes listens, so
     /// an empty body is refused rather than read as "all of them".
+    #[schema(required, value_type = usize)]
     pub copies: Option<usize>,
 }
 

@@ -150,6 +150,7 @@ pub struct PictureSet {
 pub struct PictureListQuery {
     /// `portrait` (the default) or `wide`.
     #[serde(default)]
+    #[param(pattern = "^(portrait|wide)$", default = "portrait")]
     pub kind: Option<String>,
 }
 
@@ -505,7 +506,7 @@ async fn forget_pick(state: &Arc<AppState>, previous: Option<ArtistPicture>) {
     tag = "Library",
     params(
         ("id" = i64, Path, description = "The `artists` row."),
-        ("kind" = String, Path, description = "`portrait` or `wide`."),
+        ("kind" = String, Path, description = "`portrait` or `wide`.", pattern = "^(portrait|wide)$"),
     ),
     request_body = PictureChoose,
     responses(
@@ -601,7 +602,7 @@ async fn choose_picture(
     tag = "Library",
     params(
         ("id" = i64, Path, description = "The `artists` row."),
-        ("kind" = String, Path, description = "`portrait` or `wide`."),
+        ("kind" = String, Path, description = "`portrait` or `wide`.", pattern = "^(portrait|wide)$"),
     ),
     responses(
         (status = 200, description = "Cleared. Null when there is no shared picture either.", body = PictureSet),
@@ -641,7 +642,7 @@ async fn clear_picture(
     tag = "Library",
     params(
         ("id" = i64, Path, description = "The `artists` row."),
-        ("kind" = String, Path, description = "`portrait` or `wide`."),
+        ("kind" = String, Path, description = "`portrait` or `wide`.", pattern = "^(portrait|wide)$"),
     ),
     request_body(content = FileUpload, content_type = "multipart/form-data"),
     responses(
@@ -742,7 +743,7 @@ async fn fall_back(state: &AppState, user_id: i64, id: i64, kind: &str) -> Respo
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
     params(
         ("id" = i64, Path, description = "The `artists` row."),
-        ("kind" = String, Path, description = "`portrait` or `wide`."),
+        ("kind" = String, Path, description = "`portrait` or `wide`.", pattern = "^(portrait|wide)$"),
     ),
     responses(
         (status = 200, description = "Image bytes, `Cache-Control: private` for a week — the URL is versioned per choice.", body = Bytes, content_type = "image/*"),
@@ -799,7 +800,7 @@ async fn serve_picture(
     tag = "Library",
     params(
         ("id" = i64, Path, description = "The `artists` row."),
-        ("kind" = String, Path, description = "`portrait` or `wide`."),
+        ("kind" = String, Path, description = "`portrait` or `wide`.", pattern = "^(portrait|wide)$"),
         PicturePreviewQuery,
     ),
     responses(

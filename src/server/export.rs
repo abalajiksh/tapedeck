@@ -18,7 +18,7 @@ use crate::openapi::{Bytes, Forbidden, Unauthorized};
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ExportQuery {
-    /// `csv`, or anything else for JSON — the default.
+    /// `json`, the default, or `csv`. Anything else is a 400.
     #[param(pattern = "^(json|csv)$", default = "json")]
     pub format: Option<String>,
 }
@@ -57,7 +57,13 @@ async fn export(
     user: AuthUser,
     Query(q): Query<ExportQuery>,
 ) -> impl IntoResponse {
-    let csv_fmt = q.format.as_deref() == Some("csv");
+    let csv_fmt = match q.format.as_deref() {
+        None | Some("json") => false,
+        Some("csv") => true,
+        // An empty or unknown format used to be JSON, so a typo in `csv`
+        // downloaded the other file (#91).
+        Some(_) => return super::bad_input("format must be json or csv"),
+    };
     let db = state.db.clone();
     let uid = user.user_id;
     const PAGE: i64 = 5000;

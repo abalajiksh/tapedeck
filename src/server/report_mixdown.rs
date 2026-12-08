@@ -297,6 +297,14 @@ async fn build(
         return Err(err(400, "unit must be week, month or year"));
     };
     let theme = Theme::parse(q.theme.as_deref());
+    // `Style::parse` falls back to classic for a name it does not know, which
+    // suits a stored preference; a request naming one is told instead (#91).
+    if let Some(s) = q.style.as_deref() {
+        let s = s.trim().to_ascii_lowercase();
+        if !matches!(s.as_str(), "classic" | "cassette" | "signal" | "swiss" | "pop") {
+            return Err(err(400, "style must be classic, cassette, signal, swiss or pop"));
+        }
+    }
     let style = Style::parse(q.style.as_deref());
     let user_id = auth.user.user_id;
     let period = load_period(state, auth, unit, q.offset.unwrap_or(0)).await?;

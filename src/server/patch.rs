@@ -495,7 +495,7 @@ struct SharedBody {
 #[into_params(parameter_in = Query)]
 struct ReelQuery {
     /// Default 40, at most 200.
-    #[param(maximum = 200)]
+    #[param(minimum = 1, maximum = 200)]
     limit: Option<i64>,
     /// Keyset paging: the `next` from the previous page. Not an offset — the
     /// Reel grows from the top while it is being read.
@@ -899,7 +899,10 @@ async fn reel(
     user: super::auth::AuthUser,
     Query(q): Query<ReelQuery>,
 ) -> Response {
-    let limit = q.limit.unwrap_or(40).clamp(1, 200);
+    let limit = match super::bounded("limit", q.limit, 40, 1..=200) {
+        Ok(n) => n,
+        Err(e) => return super::bad_input(e),
+    };
     let needle = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let deck = q.deck.as_deref().map(str::trim).filter(|s| !s.is_empty());
     match state.db.reel(user.user_id, limit, q.before, needle, deck).await {
@@ -924,7 +927,9 @@ async fn reel(
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 struct SinceQuery {
-    /// Days back.
+    /// Days back, at most a hundred years. `/api/v1/patch/instance` counts
+    /// at most 365 of them.
+    #[param(minimum = 1, maximum = 36500)]
     days: Option<i64>,
 }
 
@@ -969,7 +974,13 @@ async fn artists(
     user: super::auth::AuthUser,
     Query(q): Query<SinceQuery>,
 ) -> Response {
-    let since = q.days.filter(|d| *d > 0).map(|d| chrono::Utc::now().timestamp() - d * 86_400);
+    // Bounded before it is multiplied: an unchecked `days` overflowed the
+    // `* 86_400` and the request panicked (the #88 class).
+    let since = match q.days.map(|d| super::bounded("days", Some(d), d, 1..=36_500)) {
+        None => None,
+        Some(Ok(d)) => Some(chrono::Utc::now().timestamp() - d * 86_400),
+        Some(Err(e)) => return super::bad_input(e),
+    };
     match state.db.patch_artists(user.user_id, 120, since).await {
         Ok(artists) => {
             (StatusCode::OK, Json(PatchArtists { artists, days: q.days })).into_response()
@@ -1048,7 +1059,10 @@ async fn instance(
     _user: super::auth::AuthUser,
     Query(q): Query<SinceQuery>,
 ) -> Response {
-    let days = q.days.unwrap_or(7).clamp(1, 365);
+    let days = match super::bounded("days", q.days, 7, 1..=36_500) {
+        Ok(d) => d.min(365),
+        Err(e) => return super::bad_input(e),
+    };
     let since = chrono::Utc::now().timestamp() - days * 86_400;
     match state.db.instance_pulse(since).await {
         Ok(pulse) => (StatusCode::OK, Json(InstanceView { days, pulse })).into_response(),
@@ -1163,6 +1177,7 @@ struct DubBody {
     /// Their username.
     to: String,
     /// `artist`, `album` or `track`.
+    #[schema(pattern = "^(artist|album|track)$")]
     kind: String,
     artist: String,
     /// The album or track title.
@@ -1395,7 +1410,7 @@ where
 #[schema(as = CaptureAnswer)]
 struct SettleCapturesBody {
     /// The captures. Required.
-    #[schema(required, value_type = Vec<i64>)]
+    #[schema(required, value_type = Vec<i64>, min_items = 1)]
     ids: Option<Vec<i64>>,
     /// **Required.** Accepted plays land as imported and are never forwarded
     /// from here.
@@ -2200,7 +2215,10 @@ async fn spool_history(
     user: super::auth::AuthUser,
     Query(q): Query<HistoryQuery>,
 ) -> Response {
-    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let limit = match super::bounded("limit", q.limit, 50, 1..=200) {
+        Ok(n) => n,
+        Err(e) => return super::bad_input(e),
+    };
     match state.db.spool_history(user.user_id, limit).await {
         Ok(sittings) => (StatusCode::OK, Json(SpoolHistory { sittings })).into_response(),
         Err(e) => {
@@ -2633,7 +2651,7 @@ async fn put_spool_chain(
 #[into_params(parameter_in = Query)]
 struct HistoryQuery {
     /// Default 50, at most 200.
-    #[param(maximum = 200)]
+    #[param(minimum = 1, maximum = 200)]
     limit: Option<i64>,
 }
 

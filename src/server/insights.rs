@@ -35,6 +35,20 @@ fn err(code: u16, msg: impl Into<String>) -> axum::response::Response {
     (status, Json(ErrorResponse { code, error: msg.into() })).into_response()
 }
 
+/// A requested season or anniversary year, refused with a 400 outside
+/// `season::YEARS`. Unchecked, `season=300000` reached a date chrono cannot
+/// build and the request panicked (#88).
+fn checked_year(name: &str, year: Option<i32>) -> Result<Option<i32>, String> {
+    match year {
+        Some(y) if !season::YEARS.contains(&y) => Err(format!(
+            "{name} must be between {} and {}",
+            season::YEARS.start(),
+            season::YEARS.end()
+        )),
+        _ => Ok(year),
+    }
+}
+
 /// The flags this listener keeps out of Top Charts: classical unless
 /// `split_classical` is false, score and ambient unless `split_scores` is.
 pub async fn split_mask(state: &AppState, user_id: i64) -> i64 {
@@ -71,6 +85,7 @@ pub struct ClassicalQuery {
     pub range: Option<String>,
     /// `hours` (default), `plays` or `hearings` — complete hearings, every
     /// movement of a piece in one sitting; pieces and composers only.
+    #[param(pattern = "^(hours|plays|hearings)$", default = "hours")]
     pub metric: Option<String>,
     /// Narrow to one composer: a key from a `composers` row.
     pub composer: Option<String>,
@@ -684,6 +699,7 @@ pub async fn classical_timeline(
 #[into_params(parameter_in = Query)]
 pub struct AnniversaryQuery {
     /// The year to mark; this year, in your timezone, when absent.
+    #[param(minimum = 1900, maximum = 2300)]
     pub year: Option<i32>,
 }
 
@@ -714,6 +730,7 @@ pub struct Anniversaries {
     params(AnniversaryQuery),
     responses(
         (status = 200, description = "OK.", body = Anniversaries),
+        (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
     )
 )]
@@ -724,7 +741,10 @@ pub async fn anniversaries(
 ) -> impl IntoResponse {
     let tz = super::scrobbles::user_tz_for(&state, user.user_id).await;
     let day = today(tz);
-    let year = q.year.unwrap_or(day.year());
+    let year = match checked_year("year", q.year) {
+        Ok(y) => y.unwrap_or(day.year()),
+        Err(e) => return err(400, e),
+    };
     let artists = match state.db.dated_artists(user.user_id, 5).await {
         Ok(a) => a,
         Err(e) => return err(500, e.to_string()),
@@ -787,6 +807,7 @@ pub struct ScoresQuery {
     /// `all` (default), `score` or `ambient`.
     pub section: Option<String>,
     /// `tracks` (default), `albums` or `artists`.
+    #[param(pattern = "^(tracks|albums|artists)$", default = "tracks")]
     pub kind: Option<String>,
     pub range: Option<String>,
     /// `plays` (default) or `hours`.
@@ -1017,8 +1038,10 @@ pub async fn lenses(
 pub struct LensQuery {
     /// The season, by the year it began. The running or most recent one when
     /// absent.
+    #[param(minimum = 1900, maximum = 2300)]
     pub season: Option<i32>,
     /// `season` (default), `year` or `all`.
+    #[param(pattern = "^(season|year|all)$", default = "season")]
     pub range: Option<String>,
     /// `songs` (default; covers of one song are one row), `artists` or `albums`.
     pub rank: Option<String>,
@@ -1272,7 +1295,11 @@ pub async fn lens_detail(
     if !matches!(rank, "songs" | "artists" | "albums") {
         return err(400, "rank must be songs, artists or albums");
     }
-    let s = match season_facts(&state, user.user_id, l, q.season).await {
+    let wanted = match checked_year("season", q.season) {
+        Ok(y) => y,
+        Err(e) => return err(400, e),
+    };
+    let s = match season_facts(&state, user.user_id, l, wanted).await {
         Ok(s) => s,
         Err(e) => return err(500, e),
     };
@@ -1367,8 +1394,12 @@ pub async fn versions(
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ShareQuery {
+    /// The season, by the year it began. The running or most recent one when
+    /// absent.
+    #[param(minimum = 1900, maximum = 2300)]
     pub season: Option<i32>,
     /// `story` (default), `square` or `wide`. The image only.
+    #[param(pattern = "^(story|square|wide)$", default = "story")]
     pub size: Option<String>,
     /// `dark` (default) or `light`.
     pub theme: Option<String>,
@@ -1457,7 +1488,11 @@ pub async fn lens_image(
         return err(400, "size must be story, square or wide");
     };
     let theme = Theme::parse(q.theme.as_deref());
-    let s = match season_facts(&state, user.user_id, l, q.season).await {
+    let wanted = match checked_year("season", q.season) {
+        Ok(y) => y,
+        Err(e) => return err(400, e),
+    };
+    let s = match season_facts(&state, user.user_id, l, wanted).await {
         Ok(s) => s,
         Err(e) => return err(500, e),
     };
@@ -1508,7 +1543,13 @@ async fn season_mixdown(
     l: &Lens,
     q: &ShareQuery,
 ) -> Result<(Mixdown, String), axum::response::Response> {
-    let s = season_facts(state, user_id, l, q.season).await.map_err(|e| err(500, e))?;
+    let wanted = checked_year("season", q.season).map_err(|e| err(400, e))?;
+    // Unused by the mixdown, but it is in the published parameters, so a
+    // value outside them is refused here as on the image (#90).
+    if Size::parse(q.size.as_deref()).is_none() {
+        return Err(err(400, "size must be story, square or wide"));
+    }
+    let s = season_facts(state, user_id, l, wanted).await.map_err(|e| err(500, e))?;
     if s.plays == 0 {
         return Err(err(404, "Nothing from that season to play yet"));
     }
@@ -1560,6 +1601,7 @@ async fn season_mixdown(
     params(("id" = String, Path, description = "`christmas`, `halloween` or `easter`."), ShareQuery),
     responses(
         (status = 200, description = "The mixdown.", body = MixdownResponse),
+        (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
     )
@@ -1597,6 +1639,7 @@ pub async fn lens_mixdown(
     params(("id" = String, Path, description = "`christmas`, `halloween` or `easter`."), ShareQuery),
     responses(
         (status = 202, description = "Started.", body = MixdownVideo),
+        (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
         (status = 409, description = "You already have a video being made.", body = ErrorResponse),
@@ -1644,6 +1687,7 @@ pub struct PlaylistMade {
     params(("id" = String, Path, description = "`christmas`, `halloween` or `easter`."), ShareQuery),
     responses(
         (status = 200, description = "Saved.", body = PlaylistMade),
+        (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
     )
@@ -1655,7 +1699,14 @@ pub async fn lens_playlist(
     Query(q): Query<ShareQuery>,
 ) -> impl IntoResponse {
     let Some(l) = lens(&id) else { return err(404, "No such lens") };
-    let s = match season_facts(&state, user.user_id, l, q.season).await {
+    let wanted = match checked_year("season", q.season) {
+        Ok(y) => y,
+        Err(e) => return err(400, e),
+    };
+    if Size::parse(q.size.as_deref()).is_none() {
+        return err(400, "size must be story, square or wide");
+    }
+    let s = match season_facts(&state, user.user_id, l, wanted).await {
         Ok(s) => s,
         Err(e) => return err(500, e),
     };
@@ -1998,6 +2049,20 @@ pub fn create_insights_router() -> Router<Arc<AppState>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `season=300000` panicked inside chrono, and `year=-2147481731`
+    /// overflowed a subtraction (#88). Both are a 400 now, before any date
+    /// is built.
+    #[test]
+    fn a_year_outside_the_range_is_refused_before_any_date_is_built() {
+        for bad in [300_000, -2_147_481_731, i32::MIN, i32::MAX, 1899, 2301] {
+            let e = checked_year("season", Some(bad)).expect_err(&bad.to_string());
+            assert_eq!(e, "season must be between 1900 and 2300", "{bad}");
+        }
+        for ok in [None, Some(1900), Some(2026), Some(2300)] {
+            assert_eq!(checked_year("year", ok).ok(), Some(ok));
+        }
+    }
 
     #[test]
     fn a_hearing_needs_every_movement_in_one_sitting() {
