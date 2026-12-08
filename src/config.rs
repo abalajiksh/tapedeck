@@ -30,6 +30,14 @@ pub struct Config {
     // depends on a `Config` alone, and a test can build one without touching
     // the process environment.
     pub bio: BioConfig,
+    /// `TAPEDECK_ARTWORK_LOOKUPS=off` (or `false`, `0`, `no`): never ask
+    /// Deezer, MusicBrainz's Cover Art Archive or a media server for pictures.
+    /// Anything else, or unset, leaves the decision to the admin's toggle in
+    /// Settings → Operations. See `metadata::lookups_enabled`.
+    //
+    // Its own parse, not `env_or_bool`: that reads every value but true/1/yes
+    // as false, which on a switch that defaults on would make `=on` turn it off.
+    pub artwork_lookups: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -365,6 +373,9 @@ impl Config {
             listenbrainz_url: env_or("LISTENBRAINZ_URL", t.listenbrainz.url),
             secret_key_path: env_or("TAPEDECK_SECRET_KEY_PATH", t.server.secret_key_path),
             source_networks: env_or_list("TAPEDECK_SOURCE_NETWORKS", t.sources.networks),
+            artwork_lookups: !env("TAPEDECK_ARTWORK_LOOKUPS").is_some_and(|v| {
+                matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "false" | "0" | "no")
+            }),
             musicbrainz: MusicBrainzConfig {
                 api_base_url: env_or("MUSICBRAINZ_API_URL", t.musicbrainz.api_url),
                 // Two knobs, and `contact` is the one to reach for. MusicBrainz
@@ -448,5 +459,29 @@ fn env_or_list(env: Env, key: &str, default: Vec<String>) -> Vec<String> {
             val.split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect()
         }
         _ => default.into_iter().map(|s| s.to_lowercase()).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only an explicit off switches artwork lookups off; `on`, a typo or
+    /// nothing leaves them to the admin's toggle (#106).
+    #[test]
+    fn artwork_lookups_are_off_only_when_said_so() {
+        let with = |v: Option<&'static str>| {
+            Config::resolve(TomlConfig::default(), &move |k| {
+                (k == "TAPEDECK_ARTWORK_LOOKUPS").then_some(v).flatten().map(str::to_string)
+            })
+            .artwork_lookups
+        };
+        assert!(with(None));
+        for off in ["off", "OFF", " false ", "0", "no"] {
+            assert!(!with(Some(off)), "{off}");
+        }
+        for on in ["on", "true", "1", "yes", "anything"] {
+            assert!(with(Some(on)), "{on}");
+        }
     }
 }

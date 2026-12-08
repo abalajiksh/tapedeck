@@ -35,6 +35,10 @@ struct SearchResponse {
 struct SearchHit {
     #[serde(default)]
     title: String,
+    /// The title without Deezer's version suffix ("Seven Nation Army" for
+    /// "Seven Nation Army (Remastered)"), when it sends one.
+    #[serde(default)]
+    title_short: Option<String>,
     #[serde(default)]
     artist: Option<DeezerArtist>,
     #[serde(default)]
@@ -53,6 +57,8 @@ struct DeezerArtist {
 
 #[derive(Deserialize)]
 struct DeezerAlbum {
+    #[serde(default)]
+    title: String,
     #[serde(default)]
     cover_medium: Option<String>,
     #[serde(default)]
@@ -78,27 +84,126 @@ impl DeezerProvider {
         }
     }
 
-    /// Deezer's fielded search. Quoting each term stops a title containing
-    /// `artist:` or a stray quote from changing the query's meaning.
-    fn query(artist: &str, title: &str, album: Option<&str>) -> String {
-        let esc = |s: &str| s.replace('"', " ");
-        let mut q = format!(r#"artist:"{}" track:"{}""#, esc(artist), esc(title));
-        // Album narrows a common title, but Deezer's album names often differ in
-        // punctuation or edition, so it's only added when present.
-        if let Some(a) = album.filter(|a| !a.trim().is_empty()) {
-            q.push_str(&format!(r#" album:"{}""#, esc(a)));
-        }
-        q
+    /// A plain search: the artist and the title, nothing else (#106).
+    ///
+    /// It was a fielded search — `artist:"…" track:"…" album:"…"` — and Deezer
+    /// answers that with nothing far more often than a plain one: an album
+    /// name spelled differently, or an edition in the title, and the whole
+    /// query misses. Plain text finds the track; [`Self::best_hit`] is what
+    /// decides whether it is the right one. Quotes are dropped so a title
+    /// cannot turn part of the query into a phrase.
+    fn query(artist: &str, title: &str) -> String {
+        let clean = |s: &str| s.replace('"', " ").split_whitespace().collect::<Vec<_>>().join(" ");
+        format!("{} {}", clean(artist), clean(title))
     }
 
-    /// Prefer a hit whose artist actually matches — a fielded search can still
-    /// return covers and tributes, and silently attaching the wrong artwork is
-    /// worse than showing none.
-    fn best_hit(hits: Vec<SearchHit>, artist: &str) -> Option<SearchHit> {
-        let wanted = artist.trim().to_lowercase();
-        hits.into_iter().find(|h| {
-            h.artist.as_ref().map(|a| a.name.trim().to_lowercase() == wanted).unwrap_or(false)
-        })
+    /// The hit that is this track by this artist, or none.
+    ///
+    /// Strict on purpose: attaching the wrong cover is worse than showing
+    /// none, and a plain search returns covers, karaoke and tributes too.
+    /// - The artist must be the credit, or its primary artist when the credit
+    ///   is joint ("Calvin Harris feat. Rihanna" is Calvin Harris on Deezer),
+    ///   compared with `db::artist_matches` (case, accents, punctuation).
+    /// - The title must be the same once folded the same way; failing that,
+    ///   the same once a release suffix is taken off either side —
+    ///   "(Remastered)", "- Deluxe Edition" — but never "(Live)" or "(Remix)",
+    ///   which are other recordings.
+    /// - Among the matches, one from the listen's own album wins.
+    fn best_hit(
+        hits: Vec<SearchHit>,
+        artist: &str,
+        title: &str,
+        album: Option<&str>,
+    ) -> Option<SearchHit> {
+        let primary = crate::db::split_credit(artist).into_iter().next().unwrap_or_default();
+        let by_artist = |h: &SearchHit| {
+            h.artist.as_ref().is_some_and(|a| {
+                crate::db::artist_matches(&a.name, artist)
+                    || (!primary.trim().is_empty() && crate::db::artist_matches(&a.name, &primary))
+            })
+        };
+        let fold = crate::db::normalise_artist;
+        let want = fold(title);
+        let want_loose = fold(without_release_suffix(title));
+        if want.is_empty() {
+            return None;
+        }
+        let exact = |h: &SearchHit| {
+            fold(&h.title) == want || h.title_short.as_deref().is_some_and(|t| fold(t) == want)
+        };
+        let loose = |h: &SearchHit| {
+            let got = h.title_short.as_deref().unwrap_or(&h.title);
+            fold(without_release_suffix(&h.title)) == want_loose
+                || fold(without_release_suffix(got)) == want_loose
+        };
+        let on_album = |h: &SearchHit| {
+            album.filter(|a| !a.trim().is_empty()).is_some_and(|a| {
+                h.album.as_ref().is_some_and(|b| {
+                    fold(without_release_suffix(&b.title)) == fold(without_release_suffix(a))
+                })
+            })
+        };
+        let candidates: Vec<SearchHit> = hits.into_iter().filter(by_artist).collect();
+        let tier: Vec<SearchHit> = if candidates.iter().any(exact) {
+            candidates.into_iter().filter(exact).collect()
+        } else {
+            candidates.into_iter().filter(loose).collect()
+        };
+        let pos = tier.iter().position(on_album).unwrap_or(0);
+        tier.into_iter().nth(pos)
+    }
+}
+
+/// `title` without a trailing release suffix: `(Remastered 2011)`,
+/// `[Deluxe Edition]`, ` - 2003 Remaster`, `- Mono Version`. Only suffixes
+/// that name an edition of the same recording; a bracket that says `Live`,
+/// `Remix`, `Acoustic` or anything else is kept, because that is a different
+/// recording and often a different cover.
+pub(crate) fn without_release_suffix(title: &str) -> &str {
+    const EDITION: [&str; 12] = [
+        "remaster",
+        "deluxe",
+        "edition",
+        "anniversary",
+        "expanded",
+        "bonus",
+        "mono",
+        "stereo",
+        "version",
+        "reissue",
+        "single",
+        "album",
+    ];
+    const OTHER: [&str; 8] =
+        ["live", "remix", "mix", "acoustic", "demo", "instrumental", "karaoke", "edit"];
+    let names_an_edition = |tail: &str| {
+        let t = tail.to_lowercase();
+        let words: Vec<&str> =
+            t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        words.iter().any(|w| EDITION.iter().any(|e| w.starts_with(e)))
+            && !words.iter().any(|w| OTHER.contains(w))
+    };
+    let mut s = title.trim();
+    loop {
+        let before = s;
+        if let Some(close) = s.chars().last().filter(|c| *c == ')' || *c == ']') {
+            let open = if close == ')' { '(' } else { '[' };
+            if let Some(i) = s.rfind(open) {
+                let stem = s[..i].trim_end();
+                if !stem.is_empty() && names_an_edition(&s[i + 1..s.len() - 1]) {
+                    s = stem;
+                }
+            }
+        }
+        if let Some(i) = s.rfind(" - ") {
+            let stem = s[..i].trim_end();
+            if !stem.is_empty() && names_an_edition(&s[i + 3..]) {
+                s = stem;
+            }
+        }
+        if s == before {
+            return s;
+        }
     }
 }
 
@@ -121,7 +226,7 @@ impl ArtworkProvider for DeezerProvider {
         let resp = self
             .client
             .get(SEARCH_URL)
-            .query(&[("q", Self::query(artist, title, album)), ("limit", "10".into())])
+            .query(&[("q", Self::query(artist, title)), ("limit", "10".into())])
             .send()
             .await?;
 
@@ -139,7 +244,7 @@ impl ArtworkProvider for DeezerProvider {
             return Err(format!("Deezer error: {e}").into());
         }
 
-        let Some(hit) = Self::best_hit(body.data, artist) else {
+        let Some(hit) = Self::best_hit(body.data, artist, title, album) else {
             return Ok(None);
         };
 
@@ -248,56 +353,118 @@ mod tests {
     }
 
     #[test]
-    fn query_is_fielded_and_quote_safe() {
-        let q = DeezerProvider::query("Aphex Twin", "Xtal", Some("SAW 85-92"));
-        assert!(q.contains(r#"artist:"Aphex Twin""#));
-        assert!(q.contains(r#"track:"Xtal""#));
-        assert!(q.contains(r#"album:"SAW 85-92""#));
-
-        // A quote in the title would otherwise terminate the field early and
-        // change what we're searching for.
-        let q = DeezerProvider::query(r#"Guns N" Roses"#, r#"Don"t Cry"#, None);
-        assert_eq!(q.matches('"').count() % 2, 0, "unbalanced quotes: {q}");
-        assert!(!q.contains(r#"N" Roses"#));
+    fn the_query_is_plain_text_and_quote_free() {
+        assert_eq!(
+            DeezerProvider::query("The White Stripes", "Seven Nation Army"),
+            "The White Stripes Seven Nation Army"
+        );
+        let q = DeezerProvider::query(r#"Guns N" Roses"#, r#"Don"t  Cry"#);
+        assert!(!q.contains('"'), "{q}");
+        assert!(!q.contains("artist:"), "{q}");
     }
 
-    #[test]
-    fn album_is_omitted_when_absent_or_blank() {
-        assert!(!DeezerProvider::query("A", "T", None).contains("album:"));
-        assert!(!DeezerProvider::query("A", "T", Some("   ")).contains("album:"));
-    }
-
-    fn hit(artist: &str) -> SearchHit {
+    fn hit(artist: &str, title: &str, album: &str) -> SearchHit {
         SearchHit {
-            title: "T".into(),
+            title: title.into(),
+            title_short: None,
             artist: Some(DeezerArtist {
                 name: artist.into(),
                 picture_medium: Some("pic".into()),
                 picture_big: None,
             }),
-            album: Some(DeezerAlbum { cover_medium: Some("cov".into()), cover_big: None }),
+            album: Some(DeezerAlbum {
+                title: album.into(),
+                cover_medium: Some(format!("cover of {album}")),
+                cover_big: None,
+            }),
         }
     }
 
+    fn cover(h: Option<SearchHit>) -> Option<String> {
+        h.and_then(|h| h.album).and_then(|a| a.cover_medium)
+    }
+
+    /// The reporter's own example (#106), as a plain search answers it.
     #[test]
-    fn picks_the_matching_artist_not_the_first_result() {
-        // Deezer happily returns tributes and karaoke versions above the real
-        // thing; attaching their artwork would be silently wrong.
-        let hits = vec![hit("Tribute Band"), hit("Aphex Twin")];
-        let best = DeezerProvider::best_hit(hits, "Aphex Twin").expect("should match");
-        assert_eq!(best.artist.unwrap().name, "Aphex Twin");
+    fn the_right_track_is_found_among_covers_and_editions() {
+        let hits = || {
+            vec![
+                hit("Seven Nation Army Tribute", "Seven Nation Army", "Karaoke Hits"),
+                hit("The White Stripes", "Seven Nation Army (Live)", "Under Blackpool Lights"),
+                hit("The White Stripes", "Seven Nation Army (Remastered)", "Elephant (XX Edition)"),
+                hit("The White Stripes", "Seven Nation Army", "Elephant"),
+            ]
+        };
+        let got = DeezerProvider::best_hit(
+            hits(),
+            "The White Stripes",
+            "Seven Nation Army",
+            Some("Elephant"),
+        );
+        assert_eq!(cover(got).as_deref(), Some("cover of Elephant"));
+
+        // Only an edition there: the suffix is not a different song.
+        let only_remaster =
+            vec![hit("The White Stripes", "Seven Nation Army (Remastered)", "Elephant")];
+        assert!(DeezerProvider::best_hit(
+            only_remaster,
+            "the white stripes",
+            "Seven Nation Army",
+            None
+        )
+        .is_some());
+
+        // But a live recording is.
+        let only_live =
+            vec![hit("The White Stripes", "Seven Nation Army (Live)", "Under Blackpool Lights")];
+        assert!(DeezerProvider::best_hit(
+            only_live,
+            "The White Stripes",
+            "Seven Nation Army",
+            None
+        )
+        .is_none());
     }
 
     #[test]
-    fn no_artist_match_means_no_answer() {
-        // Better to fall through to the next provider than to guess.
-        let hits = vec![hit("Someone Else")];
-        assert!(DeezerProvider::best_hit(hits, "Aphex Twin").is_none());
+    fn the_artist_is_a_hard_gate_with_the_primary_of_a_joint_credit_allowed() {
+        let hits =
+            vec![hit("Tribute Band", "Xtal", "Tributes"), hit("Aphex Twin", "Xtal", "SAW 85-92")];
+        assert!(DeezerProvider::best_hit(hits, "Aphex Twin", "Xtal", None).is_some());
+        let hits = vec![hit("Someone Else", "Xtal", "X")];
+        assert!(DeezerProvider::best_hit(hits, "Aphex Twin", "Xtal", None).is_none());
+        let hits = vec![hit("Calvin Harris", "We Found Love", "Talk That Talk")];
+        assert!(DeezerProvider::best_hit(
+            hits,
+            "Calvin Harris feat. Rihanna",
+            "We Found Love",
+            None
+        )
+        .is_some());
+        let hits = vec![hit("  aphex TWIN ", "XTAL", "X")];
+        assert!(DeezerProvider::best_hit(hits, "Aphex Twin", "Xtal", None).is_some());
     }
 
     #[test]
-    fn artist_match_ignores_case_and_padding() {
-        let hits = vec![hit("  aphex TWIN ")];
-        assert!(DeezerProvider::best_hit(hits, "Aphex Twin").is_some());
+    fn a_different_song_by_the_right_artist_is_not_an_answer() {
+        let hits = vec![hit("Aphex Twin", "Ageispolis", "SAW 85-92")];
+        assert!(DeezerProvider::best_hit(hits, "Aphex Twin", "Xtal", None).is_none());
+    }
+
+    #[test]
+    fn release_suffixes_come_off_and_other_brackets_stay() {
+        for (t, want) in [
+            ("Seven Nation Army (Remastered)", "Seven Nation Army"),
+            ("Seven Nation Army - 2011 Remaster", "Seven Nation Army"),
+            ("Elephant [Deluxe Edition]", "Elephant"),
+            ("Song (Mono Version) - Remastered 2009", "Song"),
+            ("Song (Live)", "Song (Live)"),
+            ("Song - Radio Edit", "Song - Radio Edit"),
+            ("Song (Remix)", "Song (Remix)"),
+            ("(Remastered)", "(Remastered)"),
+            ("Love Song - Single Version", "Love Song"),
+        ] {
+            assert_eq!(without_release_suffix(t), want, "{t}");
+        }
     }
 }

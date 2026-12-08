@@ -46,6 +46,28 @@ impl Default for MusicBrainzConfig {
     }
 }
 
+/// MusicBrainz answered, and had nothing: the one `fetch_metadata` error that
+/// is an answer. Every other error — a refusal for want of a contact, an open
+/// breaker, a timeout, a 503 — means it was not asked or did not reply, and
+/// says nothing about the track. The artwork backfill tombstoned on any error
+/// until #106, so an instance without `MUSICBRAINZ_CONTACT` marked its whole
+/// history "looked everywhere, nothing there" without asking anyone.
+#[derive(Debug)]
+pub struct NoResults(pub String);
+
+impl std::fmt::Display for NoResults {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoResults {}
+
+/// Is this `fetch_metadata` error MusicBrainz saying it has nothing?
+pub fn is_no_results(e: &anyhow::Error) -> bool {
+    e.is::<NoResults>()
+}
+
 /// The contact string an unconfigured instance carries, and the one
 /// [`contact_is_placeholder`] refuses.
 pub const UNCONFIGURED_CONTACT: &str = "no contact configured";
@@ -306,11 +328,11 @@ impl MusicBrainzClient {
                     artist_name,
                     track_title
                 );
-                return Err(anyhow!(
+                return Err(NoResults(format!(
                     "No results found for {} - {} (cached)",
-                    artist_name,
-                    track_title
-                ));
+                    artist_name, track_title
+                ))
+                .into());
             }
             tracing::debug!("Cache hit (SQLite) for: {} - {}", artist_name, track_title);
             return Ok(cached);
@@ -614,7 +636,7 @@ impl MusicBrainzClient {
             {
                 tracing::warn!("Failed to store negative cache entry: {}", e);
             }
-            Err(anyhow!("No results found for {} - {}", artist_name, track_title))
+            Err(NoResults(format!("No results found for {} - {}", artist_name, track_title)).into())
         }
     }
 

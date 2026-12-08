@@ -87,7 +87,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.137.3
+  version: 0.137.4
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -2562,7 +2562,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Coverage'
+                $ref: '#/components/schemas/ArtworkCoverage'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /api/v1/artwork/backfill:
@@ -2571,7 +2571,10 @@ paths:
       - Maintenance
       summary: Run the artwork backfill now.
       description: |-
-        Session-only. Providers return **URLs, never bytes** — Deezer's terms
+        Session-only. Asks again about every release still waiting out a retry
+        date. With artwork lookups switched off (Settings → Operations, or
+        `TAPEDECK_ARTWORK_LOOKUPS=off`) only covers that need no request fill in:
+        a library listen's own, and Cover Art Archive ids already held. Providers return **URLs, never bytes** — Deezer's terms
         discourage persisting artwork. The queue keys on `artwork_url` **only**;
         `caa_id` is written by three other paths, so keying on it silently marks
         rows done that have no URL.
@@ -8412,6 +8415,50 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /admin/ops/artwork-lookups:
+    put:
+      tags:
+      - Admin
+      summary: Switch artwork lookups on or off.
+      description: |-
+        Session-only, admin role, instance-wide. Off stops every request for a
+        picture: Deezer covers and portraits, Cover Art Archive lookups through
+        MusicBrainz, and the portrait pass's searches of media servers. Covers
+        that need no request still fill in (a library listen's own, a Cover Art
+        Archive id already held). Takes effect on the engine's next pass.
+
+        `TAPEDECK_ARTWORK_LOOKUPS=off` overrides the toggle: switching on while
+        it is set is a **409** and changes nothing.
+      operationId: set_artwork_lookups
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArtworkLookupsChange'
+        required: true
+      responses:
+        '200':
+          description: OK. The state now in force.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtworkLookups'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: The environment keeps lookups off.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
   /api/v1/sources/test:
     post:
       tags:
@@ -15826,6 +15873,58 @@ components:
         plays:
           type: integer
           format: int64
+    ArtworkCoverage:
+      type: object
+      description: |-
+        How far the artwork backfill has got. `total = resolved + none_found +
+        pending`, all over the same listens (skips excluded).
+      required:
+      - total
+      - resolved
+      - none_found
+      - pending
+      properties:
+        total:
+          type: integer
+          format: int64
+        resolved:
+          type: integer
+          format: int64
+          description: Listens with a cover.
+        none_found:
+          type: integer
+          format: int64
+          description: Listens looked for everywhere, with no cover found.
+        pending:
+          type: integer
+          format: int64
+          description: Listens still in the queue.
+    ArtworkLookups:
+      type: object
+      description: |-
+        Whether covers and portraits are looked up from Deezer, MusicBrainz's
+        Cover Art Archive and the users' media servers (#106).
+      required:
+      - enabled
+      - off_by_environment
+      properties:
+        enabled:
+          type: boolean
+          description: 'Lookups run: the admin''s toggle is on and the environment allows it.'
+        off_by_environment:
+          type: boolean
+          description: |-
+            `TAPEDECK_ARTWORK_LOOKUPS=off` is set: off whatever the toggle says,
+            until the operator removes it and restarts.
+    ArtworkLookupsChange:
+      type: object
+      description: Switch artwork lookups on or off for the whole instance.
+      required:
+      - enabled
+      properties:
+        enabled:
+          type: boolean
+      additionalProperties: false
     AtTop:
       type: object
       description: Is somebody your number one, and how often.
@@ -23630,6 +23729,7 @@ components:
       - sinks
       - sources
       - logs_enabled
+      - artwork_lookups
       properties:
         version:
           type: string
@@ -23651,6 +23751,8 @@ components:
         logs_enabled:
           type: boolean
           description: File logging is on, so `/admin/logs` has something to show.
+        artwork_lookups:
+          $ref: '#/components/schemas/ArtworkLookups'
     OverrideBody:
       type: object
       required:

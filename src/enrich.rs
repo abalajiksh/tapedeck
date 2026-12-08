@@ -10,6 +10,7 @@
 //! rate limit. Shared by the engine's periodic tick and the manual "enrich now"
 //! endpoint.
 
+use crate::db::ArtworkLookup;
 use crate::db::Database;
 use crate::language::{script_language, DEFAULT_LANGUAGE};
 use crate::logging::OrWarn;
@@ -768,6 +769,14 @@ fn parse_year(date: &str) -> Option<i32> {
     (1000..=2999).contains(&y).then_some(y)
 }
 
+/// How long a release waits after a provider had no cover for it.
+pub const ARTWORK_MISS_RETRY_SECS: i64 = 30 * 86_400;
+/// …after MusicBrainz could not be asked or did not answer (a refusal for
+/// want of `MUSICBRAINZ_CONTACT`, an open breaker, a timeout).
+const MUSICBRAINZ_FAILURE_RETRY_SECS: i64 = 6 * 3_600;
+/// …after Deezer failed (a rate limit, a timeout).
+const DEEZER_FAILURE_RETRY_SECS: i64 = 3_600;
+
 /// Fill in cover art for listens that have none, cheapest provider first.
 ///
 /// Deezer is tried before MusicBrainz because it needs no auth and imposes no
@@ -776,8 +785,23 @@ fn parse_year(date: &str) -> Option<i32> {
 /// MusicBrainz/Cover Art Archive remains the fallback for everything Deezer
 /// doesn't carry, which is most of the obscure end of a collection.
 ///
-/// A listen with nothing anywhere is tombstoned as `caa_id = -1` so later passes
-/// move on instead of re-asking forever.
+/// **Once per release, and a miss is remembered (#106).** This used to ask
+/// per *listen*, so an album played a hundred times was a hundred Deezer
+/// searches, and a listen Deezer missed was searched again every pass for as
+/// long as MusicBrainz's budget ran out first. Now the first listen of a
+/// release asks and `artwork_lookups` keeps the answer — a cover, "none
+/// anywhere", or when each provider may be asked again — and every other
+/// listen of it reads that.
+///
+/// A listen is tombstoned (`artwork_url = ''`) only when MusicBrainz
+/// *answered* that it has nothing. A MusicBrainz that was not asked —
+/// refused for want of a contact, its breaker open, a timeout — says nothing
+/// about the record, and tombstoning on it is how an instance without
+/// `MUSICBRAINZ_CONTACT` came to mark its whole history "no artwork".
+///
+/// With lookups switched off (`metadata::lookups_enabled`) only what needs no
+/// request runs: a library listen's own cover, a Cover Art Archive id already
+/// held.
 pub async fn backfill_artwork(
     db: &Database,
     mb: &MusicBrainzClient,
@@ -785,14 +809,17 @@ pub async fn backfill_artwork(
     batch: i64,
     mb_budget: i64,
 ) -> usize {
-    let rows = match db.scrobbles_needing_artwork(batch).await {
+    let lookups = crate::metadata::lookups_enabled(db).await;
+    let now = chrono::Utc::now().timestamp();
+    let rows = match db.scrobbles_needing_artwork(batch, now, lookups).await {
         Ok(r) => r,
         Err(_) => return 0,
     };
     let mut done = 0usize;
     let mut budget = mb_budget;
 
-    for (id, title, artist, album, caa_id, caa_mbid, source_name) in rows {
+    for row in rows {
+        let id = row.id;
         // 0a. Came from the user's own media server — the proxy can serve the
         //     cover of the exact file that was played, with no lookup at all and
         //     nothing asked of a third party. Always the best answer available.
@@ -801,7 +828,11 @@ pub async fn backfill_artwork(
         // cover is stuck here and never reaches Deezer or MusicBrainz. Verify by
         // fetching once (or have the proxy's 404 path re-queue the row) if that
         // turns out to be common; media servers almost always have album art.
-        if matches!(source_name.as_str(), "navidrome" | "Plex" | "plex" | "jellyfin" | "Jellyfin") {
+        // The list is `db::LIBRARY_ART_SOURCES`; keep the two in step.
+        if matches!(
+            row.source_name.as_str(),
+            "navidrome" | "Plex" | "plex" | "jellyfin" | "Jellyfin"
+        ) {
             let url = format!("/api/v1/art/{id}");
             if db.set_scrobble_artwork(id, &url, None, None).await.is_ok() {
                 done += 1;
@@ -811,7 +842,9 @@ pub async fn backfill_artwork(
 
         // 0b. Already have a Cover Art Archive id from earlier enrichment — build
         //    the URL from it rather than asking anyone anything.
-        if let (Some(cid), Some(mbid)) = (caa_id.filter(|c| *c > 0), caa_mbid.as_deref()) {
+        if let (Some(cid), Some(mbid)) =
+            (row.caa_id.filter(|c| *c > 0), row.caa_release_mbid.as_deref())
+        {
             let url = caa_url(mbid, cid);
             if db.set_scrobble_artwork(id, &url, None, None).await.is_ok() {
                 done += 1;
@@ -819,45 +852,144 @@ pub async fn backfill_artwork(
             continue;
         }
 
-        // 1. Providers that cost MusicBrainz nothing (Deezer today; the user's
-        //    own library once Phase 4 finishes).
-        if let Some(found) =
-            crate::metadata::resolve(providers, &artist, &title, album.as_deref()).await
-        {
-            // Providers hand back an artist portrait alongside the cover; it has
-            // nowhere to live on a listen, so it goes to the artist entity.
-            if let Some(ref portrait) = found.artist_image_url {
-                let _ = db.upsert_artist(&artist, Some(portrait), None).await;
+        if !lookups {
+            continue;
+        }
+
+        // 0c. Another listen of this release already asked.
+        let (ak, rk) = (row.artist_key.as_str(), row.release_key.as_str());
+        // A failed read is not "never asked": asking again is the very thing
+        // this record exists to prevent, so the listen waits for the next pass.
+        let Some(known) = db.artwork_lookup(ak, rk).await.or_warn("remembered artwork lookup")
+        else {
+            continue;
+        };
+        let mut known = known.unwrap_or_default();
+        if let Some(url) = known.url.as_deref() {
+            if db
+                .set_scrobble_artwork(id, url, known.caa_id, known.caa_release_mbid.as_deref())
+                .await
+                .is_ok()
+            {
+                done += 1;
             }
-            if let Some(url) = found.image_url {
-                if db.set_scrobble_artwork(id, &url, None, None).await.is_ok() {
-                    done += 1;
+            continue;
+        }
+
+        // 1. Providers that cost MusicBrainz nothing (Deezer today), unless
+        //    this release is waiting out an earlier miss there.
+        let mut deezer_failed = false;
+        if known.deezer_after.is_none_or(|t| t <= now) {
+            let mut found = None;
+            for p in providers {
+                match p.lookup(&row.artist, &row.title, row.album.as_deref()).await {
+                    Ok(Some(f)) if !f.is_empty() => {
+                        found = Some(f);
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        deezer_failed = true;
+                        tracing::debug!("{} lookup failed for {}: {}", p.name(), row.artist, e);
+                    }
+                }
+            }
+            if let Some(found) = found {
+                // Providers hand back an artist portrait alongside the cover; it
+                // has nowhere to live on a listen, so it goes to the artist.
+                if let Some(ref portrait) = found.artist_image_url {
+                    let _ = db.upsert_artist(&row.artist, Some(portrait), None).await;
+                }
+                if let Some(url) = found.image_url {
+                    let memo = ArtworkLookup { url: Some(url.clone()), ..Default::default() };
+                    let _ = db.remember_artwork(ak, rk, &memo).await;
+                    if db.set_scrobble_artwork(id, &url, None, None).await.is_ok() {
+                        done += 1;
+                    }
                     continue;
                 }
             }
+            let after = now
+                + if deezer_failed { DEEZER_FAILURE_RETRY_SECS } else { ARTWORK_MISS_RETRY_SECS };
+            let memo = ArtworkLookup { deezer_after: Some(after), ..Default::default() };
+            let _ = db.remember_artwork(ak, rk, &memo).await;
+            known.deezer_after = Some(after);
         }
 
-        // 2. MusicBrainz + Cover Art Archive, bounded by the rate limit.
-        if budget <= 0 {
-            break;
+        // 2. MusicBrainz + Cover Art Archive, bounded by the rate limit. A
+        //    release out of budget waits for the next pass without asking
+        //    Deezer again: that miss is remembered above.
+        if known.musicbrainz_after.is_some_and(|t| t > now) || budget <= 0 {
+            continue;
         }
         budget -= 1;
 
-        let (found_id, found_mbid) =
-            match mb.fetch_metadata(&title, &artist, album.as_deref()).await {
-                Ok(meta) => (meta.caa_id, meta.caa_release_mbid),
-                Err(_) => (None, None),
-            };
-        // Empty string tombstones "looked everywhere, nothing there".
-        let url = match (found_id.filter(|c| *c > 0), found_mbid.as_deref()) {
-            (Some(cid), Some(mbid)) => caa_url(mbid, cid),
-            _ => String::new(),
-        };
-        if db.set_scrobble_artwork(id, &url, found_id, found_mbid.as_deref()).await.is_ok() {
-            done += 1;
+        match mb.fetch_metadata(&row.title, &row.artist, row.album.as_deref()).await {
+            Ok(meta) => {
+                if let (Some(cid), Some(mbid)) =
+                    (meta.caa_id.filter(|c| *c > 0), meta.caa_release_mbid.as_deref())
+                {
+                    let url = caa_url(mbid, cid);
+                    let memo = ArtworkLookup {
+                        url: Some(url.clone()),
+                        caa_id: Some(cid),
+                        caa_release_mbid: Some(mbid.to_string()),
+                        ..Default::default()
+                    };
+                    let _ = db.remember_artwork(ak, rk, &memo).await;
+                    if db.set_scrobble_artwork(id, &url, Some(cid), Some(mbid)).await.is_ok() {
+                        done += 1;
+                    }
+                } else if settle_none(db, id, ak, rk, deezer_failed, now).await {
+                    done += 1;
+                }
+            }
+            Err(e) if crate::musicbrainz::is_no_results(&e) => {
+                if settle_none(db, id, ak, rk, deezer_failed, now).await {
+                    done += 1;
+                }
+            }
+            Err(e) => {
+                tracing::debug!(
+                    "MusicBrainz not asked about {} – {}: {}",
+                    row.artist,
+                    row.title,
+                    e
+                );
+                let memo = ArtworkLookup {
+                    musicbrainz_after: Some(now + MUSICBRAINZ_FAILURE_RETRY_SECS),
+                    ..Default::default()
+                };
+                let _ = db.remember_artwork(ak, rk, &memo).await;
+            }
         }
     }
     done
+}
+
+/// MusicBrainz answered that it has no cover. With Deezer's own miss that is
+/// "none anywhere", kept for the release and tombstoned on the listen; when
+/// Deezer *failed* this pass instead, the release waits and Deezer is asked
+/// again, since a failure is not a miss. True when the listen left the queue.
+async fn settle_none(
+    db: &Database,
+    id: i64,
+    artist_key: &str,
+    release_key: &str,
+    deezer_failed: bool,
+    now: i64,
+) -> bool {
+    if deezer_failed {
+        let memo = ArtworkLookup {
+            musicbrainz_after: Some(now + ARTWORK_MISS_RETRY_SECS),
+            ..Default::default()
+        };
+        let _ = db.remember_artwork(artist_key, release_key, &memo).await;
+        return false;
+    }
+    let memo = ArtworkLookup { url: Some(String::new()), ..Default::default() };
+    let _ = db.remember_artwork(artist_key, release_key, &memo).await;
+    db.set_scrobble_artwork(id, "", None, None).await.is_ok()
 }
 
 fn caa_url(release_mbid: &str, caa_id: i64) -> String {

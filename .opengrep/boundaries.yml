@@ -117,10 +117,13 @@ rules:
     languages: [rust]
     severity: ERROR
     message: >-
-      The tracing subscriber and the source networks are process-wide and set
-      once, by app::init_process, which only the binary calls. Anywhere else
-      (a test, app::build) the second call is silently ignored. A test passes
-      LogLevelHandle::detached to build instead.
+      The tracing subscriber, the source networks and the artwork-lookups
+      environment switch are process-wide and set once, by app::init_process,
+      which only the binary calls. Anywhere else (a test, app::build) the call
+      is silently ignored or, for the switch, changes it under every test
+      running beside this one. A test passes LogLevelHandle::detached to build,
+      and turns artwork lookups off through the app setting
+      (metadata::LOOKUPS_SETTING), which is per database.
     paths:
       exclude: ["src/app.rs"]
     pattern-either:
@@ -130,6 +133,9 @@ rules:
       - pattern: set_networks(...)
       - pattern: egress::set_networks(...)
       - pattern: sources::egress::set_networks(...)
+      - pattern: set_lookups_allowed_by_env(...)
+      - pattern: metadata::set_lookups_allowed_by_env(...)
+      - pattern: crate::metadata::set_lookups_allowed_by_env(...)
 
   - id: env-read-outside-config
     languages: [rust]

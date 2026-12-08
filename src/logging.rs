@@ -3,6 +3,38 @@ use tracing_subscriber::{
     layer::SubscriberExt, reload, util::SubscriberInitExt, EnvFilter, Registry,
 };
 
+/// The libraries that turn a bare `debug` into a wall of connection
+/// bookkeeping, and the level each is held at when only a level is asked for.
+/// #106's log was mostly hyper's pool and rustls' handshakes around a handful
+/// of Tapedeck's own lines.
+const QUIET_DEPENDENCIES: &str =
+    "hyper=info,hyper_util=info,h2=info,reqwest=info,rustls=info,sqlx=warn";
+
+/// A filter directive as `RUST_LOG` or the level picker gives it. A bare level
+/// (`debug`, `TRACE`) is Tapedeck at that level with the noisy libraries
+/// above held back; anything else (`debug,hyper=trace`, `tapedeck=trace`) is
+/// a directive someone wrote on purpose and is used as given.
+pub fn expand_directive(level: &str) -> String {
+    let l = level.trim().to_ascii_lowercase();
+    match l.as_str() {
+        "trace" | "debug" => format!("{l},{QUIET_DEPENDENCIES}"),
+        _ => level.trim().to_string(),
+    }
+}
+
+/// The inverse, for showing the level back: `debug,hyper=info,…` is `debug`.
+/// Compared as a set, since `EnvFilter` prints its directives in its own
+/// order.
+fn collapse_directive(directive: &str) -> String {
+    let parts: std::collections::BTreeSet<&str> = directive.split(',').map(str::trim).collect();
+    let quiet: std::collections::BTreeSet<&str> = QUIET_DEPENDENCIES.split(',').collect();
+    let rest: Vec<&str> = parts.difference(&quiet).copied().collect();
+    match rest.as_slice() {
+        [level] if quiet.is_subset(&parts) && !level.contains('=') => level.to_string(),
+        _ => directive.to_string(),
+    }
+}
+
 /// Shared handle for runtime log level control.
 ///
 /// Wraps the live `reload::Handle` for the subscriber's `EnvFilter`, so
@@ -21,7 +53,8 @@ impl LogLevelHandle {
     /// changes nothing. For building the app in a test, where the global
     /// subscriber is installed once per process or not at all.
     pub fn detached(level: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        let (layer, filter) = reload::Layer::<EnvFilter, Registry>::new(EnvFilter::try_new(level)?);
+        let (layer, filter) =
+            reload::Layer::<EnvFilter, Registry>::new(EnvFilter::try_new(expand_directive(level))?);
         Ok(Self { filter, _detached: Some(std::sync::Arc::new(layer)) })
     }
 
@@ -37,13 +70,15 @@ impl LogLevelHandle {
         };
 
         self.filter
-            .reload(EnvFilter::new(directive))
+            .reload(EnvFilter::new(expand_directive(directive)))
             .map_err(|e| format!("Failed to apply log level: {}", e))
     }
 
     /// Get the current log level
     pub fn get_level(&self) -> String {
-        self.filter.with_current(|f| f.to_string()).unwrap_or_else(|_| "unknown".to_string())
+        self.filter
+            .with_current(|f| collapse_directive(&f.to_string()))
+            .unwrap_or_else(|_| "unknown".to_string())
     }
 }
 
@@ -64,7 +99,7 @@ pub fn init_logging(
     level: &str,
 ) -> Result<LogLevelHandle, Box<dyn std::error::Error>> {
     let (filter_layer, reload_handle) =
-        reload::Layer::<EnvFilter, Registry>::new(EnvFilter::try_new(level)?);
+        reload::Layer::<EnvFilter, Registry>::new(EnvFilter::try_new(expand_directive(level))?);
 
     let handle = LogLevelHandle { filter: reload_handle, _detached: None };
 
@@ -204,6 +239,24 @@ impl<T, E: std::error::Error + 'static> OrWarn<T> for Result<T, E> {
 
 #[cfg(test)]
 mod tests {
+    /// A bare level holds the noisy libraries back and reads back as itself;
+    /// a written directive is left alone (#106).
+    #[test]
+    fn a_bare_level_is_quiet_about_the_libraries() {
+        let d = super::expand_directive("DEBUG");
+        assert!(
+            d.starts_with("debug,") && d.contains("hyper=info") && d.contains("sqlx=warn"),
+            "{d}"
+        );
+        assert_eq!(super::expand_directive("info"), "info");
+        assert_eq!(super::expand_directive("debug,hyper=trace"), "debug,hyper=trace");
+        assert_eq!(super::expand_directive("tapedeck=trace"), "tapedeck=trace");
+        for level in ["trace", "debug"] {
+            let f = tracing_subscriber::EnvFilter::try_new(super::expand_directive(level)).unwrap();
+            assert_eq!(super::collapse_directive(&f.to_string()), level, "{f}");
+        }
+    }
+
     use super::*;
 
     #[derive(Debug)]

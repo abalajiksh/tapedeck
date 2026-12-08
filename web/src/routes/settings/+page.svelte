@@ -774,6 +774,21 @@
 	const life = lifetime();
 	let opsTimer: ReturnType<typeof setInterval> | null = null;
 
+	// Artwork lookups (#106): the admin's switch on every request for a picture.
+	let lookupsBusy = false;
+	async function toggleArtworkLookups() {
+		if (!ops || lookupsBusy) return;
+		lookupsBusy = true;
+		try {
+			ops = { ...ops, artwork_lookups: await api.setArtworkLookups(!ops.artwork_lookups.enabled) };
+			opsErr = '';
+		} catch (e) {
+			opsErr = e instanceof Error ? e.message : String(e);
+		} finally {
+			lookupsBusy = false;
+		}
+	}
+
 	async function loadOps() {
 		try {
 			ops = await api.getOps();
@@ -959,7 +974,7 @@
 	}
 
 	// artwork
-	let artStatus: { total: number; resolved: number; pending: number } | null = null;
+	let artStatus: { total: number; resolved: number; none_found: number; pending: number } | null = null;
 	let fetchingArt = false;
 	let artPoll: ReturnType<typeof setInterval> | null = null;
 	async function loadArtStatus() {
@@ -3936,7 +3951,9 @@
 								<div style="height:100%;width:{artStatus.total ? (artStatus.resolved / artStatus.total) * 100 : 0}%;background:linear-gradient(90deg,var(--td-accent-2),var(--td-accent));border-radius:999px;transition:width .4s;"></div>
 							</div>
 							<div style="font-size:12.5px;color:var(--td-muted-2);margin-top:6px;">
-								{artStatus.resolved} / {artStatus.total} listens have artwork
+								{artStatus.resolved} / {artStatus.total} listens have artwork{#if artStatus.none_found}
+									· {artStatus.none_found} with none found anywhere{/if}{#if artStatus.pending}
+									· {artStatus.pending} still to look for{/if}
 							</div>
 						</div>
 						{#if isAdmin}
@@ -4122,6 +4139,37 @@
 						<p style="font-size:13px;color:var(--td-muted-3);margin:0;">Loading…</p>
 					{/if}
 				</div>
+
+				<!-- Artwork lookups (#106): the switch on every request for a picture.
+				     A large library asked Deezer and MusicBrainz more than its owner
+				     was comfortable with, and stopping the server was the only off. -->
+				{#if ops}
+					<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
+						<div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+							<h3 class="h-display" style="font-size:19px;margin:0 0 4px;">Artwork lookups</h3>
+							<span class="opspill" class:good={ops.artwork_lookups.enabled} class:bad={!ops.artwork_lookups.enabled}>
+								{ops.artwork_lookups.enabled ? 'On' : 'Off'}
+							</span>
+						</div>
+						<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;">
+							Covers and artist portraits are looked up from Deezer, the Cover Art Archive (through
+							MusicBrainz) and your media servers, once per record and once per artist; a miss is
+							asked again after a month. Off, nobody is asked anything: covers your library serves,
+							and ones already identified, still fill in.
+						</p>
+						{#if ops.artwork_lookups.off_by_environment}
+							<p style="font-size:12.5px;color:var(--td-muted-2);margin:0;">
+								Kept off by <code>TAPEDECK_ARTWORK_LOOKUPS=off</code> on the server. Remove it and
+								restart to switch them from here.
+							</p>
+						{:else}
+							<button class="btn btn-secondary" on:click={toggleArtworkLookups} disabled={lookupsBusy}
+								aria-pressed={ops.artwork_lookups.enabled}>
+								{lookupsBusy ? 'Saving…' : ops.artwork_lookups.enabled ? 'Switch off' : 'Switch on'}
+							</button>
+						{/if}
+					</div>
+				{/if}
 
 				<!-- Sources: last poll against each one's own interval. -->
 				<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">

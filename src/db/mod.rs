@@ -3982,7 +3982,7 @@ pub use rooms::{Room, RoomRefusal, ROOM_NAME_MAX};
 mod schema;
 mod sources;
 mod stats;
-pub use physical::{DashboardStats, PressingDetails};
+pub use physical::{ArtworkLookup, ArtworkQueued, DashboardStats, PressingDetails};
 pub use stats::{GraphRow, RangedStats};
 mod users;
 

@@ -295,10 +295,19 @@ export interface SourceHealth {
 	plugin: boolean;
 }
 
+export interface ArtworkLookups {
+	/** Lookups run: the toggle is on and the environment allows it. */
+	enabled: boolean;
+	/** `TAPEDECK_ARTWORK_LOOKUPS=off` on the server: off whatever the toggle says. */
+	off_by_environment: boolean;
+}
+
 export interface OpsStatus {
 	version: string;
 	uptime_secs: number;
 	logs_enabled: boolean;
+	/** Covers and portraits looked up from Deezer, MusicBrainz and media servers (#106). */
+	artwork_lookups: ArtworkLookups;
 	tick: {
 		interval_secs: number;
 		ticks: number;
@@ -3192,7 +3201,9 @@ class TapedeckAPI {
 		return this.get('/api/v1/lyrics/status');
 	}
 
-	async getArtworkStatus(): Promise<{ total: number; resolved: number; pending: number }> {
+	/** `total = resolved + none_found + pending`: with a cover, looked for
+	 *  everywhere with none found, and still queued. */
+	async getArtworkStatus(): Promise<{ total: number; resolved: number; none_found: number; pending: number }> {
 		return this.get('/api/v1/artwork/status');
 	}
 	async backfillArtwork(): Promise<{ status: string }> {
@@ -4404,6 +4415,10 @@ class TapedeckAPI {
 	/// an attachment and the browser is better at saving one than we are.
 	logDownloadUrl(file?: string): string {
 		return `/admin/logs/download${file ? `?file=${encodeURIComponent(file)}` : ''}`;
+	}
+	/** 409 while `TAPEDECK_ARTWORK_LOOKUPS=off` keeps them off on the server. */
+	async setArtworkLookups(enabled: boolean): Promise<ArtworkLookups> {
+		return this.put('/admin/ops/artwork-lookups', { enabled });
 	}
 	async restartServer(): Promise<{ status: string; note: string }> {
 		return this.post('/admin/restart');
