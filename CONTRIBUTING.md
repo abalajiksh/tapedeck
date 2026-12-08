@@ -195,8 +195,9 @@ Some of this project's rules are written down as [Opengrep](https://github.com/o
 rules in `.opengrep/`, so a tool holds every change to them rather than a reviewer's
 memory: an HTTP client without a timeout, a source reaching the network outside its
 `Egress`, a request value spliced into SQL text, a query outside the database layer, a
-sink built outside `sinks_for_user`, the `log` crate, `history.replaceState`. Each rule's
-message says why it exists.
+sink built outside `sinks_for_user`, the `log` crate, `history.replaceState`, startup or
+`AppState` built outside `app::build` and `server::state::build`. Each rule's message
+says why it exists. `src/`, `tests/` and `web/src/` are scanned.
 
 - **Only what your PR adds counts.** Findings already on `main` are never yours.
 - **The rules come from `main`, not from your branch**, so a PR cannot loosen the rule
@@ -362,7 +363,9 @@ it. Read the top of `migrate.rs` before you add one.
 
 ```
 src/
-├── main.rs                  Init, wire everything, run
+├── main.rs                  The binary: allocator, `tapedeck openapi`, signals, exit codes
+├── lib.rs                   The library main.rs and tests/ build on (private modules)
+├── app.rs                   build(): open, run startup in order, wire; App::run(): serve, drain
 ├── config.rs                Infrastructure config (env > .env > tapedeck.toml)
 ├── models.rs                Play, AudioQuality, SignalChain, Device, Session
 ├── db/                      Storage: schema, migrations, every query
@@ -401,6 +404,7 @@ src/
 ├── report_image/            A report chapter drawn as a PNG (fonts, SVG, layout)
 ├── server/
 │   ├── mod.rs               AppState, build_app()
+│   ├── state.rs             Building AppState from a Config (the one place)
 │   ├── admin.rs             Health + log level endpoints
 │   ├── auth.rs              Session/token auth extractors (read / write / MCP)
 │   ├── ingest.rs            /1/submit-listens, /1/validate-token
@@ -451,6 +455,7 @@ src/
     └── roon.rs              Roon Core (zone subscription + poll)
 
 src/everynoise/              Every Noise map: parse, store, scrape
+tests/                       Integration tests against the library (tapedeck::build)
 assets/fonts/                Figtree + Caprasimo, embedded for report images
 openapi.yaml                 The whole API, generated; served at /api/openapi.yaml
 integrations/hugo/           Now-playing shortcode for a static site

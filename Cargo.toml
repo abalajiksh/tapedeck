@@ -20,6 +20,13 @@ postgres = []
 cjk = ["dep:lindera", "dep:pinyin"]
 default = ["cjk"]
 
+# The crate is a library (src/lib.rs) with a thin binary (src/main.rs) since
+# #94, so the HTTP layer can be built in tests. No doctests: the doc comments
+# hold untagged ``` blocks of log lines, URLs and SQL that were never Rust,
+# and the binary crate never compiled them.
+[lib]
+doctest = false
+
 [dependencies]
 # Async runtime
 tokio = { version = "1", features = ["full"] }

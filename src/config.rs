@@ -23,6 +23,20 @@ pub struct Config {
     // parts of the network this host sits on may be probed from an account,
     // and only the person running the host knows that.
     pub source_networks: Vec<String>,
+    /// Keys for the optional artist-description providers. Environment only,
+    /// as they always were: `TAPEDECK_AUDIODB_KEY`,
+    /// `TAPEDECK_APPLE_MUSIC_TOKEN`, `TAPEDECK_APPLE_MUSIC_STOREFRONT`.
+    // Read here rather than by the app builder so that building the app
+    // depends on a `Config` alone, and a test can build one without touching
+    // the process environment.
+    pub bio: BioConfig,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BioConfig {
+    pub audiodb_key: Option<String>,
+    pub apple_music_token: Option<String>,
+    pub apple_music_storefront: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -285,14 +299,48 @@ impl Config {
             TomlConfig::default()
         };
 
-        let t = toml_cfg;
+        Self::resolve(toml_cfg, &|key| env::var(key).ok())
+    }
+
+    /// A configuration that keeps everything under `dir` and reads neither
+    /// `tapedeck.toml` nor the environment: the defaults, with every file the
+    /// server writes (both SQLite databases, the genre map, uploads, the
+    /// secret key, logs) placed in that directory. For tests, which build
+    /// the app many times in one process and must not touch the working
+    /// directory or pick up the developer's `.env`.
+    ///
+    /// The scrobble database is SQLite; a Postgres build's caller sets
+    /// `database.scrobble_db_url` itself.
+    pub fn in_dir(dir: &Path) -> Self {
+        let mut c = Self::resolve(TomlConfig::default(), &|_| None);
+        let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        c.database.sqlite_path = at("tapedeck.db");
+        c.database.scrobble_db_url = format!("sqlite:{}?mode=rwc", at("scrobbles.db"));
+        c.database.everynoise_path = format!("sqlite:{}?mode=rwc", at("everynoise.db"));
+        c.database.uploads_dir = at("uploads");
+        c.secret_key_path = at("tapedeck.key");
+        c.logging.dir = at("logs");
+        c.logging.file_enabled = false;
+        c.server.host = "127.0.0.1".into();
+        c.server.port = 0;
+        c
+    }
+
+    /// The one place a setting's precedence is decided: `env` (the process
+    /// environment, which `.env` has already been loaded into) over the TOML
+    /// file over the defaults.
+    fn resolve(t: TomlConfig, env: &dyn Fn(&str) -> Option<String>) -> Self {
+        let env_or = |key: &str, default: String| env_or(env, key, default);
+        let env_or_bool = |key: &str, default: bool| env_or_bool(env, key, default);
+        let env_or_list = |key: &str, default: Vec<String>| env_or_list(env, key, default);
 
         Config {
             server: ServerConfig {
-                port: env_or_parse("PORT", env_or_parse("ADMIN_PORT", t.server.port)),
+                port: env_or_parse(env, "PORT", env_or_parse(env, "ADMIN_PORT", t.server.port)),
                 host: env_or("HOST", t.server.host),
                 trust_proxy: env_or_bool("TRUST_PROXY", t.server.trust_proxy),
                 trusted_proxy_hops: env_or_parse(
+                    env,
                     "TAPEDECK_TRUSTED_PROXY_HOPS",
                     t.server.trusted_proxy_hops,
                 )
@@ -334,12 +382,11 @@ impl Config {
                     env_or("MUSICBRAINZ_USER_AGENT", built)
                 },
                 rate_limit_per_second: env_or_parse(
+                    env,
                     "MUSICBRAINZ_RATE_LIMIT",
                     t.musicbrainz.rate_limit_per_second,
                 ),
-                postgres_url: env::var("MUSICBRAINZ_POSTGRES_URL")
-                    .ok()
-                    .or(t.musicbrainz.postgres_url),
+                postgres_url: env("MUSICBRAINZ_POSTGRES_URL").or(t.musicbrainz.postgres_url),
                 enable_postgres: env_or_bool(
                     "MUSICBRAINZ_POSTGRES_ENABLED",
                     t.musicbrainz.postgres_enabled,
@@ -362,12 +409,12 @@ impl Config {
                     t.sources.plex.libraries_block,
                 ),
             },
+            bio: BioConfig {
+                audiodb_key: env("TAPEDECK_AUDIODB_KEY"),
+                apple_music_token: env("TAPEDECK_APPLE_MUSIC_TOKEN"),
+                apple_music_storefront: env("TAPEDECK_APPLE_MUSIC_STOREFRONT"),
+            },
         }
-    }
-
-    /// Backward-compatible alias.
-    pub fn from_env() -> Self {
-        Self::load()
     }
 }
 
@@ -375,27 +422,29 @@ impl Config {
 //  Env override helpers
 // ════════════════════════════════════════════════════════════
 
-fn env_or(key: &str, default: String) -> String {
-    env::var(key).unwrap_or(default)
+type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+fn env_or(env: Env, key: &str, default: String) -> String {
+    env(key).unwrap_or(default)
 }
 
-fn env_or_parse<T: std::str::FromStr + Copy>(key: &str, default: T) -> T {
-    env::var(key).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+fn env_or_parse<T: std::str::FromStr + Copy>(env: Env, key: &str, default: T) -> T {
+    env(key).and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
-fn env_or_bool(key: &str, default: bool) -> bool {
-    match env::var(key) {
-        Ok(val) => {
+fn env_or_bool(env: Env, key: &str, default: bool) -> bool {
+    match env(key) {
+        Some(val) => {
             let v = val.to_lowercase();
             v == "true" || v == "1" || v == "yes"
         }
-        Err(_) => default,
+        None => default,
     }
 }
 
-fn env_or_list(key: &str, default: Vec<String>) -> Vec<String> {
-    match env::var(key) {
-        Ok(val) if !val.is_empty() => {
+fn env_or_list(env: Env, key: &str, default: Vec<String>) -> Vec<String> {
+    match env(key) {
+        Some(val) if !val.is_empty() => {
             val.split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect()
         }
         _ => default.into_iter().map(|s| s.to_lowercase()).collect(),

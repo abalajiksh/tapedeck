@@ -72,3 +72,80 @@ rules:
       - pattern: LastFmSink::libre_fm(...)
       - pattern: ListenBrainzSink::new(...)
 
+
+  # ── Startup (#94: lib.rs + a thin main.rs) ──
+  # The order startup runs in, and the state the HTTP layer serves from, each
+  # have one home. A second copy is how a test or a new entry point ends up
+  # serving before the first-run admin exists, or with state the binary
+  # never builds.
+
+  - id: appstate-outside-state-build
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      AppState is built in one place, server::state::build, from the Config
+      and the services app::build opened. Add the field there; a second
+      construction drifts from the one the binary serves.
+    paths:
+      exclude: ["src/server/state.rs"]
+    # A regex because Opengrep's Rust parser accepts no struct-literal
+    # pattern (`AppState { ... }` is a parse error). The lookbehinds keep the
+    # declaration and its impls out.
+    pattern-regex: '(?<!struct )(?<!impl )(?<!for )\bAppState\s*\{'
+
+  - id: startup-outside-app-build
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      Startup runs in app::build, in a fixed order, before the server accepts a
+      request: interrupted imports, the first-run admin, the old Plex row,
+      radio sessions, then the router and the engine. Call tapedeck::build (or
+      add the step there) rather than building the router, the engine or a
+      startup migration somewhere else.
+    paths:
+      exclude: ["src/app.rs", "src/db/pg_live.rs"]
+    pattern-either:
+      - pattern: build_app(...)
+      - pattern: server::build_app(...)
+      - pattern: crate::server::build_app(...)
+      - pattern: ScrobbleEngine::new(...)
+      - pattern: migrate_global_plex(...)
+      - pattern: migrations::migrate_global_plex(...)
+      - pattern: crate::db::migrations::migrate_global_plex(...)
+
+  - id: process-global-outside-init-process
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      The tracing subscriber and the source networks are process-wide and set
+      once, by app::init_process, which only the binary calls. Anywhere else
+      (a test, app::build) the second call is silently ignored. A test passes
+      LogLevelHandle::detached to build instead.
+    paths:
+      exclude: ["src/app.rs"]
+    pattern-either:
+      - pattern: init_logging(...)
+      - pattern: logging::init_logging(...)
+      - pattern: crate::logging::init_logging(...)
+      - pattern: set_networks(...)
+      - pattern: egress::set_networks(...)
+      - pattern: sources::egress::set_networks(...)
+
+  - id: env-read-outside-config
+    languages: [rust]
+    severity: WARNING
+    message: >-
+      A setting read from the environment outside config.rs. Infrastructure
+      settings belong in Config (env > .env > tapedeck.toml > default, decided
+      in Config::resolve), so the app builds from a Config alone and a test can
+      set it without touching the process environment. User-facing settings
+      belong in the UI and the database, not here at all.
+    paths:
+      exclude: ["src/config.rs"]
+    patterns:
+      - pattern-either:
+          - pattern: std::env::var(...)
+          - pattern: env::var(...)
+          - pattern: std::env::var_os(...)
+          - pattern: env::var_os(...)
+      - pattern-not-inside: mod tests { ... }

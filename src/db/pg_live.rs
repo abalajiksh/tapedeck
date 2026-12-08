@@ -211,11 +211,11 @@ mod tests {
             libraries_allow: vec![],
             libraries_block: vec![],
         };
-        crate::migrate_global_plex(&db, &plex)
+        crate::db::migrations::migrate_global_plex(&db, &plex)
             .await
             .unwrap_or_else(|e| panic!("migrate_global_plex: {e}"));
         // And a second start, which reads the row the first one wrote.
-        crate::migrate_global_plex(&db, &plex)
+        crate::db::migrations::migrate_global_plex(&db, &plex)
             .await
             .unwrap_or_else(|e| panic!("migrate_global_plex, second start: {e}"));
 
