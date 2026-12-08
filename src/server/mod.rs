@@ -42,6 +42,7 @@ pub mod reports;
 pub mod scrobbles;
 pub mod sessions;
 mod sources;
+pub(crate) mod state;
 pub mod tidal;
 mod users;
 

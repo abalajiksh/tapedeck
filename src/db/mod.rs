@@ -3900,6 +3900,7 @@ mod import;
 mod library;
 mod listens;
 mod migrate;
+pub(crate) mod migrations;
 mod notes;
 mod patch;
 mod physical;

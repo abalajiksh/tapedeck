@@ -26,9 +26,14 @@ pinned_sha256() {
     opengrep_manylinux_aarch64) echo d58d332649c347678431647661d83f151aa81a0871648228e16a5767117dff92 ;;
   esac
 }
-TARGETS=(src web/src)
+# tests/ holds the integration tests against the library (since #94). The
+# guard's list is td-pipelines resources/opengrep/scan.py: change one, change
+# the other. A target that does not exist in this checkout is skipped there
+# and here.
+TARGETS=()
 
 cd "$(git rev-parse --show-toplevel)"
+for t in src tests web/src; do [ -d "$t" ] && TARGETS+=("$t"); done
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 

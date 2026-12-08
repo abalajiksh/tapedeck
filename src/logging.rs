@@ -10,9 +10,21 @@ use tracing_subscriber::{
 #[derive(Clone)]
 pub struct LogLevelHandle {
     filter: reload::Handle<EnvFilter, Registry>,
+    // Only for a detached handle: the filter layer it reloads, kept alive
+    // here because no subscriber owns it. A handle whose layer has been
+    // dropped answers every call with an error.
+    _detached: Option<std::sync::Arc<reload::Layer<EnvFilter, Registry>>>,
 }
 
 impl LogLevelHandle {
+    /// A handle on a filter no subscriber reads: reloading it works and
+    /// changes nothing. For building the app in a test, where the global
+    /// subscriber is installed once per process or not at all.
+    pub fn detached(level: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let (layer, filter) = reload::Layer::<EnvFilter, Registry>::new(EnvFilter::try_new(level)?);
+        Ok(Self { filter, _detached: Some(std::sync::Arc::new(layer)) })
+    }
+
     /// Update the log level at runtime
     pub fn set_level(&self, level: &str) -> Result<(), String> {
         let directive = match level.to_uppercase().as_str() {
@@ -54,7 +66,7 @@ pub fn init_logging(
     let (filter_layer, reload_handle) =
         reload::Layer::<EnvFilter, Registry>::new(EnvFilter::try_new(level)?);
 
-    let handle = LogLevelHandle { filter: reload_handle };
+    let handle = LogLevelHandle { filter: reload_handle, _detached: None };
 
     // The filter layer must be part of the subscriber, otherwise every event
     // is emitted regardless of level and runtime reloads do nothing.
