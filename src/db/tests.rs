@@ -378,6 +378,20 @@ async fn never_on_gear_reads_the_chains_components() {
     assert_eq!(old, got, "the replaced json_each query answered differently");
 }
 
+/// A member with no listens yet gets zeros from the coverage queries
+/// `listening_profile` stands on, not an error: over no rows every SUM is
+/// NULL. SQLite reads that as 0 for an i64 anyway; `pg_live` holds Postgres,
+/// which would not (tapedeck-e2e #68).
+#[tokio::test]
+async fn coverage_of_an_empty_history_is_zero() {
+    let db = testdb().await;
+    let uid = db.create_user("empty", None, "pw", "user").await.unwrap();
+    let cov = db.listening_coverage(uid).await.unwrap();
+    assert_eq!((cov.plays, cov.with_mbid, cov.with_format, cov.with_quality), (0, 0, 0, 0));
+    assert_eq!((cov.first_listen, cov.last_listen), (None, None));
+    assert_eq!(db.genre_coverage(uid).await.unwrap(), (0, 0));
+}
+
 /// A grouped row's cover has to come from **one listen**.
 ///
 /// Reported 2026-08-21: a Cœur de pirate record wore a 5-CD compilation's
