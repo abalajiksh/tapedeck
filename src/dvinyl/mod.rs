@@ -122,9 +122,11 @@ pub fn parse(bytes: &[u8]) -> Result<Export, String> {
     if bytes.starts_with(b"PK\x03\x04") {
         parse_archive(bytes)
     } else {
-        let doc: Value = serde_json::from_slice(bytes).map_err(|_| {
+        let mut doc: Value = serde_json::from_slice(bytes).map_err(|_| {
             "That is neither a zip nor JSON — is it a DVinyl collection export?".to_string()
         })?;
+        // DVinyl is a JavaScript app: a whole number may be written as a float (#119).
+        crate::json_num::normalise_whole_numbers(&mut doc);
         parse_document(&doc, HashMap::new(), false)
     }
 }
@@ -133,7 +135,7 @@ fn parse_archive(bytes: &[u8]) -> Result<Export, String> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))
         .map_err(|e| format!("That zip could not be opened: {e}"))?;
 
-    let doc: Value = {
+    let mut doc: Value = {
         let f = zip.by_name("backup.json").map_err(|_| {
             "No backup.json in that zip — is it a DVinyl collection export?".to_string()
         })?;
@@ -146,6 +148,7 @@ fn parse_archive(bytes: &[u8]) -> Result<Export, String> {
         }
         serde_json::from_slice(&text).map_err(|e| format!("backup.json is not valid JSON: {e}"))?
     };
+    crate::json_num::normalise_whole_numbers(&mut doc);
     // Checked before a single image is read: an instance backup is refused
     // outright, and there is no reason to have pulled its files into memory.
     refuse_instance_backup(&doc)?;

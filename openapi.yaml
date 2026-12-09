@@ -87,7 +87,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.137.5
+  version: 0.137.6
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -20337,6 +20337,14 @@ components:
           type:
           - object
           - 'null'
+    JsonRpcId:
+      oneOf:
+      - type: string
+      - type: integer
+        format: int64
+      description: |-
+        A JSON-RPC id: a string or an integer. MCP rules out `null` on a request,
+        and an id of any other JSON type is refused rather than echoed back.
     JsonRpcRequest:
       type: object
       description: A JSON-RPC 2.0 request. One message per POST; a batch is refused.
@@ -20346,15 +20354,17 @@ components:
       properties:
         jsonrpc:
           type: string
-          description: '`2.0`.'
+          description: '`2.0`, exactly. Anything else is `400` with `-32600`.'
           example: '2.0'
+          pattern: ^2\.0$
         id:
-          type:
-          - object
-          - 'null'
-          description: |-
-            A string or an integer. Absent for a notification, which is answered
-            `202`.
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/JsonRpcId'
+            description: |-
+              A string or an integer. Absent for a notification, which is answered
+              `202`. Any other JSON (an array, an object, a fraction) is `400` with
+              `-32600`.
         method:
           type: string
           example: tools/call
@@ -20374,9 +20384,12 @@ components:
         jsonrpc:
           type: string
         id:
-          type:
-          - object
-          - 'null'
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/JsonRpcId'
+            description: |-
+              The request's own id; `null` when the request could not be read far
+              enough to have one.
         result:
           type:
           - object

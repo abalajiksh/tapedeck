@@ -1111,7 +1111,8 @@ async fn run_listenbrainz_archive(
 async fn import_feedback(db: &Database, uid: i64, jsonl: &str) -> usize {
     let mut loved = 0usize;
     for line in jsonl.lines().filter(|l| !l.trim().is_empty()) {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let Ok(mut v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        crate::json_num::normalise_whole_numbers(&mut v);
         if v["score"].as_i64() != Some(1) {
             continue;
         }
@@ -1222,7 +1223,9 @@ async fn run_scrobbler_log(
 /// detected by the whole-document parse failing, so a file that is valid JSON is
 /// never re-read line by line.
 fn parse_listens(text: &str) -> Result<Vec<ImportedListen>, String> {
-    if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
+    if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(text) {
+        // Whole numbers a JavaScript exporter wrote as floats (#119).
+        crate::json_num::normalise_whole_numbers(&mut v);
         if let Some(arr) = v
             .as_array()
             .cloned()
@@ -1243,7 +1246,8 @@ fn parse_listens(text: &str) -> Result<Vec<ImportedListen>, String> {
     let mut lines = 0usize;
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
         lines += 1;
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+        if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(line) {
+            crate::json_num::normalise_whole_numbers(&mut v);
             if let Some(p) = listen_to_play(&v) {
                 out.push(p);
             }

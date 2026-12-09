@@ -20,6 +20,7 @@ mod engine;
 mod enrich;
 mod everynoise;
 mod graphs;
+mod json_num;
 mod language;
 mod logging;
 mod lyrics;

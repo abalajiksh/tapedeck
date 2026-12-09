@@ -267,8 +267,30 @@ pub fn parse(body: &[u8], header: impl Fn(&str) -> Option<String>) -> Result<Rpc
     let Some(method) = value.get("method").and_then(Value::as_str).map(str::to_string) else {
         return Err(RpcError::new(400, INVALID_REQUEST, "Missing 'method'"));
     };
+    // JSON-RPC 2.0 is the only version, and an id is a string or an integer:
+    // an array or object id was echoed straight back into the response before
+    // (tapedeck-fuzz, 2026-12-09), where the client could not match it to
+    // anything it sent.
+    if value.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return Err(RpcError::new(400, INVALID_REQUEST, "'jsonrpc' must be \"2.0\""));
+    }
     let id = value.get("id").filter(|v| !v.is_null()).cloned();
-    let params = value.get("params").cloned().unwrap_or_else(|| json!({}));
+    if id.as_ref().is_some_and(|v| !(v.is_string() || v.is_i64() || v.is_u64())) {
+        return Err(RpcError::new(400, INVALID_REQUEST, "'id' must be a string or an integer"));
+    }
+    // MCP's params are always an object. JSON-RPC also allows an array, which
+    // no MCP method takes: a notification sent with one was accepted with 202
+    // without anything reading it (tapedeck-fuzz, 2026-12-09).
+    let mut params = match value.get("params") {
+        None | Some(Value::Null) => json!({}),
+        Some(p @ Value::Object(_)) => p.clone(),
+        Some(_) => {
+            return Err(RpcError::new(400, INVALID_REQUEST, "'params' must be an object"));
+        }
+    };
+    // A model or a JavaScript client may write `limit: 10.0`; the tools read
+    // integers, and would otherwise fall back to their default (#119).
+    crate::json_num::normalise_whole_numbers(&mut params);
 
     let version_header = header("mcp-protocol-version");
     let version = resolve_version(&method, &params, version_header.as_deref());
@@ -538,6 +560,38 @@ mod tests {
             parse(&body(json!([{ "jsonrpc": "2.0", "method": "ping" }])), modern_headers(&[]))
                 .unwrap_err();
         assert_eq!(err.code, INVALID_REQUEST);
+    }
+
+    #[test]
+    fn what_json_rpc_does_not_allow_is_refused_not_echoed() {
+        // Schemathesis sent `"id": [null, null]` and got it back in the reply.
+        for msg in [
+            json!({ "jsonrpc": "2.0", "id": [null, null], "method": "initialize" }),
+            json!({ "jsonrpc": "2.0", "id": { "a": 1 }, "method": "initialize" }),
+            json!({ "jsonrpc": "2.0", "id": 1.5, "method": "initialize" }),
+            json!({ "jsonrpc": "2.0", "id": true, "method": "initialize" }),
+            json!({ "jsonrpc": "1.0", "id": 1, "method": "initialize" }),
+            json!({ "id": 1, "method": "initialize" }),
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized", "params": [null] }),
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": "x" }),
+        ] {
+            let err = parse(&body(msg.clone()), |_| None).unwrap_err();
+            assert_eq!((err.http, err.code), (400, INVALID_REQUEST), "{msg}");
+        }
+        for id in [json!(7), json!("abc"), json!(null)] {
+            let msg = json!({ "jsonrpc": "2.0", "id": id, "method": "initialize" });
+            assert!(parse(&body(msg.clone()), |_| None).is_ok(), "{msg}");
+        }
+    }
+
+    #[test]
+    fn whole_numbers_in_params_reach_the_tools_as_integers() {
+        let msg = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "skips", "arguments": { "limit": 10.0 } },
+        });
+        let req = parse(&body(msg), |_| None).unwrap();
+        assert!(req.arguments()["limit"].is_i64(), "#119");
     }
 
     #[test]

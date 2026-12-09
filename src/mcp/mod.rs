@@ -39,6 +39,7 @@
 //! credential held by a third-party service; it may read the user's listening
 //! and add to it, and it may not manage the instance or drain it.
 
+pub mod args;
 pub mod dispatch;
 #[cfg(test)]
 mod drift;

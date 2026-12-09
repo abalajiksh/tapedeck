@@ -113,7 +113,10 @@ mine and you must say so.",
 for me to look at.",
             scope: scopes::PLAYLISTS_WRITE,
             args: &[
-                ("brief", "What the playlist is for, in my own words", true),
+                // Not required: the body falls back to "something I'd enjoy",
+                // and advertising `required` while rendering without it is a
+                // promise the server does not keep (QAmcp, 2026-12-09).
+                ("brief", "What the playlist is for, in my own words", false),
                 ("length", "Roughly how many tracks", false),
             ],
             body: |a| {

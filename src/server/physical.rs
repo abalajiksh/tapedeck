@@ -3307,7 +3307,7 @@ async fn import_shelf(
 
     // Read the manifest first — nothing is written until it parses, so a
     // truncated or unrelated zip fails before it has half-populated a shelf.
-    let shelf: Vec<serde_json::Value> = {
+    let mut shelf: Vec<serde_json::Value> = {
         let Ok(mut f) = zip.by_name("shelf.json") else {
             return err(400, "No shelf.json in that archive — is it a Tapedeck shelf export?");
         };
@@ -3321,6 +3321,10 @@ async fn import_shelf(
             Err(e) => return err(400, format!("shelf.json is not valid JSON: {e}")),
         }
     };
+    // Whole numbers written as floats, if anything but Tapedeck wrote it (#119).
+    for entry in &mut shelf {
+        crate::json_num::normalise_whole_numbers(entry);
+    }
 
     let mut report = ImportReport::default();
 
@@ -3330,7 +3334,8 @@ async fn import_shelf(
         use std::io::Read;
         let mut text = String::new();
         if f.read_to_string(&mut text).is_ok() {
-            if let Ok(doc) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(&text) {
+                crate::json_num::normalise_whole_numbers(&mut doc);
                 for g in doc.get("equipment").and_then(|v| v.as_array()).into_iter().flatten() {
                     let Some(name) = g.get("name").and_then(|v| v.as_str()) else { continue };
                     let kind = g.get("type").and_then(|v| v.as_str()).unwrap_or("other");

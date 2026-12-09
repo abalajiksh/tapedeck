@@ -26,7 +26,7 @@
 
 use axum::{
     body::{Body, Bytes},
-    extract::{FromRequest, Request},
+    extract::{rejection::JsonRejection, FromRequest, Request},
     http::{header, HeaderValue, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
@@ -97,6 +97,12 @@ pub(crate) async fn json_rejections(req: Request, next: Next) -> Response {
 /// here with a 422, after `Json` has had its say on the content type (415)
 /// and the syntax (400), so those keep their status. The refusal is plain
 /// text like axum's own, and [`json_rejections`] shapes it with the rest.
+///
+/// It is also where a whole number written as a float (`5.0`, which JSON
+/// Schema counts as an integer and JavaScript clients send) becomes an
+/// integer before serde sees it (#119, [`crate::json_num`]). A number the
+/// field still cannot hold — a fraction, or a value outside the type's range
+/// — is a **400** naming the field and the range, not serde's 422.
 pub struct JsonObject<T>(pub T);
 
 #[axum::async_trait]
@@ -119,21 +125,64 @@ where
             *r.headers_mut() = headers.clone();
             r
         };
-        if bytes.trim_ascii_start().first() != Some(&b'{') {
-            let _: Json<serde::de::IgnoredAny> = Json::from_request(again(bytes), state)
-                .await
-                .map_err(IntoResponse::into_response)?;
-            return Err(not_an_object());
-        }
-        let Json(value) = Json::<T>::from_request(again(bytes), state)
+        // `Json` reports the content type (415) and the syntax (400) first.
+        let Json(mut tree) = Json::<serde_json::Value>::from_request(again(bytes.clone()), state)
             .await
             .map_err(IntoResponse::into_response)?;
-        Ok(Self(value))
+        if !tree.is_object() {
+            return Err(not_an_object());
+        }
+        // Re-encoded only when a whole float was rewritten, so the usual body
+        // is read as sent and serde's messages keep their positions.
+        let bytes = if crate::json_num::normalise_whole_numbers(&mut tree) {
+            Bytes::from(serde_json::to_vec(&tree).map_err(|e| {
+                (StatusCode::BAD_REQUEST, format!("The body could not be read: {e}"))
+                    .into_response()
+            })?)
+        } else {
+            bytes
+        };
+        match Json::<T>::from_request(again(bytes), state).await {
+            Ok(Json(value)) => Ok(Self(value)),
+            Err(JsonRejection::JsonDataError(e)) => Err(match numeric_misfit(&e.body_text()) {
+                Some(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
+                None => e.into_response(),
+            }),
+            Err(e) => Err(e.into_response()),
+        }
     }
 }
 
 fn not_an_object() -> Response {
     (StatusCode::UNPROCESSABLE_ENTITY, "The body must be a JSON object").into_response()
+}
+
+/// A plain sentence for serde's "this number does not fit that integer".
+///
+/// After [`crate::json_num::normalise_whole_numbers`], a float that reaches an
+/// integer field is either a fraction or too large for any integer, and an
+/// integer that is refused is outside the field's type (`-1` for a `u8`). Both
+/// are a value the client can correct, so both get a 400 that says which field
+/// and what it takes (#119). Anything else keeps axum's own 422.
+///
+/// Reads axum's message, which is `Failed to deserialize the JSON body into the
+/// target type: <path>: <serde error> at line L column C`; serde's wording for
+/// these two errors has not changed since 1.0, and a test pins it.
+fn numeric_misfit(text: &str) -> Option<String> {
+    let detail = text.split_once("target type: ").map_or(text, |(_, d)| d);
+    let detail = detail.rsplit_once(" at line ").map_or(detail, |(d, _)| d);
+    let (path, rest) = match detail.split_once("invalid ") {
+        Some((p, r)) => (p.trim_end_matches(": ").trim(), r),
+        None => return None,
+    };
+    let rest = rest
+        .strip_prefix("type: floating point `")
+        .or_else(|| rest.strip_prefix("value: integer `"))?;
+    let (value, expected) = rest.split_once("`, expected ")?;
+    let (min, max) = crate::json_num::integer_range(expected.trim())?;
+    let field =
+        if path.is_empty() { "A number in the body".to_string() } else { format!("`{path}`") };
+    Some(format!("{field} must be a whole number from {min} to {max}; got {value}"))
 }
 
 /// A JSON body that may be left out, but not sent broken.
@@ -354,6 +403,87 @@ mod tests {
         assert_eq!(obj(JSON, r#"{"a":1}"#).await.0, StatusCode::OK);
         assert_eq!(obj(JSON, "\n\t {}").await.0, StatusCode::OK);
         assert_eq!(obj(JSON, "? null").await.0, StatusCode::OK);
+    }
+
+    #[derive(Deserialize)]
+    struct Nums {
+        id: i64,
+        hours: Option<u8>,
+        ids: Option<Vec<i64>>,
+        share: Option<f64>,
+    }
+
+    async fn nums(body: &str) -> (StatusCode, serde_json::Value) {
+        let mut app = Router::new()
+            .route(
+                "/n",
+                post(|super::JsonObject(b): super::JsonObject<Nums>| async move {
+                    axum::Json(serde_json::json!({
+                        "id": b.id, "hours": b.hours, "ids": b.ids, "share": b.share,
+                    }))
+                }),
+            )
+            .layer(axum::middleware::from_fn(super::json_rejections));
+        let r = Request::post("/n")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let res = app.call(r).await.unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    #[tokio::test]
+    async fn a_whole_number_sent_as_a_float_is_an_integer() {
+        // What tapedeck-fuzz sent, and what a JavaScript client can (#119).
+        let (status, json) =
+            nums(r#"{"id": -1478.0, "hours": 5.0, "ids": [39760.0, -17179869183.0], "share": 2}"#)
+                .await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+        assert_eq!(json["id"], -1478);
+        assert_eq!(json["hours"], 5);
+        assert_eq!(json["ids"], serde_json::json!([39760, -17_179_869_183i64]));
+        assert_eq!(json["share"], 2.0, "an integer still reads into an f64 field");
+        // Untouched when nothing needed rewriting.
+        assert_eq!(nums(r#"{"id": 7}"#).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_number_the_field_cannot_hold_is_a_400_that_names_it() {
+        for (body, field, range) in [
+            (r#"{"id": 1, "hours": 256}"#, "`hours`", "from 0 to 255"),
+            (r#"{"id": 1, "hours": -1}"#, "`hours`", "from 0 to 255"),
+            (r#"{"id": 1, "hours": 5.5}"#, "`hours`", "from 0 to 255"),
+            (r#"{"id": 1.3328047399237698e32}"#, "`id`", "from -9223372036854775808"),
+            (r#"{"id": 1, "ids": [1, 2.5]}"#, "`ids[1]`", "from -9223372036854775808"),
+        ] {
+            let (status, json) = nums(body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {json}");
+            let error = json["error"].as_str().unwrap_or_default();
+            assert!(error.starts_with(field) && error.contains(range), "{body}: {error}");
+        }
+        // Not a number problem: serde's own 422 stands.
+        assert_eq!(nums(r#"{"id": "seven"}"#).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(nums(r#"{"hours": 1}"#).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[test]
+    fn serdes_wording_is_what_numeric_misfit_reads() {
+        // If serde or axum reword these, the 400s above quietly become 422s again.
+        let float = serde_json::from_str::<u8>("5.5").unwrap_err().to_string();
+        assert!(float.starts_with("invalid type: floating point `5.5`, expected u8"), "{float}");
+        let int = serde_json::from_str::<u8>("300").unwrap_err().to_string();
+        assert!(int.starts_with("invalid value: integer `300`, expected u8"), "{int}");
+        assert_eq!(
+            super::numeric_misfit(
+                "Failed to deserialize the JSON body into the target type: copies: invalid type: \
+                 floating point `1.3e32`, expected usize at line 1 column 44"
+            )
+            .as_deref(),
+            Some("`copies` must be a whole number from 0 to 18446744073709551615; got 1.3e32")
+        );
+        assert_eq!(super::numeric_misfit("invalid type: string \"a\", expected i64"), None);
     }
 
     #[tokio::test]
