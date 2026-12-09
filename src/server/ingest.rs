@@ -443,7 +443,7 @@ pub async fn submit_listens(
         );
 
         let duration = info_ref.and_then(AdditionalInfo::duration_secs);
-        let track_number = info_ref.and_then(|ai| ai.track_number);
+        let track_number = info_ref.and_then(AdditionalInfo::track_number);
 
         // Pre-populate MBIDs. A submitting client puts them in `additional_info`
         // (that is what the LB submit spec says and what fooyin, Pano and
