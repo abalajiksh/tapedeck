@@ -20,7 +20,9 @@
 use serde_json::Value;
 
 /// The keywords [`check`] understands. `description` and `title` are prose.
-pub const KEYWORDS: &[&str] = &[
+/// Read only by the test that holds the catalogue to this list.
+#[cfg(test)]
+const KEYWORDS: &[&str] = &[
     "type",
     "properties",
     "required",

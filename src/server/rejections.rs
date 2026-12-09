@@ -175,14 +175,32 @@ fn numeric_misfit(text: &str) -> Option<String> {
         Some((p, r)) => (p.trim_end_matches(": ").trim(), r),
         None => return None,
     };
-    let rest = rest
-        .strip_prefix("type: floating point `")
-        .or_else(|| rest.strip_prefix("value: integer `"))?;
+    let (rest, float) = match rest.strip_prefix("type: floating point `") {
+        Some(r) => (r, true),
+        None => (rest.strip_prefix("value: integer `")?, false),
+    };
     let (value, expected) = rest.split_once("`, expected ")?;
     let (min, max) = crate::json_num::integer_range(expected.trim())?;
     let field =
         if path.is_empty() { "A number in the body".to_string() } else { format!("`{path}`") };
-    Some(format!("{field} must be a whole number from {min} to {max}; got {value}"))
+    // A whole number too large to have come through a float exactly: say why
+    // it was not read, or the message seems to refuse a value inside the range.
+    let in_range = |f: f64| {
+        min.parse::<f64>().is_ok_and(|m| f >= m) && max.parse::<f64>().is_ok_and(|m| f <= m)
+    };
+    let inexact = float
+        && value
+            .parse::<f64>()
+            .is_ok_and(|f| f.fract() == 0.0 && f.abs() > crate::json_num::MAX_EXACT && in_range(f));
+    let why = if inexact {
+        format!(
+            " (a number written as a float is read as a whole number only up to {})",
+            crate::json_num::MAX_EXACT as i64
+        )
+    } else {
+        String::new()
+    };
+    Some(format!("{field} must be a whole number from {min} to {max}; got {value}{why}"))
 }
 
 /// A JSON body that may be left out, but not sent broken.
@@ -457,6 +475,10 @@ mod tests {
             (r#"{"id": 1, "hours": 5.5}"#, "`hours`", "from 0 to 255"),
             (r#"{"id": 1.3328047399237698e32}"#, "`id`", "from -9223372036854775808"),
             (r#"{"id": 1, "ids": [1, 2.5]}"#, "`ids[1]`", "from -9223372036854775808"),
+            // One below i64::MIN, as an integer literal (tapedeck-fuzz #23):
+            // it used to round into i64::MIN and be stored.
+            (r#"{"id": -9223372036854775809}"#, "`id`", "only up to 9007199254740991"),
+            (r#"{"id": 1, "ids": [9223372036854775808]}"#, "`ids[0]`", "from -9223372036854775808"),
         ] {
             let (status, json) = nums(body).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {json}");
@@ -484,6 +506,16 @@ mod tests {
             Some("`copies` must be a whole number from 0 to 18446744073709551615; got 1.3e32")
         );
         assert_eq!(super::numeric_misfit("invalid type: string \"a\", expected i64"), None);
+        // Inside i64, but past what a float holds exactly (tapedeck-fuzz #23).
+        assert_eq!(
+            super::numeric_misfit("purchased_at: invalid type: floating point `-9.223372036854776e+18`, expected i64")
+                .as_deref(),
+            Some(
+                "`purchased_at` must be a whole number from -9223372036854775808 to 9223372036854775807; \
+                 got -9.223372036854776e+18 (a number written as a float is read as a whole number only up \
+                 to 9007199254740991)"
+            )
+        );
     }
 
     #[tokio::test]

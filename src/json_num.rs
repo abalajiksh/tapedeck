@@ -9,21 +9,26 @@
 //! Rather than a `deserialize_with` on each of the hundreds of integer fields
 //! (and on the next one somebody adds), the JSON is normalised once where it
 //! enters: [`normalise_whole_numbers`] rewrites every float with no fractional
-//! part that fits `i64` or `u64` as an integer, and everything downstream —
+//! part and at most [`MAX_EXACT`] in size as an integer, and everything downstream —
 //! derived structs, `Value::as_i64`, the MCP tools' argument helpers — sees an
 //! integer. The entry points are `server::JsonObject` (every request body),
 //! the MCP endpoint's `params`, and the file imports that parse to a `Value`.
 //!
-//! A float that is not whole, or is whole and too large for any integer type,
-//! is left alone, so the field that wanted an integer still refuses it.
+//! A float that is not whole, or is larger than [`MAX_EXACT`], is left alone,
+//! so the field that wanted an integer still refuses it (a 400 naming it).
 
 use serde_json::{Number, Value};
 
-/// 2^63: the first whole float past `i64::MAX`. (`i64::MAX as f64` rounds up to
-/// exactly this, which is why the bounds are written as powers of two.)
-const TWO_63: f64 = 9_223_372_036_854_775_808.0;
-/// 2^64: the first whole float past `u64::MAX`.
-const TWO_64: f64 = 18_446_744_073_709_551_616.0;
+/// 2^53 − 1, JavaScript's `Number.MAX_SAFE_INTEGER`: past it a float no longer
+/// holds every whole number, so it cannot say which integer was sent.
+//
+// The first version converted anything that fit i64 or u64, and Schemathesis
+// (tapedeck-fuzz #23) sent `-9223372036854775809`: an integer literal one
+// below i64::MIN, which serde_json can only hold as a float, and that float
+// rounds to exactly -2^63. It became i64::MIN and was stored — a source's poll
+// interval, a record's purchase date — where the plain i64 field had refused
+// it. A JavaScript client cannot write a larger whole number exactly anyway.
+pub const MAX_EXACT: f64 = 9_007_199_254_740_991.0;
 
 /// Rewrite, in place, every whole-numbered float in `v` as an integer.
 /// Returns whether anything changed.
@@ -46,19 +51,14 @@ pub fn normalise_whole_numbers(v: &mut Value) -> bool {
     }
 }
 
-/// The integer a float stands for, when it has no fractional part and fits.
+/// The integer a float stands for, when it has no fractional part and no
+/// rounding can have made it.
 fn whole(f: f64) -> Option<Number> {
-    if !f.is_finite() || f.fract() != 0.0 {
+    if !f.is_finite() || f.fract() != 0.0 || f.abs() > MAX_EXACT {
         return None;
     }
-    if (-TWO_63..TWO_63).contains(&f) {
-        // `-0.0` lands here and becomes `0`.
-        return Some(Number::from(f as i64));
-    }
-    if (0.0..TWO_64).contains(&f) {
-        return Some(Number::from(f as u64));
-    }
-    None
+    // `-0.0` becomes `0`.
+    Some(Number::from(f as i64))
 }
 
 /// The range of an integer type serde names in an error (`u8`, `i64`, …).
@@ -84,8 +84,8 @@ mod tests {
     #[test]
     fn whole_floats_become_integers_everywhere_in_the_tree() {
         let mut v = json!({
-            "a": 5.0, "b": -1478.0, "c": [1.0, 2.5, {"d": 9_007_199_254_740_993.0}],
-            "e": "7.0", "f": 3, "g": -0.0, "h": 1.7e9, "i": 1.2e19,
+            "a": 5.0, "b": -1478.0, "c": [1.0, 2.5, {"d": 9_007_199_254_740_991.0}],
+            "e": "7.0", "f": 3, "g": -0.0, "h": 1.7e9,
         });
         assert!(normalise_whole_numbers(&mut v));
         assert_eq!(v["a"], json!(5));
@@ -97,12 +97,11 @@ mod tests {
         assert_eq!(v["e"], json!("7.0"), "strings are not numbers");
         assert_eq!(v["g"], json!(0));
         assert_eq!(v["h"], json!(1_700_000_000));
-        assert!(v["i"].is_u64(), "beyond i64, inside u64");
     }
 
     #[test]
     fn what_no_integer_can_hold_is_left_for_the_field_to_refuse() {
-        for f in [1.3328047399237698e32, -1e19, f64::MAX] {
+        for f in [1.3328047399237698e32, -1e19, 1.2e19, f64::MAX] {
             let mut v = json!({ "n": f });
             assert!(!normalise_whole_numbers(&mut v), "{f}");
             assert!(v["n"].is_f64(), "{f}");
@@ -113,11 +112,21 @@ mod tests {
 
     #[test]
     fn the_bounds_are_exact() {
-        // i64::MIN is exactly representable; 2^63 is the first float past i64::MAX.
-        assert_eq!(whole(-TWO_63), Some(Number::from(i64::MIN)));
-        assert_eq!(whole(TWO_63), Some(Number::from(1u64 << 63)));
-        assert_eq!(whole(TWO_64), None);
+        assert_eq!(whole(MAX_EXACT), Some(Number::from(9_007_199_254_740_991i64)));
+        assert_eq!(whole(-MAX_EXACT), Some(Number::from(-9_007_199_254_740_991i64)));
+        assert_eq!(whole(MAX_EXACT + 1.0), None, "2^53 may be 2^53 + 1 rounded");
         assert_eq!(whole(f64::NAN), None);
         assert_eq!(whole(f64::INFINITY), None);
+    }
+
+    /// tapedeck-fuzz #23: an integer literal outside i64 that serde_json can
+    /// only hold as a float must not come out as i64::MIN or i64::MAX.
+    #[test]
+    fn an_integer_too_large_for_i64_is_not_rounded_into_it() {
+        for text in ["-9223372036854775809", "9223372036854775808.0", "18446744073709551616"] {
+            let mut v: Value = serde_json::from_str(&format!("{{\"n\": {text}}}")).unwrap();
+            normalise_whole_numbers(&mut v);
+            assert!(v["n"].as_i64().is_none(), "{text} became {}", v["n"]);
+        }
     }
 }
