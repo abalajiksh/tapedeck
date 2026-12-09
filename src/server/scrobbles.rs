@@ -980,7 +980,7 @@ pub struct UpdateScrobble {
     request_body = UpdateScrobble,
     responses(
         (status = 200, description = "Updated. The fresh row, so a client can re-render without a refetch.", body = EditedListen),
-        (status = 400, description = "Not one of your chains, a variant without a chain, one belonging to another chain, or an `mbid_recording` that isn't a MusicBrainz id.", body = ErrorResponse),
+        (status = 400, description = "A variant without a chain, one belonging to another chain, or an `mbid_recording` that isn't a MusicBrainz id.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
         (status = 404, response = NotFound),
@@ -1489,7 +1489,13 @@ async fn refuse_foreign_chain(
     let cid = chain_id?;
     match state.db.get_chain(user_id, cid).await {
         Ok(Some(_)) => None,
-        Ok(None) => Some(bad_request("No such signal chain")),
+        Ok(None) => Some(
+            (
+                StatusCode::NOT_FOUND,
+                Json(ErrorResponse { code: 404, error: "No such signal chain".into() }),
+            )
+                .into_response(),
+        ),
         Err(e) => Some(server_error(e.to_string())),
     }
 }
@@ -1536,6 +1542,7 @@ where
         (status = 200, description = "Applied.", body = BulkUpdated),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 404, description = "The chain is not yours.", body = ErrorResponse),
     )
 )]
 async fn bulk_set_chain(

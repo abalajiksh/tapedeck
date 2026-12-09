@@ -337,14 +337,14 @@ async fn refuse_foreign_gear(
     if let Some(cid) = chain_id {
         match state.db.get_chain(user_id, cid).await {
             Ok(Some(_)) => {}
-            Ok(None) => return Some(err(400, "No such signal chain")),
+            Ok(None) => return Some(err(404, "No such signal chain")),
             Err(e) => return Some(err(500, e.to_string())),
         }
     }
     if let Some(eid) = equipment_id {
         match state.db.get_equipment(user_id).await {
             Ok(gear) if gear.iter().any(|g| g.id == eid) => {}
-            Ok(_) => return Some(err(400, "No such equipment")),
+            Ok(_) => return Some(err(404, "No such equipment")),
             Err(e) => return Some(err(500, e.to_string())),
         }
     }
@@ -549,10 +549,10 @@ async fn lookup(
     params(("id" = String, Path)),
     responses(
         (status = 200, description = "OK.", body = DiscogsPressing),
-        (status = 400, description = "Discogs is not configured on this server.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
         (status = 502, description = "Discogs failed to answer.", body = ErrorResponse),
+        (status = 503, description = "Discogs is not configured on this server.", body = ErrorResponse),
     )
 )]
 async fn discogs_detail(
@@ -561,7 +561,7 @@ async fn discogs_detail(
     Path(id): Path<String>,
 ) -> impl IntoResponse {
     let Some(auth) = discogs_auth(&state).await else {
-        return err(400, "Discogs isn't configured on this server");
+        return err(503, "Discogs isn't configured on this server");
     };
     match release_lookup::discogs_release(&auth, &id).await {
         Ok(Some(c)) => (StatusCode::OK, Json(DiscogsPressing { candidate: c })).into_response(),
@@ -1296,9 +1296,9 @@ pub struct ApplyDurations {
     params(("id" = i64, Path)),
     responses(
         (status = 200, description = "OK.", body = DurationPreview),
-        (status = 400, description = "That record has no tracklist.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 404, description = "No such record.", body = ErrorResponse),
+        (status = 409, description = "The record has no tracklist to fill in.", body = ErrorResponse),
     )
 )]
 async fn preview_durations(
@@ -1311,7 +1311,7 @@ async fn preview_durations(
     };
     let stored: Vec<PhysicalTrack> = serde_json::from_str(&release.tracks).unwrap_or_default();
     if stored.is_empty() {
-        return err(400, "That record has no tracklist to fill in");
+        return err(409, "That record has no tracklist to fill in");
     }
     if stored.iter().all(|t| t.duration_secs.is_some()) {
         return (
@@ -2669,7 +2669,7 @@ async fn set_now_playing(
     let Some(track) =
         all.iter().find(|t| t.side.eq_ignore_ascii_case(&side) && t.position == body.position)
     else {
-        return err(400, "No such track on that side");
+        return err(404, "No such track on that side");
     };
 
     let play = Play {
@@ -2909,7 +2909,7 @@ async fn get_spin(
     responses(
         (status = 200, description = "Stored.", body = ShelfDone),
         (status = 401, response = Unauthorized),
-        (status = 404, description = "No such record.", body = ErrorResponse),
+        (status = 404, description = "No such record, or the chain or gear named is not yours.", body = ErrorResponse),
     )
 )]
 async fn put_spin(
@@ -3169,9 +3169,9 @@ async fn set_discogs(
     tag = "Shelf",
     responses(
         (status = 200, description = "Result of the check.", body = DiscogsCheck),
-        (status = 400, description = "Discogs is not configured on this server.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 403, description = "Admin only.", body = ErrorResponse),
+        (status = 503, description = "Discogs is not configured on this server.", body = ErrorResponse),
     )
 )]
 async fn test_discogs(State(state): State<Arc<AppState>>, user: AuthUser) -> impl IntoResponse {
@@ -3179,7 +3179,7 @@ async fn test_discogs(State(state): State<Arc<AppState>>, user: AuthUser) -> imp
         return err(403, "Admin only");
     }
     let Some(auth) = discogs_auth(&state).await else {
-        return err(400, "Discogs isn't configured on this server");
+        return err(503, "Discogs isn't configured on this server");
     };
     match release_lookup::discogs_verify(&auth).await {
         Ok(()) => (
