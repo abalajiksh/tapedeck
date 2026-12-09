@@ -3344,7 +3344,12 @@ impl Database {
                     None,
                     Some("Shared Spool"),
                     None,
-                    ListenDisposition { imported: !relay, skipped: false, skip_unknown: false },
+                    ListenDisposition {
+                        imported: !relay,
+                        skipped: false,
+                        skip_unknown: false,
+                        short: false,
+                    },
                 )
                 .await?;
                 // The same two stamps the other deck's own copy got. Company

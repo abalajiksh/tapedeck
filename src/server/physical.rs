@@ -2420,7 +2420,12 @@ async fn play_side(
                 // filed so nothing else does. This used to be an UPDATE after
                 // the insert, which left the row briefly `'pending'` — long
                 // enough for a flush tick to forward a skip.
-                ListenDisposition { imported: false, skipped: was_skipped, skip_unknown: false },
+                ListenDisposition {
+                    imported: false,
+                    skipped: was_skipped,
+                    skip_unknown: false,
+                    short: false,
+                },
             )
             .await
         {

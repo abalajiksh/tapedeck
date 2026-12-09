@@ -755,6 +755,18 @@ pub async fn submit_listens(
                     && !import_is_live(&body.listen_type, timestamp, now, imports_are_live),
                 skipped: info_ref.is_some_and(AdditionalInfo::was_skipped),
                 skip_unknown: info_ref.is_some_and(AdditionalInfo::skip_unreadable),
+                short: false,
+            };
+            // `save_scrobble` decides `short` itself; the preview asks it the
+            // same way, so "stored only" is said about the same listens.
+            let disposition = ListenDisposition {
+                short: disposition.status() == "pending"
+                    && state
+                        .db
+                        .holds_back_short(user.user_id, play.duration)
+                        .await
+                        .unwrap_or(false),
+                ..disposition
             };
             // Both dedup rules are read-only, so the preview can answer the
             // question a client most often has — "will this be swallowed?" —
@@ -886,6 +898,7 @@ pub async fn submit_listens(
                         && !import_is_live(&body.listen_type, timestamp, now, imports_are_live),
                     skipped: info_ref.is_some_and(AdditionalInfo::was_skipped),
                     skip_unknown: info_ref.is_some_and(AdditionalInfo::skip_unreadable),
+                    short: false,
                 };
 
                 match state

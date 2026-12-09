@@ -21198,7 +21198,9 @@ components:
             `pending` is queued for forwarding, `synced` has been forwarded, and
             `imported` is stored only and will never be forwarded. Both an import
             and a skip land as `imported` — forwarding either would put a wrong
-            scrobble on a permanent public record.
+            scrobble on a permanent public record. So does a track of 30 seconds or
+            less, unless the listener set `forward_short_tracks`: it is counted
+            like any other listen, but not forwarded.
 
             There is no `sent` and no `failed`. A delivery that fails stays
             `pending` and is retried, and which sinks it has already reached is in
@@ -25358,6 +25360,9 @@ components:
         scrobble_threshold_secs:
           type: integer
           description: …or this many seconds, whichever comes first, 10–3600.
+        forward_short_tracks:
+          type: boolean
+          description: 'Forward listens of tracks 30 seconds or shorter to Last.fm, ListenBrainz and Libre.fm. `false` when unset: such a listen is counted here but stored only, as Last.fm scrobbles a track only when it is longer than 30 seconds.'
         rating_scale:
           type: string
           description: The scale `rating_love_threshold` is written on. Set by `POST /api/v1/ratings/apply`.

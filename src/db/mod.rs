@@ -61,7 +61,9 @@ pub struct ScrobbleRecord {
     /// `pending` is queued for forwarding, `synced` has been forwarded, and
     /// `imported` is stored only and will never be forwarded. Both an import
     /// and a skip land as `imported` — forwarding either would put a wrong
-    /// scrobble on a permanent public record.
+    /// scrobble on a permanent public record. So does a track of 30 seconds or
+    /// less, unless the listener set `forward_short_tracks`: it is counted
+    /// like any other listen, but not forwarded.
     ///
     /// There is no `sent` and no `failed`. A delivery that fails stays
     /// `pending` and is retried, and which sinks it has already reached is in
