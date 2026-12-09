@@ -3440,8 +3440,11 @@ paths:
       summary: Export your listens.
       description: |-
         Session-only. Your whole history, newest first, streamed in pages so a
-        large one cannot exhaust the server's memory. JSON by default — an array of
-        `Listen`, the shape the importer reads back — or CSV with
+        large one cannot exhaust the server's memory. Skipped listens are in it too,
+        with `skipped: true`: they are stored though never counted (CSV leaves them
+        out, having no column to mark one with). JSON by default
+        — an array of `Listen`, the shape the importer reads back with its length,
+        credits, identifiers and audio format — or CSV with
         `title,artist,album,format,chain,mbid,time`.
       operationId: export
       parameters:
@@ -21137,6 +21140,7 @@ components:
       - source_id
       - source_name
       - status
+      - skipped
       properties:
         id:
           type: integer
@@ -21503,6 +21507,12 @@ components:
             The listen's `additional_info` object exactly as the client sent it,
             as JSON text: every key, including those with no column of their own.
             Null for polled listens and for anything stored before v0.137.4.
+        skipped:
+          type: boolean
+          description: |-
+            A skip: stored, never counted, never forwarded. Only the backup export
+            and a single listen read by id ever return one; every list of listens
+            leaves skips out.
     ListenPage:
       type: object
       description: A page of the history, newest first.

@@ -36,8 +36,11 @@ enum Phase {
 /// Export your listens.
 ///
 /// Session-only. Your whole history, newest first, streamed in pages so a
-/// large one cannot exhaust the server's memory. JSON by default — an array of
-/// `Listen`, the shape the importer reads back — or CSV with
+/// large one cannot exhaust the server's memory. Skipped listens are in it too,
+/// with `skipped: true`: they are stored though never counted (CSV leaves them
+/// out, having no column to mark one with). JSON by default
+/// — an array of `Listen`, the shape the importer reads back with its length,
+/// credits, identifiers and audio format — or CSV with
 /// `title,artist,album,format,chain,mbid,time`.
 #[utoipa::path(
     get,
@@ -87,7 +90,10 @@ async fn export(
                     // handed over a well-formed file missing every listen
                     // after `off`: a backup that looks complete and is not.
                     let page = match db
-                        .get_recent_scrobbles(uid, PAGE, off, None, None, None, None, None, None)
+                        // Every stored listen, skips included and marked
+                        // `skipped`: a backup holds what is stored, not only
+                        // what is counted (#133).
+                        .export_page(uid, PAGE, off)
                         .await
                     {
                         Ok(p) => p,
@@ -105,6 +111,12 @@ async fn export(
                     let mut buf = String::new();
                     let mut first = first;
                     for r in &page {
+                        // CSV has no column to mark a skip with, and a row
+                        // there reads as a listen, so it keeps leaving them
+                        // out. JSON is the backup.
+                        if csv_fmt && r.skipped {
+                            continue;
+                        }
                         if csv_fmt {
                             buf.push_str(&format!(
                                 "{},{},{},{},{},{},{}\n",

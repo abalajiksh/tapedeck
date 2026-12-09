@@ -315,7 +315,8 @@ impl ScrobbleThreshold {
 /// ever forwarded, which is a safety question, and burying provenance in it
 /// would make a field with no consequences share a home with fields that have
 /// permanent ones.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+// Not PartialEq: `AudioQuality` is not, and nothing compares two of these.
+#[derive(Debug, Clone, Default)]
 pub struct ImportProvenance {
     /// The app the listen was played in, when the export names it. Falls back
     /// to `"import"` — what every imported row said before this existed.
@@ -351,6 +352,11 @@ pub struct ImportProvenance {
     /// played from, read from the listen's `additional_info` the same way the
     /// live API reads it.
     pub client: ClientReport,
+    /// The audio format, when the file says it: Tapedeck's own export does,
+    /// and a backup restored without it lost every listen's format (#132).
+    /// Written onto the row's blanks only, like everything else an import
+    /// brings to a listen already held.
+    pub quality: Option<AudioQuality>,
 }
 
 /// What a client said about where a listen was played, out of ListenBrainz's

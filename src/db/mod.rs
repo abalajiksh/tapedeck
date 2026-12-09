@@ -202,6 +202,13 @@ pub struct ScrobbleRecord {
     /// Null for polled listens and for anything stored before v0.137.4.
     #[sqlx(default)]
     pub additional_info: Option<String>,
+    /// A skip: stored, never counted, never forwarded. Only the backup export
+    /// and a single listen read by id ever return one; every list of listens
+    /// leaves skips out.
+    // `sqlx(default)` for a query that names its columns; every reader of this
+    // struct is `SELECT *` today.
+    #[sqlx(default)]
+    pub skipped: bool,
 }
 
 /// The `scrobbles` columns a [`crate::models::ClientReport`] fills, all TEXT.
