@@ -87,7 +87,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.137.4
+  version: 0.137.5
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -508,7 +508,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/CreateTokenResponse'
         '400':
-          description: An empty name, or a chain that is not the owner's.
+          description: An empty name.
           content:
             application/json:
               schema:
@@ -522,7 +522,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: No user has that `user_id`.
+          description: No user has that `user_id`, or the default chain is not theirs.
           content:
             application/json:
               schema:
@@ -836,7 +836,11 @@ paths:
 
         `additional_info` is free-form and **no field in it can fail a
         submission**: an unusable value costs that field and the listen is still
-        stored. Unknown keys are ignored.
+        stored. Unknown keys are ignored. The one field that costs more than
+        itself is `skipped`, because it decides forwarding: a value that is
+        neither a yes nor a no keeps the listen, counted as played, but holds it
+        back from Last.fm / ListenBrainz / Libre.fm and reports it in `rejected`
+        with `kept: true`.
       operationId: submit_listens
       parameters:
       - name: dry_run
@@ -1327,11 +1331,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Ok'
         '400':
-          description: Not one of your chains.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1517,7 +1517,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/EditedListen'
         '400':
-          description: Not one of your chains, a variant without a chain, one belonging to another chain, or an `mbid_recording` that isn't a MusicBrainz id.
+          description: A variant without a chain, one belonging to another chain, or an `mbid_recording` that isn't a MusicBrainz id.
           content:
             application/json:
               schema:
@@ -1709,6 +1709,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: The chain is not yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -2853,7 +2859,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/OneSession'
         '400':
-          description: Not one of your chains, a variant of another chain, or a variant without a chain.
+          description: A variant of another chain, or a variant without a chain.
           content:
             application/json:
               schema:
@@ -2894,6 +2900,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: A session is not yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -2938,6 +2950,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: That listen is not in this session, or is already its first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -4966,15 +4984,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/AlbumPage'
         '400':
-          description: That entity is not an album.
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such entity, or it is not an album.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
       security:
       - apiToken:
         - read
@@ -5019,15 +5037,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/AlbumTracklist'
         '400':
-          description: That entity is not an album.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          description: No matching release, or no such album.
+          description: No such entity, it is not an album, or no matching release.
           content:
             application/json:
               schema:
@@ -5065,15 +5079,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/ArtistPage'
         '400':
-          description: That entity is not an artist.
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such entity, or it is not an artist.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
       security:
       - apiToken:
         - read
@@ -5109,15 +5123,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/Dossier'
         '400':
-          description: That entity is not an artist.
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such entity, or it is not an artist.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
       security:
       - apiToken:
         - read
@@ -6114,6 +6128,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: The chain, or gear an override names, is not yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -6397,7 +6417,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Ok'
         '400':
-          description: '`chain_id` absent, or not one of your chains.'
+          description: '`chain_id` absent.'
           content:
             application/json:
               schema:
@@ -6579,13 +6599,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/Ok'
         '400':
-          description: '`chain_id` absent, not one of your chains, or `chain_variant_id` not a setup of it.'
+          description: '`chain_id` absent, or `chain_variant_id` not a setup of it.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: The chain or gear named is not yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -6665,6 +6691,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: The chain is not yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -6697,6 +6729,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: The gear is not yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -6837,6 +6875,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: A built-in room cannot be deleted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     patch:
       tags:
       - Chains
@@ -6873,7 +6917,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: You already have a room with that name.
+          description: A built-in room, or a name you already use.
           content:
             application/json:
               schema:
@@ -7036,6 +7080,18 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Either chain is not yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The two chains differ at more than one step, or are wired the same.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -7110,6 +7166,18 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such chain, or the route names gear that isn't yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: At a friend's has no route.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -7141,6 +7209,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: The chain is not yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -7245,6 +7319,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No such entity or listen.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -7468,6 +7548,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No such entity or listen.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       security:
       - sessionCookie: []
       - apiToken:
@@ -7615,6 +7701,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No such entity or listen.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -8019,16 +8111,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AmaiTest'
-        '400':
-          description: Not configured on this server.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: Admin only.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: AudioMuse-AI is not configured on this server.
           content:
             application/json:
               schema:
@@ -8079,7 +8171,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/AmaiCoverage'
         '400':
-          description: Not configured, or there are no listens to measure.
+          description: There are no listens to measure.
           content:
             application/json:
               schema:
@@ -8088,6 +8180,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: Admin only.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: AudioMuse-AI is not configured on this server.
           content:
             application/json:
               schema:
@@ -8793,6 +8891,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: 'Not a service Tapedeck forwards to: `lastfm`, `librefm` or `listenbrainz`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/connections/listenbrainz:
     put:
       tags:
@@ -9731,7 +9835,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ScrapeStarted'
         '400':
-          description: No admin contact set, or an unknown tier.
+          description: An unknown tier.
           content:
             application/json:
               schema:
@@ -9741,7 +9845,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          description: A scrape is already running, or `pages` was asked for before the map.
+          description: A scrape is already running, `pages` was asked for before the map, or no admin contact is set.
           content:
             application/json:
               schema:
@@ -10450,13 +10554,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/Approved'
         '400':
-          description: invalid_client, invalid_request or invalid_target.
+          description: invalid_request or invalid_target.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/OAuthError'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: 'invalid_client: no client is registered with that `client_id`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
         '415':
           $ref: '#/components/responses/OAuthInvalidRequest'
         '422':
@@ -10488,13 +10598,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/Approved'
         '400':
-          description: invalid_client or invalid_request.
+          description: invalid_request.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/OAuthError'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: 'invalid_client: no client is registered with that `client_id`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
         '415':
           $ref: '#/components/responses/OAuthInvalidRequest'
         '422':
@@ -10729,17 +10845,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/DiscogsPressing'
         '400':
-          description: Discogs is not configured on this server.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '502':
           description: Discogs failed to answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Discogs is not configured on this server.
           content:
             application/json:
               schema:
@@ -10863,16 +10981,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DiscogsCheck'
-        '400':
-          description: Discogs is not configured on this server.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: Admin only.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Discogs is not configured on this server.
           content:
             application/json:
               schema:
@@ -10962,7 +11080,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          description: No such record.
+          description: No such record, or the chain or gear named is not yours.
           content:
             application/json:
               schema:
@@ -11400,15 +11518,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/DurationPreview'
         '400':
-          description: That record has no tracklist.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
           description: No such record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The record has no tracklist to fill in.
           content:
             application/json:
               schema:
@@ -11916,6 +12036,12 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '503':
+          description: 'No station list: no broadcaster could be reached. Try again in a minute.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       security:
       - apiToken:
         - write
@@ -12448,6 +12574,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: The chain is not yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -13014,15 +13146,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/PatchRequested'
         '400':
-          description: A deck cannot patch into itself.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
           description: No such deck on this instance.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: You cannot patch into your own deck.
           content:
             application/json:
               schema:
@@ -13759,9 +13893,10 @@ paths:
         be settable once, at the start — which is the moment you know least
         about an evening.
 
-        `title` and `notes` distinguish absent from null: an absent field is
-        left alone and an explicit null clears it. A body naming none of the
-        three is a 400 rather than a no-op reported as success.
+        Every field distinguishes absent from null: an absent field is left
+        alone and an explicit null clears it (for `guests`, the same as `[]`).
+        A body naming none of the three is a 400 rather than a no-op reported
+        as success.
 
         Changing `guests` does **not** rewrite the company on plays already
         fanned out. Those snapshots were accurate when they were taken.
@@ -14633,12 +14768,13 @@ components:
         skipped:
           type:
           - boolean
+          - integer
+          - string
           - 'null'
           description: |-
-            The track was skipped rather than played through. Stored, excluded
-            from every count, and **never forwarded** — a forwarded skip is a wrong
-            scrobble on a permanent record. Top level of `additional_info`; there
-            is no `tapedeck_skipped`.
+            The track was skipped rather than played through. Stored, excluded from every count, and **never forwarded** — a forwarded skip is a wrong scrobble on a permanent record. Top level of `additional_info`; there is no `tapedeck_skipped`.
+
+            `true` / `false`, `1` / `0`, or the same as a string (`"true"`, `"False"`, `"1"`). Any other value cannot be read as a yes or a no: the listen is still stored and counted as played, but it is **not forwarded**, and it comes back in `rejected` with `kept: true` so the client can fix the field.
         listened_ms:
           type:
           - integer
@@ -26700,6 +26836,7 @@ components:
       required:
       - index
       - reason
+      - kept
       properties:
         index:
           type: integer
@@ -26709,6 +26846,13 @@ components:
           minimum: 0
         reason:
           type: string
+        kept:
+          type: boolean
+          description: |-
+            The listen was stored anyway (or already held) and only part of it
+            was refused — today, an `additional_info.skipped` that is neither a yes
+            nor a no, which keeps the listen but stops it being forwarded. Either
+            way, do not resend it.
     RelayedApplied:
       type: object
       description: What the repair did.
@@ -30105,7 +30249,9 @@ components:
           - 'null'
           items:
             type: string
-          description: Names of people in the room with no account here. Replaces the list.
+          description: |-
+            Names of people in the room with no account here. Replaces the list;
+            `null` or `[]` clears it.
       additionalProperties: false
       minProperties: 1
     SpoolEnded:
@@ -30853,9 +30999,10 @@ components:
           items:
             $ref: '#/components/schemas/RejectedListen'
           description: |-
-            Could not be stored and **must not be retried** — malformed client
-            data, so resending changes nothing. Always present, empty when nothing
-            was rejected; an absent key would be ambiguous.
+            Malformed client data that **must not be retried** — resending
+            changes nothing. Always present, empty when nothing was rejected; an
+            absent key would be ambiguous. Most entries were not stored; one with
+            `kept: true` was, and is also counted in `accepted` or `duplicate`.
     SubmitOutcome:
       oneOf:
       - $ref: '#/components/schemas/SubmitListensResponse'

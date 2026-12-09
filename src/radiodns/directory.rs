@@ -43,6 +43,19 @@ pub const ARD: &[(&str, &str, &str)] = &[
 /// Pi should not fetch 400 KB of XML every time someone opens the page.
 const TTL: Duration = Duration::from_secs(24 * 3600);
 
+/// How soon to try again after a fetch that found **no** station at all and
+/// had no earlier list to fall back on (#125). Such a result is never fresh:
+/// kept for the whole `TTL`, one fetch made before the network came up (a Pi
+/// that boots faster than its router) left the Radio page empty for a day.
+const EMPTY_RETRY: Duration = Duration::from_secs(60);
+
+/// How long one broadcaster may take, DNS included. The fetch holds the cache
+/// lock, so every request that needs the list waits on the slowest of the
+/// nine; with no network the resolver's own retries took 15 s (#125). An
+/// SI.xml is ~56 KB, so a broadcaster that needs longer is dropped for this
+/// round, as one that answers with an error already is.
+const BROADCASTER_WAIT: Duration = Duration::from_secs(8);
+
 /// An internet stream a station publishes — what the tuner reads track names
 /// from.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -190,7 +203,11 @@ pub fn stations_from(
 
 #[derive(Default)]
 struct Cached {
-    at: Option<Instant>,
+    /// When the list goes stale. A deadline rather than the fetch time: the
+    /// retries below are shorter than `TTL`, and back-dating an `Instant` by
+    /// most of a day underflows on a host that booted less recently than
+    /// that — `Instant` counts from boot on Linux, and a Pi reboots.
+    until: Option<Instant>,
     stations: Arc<Vec<DirectoryStation>>,
 }
 
@@ -208,23 +225,37 @@ impl Directory {
         // Held across the fetch on purpose: two people opening the page at
         // once should cost one round of requests, not two.
         let mut cache = self.cache.lock().await;
-        if cache.at.is_some_and(|at| at.elapsed() < TTL) {
+        if cache.until.is_some_and(|until| Instant::now() < until) {
             return cache.stations.clone();
         }
         let fresh = fetch_all().await;
-        if fresh.is_empty() && !cache.stations.is_empty() {
-            warn!("📻 Could not refresh the station list; keeping the one from earlier");
-            // Try again in an hour rather than on every request.
-            cache.at = Some(Instant::now() - TTL + Duration::from_secs(3600));
+        let had = !cache.stations.is_empty();
+        cache.until = Some(Instant::now() + keep_for(!fresh.is_empty(), had));
+        if fresh.is_empty() {
+            if had {
+                warn!("📻 Could not refresh the station list; keeping the one from earlier");
+            } else {
+                warn!("📻 Could not fetch the station list; trying again in a minute");
+            }
             return cache.stations.clone();
         }
         cache.stations = Arc::new(fresh);
-        cache.at = Some(Instant::now());
         cache.stations.clone()
     }
 
     pub async fn find(&self, id: &str) -> Option<DirectoryStation> {
         self.stations().await.iter().find(|s| s.id == id).cloned()
+    }
+}
+
+/// How long a fetch's outcome stands. Nothing at all is never a list to keep
+/// for a day: with an older list that one is kept and retried in an hour, and
+/// with none the next try is a minute away, not tomorrow (#125).
+fn keep_for(found_some: bool, had_some: bool) -> Duration {
+    match (found_some, had_some) {
+        (true, _) => TTL,
+        (false, true) => Duration::from_secs(3600),
+        (false, false) => EMPTY_RETRY,
     }
 }
 
@@ -235,13 +266,18 @@ async fn fetch_all() -> Vec<DirectoryStation> {
     let client = super::client(egress);
     let jobs = ARD.iter().map(|(fqdn, provider, region)| {
         let client = client.clone();
-        async move {
+        let fetch = async move {
             let base = super::spi_server(fqdn).await.map_err(|e| e.to_string())?;
             let si = super::service_information(&client, egress, &base)
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| format!("{fqdn} has no SI.xml"))?;
             Ok::<_, String>(stations_from(&si, fqdn, provider, region))
+        };
+        async move {
+            tokio::time::timeout(BROADCASTER_WAIT, fetch)
+                .await
+                .unwrap_or_else(|_| Err(format!("no answer in {}s", BROADCASTER_WAIT.as_secs())))
         }
     });
     let mut out: Vec<DirectoryStation> = Vec::new();
@@ -267,6 +303,16 @@ async fn fetch_all() -> Vec<DirectoryStation> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #125: a fetch that found nothing, with nothing before it, is retried in
+    /// a minute; it used to stand for the whole day.
+    #[test]
+    fn an_empty_station_list_is_never_kept_for_a_day() {
+        assert_eq!(keep_for(false, false), EMPTY_RETRY);
+        assert!(keep_for(false, true) < TTL);
+        assert_eq!(keep_for(true, false), TTL);
+        assert_eq!(keep_for(true, true), TTL);
+    }
 
     #[test]
     fn a_real_si_document_becomes_pickable_stations() {

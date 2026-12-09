@@ -967,6 +967,15 @@ impl Database {
         into: i64,
         from: i64,
     ) -> Result<Result<FoldOutcome, String>, sqlx::Error> {
+        // Both chains first: a chain that is not the caller's is "no such
+        // chain" (404), not "they differ" (409), which is what a missing one
+        // used to read as because it is never a candidate.
+        let Some(base) = self.get_chain(user_id, into).await? else {
+            return Ok(Err("No such chain".into()));
+        };
+        let Some(other) = self.get_chain(user_id, from).await? else {
+            return Ok(Err("No such chain".into()));
+        };
         let Some(m) = self.merge_candidates(user_id).await?.into_iter().find(|m| {
             (m.chain_id == into && m.other_chain_id == from)
                 || (m.chain_id == from && m.other_chain_id == into)
@@ -974,12 +983,6 @@ impl Database {
             return Ok(Err("Those two chains differ at more than one step, or at the \
                            player. Only a chain that swaps one box can become an option."
                 .into()));
-        };
-        let Some(base) = self.get_chain(user_id, into).await? else {
-            return Ok(Err("No such chain".into()));
-        };
-        let Some(other) = self.get_chain(user_id, from).await? else {
-            return Ok(Err("No such chain".into()));
         };
         let pos = m.position;
         let eq = other.components[pos as usize].equipment_id.unwrap_or_default();

@@ -141,15 +141,19 @@ pub struct ListenDisposition {
     /// Stored so skip-rate analytics has something real to count, excluded
     /// from every count, and never forwarded.
     pub skipped: bool,
+    /// The client sent a skip flag that could not be read as a yes or a no.
+    /// Counted as played — it may well have been — but never forwarded,
+    /// because it may equally have been a skip.
+    pub skip_unknown: bool,
 }
 
 impl ListenDisposition {
-    pub const LIVE: Self = Self { imported: false, skipped: false };
+    pub const LIVE: Self = Self { imported: false, skipped: false, skip_unknown: false };
 
     /// `'pending'` only for a live, played-through listen; everything else is
     /// filed as already-delivered so the flush loop leaves it alone.
     pub fn status(&self) -> &'static str {
-        if self.imported || self.skipped {
+        if self.imported || self.skipped || self.skip_unknown {
             "imported"
         } else {
             "pending"
@@ -1059,6 +1063,20 @@ impl PublicNpFields {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a live, played-through listen with a readable skip flag is ever
+    /// forwarded. An unreadable flag may have been a skip.
+    #[test]
+    fn only_a_clean_live_listen_is_pending() {
+        assert_eq!(ListenDisposition::LIVE.status(), "pending");
+        for d in [
+            ListenDisposition { imported: true, ..ListenDisposition::LIVE },
+            ListenDisposition { skipped: true, ..ListenDisposition::LIVE },
+            ListenDisposition { skip_unknown: true, ..ListenDisposition::LIVE },
+        ] {
+            assert_eq!(d.status(), "imported", "{d:?}");
+        }
+    }
 
     /// What a client says about where it played is kept, and a link is only
     /// ever an http(s) address (#105).

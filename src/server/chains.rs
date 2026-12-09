@@ -275,6 +275,7 @@ async fn list_variants(
         (status = 200, description = "Created.", body = VariantId),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 404, description = "The chain, or gear an override names, is not yours.", body = ErrorResponse),
     )
 )]
 async fn create_variant(
@@ -289,7 +290,7 @@ async fn create_variant(
     // default chain, and the only id in this body that names something owned.
     match state.db.get_chain(user.user_id, body.chain_id).await {
         Ok(Some(_)) => {}
-        Ok(None) => return bad("No such signal chain"),
+        Ok(None) => return not_found("No such signal chain"),
         Err(e) => return internal(e),
     }
     if let Err(e) = check_gear(&state, user.user_id, &body.overrides).await {
@@ -492,7 +493,7 @@ async fn fold_chain(
         // The refusals are all things the operator can act on — a variant of
         // the wrong chain, a name already taken, a chain carrying variants of
         // its own — so they are 400s naming the reason rather than a 500.
-        Ok(Err(why)) => bad(&why),
+        Ok(Err(why)) => db_refused(&why),
         Ok(Ok(out)) => (StatusCode::OK, Json::<FoldOutcome>(out)).into_response(),
         Err(e) => internal(e),
     }
@@ -513,7 +514,7 @@ async fn check_gear(
             if wanted.iter().all(|w| gear.iter().any(|g| g.id == *w)) {
                 Ok(())
             } else {
-                Err(bad("A variant names equipment that isn't yours"))
+                Err(not_found("A variant names equipment that isn't yours"))
             }
         }
         Err(e) => Err(internal(e)),
@@ -525,6 +526,27 @@ fn bad(msg: &str) -> axum::response::Response {
 }
 fn not_found(msg: &str) -> axum::response::Response {
     (StatusCode::NOT_FOUND, Json(ErrorResponse { code: 404, error: msg.into() })).into_response()
+}
+fn conflict(msg: &str) -> axum::response::Response {
+    (StatusCode::CONFLICT, Json(ErrorResponse { code: 409, error: msg.into() })).into_response()
+}
+
+/// A refusal the database layer worded (`Ok(Err(why))`). Most are about the
+/// request itself and stay 400; a chain or gear that is not the caller's is a
+/// 404, and a chain that cannot take this change as it stands is a 409. Decided
+/// here, once, because the status is what a client branches on and the db
+/// functions answer in words.
+fn db_refused(why: &str) -> axum::response::Response {
+    if why == "No such chain" || why.ends_with("isn't yours") {
+        not_found(why)
+    } else if why.starts_with("Those two chains differ")
+        || why.starts_with("That chain is wired the same")
+        || why.starts_with("At a friend's has no route")
+    {
+        conflict(why)
+    } else {
+        bad(why)
+    }
 }
 fn internal(e: sqlx::Error) -> axum::response::Response {
     (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse { code: 500, error: e.to_string() }))
@@ -867,7 +889,7 @@ where
     request_body = SetDeviceChainRequest,
     responses(
         (status = 200, description = "Updated. `status` is `ok`.", body = OkResponse),
-        (status = 400, description = "`chain_id` absent, or not one of your chains.", body = ErrorResponse),
+        (status = 400, description = "`chain_id` absent.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
     )
@@ -884,13 +906,7 @@ async fn set_device_chain(
     if let Some(cid) = chain_id {
         match state.db.get_chain(user.user_id, cid).await {
             Ok(Some(_)) => {}
-            _ => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(ErrorResponse { code: 400, error: "Unknown signal chain".into() }),
-                )
-                    .into_response()
-            }
+            _ => return not_found("Unknown signal chain"),
         }
     }
     match state.db.set_device_default_chain(user.user_id, id, chain_id).await {
@@ -1198,8 +1214,9 @@ pub struct SetBindingRequest {
     request_body = SetBindingRequest,
     responses(
         (status = 200, description = "Saved. `status` is `ok`.", body = OkResponse),
-        (status = 400, description = "`chain_id` absent, not one of your chains, or `chain_variant_id` not a setup of it.", body = ErrorResponse),
+        (status = 400, description = "`chain_id` absent, or `chain_variant_id` not a setup of it.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
+        (status = 404, description = "The chain or gear named is not yours.", body = ErrorResponse),
     )
 )]
 async fn set_binding(
@@ -1217,7 +1234,7 @@ async fn set_binding(
     if let Some(cid) = chain_id {
         match state.db.get_chain(user.user_id, cid).await {
             Ok(Some(_)) => {}
-            Ok(None) => return bad("Unknown signal chain"),
+            Ok(None) => return not_found("Unknown signal chain"),
             Err(e) => return internal(e),
         }
     }
@@ -1238,7 +1255,7 @@ async fn set_binding(
         Some(eq) => {
             match state.db.owns_equipment(user.user_id, eq).await {
                 Ok(true) => {}
-                Ok(false) => return bad("Unknown gear"),
+                Ok(false) => return not_found("Unknown gear"),
                 Err(e) => return internal(e),
             }
             state
@@ -1376,6 +1393,7 @@ pub struct SpoolFiled {
         (status = 200, description = "Filed.", body = SpoolFiled),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 404, description = "The chain is not yours.", body = ErrorResponse),
     )
 )]
 async fn file_spool(
@@ -1387,7 +1405,7 @@ async fn file_spool(
         Ok(Ok((moved, chain_id))) => {
             (StatusCode::OK, Json(SpoolFiled { moved, chain_id })).into_response()
         }
-        Ok(Err(why)) => bad(&why),
+        Ok(Err(why)) => db_refused(&why),
         Err(e) => internal(e),
     }
 }
@@ -1425,6 +1443,8 @@ pub struct SaveRouteRequest {
         (status = 200, description = "Saved.", body = RouteSaved),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 404, description = "No such chain, or the route names gear that isn't yours.", body = ErrorResponse),
+        (status = 409, description = "At a friend's has no route.", body = ErrorResponse),
     )
 )]
 async fn save_route(
@@ -1440,7 +1460,7 @@ async fn save_route(
     };
     match state.db.save_route(user.user_id, id, &body.components, keep).await {
         Ok(Ok(out)) => (StatusCode::OK, Json(out)).into_response(),
-        Ok(Err(why)) => bad(&why),
+        Ok(Err(why)) => db_refused(&why),
         Err(e) => internal(e),
     }
 }
@@ -1560,6 +1580,8 @@ pub struct MergeRequest {
         (status = 200, description = "Merged. The counts are what moved.", body = FoldOutcome),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 404, description = "Either chain is not yours.", body = ErrorResponse),
+        (status = 409, description = "The two chains differ at more than one step, or are wired the same.", body = ErrorResponse),
     )
 )]
 async fn merge_chain(
@@ -1570,7 +1592,7 @@ async fn merge_chain(
 ) -> impl IntoResponse {
     match state.db.merge_as_option(user.user_id, id, body.from_chain_id).await {
         Ok(Ok(out)) => (StatusCode::OK, Json::<FoldOutcome>(out)).into_response(),
-        Ok(Err(why)) => bad(&why),
+        Ok(Err(why)) => db_refused(&why),
         Err(e) => internal(e),
     }
 }
@@ -1719,6 +1741,7 @@ async fn chain_inbox(State(state): State<Arc<AppState>>, user: AuthUser) -> impl
         (status = 200, description = "The rule written and the plays filed.", body = WhereAnswered),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 404, description = "The chain is not yours.", body = ErrorResponse),
     )
 )]
 async fn answer_inbox_where(
@@ -1731,7 +1754,7 @@ async fn answer_inbox_where(
     };
     match state.db.get_chain(user.user_id, body.chain_id).await {
         Ok(Some(_)) => {}
-        Ok(None) => return bad("Unknown signal chain"),
+        Ok(None) => return not_found("Unknown signal chain"),
         Err(e) => return internal(e),
     }
     if let Some(vid) = body.chain_variant_id {
@@ -1777,6 +1800,7 @@ async fn answer_inbox_where(
         (status = 200, description = "Tied. `status` is `ok`.", body = OkResponse),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 404, description = "The gear is not yours.", body = ErrorResponse),
     )
 )]
 async fn answer_inbox_box(
@@ -1786,7 +1810,7 @@ async fn answer_inbox_box(
 ) -> impl IntoResponse {
     match state.db.owns_equipment(user.user_id, body.equipment_id).await {
         Ok(true) => {}
-        Ok(false) => return bad("Unknown gear"),
+        Ok(false) => return not_found("Unknown gear"),
         Err(e) => return internal(e),
     }
     if let Err(e) = state
@@ -1907,7 +1931,7 @@ fn room_refused(r: RoomRefusal) -> axum::response::Response {
     let (status, error) = match r {
         RoomRefusal::NotFound => (StatusCode::NOT_FOUND, "No such room or chain of yours"),
         RoomRefusal::BuiltIn => {
-            (StatusCode::BAD_REQUEST, "A built-in room cannot be renamed or deleted")
+            (StatusCode::CONFLICT, "A built-in room cannot be renamed or deleted")
         }
         RoomRefusal::Duplicate => (StatusCode::CONFLICT, "You already have a room with that name"),
         RoomRefusal::BadName => {
@@ -1992,7 +2016,7 @@ async fn create_room(
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
-        (status = 409, description = "You already have a room with that name.", body = ErrorResponse),
+        (status = 409, description = "A built-in room, or a name you already use.", body = ErrorResponse),
     )
 )]
 async fn update_room(
@@ -2023,6 +2047,7 @@ async fn update_room(
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
+        (status = 409, description = "A built-in room cannot be deleted.", body = ErrorResponse),
     )
 )]
 async fn delete_room(

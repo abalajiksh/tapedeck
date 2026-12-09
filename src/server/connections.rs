@@ -238,6 +238,7 @@ async fn list_connections(State(state): State<Arc<AppState>>, user: AuthUser) ->
         (status = 204, description = "Disconnected, or was never connected."),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 404, description = "Not a service Tapedeck forwards to: `lastfm`, `librefm` or `listenbrainz`.", body = ErrorResponse),
     )
 )]
 async fn disconnect(
@@ -246,7 +247,7 @@ async fn disconnect(
     Path(service): Path<String>,
 ) -> impl IntoResponse {
     if !matches!(service.as_str(), "lastfm" | "listenbrainz" | "librefm") {
-        return err(400, "Unknown service");
+        return err(404, "Unknown service");
     }
     delete_connection(&state, user.user_id, &service).await
 }

@@ -623,9 +623,9 @@ async fn decks(State(state): State<Arc<AppState>>, user: super::auth::AuthUser) 
     request_body = PatchRequestBody,
     responses(
         (status = 200, description = "The patch's `uuid` and its `state` as it now stands.", body = PatchRequested),
-        (status = 400, description = "A deck cannot patch into itself.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 404, description = "No such deck on this instance.", body = ErrorResponse),
+        (status = 409, description = "You cannot patch into your own deck.", body = ErrorResponse),
     )
 )]
 async fn request(
@@ -643,7 +643,7 @@ async fn request(
     };
 
     if target == user.user_id {
-        return refused(StatusCode::BAD_REQUEST, "A deck cannot patch into itself");
+        return refused(StatusCode::CONFLICT, "A deck cannot patch into itself");
     }
 
     match state.db.request_patch(user.user_id, target).await {
@@ -1351,8 +1351,15 @@ struct SpoolEditBody {
     #[serde(default, deserialize_with = "double_option_str")]
     #[schema(value_type = Option<String>)]
     notes: Option<Option<String>>,
-    /// Names of people in the room with no account here. Replaces the list.
-    guests: Option<Vec<String>>,
+    /// Names of people in the room with no account here. Replaces the list;
+    /// `null` or `[]` clears it.
+    //
+    // A double option like `title` and `notes` (#124): as a plain
+    // `Option<Vec<_>>` an explicit `null` read as absent, so `{"guests": null}`
+    // was refused as naming no field although the schema says null clears.
+    #[serde(default, deserialize_with = "double_option_vec")]
+    #[schema(value_type = Option<Vec<String>>)]
+    guests: Option<Option<Vec<String>>>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -1413,6 +1420,13 @@ where
     D: serde::Deserializer<'de>,
 {
     Option::<String>::deserialize(de).map(Some)
+}
+
+fn double_option_vec<'de, D>(de: D) -> Result<Option<Option<Vec<String>>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<Vec<String>>::deserialize(de).map(Some)
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -2296,9 +2310,10 @@ async fn spool_detail(
 /// be settable once, at the start — which is the moment you know least
 /// about an evening.
 ///
-/// `title` and `notes` distinguish absent from null: an absent field is
-/// left alone and an explicit null clears it. A body naming none of the
-/// three is a 400 rather than a no-op reported as success.
+/// Every field distinguishes absent from null: an absent field is left
+/// alone and an explicit null clears it (for `guests`, the same as `[]`).
+/// A body naming none of the three is a 400 rather than a no-op reported
+/// as success.
 ///
 /// Changing `guests` does **not** rewrite the company on plays already
 /// fanned out. Those snapshots were accurate when they were taken.
@@ -2335,7 +2350,7 @@ async fn edit_spool(
             user.user_id,
             body.title.as_ref().map(|t| t.as_deref()),
             body.notes.as_ref().map(|n| n.as_deref()),
-            body.guests.as_deref(),
+            body.guests.as_ref().map(|g| g.as_deref().unwrap_or(&[])),
         )
         .await;
     match result {
@@ -4023,5 +4038,15 @@ mod tests {
                 "must refuse to fetch {hostile}"
             );
         }
+    }
+
+    /// #124: `guests: null` is a clear, as the schema says, not an absent
+    /// field — so a body naming only it is not refused as naming nothing.
+    #[test]
+    fn a_null_guest_list_is_a_clear_not_an_absence() {
+        let read = |v: &str| serde_json::from_str::<SpoolEditBody>(v).unwrap();
+        assert_eq!(read(r#"{"guests": null}"#).guests, Some(None));
+        assert_eq!(read(r#"{"guests": []}"#).guests, Some(Some(vec![])));
+        assert_eq!(read(r#"{"title": "x"}"#).guests, None);
     }
 }

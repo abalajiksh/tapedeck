@@ -327,10 +327,10 @@ pub struct StartBody {
     request_body = StartBody,
     responses(
         (status = 202, description = "Started.", body = ScrapeStarted),
-        (status = 400, description = "No admin contact set, or an unknown tier.", body = ErrorResponse),
+        (status = 400, description = "An unknown tier.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
-        (status = 409, description = "A scrape is already running, or `pages` was asked for before the map.", body = ErrorResponse),
+        (status = 409, description = "A scrape is already running, `pages` was asked for before the map, or no admin contact is set.", body = ErrorResponse),
     )
 )]
 pub async fn start(
@@ -359,7 +359,7 @@ pub async fn start(
     // 6,300 times is the thing that gets a project blocked.
     let Some(contact) = contact(&state).await else {
         return err(
-            400,
+            409,
             "Set a contact email first — it identifies this instance to everynoise.com",
         );
     };

@@ -29,7 +29,7 @@ use super::auth::{ReadAuth, WriteAuth};
 use super::models::ErrorResponse;
 use super::AppState;
 use crate::db::{AlbumAggregate, ChartRow, TrackAggregate};
-use crate::openapi::{BadRequest, NotFound, Unauthorized};
+use crate::openapi::{BadRequest, Unauthorized};
 
 fn err(code: StatusCode, msg: impl Into<String>) -> axum::response::Response {
     (code, Json(ErrorResponse { code: code.as_u16(), error: msg.into() })).into_response()
@@ -280,9 +280,8 @@ async fn bio_for(
     params(("id" = i64, Path, description = "The album's entity id, from `GET /api/v1/resolve`.")),
     responses(
         (status = 200, description = "OK.", body = AlbumPage),
-        (status = 400, description = "That entity is not an album.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
-        (status = 404, response = NotFound),
+        (status = 404, description = "No such entity, or it is not an album.", body = ErrorResponse),
     )
 )]
 pub async fn album_detail(
@@ -292,7 +291,7 @@ pub async fn album_detail(
 ) -> impl IntoResponse {
     let entity = match state.db.get_entity(id).await {
         Ok(Some(e)) if e.kind == "release" => e,
-        Ok(Some(_)) => return err(StatusCode::BAD_REQUEST, "That entity is not an album"),
+        Ok(Some(_)) => return err(StatusCode::NOT_FOUND, "That entity is not an album"),
         Ok(None) => return not_found("Album"),
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
@@ -461,9 +460,8 @@ pub async fn album_detail(
     params(("id" = i64, Path, description = "The artist's entity id, from `GET /api/v1/resolve`.")),
     responses(
         (status = 200, description = "OK.", body = ArtistPage),
-        (status = 400, description = "That entity is not an artist.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
-        (status = 404, response = NotFound),
+        (status = 404, description = "No such entity, or it is not an artist.", body = ErrorResponse),
     )
 )]
 pub async fn artist_detail(
@@ -473,7 +471,7 @@ pub async fn artist_detail(
 ) -> impl IntoResponse {
     let entity = match state.db.get_entity(id).await {
         Ok(Some(e)) if e.kind == "artist" => e,
-        Ok(Some(_)) => return err(StatusCode::BAD_REQUEST, "That entity is not an artist"),
+        Ok(Some(_)) => return err(StatusCode::NOT_FOUND, "That entity is not an artist"),
         Ok(None) => return not_found("Artist"),
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
@@ -710,9 +708,8 @@ pub async fn artist_detail(
     params(("id" = i64, Path, description = "The artist's entity id, from `GET /api/v1/resolve`.")),
     responses(
         (status = 200, description = "OK.", body = crate::dossier::Dossier),
-        (status = 400, description = "That entity is not an artist.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
-        (status = 404, response = NotFound),
+        (status = 404, description = "No such entity, or it is not an artist.", body = ErrorResponse),
     )
 )]
 pub async fn artist_dossier(
@@ -722,7 +719,7 @@ pub async fn artist_dossier(
 ) -> impl IntoResponse {
     let entity = match state.db.get_entity(id).await {
         Ok(Some(e)) if e.kind == "artist" => e,
-        Ok(Some(_)) => return err(StatusCode::BAD_REQUEST, "That entity is not an artist"),
+        Ok(Some(_)) => return err(StatusCode::NOT_FOUND, "That entity is not an artist"),
         Ok(None) => return not_found("Artist"),
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
@@ -957,9 +954,8 @@ pub async fn resolve(
     params(("id" = i64, Path, description = "The album's entity id.")),
     responses(
         (status = 200, description = "OK.", body = AlbumTracklist),
-        (status = 400, description = "That entity is not an album.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
-        (status = 404, description = "No matching release, or no such album.", body = ErrorResponse),
+        (status = 404, description = "No such entity, it is not an album, or no matching release.", body = ErrorResponse),
         (status = 502, description = "MusicBrainz could not be reached.", body = ErrorResponse),
     )
 )]
@@ -970,7 +966,7 @@ async fn album_tracklist(
 ) -> impl IntoResponse {
     let entity = match state.db.get_entity(id).await {
         Ok(Some(e)) if e.kind == "release" => e,
-        Ok(Some(_)) => return err(StatusCode::BAD_REQUEST, "That entity is not an album"),
+        Ok(Some(_)) => return err(StatusCode::NOT_FOUND, "That entity is not an album"),
         Ok(None) => return not_found("Album"),
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
