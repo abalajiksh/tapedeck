@@ -114,11 +114,27 @@ pub struct AdditionalInfo {
     /// from every count, and **never forwarded** — a forwarded skip is a wrong
     /// scrobble on a permanent record. Top level of `additional_info`; there
     /// is no `tapedeck_skipped`.
+    ///
+    /// `true` / `false`, `1` / `0`, or the same as a string (`"true"`,
+    /// `"False"`, `"1"`). Any other value cannot be read as a yes or a no: the
+    /// listen is still stored and counted as played, but it is **not
+    /// forwarded**, and it comes back in `rejected` with `kept: true` so the
+    /// client can fix the field.
     // `scrobbles.skipped` has existed since Phase 2 but only Rockbox imports
     // and the shelf's deck transport ever set it, so skip-rate analytics had
     // no live source until a client could say so here.
-    #[serde(default)]
-    pub skipped: Option<bool>,
+    //
+    // It was a bare `Option<bool>` until v0.137.5, and `"skipped": "true"`
+    // failed the **whole batch** with a 422 — found by the `submit_listens`
+    // fuzz target. The ListenBrainz community spec types every
+    // `additional_info` value as a string, so a client generated from it can
+    // only send the string. An unreadable value is held back rather than
+    // guessed either way: forwarding what was a skip puts a wrong scrobble on
+    // someone's public record, and dropping it as a skip loses a real listen
+    // from every count.
+    #[serde(default, deserialize_with = "lenient_skip")]
+    #[schema(schema_with = skipped_schema)]
+    pub skipped: Option<SkipClaim>,
     /// How much of the track was actually heard, in milliseconds, with
     /// paused time excluded. A number or a numeric string. This is what makes
     /// `skipped` worth having: a bool cannot separate "skipped three seconds
@@ -200,6 +216,16 @@ pub struct AdditionalInfo {
 }
 
 impl AdditionalInfo {
+    /// The client said, readably, that this track was skipped.
+    pub fn was_skipped(&self) -> bool {
+        self.skipped == Some(SkipClaim::Skipped)
+    }
+
+    /// The client sent a `skipped` that is neither a yes nor a no.
+    pub fn skip_unreadable(&self) -> bool {
+        self.skipped == Some(SkipClaim::Unreadable)
+    }
+
     /// The track's length in whole seconds: `duration_ms` when the client sent
     /// it, otherwise `duration`, which is already in seconds.
     // `duration_ms` wins because it is the ListenBrainz spec's field; `duration`
@@ -214,6 +240,78 @@ impl AdditionalInfo {
 }
 
 /// The schema of a field that takes a number or a numeric string.
+/// What a client said about `additional_info.skipped`. Absent and `null` are
+/// `None` on the field, not a variant here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipClaim {
+    Played,
+    Skipped,
+    /// A value that is neither a yes nor a no. Stored as a played listen and
+    /// never forwarded — see the field.
+    Unreadable,
+}
+
+impl SkipClaim {
+    /// The one reading of a `skipped` value, for a live submission and an
+    /// archive import alike. `None` for null (and for a missing key, which
+    /// indexes to null).
+    pub fn from_json(v: &serde_json::Value) -> Option<Self> {
+        use serde_json::Value;
+        let yes = |b: bool| if b { Self::Skipped } else { Self::Played };
+        Some(match v {
+            Value::Null => return None,
+            Value::Bool(b) => yes(*b),
+            Value::Number(n) => match n.as_u64() {
+                Some(0) => Self::Played,
+                Some(1) => Self::Skipped,
+                _ => Self::Unreadable,
+            },
+            Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" => Self::Skipped,
+                "false" | "0" => Self::Played,
+                _ => Self::Unreadable,
+            },
+            Value::Array(_) | Value::Object(_) => Self::Unreadable,
+        })
+    }
+}
+
+/// Reads `skipped` without ever failing the body: whatever was sent becomes a
+/// [`SkipClaim`], or nothing.
+fn lenient_skip<'de, D>(deserializer: D) -> Result<Option<SkipClaim>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = serde_json::Value::deserialize(deserializer)?;
+    Ok(SkipClaim::from_json(&v))
+}
+
+// `schema_with` replaces the whole schema, `///` included, so the published
+// description has to be repeated here. (`track_number` and `listened_ms` lose
+// theirs the same way.)
+fn skipped_schema() -> utoipa::openapi::schema::Object {
+    use utoipa::openapi::schema::{ObjectBuilder, SchemaType, Type};
+    ObjectBuilder::new()
+        .schema_type(SchemaType::from_iter([
+            Type::Boolean,
+            Type::Integer,
+            Type::String,
+            Type::Null,
+        ]))
+        .description(Some(
+            "The track was skipped rather than played through. Stored, excluded \
+             from every count, and **never forwarded** — a forwarded skip is a wrong \
+             scrobble on a permanent record. Top level of `additional_info`; there \
+             is no `tapedeck_skipped`.\n\n\
+             `true` / `false`, `1` / `0`, or the same as a string (`\"true\"`, \
+             `\"False\"`, `\"1\"`). Any other value cannot be read as a yes or a no: \
+             the listen is still stored and counted as played, but it is **not \
+             forwarded**, and it comes back in `rejected` with `kept: true` so the \
+             client can fix the field.",
+        ))
+        .build()
+}
+
 fn integer_or_string() -> utoipa::openapi::schema::Object {
     use utoipa::openapi::schema::{ObjectBuilder, SchemaType, Type};
     ObjectBuilder::new()
@@ -587,9 +685,10 @@ pub struct SubmitListensResponse {
     /// listen comes back here has a bug, which is why it is counted apart from
     /// `accepted` rather than folded in.
     pub duplicate: u32,
-    /// Could not be stored and **must not be retried** — malformed client
-    /// data, so resending changes nothing. Always present, empty when nothing
-    /// was rejected; an absent key would be ambiguous.
+    /// Malformed client data that **must not be retried** — resending
+    /// changes nothing. Always present, empty when nothing was rejected; an
+    /// absent key would be ambiguous. Most entries were not stored; one with
+    /// `kept: true` was, and is also counted in `accepted` or `duplicate`.
     pub rejected: Vec<RejectedListen>,
 }
 
@@ -599,6 +698,11 @@ pub struct RejectedListen {
     /// what it sent.
     pub index: usize,
     pub reason: String,
+    /// The listen was stored anyway (or already held) and only part of it
+    /// was refused — today, an `additional_info.skipped` that is neither a yes
+    /// nor a no, which keeps the listen but stops it being forwarded. Either
+    /// way, do not resend it.
+    pub kept: bool,
 }
 
 /// The reply to `?dry_run` — what *would* have happened.
@@ -772,6 +876,69 @@ mod tests {
         assert_eq!(parse(r#"{"n":1}"#), None);
         // Out of range for i32 rather than malformed — still not worth the batch.
         assert_eq!(parse("99999999999999"), None);
+    }
+
+    /// The `submit_listens` fuzz target's first finding: `skipped` was a bare
+    /// `Option<bool>`, so anything but a JSON bool failed the whole batch with
+    /// a 422. The ListenBrainz community spec types every `additional_info`
+    /// value as a string, so a client generated from it sends `"true"` — and
+    /// lost every listen. A yes or a no in any of its usual spellings is read
+    /// as one; anything else is held back, never guessed, and never fails the
+    /// listen.
+    #[test]
+    fn skipped_is_read_as_a_yes_or_a_no_and_anything_else_is_held_back() {
+        fn parse(raw: &str) -> Option<SkipClaim> {
+            let body = format!(
+                r#"{{"artist_name":"A","track_name":"T","additional_info":{{"skipped":{raw}}}}}"#
+            );
+            serde_json::from_str::<TrackMetadata>(&body)
+                .expect("a bad skipped must never fail the listen")
+                .additional_info
+                .unwrap()
+                .skipped
+        }
+        use SkipClaim::*;
+
+        assert_eq!(parse("true"), Some(Skipped));
+        assert_eq!(parse("false"), Some(Played));
+        assert_eq!(parse(r#""true""#), Some(Skipped));
+        assert_eq!(parse(r#"" False ""#), Some(Played));
+        assert_eq!(parse(r#""TRUE""#), Some(Skipped));
+        assert_eq!(parse("1"), Some(Skipped));
+        assert_eq!(parse("0"), Some(Played));
+        assert_eq!(parse(r#""1""#), Some(Skipped));
+        assert_eq!(parse(r#""0""#), Some(Played));
+        assert_eq!(parse("null"), None);
+
+        // Neither a yes nor a no. Each one forwarded would be a wrong
+        // scrobble if it was a skip; each one dropped as a skip loses a real
+        // listen from every count. So: kept, counted, not forwarded.
+        for raw in [r#""maybe""#, r#""""#, r#""yes""#, "2", "-1", "1.0", "[1]", r#"{"v":true}"#] {
+            assert_eq!(parse(raw), Some(Unreadable), "{raw}");
+        }
+
+        let absent = serde_json::from_str::<TrackMetadata>(
+            r#"{"artist_name":"A","track_name":"T","additional_info":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(absent.additional_info.unwrap().skipped, None);
+    }
+
+    /// The two helpers the handler decides on, which must never both be true.
+    #[test]
+    fn an_unreadable_skip_is_neither_a_skip_nor_a_clean_play() {
+        let info = |raw: &str| {
+            serde_json::from_str::<AdditionalInfo>(&format!(r#"{{"skipped":{raw}}}"#)).unwrap()
+        };
+        let unreadable = info(r#""maybe""#);
+        assert!(!unreadable.was_skipped());
+        assert!(unreadable.skip_unreadable());
+        let skipped = info(r#""true""#);
+        assert!(skipped.was_skipped());
+        assert!(!skipped.skip_unreadable());
+        let played = info("0");
+        assert!(!played.was_skipped());
+        assert!(!played.skip_unreadable());
     }
 
     /// The playhead, the pause, how much was heard, and what handed the track

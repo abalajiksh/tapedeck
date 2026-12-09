@@ -1456,8 +1456,13 @@ fn imported_skip(
     listened_ms: Option<i64>,
     duration: Option<u64>,
 ) -> bool {
-    if let Some(said) = info["skipped"].as_bool() {
-        return said;
+    use crate::server::models::SkipClaim;
+    match SkipClaim::from_json(&info["skipped"]) {
+        Some(SkipClaim::Skipped) => return true,
+        Some(SkipClaim::Played) => return false,
+        // An import is never forwarded, so an unreadable flag has nothing to
+        // hold back: judge it by what was heard, as if it were absent.
+        Some(SkipClaim::Unreadable) | None => {}
     }
     match (listened_ms, duration) {
         (Some(ms), None) => !crate::spotify::counts_as_listen(ms.max(0) as u64, None),
@@ -1966,6 +1971,22 @@ mod tests {
         let l = &parse_listens(&line).unwrap()[0];
         assert!(l.skipped);
         assert_eq!(l.play.timestamp, 1713148240 - 41);
+    }
+
+    /// An archive reads `skipped` the way a live submission does, so a file of
+    /// listens a spec-generated client sent (every value a string) keeps its
+    /// skips. An unreadable flag is as good as absent: nothing in an import is
+    /// forwarded, so there is nothing to hold back, and what was heard decides.
+    #[test]
+    fn an_archive_reads_skipped_like_a_live_submission() {
+        let info = |v: serde_json::Value| serde_json::json!({ "skipped": v });
+        assert!(imported_skip(&info("true".into()), None, Some(200)));
+        assert!(imported_skip(&info(1.into()), None, Some(200)));
+        assert!(!imported_skip(&info("False".into()), Some(5_000), None));
+        // Unreadable: thirty seconds heard and no length is a listen, five is a skip.
+        assert!(!imported_skip(&info("maybe".into()), Some(60_000), None));
+        assert!(imported_skip(&info(serde_json::json!([1])), Some(5_000), None));
+        assert!(!imported_skip(&info("maybe".into()), None, Some(200)));
     }
 
     /// A listen ListenBrainz read live from Spotify carries the link but no

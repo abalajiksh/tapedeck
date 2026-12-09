@@ -313,7 +313,11 @@ fn truthy(v: &Option<String>) -> bool {
 ///
 /// `additional_info` is free-form and **no field in it can fail a
 /// submission**: an unusable value costs that field and the listen is still
-/// stored. Unknown keys are ignored.
+/// stored. Unknown keys are ignored. The one field that costs more than
+/// itself is `skipped`, because it decides forwarding: a value that is
+/// neither a yes nor a no keeps the listen, counted as played, but holds it
+/// back from Last.fm / ListenBrainz / Libre.fm and reports it in `rejected`
+/// with `kept: true`.
 #[utoipa::path(
     post,
     path = "/1/submit-listens",
@@ -386,7 +390,11 @@ pub async fn submit_listens(
                 Some(ts) => ts,
                 None => {
                     warn!("Listen missing listened_at, skipping");
-                    rejected.push(RejectedListen { index, reason: "missing listened_at".into() });
+                    rejected.push(RejectedListen {
+                        index,
+                        reason: "missing listened_at".into(),
+                        kept: false,
+                    });
                     continue;
                 }
             },
@@ -397,9 +405,29 @@ pub async fn submit_listens(
         // Reject malformed listens (no retry — it's bad client data, not our fault)
         if meta.artist_name.trim().is_empty() || meta.track_name.trim().is_empty() {
             warn!("Listen missing artist/track, skipping");
-            rejected
-                .push(RejectedListen { index, reason: "missing artist_name or track_name".into() });
+            rejected.push(RejectedListen {
+                index,
+                reason: "missing artist_name or track_name".into(),
+                kept: false,
+            });
             continue;
+        }
+
+        // A `skipped` that is neither a yes nor a no costs the listen its
+        // forwarding (see `ListenDisposition::skip_unknown`), not its place in
+        // the history. Say so in `rejected`, or the client never learns why
+        // this one stayed off Last.fm. Not for `playing_now`, which stores
+        // nothing.
+        if body.listen_type != ListenType::PlayingNow
+            && meta.additional_info.as_ref().is_some_and(AdditionalInfo::skip_unreadable)
+        {
+            rejected.push(RejectedListen {
+                index,
+                reason: "additional_info.skipped is not true/false, 1/0 or a string of one; \
+                         kept as played and not forwarded"
+                    .into(),
+                kept: true,
+            });
         }
 
         let info_ref = meta.additional_info.as_ref();
@@ -411,7 +439,7 @@ pub async fn submit_listens(
             user.user_id,
             timestamp,
             &meta.track_name,
-            info_ref.and_then(|ai| ai.skipped).unwrap_or(false),
+            info_ref.is_some_and(AdditionalInfo::was_skipped),
         );
 
         let duration = info_ref.and_then(AdditionalInfo::duration_secs);
@@ -500,7 +528,7 @@ pub async fn submit_listens(
         let song_id = info_ref
             .and_then(|ai| ai.tapedeck_source.as_ref())
             .and_then(|s| s.navidrome_song_id())
-            .filter(|_| !info_ref.and_then(|ai| ai.skipped).unwrap_or(false));
+            .filter(|_| !info_ref.is_some_and(AdditionalInfo::was_skipped));
         if let Some(song_id) = song_id {
             let source = match token_source {
                 Some(id) => Some(id),
@@ -725,7 +753,8 @@ pub async fn submit_listens(
             let disposition = ListenDisposition {
                 imported: body.listen_type == ListenType::Import
                     && !import_is_live(&body.listen_type, timestamp, now, imports_are_live),
-                skipped: info_ref.and_then(|ai| ai.skipped).unwrap_or(false),
+                skipped: info_ref.is_some_and(AdditionalInfo::was_skipped),
+                skip_unknown: info_ref.is_some_and(AdditionalInfo::skip_unreadable),
             };
             // Both dedup rules are read-only, so the preview can answer the
             // question a client most often has — "will this be swallowed?" —
@@ -855,7 +884,8 @@ pub async fn submit_listens(
                 let disposition = ListenDisposition {
                     imported: body.listen_type == ListenType::Import
                         && !import_is_live(&body.listen_type, timestamp, now, imports_are_live),
-                    skipped: info_ref.and_then(|ai| ai.skipped).unwrap_or(false),
+                    skipped: info_ref.is_some_and(AdditionalInfo::was_skipped),
+                    skip_unknown: info_ref.is_some_and(AdditionalInfo::skip_unreadable),
                 };
 
                 match state
@@ -1026,6 +1056,8 @@ pub async fn submit_listens(
                             "📥 Ingested{}: {} - {} [user: {}, client: {}, quality: {}]",
                             if disposition.skipped {
                                 " (skipped)"
+                            } else if disposition.skip_unknown {
+                                " (unreadable skip flag, not forwarded)"
                             } else if disposition.imported {
                                 " (backfill)"
                             } else {

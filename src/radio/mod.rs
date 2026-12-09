@@ -674,7 +674,7 @@ pub async fn write_listen(
             tag_radio.then_some("radio"),
             Some(submission_client(band)),
             None,
-            ListenDisposition { imported: false, skipped: false },
+            ListenDisposition { imported: false, skipped: false, skip_unknown: false },
         )
         .await
     {

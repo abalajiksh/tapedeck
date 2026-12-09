@@ -87,7 +87,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.137.4
+  version: 0.137.5
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -836,7 +836,11 @@ paths:
 
         `additional_info` is free-form and **no field in it can fail a
         submission**: an unusable value costs that field and the listen is still
-        stored. Unknown keys are ignored.
+        stored. Unknown keys are ignored. The one field that costs more than
+        itself is `skipped`, because it decides forwarding: a value that is
+        neither a yes nor a no keeps the listen, counted as played, but holds it
+        back from Last.fm / ListenBrainz / Libre.fm and reports it in `rejected`
+        with `kept: true`.
       operationId: submit_listens
       parameters:
       - name: dry_run
@@ -14633,12 +14637,13 @@ components:
         skipped:
           type:
           - boolean
+          - integer
+          - string
           - 'null'
           description: |-
-            The track was skipped rather than played through. Stored, excluded
-            from every count, and **never forwarded** — a forwarded skip is a wrong
-            scrobble on a permanent record. Top level of `additional_info`; there
-            is no `tapedeck_skipped`.
+            The track was skipped rather than played through. Stored, excluded from every count, and **never forwarded** — a forwarded skip is a wrong scrobble on a permanent record. Top level of `additional_info`; there is no `tapedeck_skipped`.
+
+            `true` / `false`, `1` / `0`, or the same as a string (`"true"`, `"False"`, `"1"`). Any other value cannot be read as a yes or a no: the listen is still stored and counted as played, but it is **not forwarded**, and it comes back in `rejected` with `kept: true` so the client can fix the field.
         listened_ms:
           type:
           - integer
@@ -26700,6 +26705,7 @@ components:
       required:
       - index
       - reason
+      - kept
       properties:
         index:
           type: integer
@@ -26709,6 +26715,13 @@ components:
           minimum: 0
         reason:
           type: string
+        kept:
+          type: boolean
+          description: |-
+            The listen was stored anyway (or already held) and only part of it
+            was refused — today, an `additional_info.skipped` that is neither a yes
+            nor a no, which keeps the listen but stops it being forwarded. Either
+            way, do not resend it.
     RelayedApplied:
       type: object
       description: What the repair did.
@@ -30853,9 +30866,10 @@ components:
           items:
             $ref: '#/components/schemas/RejectedListen'
           description: |-
-            Could not be stored and **must not be retried** — malformed client
-            data, so resending changes nothing. Always present, empty when nothing
-            was rejected; an absent key would be ambiguous.
+            Malformed client data that **must not be retried** — resending
+            changes nothing. Always present, empty when nothing was rejected; an
+            absent key would be ambiguous. Most entries were not stored; one with
+            `kept: true` was, and is also counted in `accepted` or `duplicate`.
     SubmitOutcome:
       oneOf:
       - $ref: '#/components/schemas/SubmitListensResponse'
