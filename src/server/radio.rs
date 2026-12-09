@@ -249,6 +249,7 @@ pub struct NewPreset {
         (status = 401, response = Unauthorized),
         (status = 404, description = "Not in the station list.", body = ErrorResponse),
         (status = 409, description = "Already a preset on that band.", body = ErrorResponse),
+        (status = 503, description = "No station list: no broadcaster could be reached. Try again in a minute.", body = ErrorResponse),
     )
 )]
 async fn add_preset(
@@ -263,7 +264,13 @@ async fn add_preset(
     if band != "fm" && band != "dab" {
         return err(400, "The band is fm or dab");
     }
-    let Some(station) = state.radio.directory.find(body.station_id.trim()).await else {
+    // An empty list is "could not ask", not "no such station" (#125): with no
+    // broadcaster reachable every id would otherwise be a 404.
+    let list = state.radio.directory.stations().await;
+    if list.is_empty() {
+        return err(503, "The station list could not be fetched just now — try again in a minute");
+    }
+    let Some(station) = list.iter().find(|s| s.id == body.station_id.trim()).cloned() else {
         return err(404, "That station is not in the station list");
     };
     if !station.has_band(&band) {
@@ -1200,6 +1207,7 @@ async fn get_settings(
         (status = 200, description = "Saved.", body = RadioSettings),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 404, description = "The chain is not yours.", body = ErrorResponse),
     )
 )]
 async fn put_settings(
@@ -1212,7 +1220,7 @@ async fn put_settings(
     }
     if let Some(cid) = body.chain_id {
         if !matches!(state.db.get_chain(user.user_id, cid).await, Ok(Some(_))) {
-            return err(400, "No such signal chain");
+            return err(404, "No such signal chain");
         }
     }
     let patch = serde_json::json!({ "radio": body });

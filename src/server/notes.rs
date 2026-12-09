@@ -45,6 +45,17 @@ fn err(code: StatusCode, msg: impl Into<String>) -> axum::response::Response {
     (code, Json(ErrorResponse { code: code.as_u16(), error: msg.into() })).into_response()
 }
 
+/// A target `resolve_target` could not use. An entity or listen that does not
+/// exist (for you) is a 404; anything else is the request's shape, a 400.
+fn target_refused(msg: String) -> axum::response::Response {
+    let code = if msg == "No such entity" || msg == "No such listen" {
+        StatusCode::NOT_FOUND
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    err(code, msg)
+}
+
 fn server_error(e: sqlx::Error) -> axum::response::Response {
     err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
 }
@@ -826,6 +837,7 @@ pub struct SaveNoteRequest {
         (status = 400, description = "No target named, or a period key Reports would not produce.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
+        (status = 404, description = "No such entity or listen.", body = ErrorResponse),
     )
 )]
 pub async fn save_note(
@@ -846,7 +858,7 @@ pub async fn save_note(
 
     let target = match resolve_target(&state.db, user.user_id, &body.target).await {
         Ok(t) => t,
-        Err(msg) => return err(StatusCode::BAD_REQUEST, msg),
+        Err(msg) => return target_refused(msg),
     };
     match state.db.upsert_note(user.user_id, &target, &body.body_md, &visibility).await {
         Ok(id) => match state.db.get_note(user.user_id, id).await {
@@ -1295,6 +1307,7 @@ struct ForQuery {
         (status = 400, description = "The query names no target, or one that does not resolve.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
+        (status = 404, description = "No such entity or listen.", body = ErrorResponse),
     )
 )]
 async fn note_for(
@@ -1316,7 +1329,7 @@ async fn note_for(
     };
     let target = match resolve_target(&state.db, user.user_id, &spec).await {
         Ok(t) => t,
-        Err(msg) => return err(StatusCode::BAD_REQUEST, msg),
+        Err(msg) => return target_refused(msg),
     };
 
     let (note, target_json, loved) = match target {
@@ -1496,6 +1509,7 @@ pub struct EntityView {
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
+        (status = 404, description = "No such entity or listen.", body = ErrorResponse),
     )
 )]
 pub async fn set_love(
@@ -1529,7 +1543,7 @@ pub async fn set_love(
                 "Love a track, album or artist — not a period of listening",
             )
         }
-        Err(msg) => return err(StatusCode::BAD_REQUEST, msg),
+        Err(msg) => return target_refused(msg),
     };
 
     let loved = body.loved.unwrap_or(true);

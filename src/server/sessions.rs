@@ -193,6 +193,7 @@ pub struct MergeRequest {
         (status = 200, description = "Merged. The surviving session.", body = Merged),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 404, description = "A session is not yours.", body = ErrorResponse),
     )
 )]
 async fn merge(
@@ -205,7 +206,8 @@ async fn merge(
     }
     match state.db.merge_sessions(user.user_id, &body.ids).await {
         // `None` means one of the ids wasn't the caller's — nothing was moved.
-        Ok(None) => err(StatusCode::BAD_REQUEST, "Those sessions can't be merged"),
+        // One of them is not yours, or does not exist: a 404, as for any id.
+        Ok(None) => err(StatusCode::NOT_FOUND, "Those sessions can't be merged"),
         Ok(Some(id)) => match state.db.get_session(user.user_id, id).await {
             Ok(Some(s)) => (StatusCode::OK, Json(OneSession { session: s })).into_response(),
             _ => (StatusCode::OK, Json(MergedId { id })).into_response(),
@@ -236,6 +238,7 @@ pub struct SplitRequest {
         (status = 400, description = "That listen is not in this session, or is already its first.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
+        (status = 409, description = "That listen is not in this session, or is already its first.", body = ErrorResponse),
     )
 )]
 async fn split(
@@ -246,7 +249,7 @@ async fn split(
 ) -> impl IntoResponse {
     match state.db.split_session(user.user_id, id, body.at_scrobble_id).await {
         Ok(None) => err(
-            StatusCode::BAD_REQUEST,
+            StatusCode::CONFLICT,
             "Nothing to split there — that listen isn't in this session, or it's already the first",
         ),
         Ok(Some(new_id)) => {
@@ -321,8 +324,7 @@ where
     request_body = UpdateSession,
     responses(
         (status = 200, description = "Updated. The session as it now stands.", body = OneSession),
-        (status = 400, description = "Not one of your chains, a variant of another chain, or a \
-            variant without a chain.", body = ErrorResponse),
+        (status = 400, description = "A variant of another chain, or a variant without a chain.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
     )
@@ -344,7 +346,8 @@ async fn update_session(
         if let Some(cid) = chain {
             match state.db.get_chain(user.user_id, cid).await {
                 Ok(Some(_)) => {}
-                _ => return err(StatusCode::BAD_REQUEST, "Unknown signal chain"),
+                Ok(None) => return err(StatusCode::NOT_FOUND, "Unknown signal chain"),
+                Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
             }
         }
         // A variant has to belong to the chain it is being paired with, or the

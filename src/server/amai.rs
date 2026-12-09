@@ -361,9 +361,9 @@ async fn set_settings(
     tag = "Settings",
     responses(
         (status = 200, description = "Result of the check.", body = AmaiTest),
-        (status = 400, description = "Not configured on this server.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 403, description = "Admin only.", body = ErrorResponse),
+        (status = 503, description = "AudioMuse-AI is not configured on this server.", body = ErrorResponse),
     )
 )]
 async fn test(State(state): State<Arc<AppState>>, user: AuthUser) -> impl IntoResponse {
@@ -371,7 +371,7 @@ async fn test(State(state): State<Arc<AppState>>, user: AuthUser) -> impl IntoRe
         return err(403, "Admin only");
     }
     let Some(client) = configured(&state).await else {
-        return err(400, "AudioMuse-AI isn't configured on this server");
+        return err(503, "AudioMuse-AI isn't configured on this server");
     };
 
     if let Err(e) = client.reachable().await {
@@ -493,9 +493,10 @@ pub struct CoverageQuery {
     params(CoverageQuery),
     responses(
         (status = 200, description = "The measurement.", body = AmaiCoverage),
-        (status = 400, description = "Not configured, or there are no listens to measure.", body = ErrorResponse),
+        (status = 400, description = "There are no listens to measure.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 403, description = "Admin only.", body = ErrorResponse),
+        (status = 503, description = "AudioMuse-AI is not configured on this server.", body = ErrorResponse),
     )
 )]
 async fn coverage(
@@ -507,7 +508,7 @@ async fn coverage(
         return err(403, "Admin only");
     }
     let Some(client) = configured(&state).await else {
-        return err(400, "AudioMuse-AI isn't configured on this server");
+        return err(503, "AudioMuse-AI isn't configured on this server");
     };
     let want = q.sample.unwrap_or(DEFAULT_SAMPLE).clamp(1, MAX_SAMPLE);
 

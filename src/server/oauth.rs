@@ -784,8 +784,9 @@ struct ApproveRequest {
     request_body = ApproveRequest,
     responses(
         (status = 200, description = "Where to send the browser next.", body = Approved),
-        (status = 400, description = "invalid_client, invalid_request or invalid_target.", body = OAuthError),
+        (status = 400, description = "invalid_request or invalid_target.", body = OAuthError),
         (status = 401, response = Unauthorized),
+        (status = 404, description = "invalid_client: no client is registered with that `client_id`.", body = OAuthError),
     )
 )]
 async fn approve(
@@ -796,7 +797,7 @@ async fn approve(
 ) -> Response {
     let client = match state.db.get_oauth_client(&body.client_id).await {
         Ok(Some(c)) => c,
-        Ok(None) => return oauth_err(400, "invalid_client", "Unknown client"),
+        Ok(None) => return oauth_err(404, "invalid_client", "Unknown client"),
         Err(e) => return oauth_err(500, "server_error", &e.to_string()),
     };
     // Re-checked here rather than trusted from the browser: this handler is
@@ -893,8 +894,9 @@ struct DenyRequest {
     request_body = DenyRequest,
     responses(
         (status = 200, description = "Where to send the browser next.", body = Approved),
-        (status = 400, description = "invalid_client or invalid_request.", body = OAuthError),
+        (status = 400, description = "invalid_request.", body = OAuthError),
         (status = 401, response = Unauthorized),
+        (status = 404, description = "invalid_client: no client is registered with that `client_id`.", body = OAuthError),
     )
 )]
 async fn deny(
@@ -905,7 +907,7 @@ async fn deny(
 ) -> Response {
     let client = match state.db.get_oauth_client(&body.client_id).await {
         Ok(Some(c)) => c,
-        Ok(None) => return oauth_err(400, "invalid_client", "Unknown client"),
+        Ok(None) => return oauth_err(404, "invalid_client", "Unknown client"),
         Err(e) => return oauth_err(500, "server_error", &e.to_string()),
     };
     let target = match registered_redirect(&client.redirect_uris, &body.redirect_uri) {

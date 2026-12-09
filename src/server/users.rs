@@ -852,12 +852,11 @@ pub struct CreateTokenResponse {
     request_body = CreateTokenRequest,
     responses(
         (status = 201, description = "Created.", body = CreateTokenResponse),
-        (status = 400, description = "An empty name, or a chain that is not the owner's.",
-            body = ErrorResponse),
+        (status = 400, description = "An empty name.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 403, description = "A token for another user, and the caller is not an admin.",
             body = ErrorResponse),
-        (status = 404, description = "No user has that `user_id`.", body = ErrorResponse),
+        (status = 404, description = "No user has that `user_id`, or the default chain is not theirs.", body = ErrorResponse),
     )
 )]
 async fn create_token(
@@ -944,10 +943,7 @@ async fn create_token(
 }
 
 fn chain_not_found() -> axum::response::Response {
-    (
-        StatusCode::BAD_REQUEST,
-        Json(ErrorResponse { code: 400, error: "Unknown signal chain".into() }),
-    )
+    (StatusCode::NOT_FOUND, Json(ErrorResponse { code: 404, error: "Unknown signal chain".into() }))
         .into_response()
 }
 

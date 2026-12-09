@@ -523,7 +523,6 @@ pub struct ApproveBody {
     request_body(content = Option<ApproveBody>, description = "Optional. Send no body at all, or valid JSON."),
     responses(
         (status = 200, description = "Approved. `status` is `approved`.", body = OkResponse),
-        (status = 400, description = "Not one of your chains.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 403, description = "Another account started this pairing; only it can approve.",
             body = ErrorResponse),
@@ -542,7 +541,7 @@ pub async fn approve(
     if let Some(cid) = chain {
         match state.db.get_chain(user.user_id, cid).await {
             Ok(Some(_)) => {}
-            Ok(None) => return err(400, "No such signal chain"),
+            Ok(None) => return err(404, "No such signal chain"),
             Err(e) => {
                 warn!("Chain check failed: {}", e);
                 return err(500, "Could not check that chain");
