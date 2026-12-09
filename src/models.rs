@@ -145,15 +145,36 @@ pub struct ListenDisposition {
     /// Counted as played — it may well have been — but never forwarded,
     /// because it may equally have been a skip.
     pub skip_unknown: bool,
+    /// A track of [`Self::SHORT_TRACK_SECS`] or less, for a listener who has
+    /// not asked for those to be forwarded (`forward_short_tracks`). It is a
+    /// listen — counted like any other — but stored only: Last.fm scrobbles a
+    /// track only when it is longer than 30 s, and ListenBrainz clients follow
+    /// the same rule (#135). Set by `save_scrobble` from the play's duration
+    /// and the listener's preference, so no caller decides it.
+    pub short: bool,
 }
 
 impl ListenDisposition {
-    pub const LIVE: Self = Self { imported: false, skipped: false, skip_unknown: false };
+    pub const LIVE: Self =
+        Self { imported: false, skipped: false, skip_unknown: false, short: false };
+
+    /// A track this long or shorter is not forwarded unless the listener asks.
+    pub const SHORT_TRACK_SECS: u64 = 30;
+
+    /// Is this a short track? An unknown length is not: nothing says it is.
+    pub fn is_short(duration_secs: Option<u64>) -> bool {
+        matches!(duration_secs, Some(d) if d > 0 && d <= Self::SHORT_TRACK_SECS)
+    }
+
+    /// Does this listener want short tracks forwarded? No, unless they said so.
+    pub fn forwards_short_tracks(prefs: &serde_json::Value) -> bool {
+        prefs.get("forward_short_tracks").and_then(serde_json::Value::as_bool).unwrap_or(false)
+    }
 
     /// `'pending'` only for a live, played-through listen; everything else is
     /// filed as already-delivered so the flush loop leaves it alone.
     pub fn status(&self) -> &'static str {
-        if self.imported || self.skipped || self.skip_unknown {
+        if self.imported || self.skipped || self.skip_unknown || self.short {
             "imported"
         } else {
             "pending"
@@ -294,7 +315,8 @@ impl ScrobbleThreshold {
 /// ever forwarded, which is a safety question, and burying provenance in it
 /// would make a field with no consequences share a home with fields that have
 /// permanent ones.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+// Not PartialEq: `AudioQuality` is not, and nothing compares two of these.
+#[derive(Debug, Clone, Default)]
 pub struct ImportProvenance {
     /// The app the listen was played in, when the export names it. Falls back
     /// to `"import"` — what every imported row said before this existed.
@@ -330,6 +352,11 @@ pub struct ImportProvenance {
     /// played from, read from the listen's `additional_info` the same way the
     /// live API reads it.
     pub client: ClientReport,
+    /// The audio format, when the file says it: Tapedeck's own export does,
+    /// and a backup restored without it lost every listen's format (#132).
+    /// Written onto the row's blanks only, like everything else an import
+    /// brings to a listen already held.
+    pub quality: Option<AudioQuality>,
 }
 
 /// What a client said about where a listen was played, out of ListenBrainz's
@@ -1073,6 +1100,7 @@ mod tests {
             ListenDisposition { imported: true, ..ListenDisposition::LIVE },
             ListenDisposition { skipped: true, ..ListenDisposition::LIVE },
             ListenDisposition { skip_unknown: true, ..ListenDisposition::LIVE },
+            ListenDisposition { short: true, ..ListenDisposition::LIVE },
         ] {
             assert_eq!(d.status(), "imported", "{d:?}");
         }

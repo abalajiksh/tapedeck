@@ -188,6 +188,25 @@ impl Database {
         .fetch_optional(&self.pool)
         .await
     }
+    /// One page of a user's whole history for the backup export, newest first:
+    /// every stored listen, skips included (#133). The same order as the
+    /// History page, so paging is stable while nothing is written.
+    pub async fn export_page(
+        &self,
+        user_id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<ScrobbleRecord>, sqlx::Error> {
+        sqlx::query_as::<_, ScrobbleRecord>(&crate::sql!(
+            "SELECT * FROM scrobbles WHERE user_id = ?
+             ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?",
+        ))
+        .bind(user_id)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await
+    }
     /// Every listen for a user, newest first — for full-backup export.
     pub async fn get_all_scrobbles(
         &self,
@@ -267,6 +286,55 @@ impl Database {
         let mut conn = self.pool.acquire().await?;
         fill_blanks(&mut conn, id, play, provenance).await
     }
+    /// Judge a Spotify play again by Spotify's rule, on the row as it now
+    /// stands. Returns whether its skip flag changed.
+    ///
+    /// The same play arrives through two doors — Spotify's own export, and a
+    /// ListenBrainz archive it was relayed through — and the copies merge.
+    /// Each door judged the play when it arrived, on what *it* knew: the
+    /// Spotify export often has no track length (it knows one only for a
+    /// track that played to the end somewhere in it) and falls back on the
+    /// thirty-second floor, while the relayed copy brings the length and the
+    /// half-or-four-minutes rule. The merge filled the length in but kept the
+    /// first copy's verdict, so the import order decided 428 plays of one
+    /// history (#107). Judging the merged row when the second copy supplied
+    /// the length gives both orders the answer the fuller facts give. Only
+    /// then: a row that already had its length was judged with it, and
+    /// judging it again on the whole seconds stored could flip a play that
+    /// sits within a second of half the track on a re-import.
+    async fn lacks_duration(&self, user_id: i64, id: i64) -> Result<bool, sqlx::Error> {
+        let n: i64 = sqlx::query_scalar(&crate::sql!(
+            "SELECT COUNT(*) FROM scrobbles WHERE id = ? AND user_id = ? AND duration IS NULL"
+        ))
+        .bind(id)
+        .bind(user_id)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(n > 0)
+    }
+    async fn rejudge_spotify_skip(&self, user_id: i64, id: i64) -> Result<bool, sqlx::Error> {
+        let row: Option<(Option<i64>, Option<i64>, bool)> = sqlx::query_as(&crate::sql!(
+            "SELECT listened_ms, duration, skipped FROM scrobbles
+             WHERE id = ? AND user_id = ? AND spotify_track_id IS NOT NULL"
+        ))
+        .bind(id)
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((Some(heard), duration, skipped)) = row else { return Ok(false) };
+        let duration_ms = duration.filter(|d| *d > 0).map(|d| d as u64 * 1000);
+        let verdict = !crate::spotify::counts_as_listen(heard.max(0) as u64, duration_ms);
+        if verdict == skipped {
+            return Ok(false);
+        }
+        sqlx::query(&crate::sql!("UPDATE scrobbles SET skipped = ? WHERE id = ? AND user_id = ?"))
+            .bind(verdict)
+            .bind(id)
+            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(true)
+    }
     /// Import a listen, keeping what the export knew about *where* it happened.
     ///
     /// Additive over `import_listen_flagged`: every field here is something one
@@ -323,7 +391,21 @@ impl Database {
             held = self.import_fuzzy_match(user_id, sent, skipped, &provenance, claimed).await?;
         }
         if let Some(id) = held {
-            return Ok(if self.enrich_existing(id, play, &provenance).await? {
+            // Whether the held copy of a Spotify play lacks the length this one
+            // may bring; see `rejudge_spotify_skip`.
+            let lacked_length = provenance.spotify_track_id.is_some()
+                && play.duration.is_some()
+                && self.lacks_duration(user_id, id).await?;
+            let enriched = self.enrich_existing(id, play, &provenance).await?;
+            // The format too, onto blanks only (#132).
+            let formatted = match &provenance.quality {
+                Some(q) => self.fill_quality_blanks(user_id, id, q).await?,
+                None => false,
+            };
+            // A Spotify play met through its second door is judged again on
+            // what the two copies know together (#107).
+            let rejudged = lacked_length && self.rejudge_spotify_skip(user_id, id).await?;
+            return Ok(if enriched || formatted || rejudged {
                 ImportOutcome::Enriched
             } else {
                 ImportOutcome::Duplicate
@@ -391,6 +473,14 @@ impl Database {
         // covers what was already stored, so an import run *after* the upgrade
         // would produce listens that simply do not appear anywhere.
         self.link_scrobble_artists(user_id, &play.source_id, &play.source_name, play).await?;
+
+        // The audio format a Tapedeck export restores (#132), through the
+        // writer the live paths use for a late report: blanks only.
+        if let Some(q) = &provenance.quality {
+            if let Some(id) = self.existing_id(user_id, &play.source_id, &play.source_name).await? {
+                self.fill_quality_blanks(user_id, id, q).await?;
+            }
+        }
 
         Ok(ImportOutcome::Inserted)
     }

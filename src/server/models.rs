@@ -106,10 +106,21 @@ pub struct AdditionalInfo {
     // ran and *every* listen in the batch was lost, with no `rejected` entry to
     // say why. That is why this is hand-deserialised: an unusable track number
     // must cost the track number, never the listen.
-    #[serde(default, alias = "tracknumber", alias = "trackNumber")]
-    #[serde(deserialize_with = "lenient_track_number")]
+    //
+    // Read through [`AdditionalInfo::track_number`], which folds in the other
+    // two spellings. They were serde aliases, and an alias makes two keys one
+    // field: a bag carrying `track_number` *and* `tracknumber` failed with
+    // "duplicate field" and took the listen with it (cargo-fuzz,
+    // submit_listens, tapedeck-fuzz #23). Read apart, they cannot collide.
+    #[serde(default, deserialize_with = "lenient_track_number")]
     #[schema(schema_with = integer_or_string)]
     pub track_number: Option<i32>,
+    #[serde(default, rename = "tracknumber", deserialize_with = "lenient_track_number")]
+    #[schema(ignore)]
+    pub tracknumber: Option<i32>,
+    #[serde(default, rename = "trackNumber", deserialize_with = "lenient_track_number")]
+    #[schema(ignore)]
+    pub track_number_camel: Option<i32>,
     /// The track was skipped rather than played through. Stored, excluded
     /// from every count, and **never forwarded** — a forwarded skip is a wrong
     /// scrobble on a permanent record. Top level of `additional_info`; there
@@ -216,6 +227,12 @@ pub struct AdditionalInfo {
 }
 
 impl AdditionalInfo {
+    /// The track number, under whichever of its three spellings carries one
+    /// (`track_number`, then `tracknumber`, then `trackNumber`).
+    pub fn track_number(&self) -> Option<i32> {
+        self.track_number.or(self.tracknumber).or(self.track_number_camel)
+    }
+
     /// The client said, readably, that this track was skipped.
     pub fn was_skipped(&self) -> bool {
         self.skipped == Some(SkipClaim::Skipped)
@@ -808,6 +825,26 @@ mod tests {
     /// answered 422 before any handler ran, and every listen in the batch was
     /// dropped with nothing in `rejected` to explain it. The connection test
     /// passed throughout, because `validate-token` parses no body.
+    /// cargo-fuzz, submit_listens (tapedeck-fuzz #23): two spellings of the
+    /// track number in one bag were "duplicate field" while they were serde
+    /// aliases, and the listen failed. Every combination parses; the first
+    /// spelling in `AdditionalInfo::track_number`'s order wins.
+    #[test]
+    fn every_spelling_of_the_track_number_together_still_parses() {
+        let cases = [
+            (r#"{"track_number": 2, "tracknumber": 3}"#, Some(2)),
+            (r#"{"tracknumber": "3", "trackNumber": 4}"#, Some(3)),
+            (r#"{"trackNumber": 4, "track_number": "A1", "tracknumber": "5/12"}"#, Some(5)),
+            (r#"{"track_number": 1, "tracknumber": 2, "trackNumber": 3}"#, Some(1)),
+            (r#"{"trackNumber": 4}"#, Some(4)),
+        ];
+        for (bag, want) in cases {
+            let info: AdditionalInfo =
+                serde_json::from_str(bag).unwrap_or_else(|e| panic!("{bag}: {e}"));
+            assert_eq!(info.track_number(), want, "{bag}");
+        }
+    }
+
     #[test]
     fn a_client_sending_a_string_track_number_still_submits_its_listens() {
         let body = r#"{
@@ -835,7 +872,7 @@ mod tests {
         assert_eq!(req.listen_type, ListenType::Import);
 
         let info = req.payload[0].track_metadata.additional_info.as_ref().unwrap();
-        assert_eq!(info.track_number, Some(1));
+        assert_eq!(info.track_number(), Some(1));
         // The other half of the same submission: a client that has already
         // identified the recording must not be charged a MusicBrainz lookup for
         // it. These live in `additional_info`, not in `mbid_mapping`.
@@ -856,7 +893,7 @@ mod tests {
                 .expect("a bad track number must never fail the listen")
                 .additional_info
                 .unwrap()
-                .track_number
+                .track_number()
         }
 
         assert_eq!(parse("3"), Some(3));

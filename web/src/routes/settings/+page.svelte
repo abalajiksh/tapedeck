@@ -744,6 +744,19 @@
 		thresholdSaving = false;
 	}
 
+	// ── Short tracks (#135) ──
+	// Counted here either way; this only decides whether they go out. Off by
+	// default because Last.fm scrobbles a track only when it is longer than 30 s.
+	let forwardShort = false;
+	let forwardShortSaved = false;
+	async function saveForwardShort() {
+		try {
+			await api.putPreferences({ forward_short_tracks: forwardShort });
+			forwardShortSaved = true;
+			setTimeout(() => (forwardShortSaved = false), 2500);
+		} catch { forwardShort = !forwardShort; }
+	}
+
 	function resetThreshold() {
 		thresholdPercent = THRESHOLD_DEFAULT_PERCENT;
 		thresholdSecs = THRESHOLD_DEFAULT_SECS;
@@ -1695,6 +1708,7 @@
 			if (prefs.lyrics_indic_style === 'iso') indicStyle = 'iso';
 			if (prefs.credit_primary === 'composer') creditPrimary = 'composer';
 			if (prefs.split_classical === false) splitClassical = false;
+			forwardShort = prefs.forward_short_tracks === true;
 			if (prefs.split_scores === false) splitScores = false;
 			if (prefs.lyrics_cyrillic_style === 'iso') cyrillicStyle = 'iso';
 		} catch { timezone = 'UTC'; }
@@ -2629,6 +2643,24 @@
 				<p style="font-size:12px;color:var(--td-muted-3);margin:14px 0 0;max-width:64ch;">
 					A change reaches the running sources within a minute. Anything already past the
 					old threshold has been banked and stays banked.
+				</p>
+			</div>
+
+			<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
+				<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Short tracks {#if forwardShortSaved}<span style="color:var(--td-good-fg);font-size:14px;">✓</span>{/if}</h3>
+				<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;max-width:64ch;">
+					A track of 30 seconds or less — an intro, an interlude, a skit — is a listen here like
+					any other, from every source. Last.fm scrobbles a track only when it is longer than
+					30 seconds, and ListenBrainz clients follow the same rule, so by default these are
+					kept here and not forwarded.
+				</p>
+				<label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px;">
+					<input type="checkbox" bind:checked={forwardShort} on:change={saveForwardShort}
+						style="width:16px;height:16px;accent-color:var(--td-accent);cursor:pointer;">
+					Forward tracks of 30 seconds or less too
+				</label>
+				<p style="font-size:12px;color:var(--td-muted-3);margin:10px 0 0;max-width:64ch;">
+					Applies to listens from now on. Last.fm may still refuse them at its end.
 				</p>
 			</div>
 		{/if}

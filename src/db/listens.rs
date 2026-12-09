@@ -17,6 +17,20 @@ const HISTORY_WHERE: &str = "WHERE user_id = ? AND skipped = FALSE
                AND (? IS NULL OR (company IS NOT NULL) = ?)";
 
 impl Database {
+    /// Should this listen be kept from forwarding because the track is short?
+    /// See [`ListenDisposition::short`]. The dry run asks the same question.
+    pub async fn holds_back_short(
+        &self,
+        user_id: i64,
+        duration_secs: Option<u64>,
+    ) -> Result<bool, sqlx::Error> {
+        if !ListenDisposition::is_short(duration_secs) {
+            return Ok(false);
+        }
+        let prefs = self.get_preferences(user_id).await?;
+        Ok(!ListenDisposition::forwards_short_tracks(&prefs))
+    }
+
     /// Store one listen.
     ///
     /// `disposition` decides whether the row is ever forwarded. It used to be
@@ -47,6 +61,17 @@ impl Database {
         source_ref: Option<i64>,
         disposition: ListenDisposition,
     ) -> Result<bool, sqlx::Error> {
+        // A short track is a listen but stays here unless the listener asked
+        // for those to be forwarded (#135). Only asked of a listen that would
+        // otherwise go out, and only a short one costs the preferences read.
+        let disposition = if disposition.status() == "pending" {
+            ListenDisposition {
+                short: self.holds_back_short(user_id, play.duration).await?,
+                ..disposition
+            }
+        } else {
+            disposition
+        };
         // One primary in `artist`, everyone in `artists`. The fuzzy check gets
         // the play as sent, so it can compare both spellings (see
         // `fuzzy_existing_id`); normalising first would leave it only the primary.

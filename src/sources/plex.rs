@@ -752,6 +752,20 @@ pub struct PlexSource {
     /// keys on the artist, which is the very field that differs. The result was
     /// two rows per play, one with quality metadata and one without.
     recent_scrobbles: HashMap<String, u64>,
+    /// `rating_key` -> the span, `(from, to)` in Unix seconds, over which the
+    /// live tracker saw that item **paused past the point it would count**,
+    /// and so refused it. A history row for the item stamped inside the span
+    /// is that play, and the refusal stands (#134).
+    ///
+    /// Plex writes a play into its history once the playhead passes its mark,
+    /// **paused or not**. A track dragged past halfway on a paused player was
+    /// refused live (paused is not listening) and then banked a minute later
+    /// by the history walk, which could tell a refused play from a missed one
+    /// only by `recent_scrobbles`, and that holds only what was banked. Kept to
+    /// refusals: a play that crossed in the seconds between the last poll and
+    /// stopping was never refused, and history is right to catch it. If the
+    /// refused play then resumes, the tracker banks it as usual.
+    refused_paused: HashMap<String, (u64, u64)>,
     /// When a listen counts, per the owner of this source. Plex keeps its own
     /// copy of the state machine rather than using `SessionTracker`, so it needs
     /// its own copy of the threshold too — but the *decision* is one shared
@@ -918,6 +932,16 @@ const REPEAT_REWIND_MS: u64 = 20_000;
 /// empty, and when no newer play moves the walk's resume point along.
 const HISTORY_SUPPRESS_SECS: u64 = HISTORY_SLACK_SECS + 30 * 60;
 
+/// A gap in the live tracker's refusals of one item longer than this starts a
+/// new span: the item came back later, as a new play.
+const WATCH_GAP_SECS: u64 = 5 * 60;
+
+/// How far either side of a refused span a history row's `viewedAt` may fall
+/// and still be that play. Plex stamps the row when the playhead passes its
+/// mark, around when the tracker first sees it there; this covers the poll
+/// interval and the two clocks disagreeing a little.
+const WATCH_SLACK_SECS: u64 = 120;
+
 #[derive(Debug, Default)]
 pub struct SessionResult {
     pub now_playing: Vec<PlexTrack>,
@@ -970,6 +994,7 @@ impl PlexSource {
             last_history_at: 0,
             history_seen_through: None,
             recent_scrobbles: HashMap::new(),
+            refused_paused: HashMap::new(),
             threshold: ScrobbleThreshold::default(),
             last_fetch_ms: (0, 0),
             playhead_trace: HashMap::new(),
@@ -1859,6 +1884,8 @@ impl PlexSource {
         if now.saturating_sub(self.last_history_at) >= HISTORY_SYNC_INTERVAL_SECS {
             self.last_history_at = now;
             self.recent_scrobbles.retain(|_, at| now.saturating_sub(*at) < HISTORY_SUPPRESS_SECS);
+            self.refused_paused
+                .retain(|_, (_, to)| now.saturating_sub(*to) < HISTORY_SUPPRESS_SECS);
             // `map_err` to a `String` immediately, rather than binding the
             // whole Result: the error type is a bare `Box<dyn Error>`, which is
             // not `Send`, and keeping it alive across the hydrate await below
@@ -1882,15 +1909,16 @@ impl PlexSource {
                 // opinion on plays we watched happen — and its rows carry the
                 // album artist and no quality metadata, so letting one through
                 // is a visibly worse duplicate of a row we already have.
-                let fresh: Vec<PlexTrack> = history
+                let (fresh, refused): (Vec<PlexTrack>, Vec<PlexTrack>) = history
                     .into_iter()
                     .filter(|t| !self.recent_scrobbles.contains_key(&t.rating_key))
-                    .collect();
+                    .partition(|t| !self.refused_live(t));
                 info!(
-                    "Fetched {} tracks from Plex history, {} new ({} already banked live)",
+                    "Fetched {} tracks from Plex history, {} new ({} already banked live, {} refused live while paused)",
                     fetched,
                     fresh.len(),
-                    fetched - fresh.len()
+                    fetched - fresh.len() - refused.len(),
+                    refused.len()
                 );
                 // Not hydrated here. "New" means only "not banked live this
                 // run": after a restart the walk covers the whole 7-day window
@@ -1909,6 +1937,13 @@ impl PlexSource {
             result.ready_to_scrobble.len()
         );
         Ok(result)
+    }
+
+    /// Is this history row a play the live tracker refused? See `refused_paused`.
+    fn refused_live(&self, row: &PlexTrack) -> bool {
+        let Some(at) = row.viewed_at else { return false };
+        let Some(&(from, to)) = self.refused_paused.get(&row.rating_key) else { return false };
+        at + WATCH_SLACK_SECS >= from && at <= to + WATCH_SLACK_SECS
     }
 
     /// One line per Plex report for the `playhead` trace.
@@ -2008,7 +2043,7 @@ impl PlexSource {
         // `Copy`, so this is two numbers, not a clone of anything.
         let threshold = self.threshold;
 
-        let (should_scrobble, needs_np) = {
+        let (should_scrobble, needs_np, refused_paused) = {
             let state =
                 self.session_states.entry(session_key.clone()).or_insert_with(|| SessionState {
                     rating_key: rating_key.clone(),
@@ -2048,7 +2083,8 @@ impl PlexSource {
             // Not while paused: a playhead dragged past halfway on a paused
             // player is not listening, and the Jellyfin/Emby tracker has always
             // refused it (`SessionTracker::observe`). It counts once it plays.
-            let ready = !state.scrobbled && is_playing && threshold.reached(seconds, length);
+            let due = !state.scrobbled && threshold.reached(seconds, length);
+            let ready = due && is_playing;
             // Whether we've already banked the scrobble says nothing about
             // what's on the deck. Gating now-playing on `!scrobbled` meant a
             // track stopped being reported the moment it passed the halfway
@@ -2060,8 +2096,19 @@ impl PlexSource {
             // Leaving them out made a pause read as "nothing is playing", so
             // the deck went blank on every pause and a paused track's clock
             // was never held (#60).
-            (ready, true)
+            (ready, true, due && !is_playing)
         };
+
+        // Refused for being paused: remembered, so the history walk leaves
+        // Plex's row for this play alone (#134).
+        if refused_paused {
+            let span = self.refused_paused.entry(rating_key.clone()).or_insert((now, now));
+            if now.saturating_sub(span.1) > WATCH_GAP_SECS {
+                *span = (now, now);
+            } else {
+                span.1 = now;
+            }
+        }
 
         if should_scrobble {
             info!("Track ready for scrobble: '{}' by '{}'", track.title, track.artist);
@@ -3048,6 +3095,39 @@ mod tests {
         let mut r = SessionResult::default();
         src.process_live_track(track(182_000), true, &mut r).await;
         assert_eq!(r.ready_to_scrobble.len(), 1, "playing again: now it counts");
+    }
+
+    /// #134: Plex writes the paused play into its history once the playhead
+    /// passes its mark, and the history walk must leave that row alone: the
+    /// live tracker refused it. Plays it never refused still come through.
+    #[tokio::test]
+    async fn the_history_walk_leaves_a_play_refused_while_paused_alone() {
+        let mut src = PlexSource::new("http://localhost:32400".into(), "t".into(), Egress::Open);
+        let mut r = SessionResult::default();
+        src.process_live_track(track(90_000), true, &mut r).await;
+        src.process_live_track(track(180_000), false, &mut r).await;
+        assert!(r.ready_to_scrobble.is_empty(), "refused live: paused");
+
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let mut row = track(0);
+        row.viewed_at = Some(now);
+        assert!(src.refused_live(&row), "the paused play, in Plex's history");
+
+        // The same item, played an hour earlier while nothing watched.
+        row.viewed_at = Some(now - 3_600);
+        assert!(!src.refused_live(&row), "a play the tracker never saw");
+        // Another item.
+        row.viewed_at = Some(now);
+        row.rating_key = "another".into();
+        assert!(!src.refused_live(&row));
+
+        // Watched playing, never refused: history still catches what crossed
+        // between the last poll and the stop.
+        let mut src = PlexSource::new("http://localhost:32400".into(), "t".into(), Egress::Open);
+        src.process_live_track(track(80_000), true, &mut SessionResult::default()).await;
+        let mut row = track(0);
+        row.viewed_at = Some(now);
+        assert!(!src.refused_live(&row));
     }
 
     /// A live listen is stamped with when it **started**, not when it crossed.

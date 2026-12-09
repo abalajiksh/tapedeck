@@ -61,7 +61,9 @@ pub struct ScrobbleRecord {
     /// `pending` is queued for forwarding, `synced` has been forwarded, and
     /// `imported` is stored only and will never be forwarded. Both an import
     /// and a skip land as `imported` — forwarding either would put a wrong
-    /// scrobble on a permanent public record.
+    /// scrobble on a permanent public record. So does a track of 30 seconds or
+    /// less, unless the listener set `forward_short_tracks`: it is counted
+    /// like any other listen, but not forwarded.
     ///
     /// There is no `sent` and no `failed`. A delivery that fails stays
     /// `pending` and is retried, and which sinks it has already reached is in
@@ -200,6 +202,13 @@ pub struct ScrobbleRecord {
     /// Null for polled listens and for anything stored before v0.137.4.
     #[sqlx(default)]
     pub additional_info: Option<String>,
+    /// A skip: stored, never counted, never forwarded. Only the backup export
+    /// and a single listen read by id ever return one; every list of listens
+    /// leaves skips out.
+    // `sqlx(default)` for a query that names its columns; every reader of this
+    // struct is `SELECT *` today.
+    #[sqlx(default)]
+    pub skipped: bool,
 }
 
 /// The `scrobbles` columns a [`crate::models::ClientReport`] fills, all TEXT.

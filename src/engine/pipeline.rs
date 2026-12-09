@@ -79,7 +79,8 @@ async fn bank_skip(
             return;
         }
     }
-    let disposition = ListenDisposition { imported: false, skipped: true, skip_unknown: false };
+    let disposition =
+        ListenDisposition { imported: false, skipped: true, skip_unknown: false, short: false };
     match db
         .save_scrobble(
             user_id,

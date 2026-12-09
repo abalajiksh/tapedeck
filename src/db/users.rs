@@ -683,6 +683,11 @@ impl Database {
     /// every counting query in this file follows — so the fractions are
     /// fractions of the same whole. Paired counts that do not share a
     /// population is the bug this codebase has now found five times.
+    // COALESCE: over no listens every SUM is NULL, which Postgres will not
+    // decode into an i64 (SQLite reads it as 0), so a member with an empty
+    // history got an error from `listening_profile` on Postgres
+    // (tapedeck-playwright's mcp-postgres project, tapedeck-e2e #68).
+    // `genre_coverage` below, likewise.
     pub async fn listening_coverage(&self, user_id: i64) -> Result<ListeningCoverage, sqlx::Error> {
         let row: ListeningCoverage = sqlx::query_as(&crate::sql!(&format!(
             "SELECT
@@ -691,16 +696,16 @@ impl Database {
                 COUNT(DISTINCT LOWER(TRIM(album))) AS albums,
                 MIN(timestamp) AS first_listen,
                 MAX(timestamp) AS last_listen,
-                SUM(CASE WHEN mbid_recording IS NOT NULL AND mbid_recording != ''
-                         THEN 1 ELSE 0 END) AS with_mbid,
+                COALESCE(SUM(CASE WHEN mbid_recording IS NOT NULL AND mbid_recording != ''
+                         THEN 1 ELSE 0 END), 0) AS with_mbid,
                 -- The empty string is the tombstone -- asked, and this
                 -- recording has none -- so it is not coverage. Counting it
                 -- would report a track nobody can look up as identified.
-                SUM(CASE WHEN isrc IS NOT NULL AND isrc != '' THEN 1 ELSE 0 END) AS with_isrc,
-                SUM(CASE WHEN {fidelity} THEN 1 ELSE 0 END) AS with_format,
-                SUM(CASE WHEN duration IS NOT NULL THEN 1 ELSE 0 END) AS with_duration,
-                SUM(CASE WHEN chain_id IS NOT NULL THEN 1 ELSE 0 END) AS with_chain,
-                SUM(CASE WHEN quality_score IS NOT NULL THEN 1 ELSE 0 END) AS with_quality
+                COALESCE(SUM(CASE WHEN isrc IS NOT NULL AND isrc != '' THEN 1 ELSE 0 END), 0) AS with_isrc,
+                COALESCE(SUM(CASE WHEN {fidelity} THEN 1 ELSE 0 END), 0) AS with_format,
+                COALESCE(SUM(CASE WHEN duration IS NOT NULL THEN 1 ELSE 0 END), 0) AS with_duration,
+                COALESCE(SUM(CASE WHEN chain_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS with_chain,
+                COALESCE(SUM(CASE WHEN quality_score IS NOT NULL THEN 1 ELSE 0 END), 0) AS with_quality
              FROM scrobbles WHERE user_id = ? AND skipped = FALSE",
             fidelity = FIDELITY_KNOWN
         )))
@@ -716,7 +721,7 @@ impl Database {
         let row: (i64, i64) = sqlx::query_as(&crate::sql!(
             "SELECT
                 COUNT(*),
-                SUM(CASE WHEN a.genres IS NOT NULL AND a.genres != '[]' THEN 1 ELSE 0 END)
+                COALESCE(SUM(CASE WHEN a.genres IS NOT NULL AND a.genres != '[]' THEN 1 ELSE 0 END), 0)
              FROM (SELECT DISTINCT LOWER(TRIM(artist)) AS k FROM scrobbles
                    WHERE user_id = ? AND skipped = FALSE) s
              LEFT JOIN artists a ON LOWER(TRIM(a.name)) = s.k"

@@ -378,6 +378,81 @@ async fn never_on_gear_reads_the_chains_components() {
     assert_eq!(old, got, "the replaced json_each query answered differently");
 }
 
+/// #135: a track of 30 s or less is a listen — stored and counted — but not
+/// forwarded unless the listener turns on `forward_short_tracks`. 31 s, or no
+/// length at all, goes out as before; a backfill stays a backfill.
+#[tokio::test]
+async fn a_short_track_is_counted_but_kept_from_forwarding_unless_asked() {
+    let db = testdb().await;
+    let uid = db.create_user("short", None, "pw", "user").await.unwrap();
+    let status = |title: &'static str| {
+        let db = &db;
+        async move {
+            let (s,): (String,) =
+                sqlx::query_as("SELECT status FROM scrobbles WHERE user_id = ? AND title = ?")
+                    .bind(uid)
+                    .bind(title)
+                    .fetch_one(&db.pool)
+                    .await
+                    .unwrap();
+            s
+        }
+    };
+    let now = Database::now_secs() as u64;
+    for (title, duration, ts) in [
+        ("Twenty", Some(20), now - 900),
+        ("Thirty", Some(30), now - 800),
+        ("ThirtyOne", Some(31), now - 700),
+        ("NoLength", None, now - 600),
+    ] {
+        let mut p = play(title, "Short Artist", ts);
+        p.duration = duration;
+        assert!(db
+            .save_scrobble(
+                uid,
+                &p,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                ListenDisposition::LIVE
+            )
+            .await
+            .unwrap());
+    }
+    assert_eq!(status("Twenty").await, "imported");
+    assert_eq!(status("Thirty").await, "imported");
+    assert_eq!(status("ThirtyOne").await, "pending");
+    assert_eq!(status("NoLength").await, "pending");
+    assert_eq!(db.listening_coverage(uid).await.unwrap().plays, 4, "every one is a listen");
+
+    db.merge_preferences(uid, &serde_json::json!({ "forward_short_tracks": true })).await.unwrap();
+    let mut p = play("Fifteen", "Short Artist", now - 500);
+    p.duration = Some(15);
+    db.save_scrobble(uid, &p, None, None, None, None, None, None, None, ListenDisposition::LIVE)
+        .await
+        .unwrap();
+    assert_eq!(status("Fifteen").await, "pending", "asked for: forwarded");
+    assert!(!db.holds_back_short(uid, Some(15)).await.unwrap());
+}
+
+/// A member with no listens yet gets zeros from the coverage queries
+/// `listening_profile` stands on, not an error: over no rows every SUM is
+/// NULL. SQLite reads that as 0 for an i64 anyway; `pg_live` holds Postgres,
+/// which would not (tapedeck-e2e #68).
+#[tokio::test]
+async fn coverage_of_an_empty_history_is_zero() {
+    let db = testdb().await;
+    let uid = db.create_user("empty", None, "pw", "user").await.unwrap();
+    let cov = db.listening_coverage(uid).await.unwrap();
+    assert_eq!((cov.plays, cov.with_mbid, cov.with_format, cov.with_quality), (0, 0, 0, 0));
+    assert_eq!((cov.first_listen, cov.last_listen), (None, None));
+    assert_eq!(db.genre_coverage(uid).await.unwrap(), (0, 0));
+}
+
 /// A grouped row's cover has to come from **one listen**.
 ///
 /// Reported 2026-08-21: a Cœur de pirate record wore a 5-CD compilation's
@@ -1053,7 +1128,7 @@ async fn a_skip_carries_what_played_either_side_of_it() {
             None,
             None,
             None,
-            ListenDisposition { imported: false, skipped, skip_unknown: false },
+            ListenDisposition { imported: false, skipped, skip_unknown: false, short: false },
         )
         .await
         .unwrap();
@@ -1107,7 +1182,7 @@ async fn a_skip_with_nothing_around_it_reports_no_context() {
         None,
         None,
         None,
-        ListenDisposition { imported: false, skipped: true, skip_unknown: false },
+        ListenDisposition { imported: false, skipped: true, skip_unknown: false, short: false },
     )
     .await
     .unwrap();
@@ -1146,7 +1221,7 @@ async fn a_live_skip_is_measured_stored_and_never_forwarded() {
             None,
             None,
             None,
-            ListenDisposition { imported: false, skipped: true, skip_unknown: false },
+            ListenDisposition { imported: false, skipped: true, skip_unknown: false, short: false },
         )
         .await
         .unwrap());
@@ -1714,7 +1789,7 @@ async fn a_skip_reaches_no_counting_readout() {
             None,
             None,
             None,
-            ListenDisposition { imported: false, skipped: true, skip_unknown: false },
+            ListenDisposition { imported: false, skipped: true, skip_unknown: false, short: false },
         )
         .await
         .unwrap();
@@ -1789,7 +1864,7 @@ async fn the_shape_figures_count_the_right_populations() {
             None,
             None,
             None,
-            ListenDisposition { imported: false, skipped: true, skip_unknown: false },
+            ListenDisposition { imported: false, skipped: true, skip_unknown: false, short: false },
         )
         .await
         .unwrap();
@@ -2387,7 +2462,7 @@ async fn a_backfilled_listen_is_never_queued_for_forwarding() {
         None,
         None,
         None,
-        ListenDisposition { imported: true, skipped: false, skip_unknown: false },
+        ListenDisposition { imported: true, skipped: false, skip_unknown: false, short: false },
     )
     .await
     .unwrap();
@@ -2418,7 +2493,7 @@ async fn an_unreadable_skip_is_counted_but_never_forwarded() {
         None,
         None,
         None,
-        ListenDisposition { imported: false, skipped: false, skip_unknown: true },
+        ListenDisposition { imported: false, skipped: false, skip_unknown: true, short: false },
     )
     .await
     .unwrap();
@@ -2461,7 +2536,7 @@ async fn a_skipped_listen_is_stored_uncounted_and_unforwarded() {
         None,
         None,
         None,
-        ListenDisposition { imported: false, skipped: true, skip_unknown: false },
+        ListenDisposition { imported: false, skipped: true, skip_unknown: false, short: false },
     )
     .await
     .unwrap();
@@ -2944,7 +3019,7 @@ async fn chain_and_gear_hours_follow_the_listens_however_late_they_are_assigned(
         None,
         None,
         None,
-        ListenDisposition { imported: false, skipped: true, skip_unknown: false },
+        ListenDisposition { imported: false, skipped: true, skip_unknown: false, short: false },
     )
     .await
     .unwrap();
@@ -3743,7 +3818,12 @@ async fn a_variant_moves_the_wear_onto_the_gear_that_was_fitted() {
             None,
             None,
             None,
-            ListenDisposition { imported: false, skipped: false, skip_unknown: false },
+            ListenDisposition {
+                imported: false,
+                skipped: false,
+                skip_unknown: false,
+                short: false,
+            },
         )
         .await
         .unwrap();
@@ -3786,7 +3866,12 @@ async fn a_compilation_credits_the_performer_not_the_placeholder() {
             None,
             None,
             None,
-            ListenDisposition { imported: false, skipped: false, skip_unknown: false },
+            ListenDisposition {
+                imported: false,
+                skipped: false,
+                skip_unknown: false,
+                short: false,
+            },
         )
         .await
         .unwrap();
@@ -3804,7 +3889,12 @@ async fn a_compilation_credits_the_performer_not_the_placeholder() {
             None,
             None,
             None,
-            ListenDisposition { imported: false, skipped: false, skip_unknown: false },
+            ListenDisposition {
+                imported: false,
+                skipped: false,
+                skip_unknown: false,
+                short: false,
+            },
         )
         .await
         .unwrap();
@@ -4649,7 +4739,7 @@ async fn the_mbid_queue_asks_once_per_track_and_includes_imports() {
             None,
             None,
             None,
-            ListenDisposition { imported: true, skipped: false, skip_unknown: false },
+            ListenDisposition { imported: true, skipped: false, skip_unknown: false, short: false },
         )
         .await
         .unwrap();
@@ -4668,7 +4758,7 @@ async fn the_mbid_queue_asks_once_per_track_and_includes_imports() {
         None,
         None,
         None,
-        ListenDisposition { imported: true, skipped: false, skip_unknown: false },
+        ListenDisposition { imported: true, skipped: false, skip_unknown: false, short: false },
     )
     .await
     .unwrap();
@@ -5357,7 +5447,7 @@ async fn a_chainless_listen_and_a_skip_never_reach_the_reel() {
         None,
         None,
         None,
-        ListenDisposition { imported: false, skipped: true, skip_unknown: false },
+        ListenDisposition { imported: false, skipped: true, skip_unknown: false, short: false },
     )
     .await
     .unwrap();
@@ -5767,7 +5857,7 @@ async fn nothing_unshared_reaches_any_of_the_step_three_screens() {
         None,
         None,
         None,
-        ListenDisposition { imported: false, skipped: true, skip_unknown: false },
+        ListenDisposition { imported: false, skipped: true, skip_unknown: false, short: false },
     )
     .await
     .unwrap();
@@ -5874,7 +5964,7 @@ async fn opening_a_deck_up_shows_every_listen_and_still_spares_the_instance() {
         None,
         None,
         None,
-        ListenDisposition { imported: false, skipped: true, skip_unknown: false },
+        ListenDisposition { imported: false, skipped: true, skip_unknown: false, short: false },
     )
     .await
     .unwrap();
@@ -6771,8 +6861,8 @@ async fn an_import_and_a_skip_are_never_captured() {
     db.set_spool_membership(&spool, me, true).await.unwrap();
 
     for (i, disp) in [
-        ListenDisposition { imported: true, skipped: false, skip_unknown: false },
-        ListenDisposition { imported: false, skipped: true, skip_unknown: false },
+        ListenDisposition { imported: true, skipped: false, skip_unknown: false, short: false },
+        ListenDisposition { imported: false, skipped: true, skip_unknown: false, short: false },
     ]
     .into_iter()
     .enumerate()
@@ -10801,7 +10891,7 @@ async fn a_listen_that_reported_a_codec_and_was_never_classified_gets_scored() {
         let now = Database::now_secs() as u64;
         for (i, disposition) in [
             ListenDisposition::LIVE,
-            ListenDisposition { imported: false, skipped: true, skip_unknown: false },
+            ListenDisposition { imported: false, skipped: true, skip_unknown: false, short: false },
         ]
         .into_iter()
         .enumerate()
@@ -10929,7 +11019,7 @@ async fn a_library_cover_fills_only_the_listens_that_have_none() {
             None,
             None,
             None,
-            ListenDisposition { imported: false, skipped, skip_unknown: false },
+            ListenDisposition { imported: false, skipped, skip_unknown: false, short: false },
         )
         .await
         .unwrap();
@@ -11014,7 +11104,7 @@ async fn the_held_check_sees_a_skip_and_a_hand_set_cover() {
         None,
         None,
         None,
-        ListenDisposition { imported: false, skipped: true, skip_unknown: false },
+        ListenDisposition { imported: false, skipped: true, skip_unknown: false, short: false },
     )
     .await
     .unwrap();
@@ -12750,7 +12840,7 @@ async fn a_chain_is_last_used_at_its_newest_listen_not_its_newest_skip() {
         None,
         None,
         None,
-        ListenDisposition { imported: false, skipped: true, skip_unknown: false },
+        ListenDisposition { imported: false, skipped: true, skip_unknown: false, short: false },
     )
     .await
     .unwrap();
@@ -12992,7 +13082,7 @@ async fn unfiled(
         None,
         None,
         None,
-        ListenDisposition { imported: false, skipped, skip_unknown: false },
+        ListenDisposition { imported: false, skipped, skip_unknown: false, short: false },
     )
     .await
     .unwrap();
@@ -13787,7 +13877,7 @@ async fn spool_plays_on_no_chain_are_asked_about_and_filed_at_a_friends() {
             None,
             Some(super::friend::SPOOL_SOURCE),
             None,
-            ListenDisposition { imported: true, skipped, skip_unknown: false },
+            ListenDisposition { imported: true, skipped, skip_unknown: false, short: false },
         )
         .await
         .unwrap();

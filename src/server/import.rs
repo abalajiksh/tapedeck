@@ -1111,7 +1111,8 @@ async fn run_listenbrainz_archive(
 async fn import_feedback(db: &Database, uid: i64, jsonl: &str) -> usize {
     let mut loved = 0usize;
     for line in jsonl.lines().filter(|l| !l.trim().is_empty()) {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let Ok(mut v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        crate::json_num::normalise_whole_numbers(&mut v);
         if v["score"].as_i64() != Some(1) {
             continue;
         }
@@ -1222,7 +1223,9 @@ async fn run_scrobbler_log(
 /// detected by the whole-document parse failing, so a file that is valid JSON is
 /// never re-read line by line.
 fn parse_listens(text: &str) -> Result<Vec<ImportedListen>, String> {
-    if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
+    if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(text) {
+        // Whole numbers a JavaScript exporter wrote as floats (#119).
+        crate::json_num::normalise_whole_numbers(&mut v);
         if let Some(arr) = v
             .as_array()
             .cloned()
@@ -1243,7 +1246,8 @@ fn parse_listens(text: &str) -> Result<Vec<ImportedListen>, String> {
     let mut lines = 0usize;
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
         lines += 1;
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+        if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(line) {
+            crate::json_num::normalise_whole_numbers(&mut v);
             if let Some(p) = listen_to_play(&v) {
                 out.push(p);
             }
@@ -1326,8 +1330,18 @@ fn listen_to_play(l: &serde_json::Value) -> Option<ImportedListen> {
     let album = tm["release_name"].as_str().or(tm["album"].as_str()).map(str::to_string);
 
     let mapping = &tm["mbid_mapping"];
-    let info = &tm["additional_info"];
-    let str_of = |v: &serde_json::Value| v.as_str().map(str::to_string);
+    // Tapedeck's own export keeps the bag as the JSON text it arrived as.
+    let parsed_info;
+    let info = match tm["additional_info"].as_str() {
+        Some(text) => {
+            parsed_info = serde_json::from_str(text).unwrap_or(serde_json::Value::Null);
+            &parsed_info
+        }
+        None => &tm["additional_info"],
+    };
+    let str_of = |v: &serde_json::Value| {
+        v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    };
 
     // The key is made from the names as written, before the credit below
     // rewrites the artist, so an archive re-imported over a history imported
@@ -1344,35 +1358,60 @@ fn listen_to_play(l: &serde_json::Value) -> Option<ImportedListen> {
     // Every identifier the archive carries is kept, from the mapping first and
     // the client's own `additional_info` after it: a field nothing reads yet
     // is still the one lookup that never has to be made.
+    // A list of ids: an array, or — in Tapedeck's own export, which writes the
+    // column as stored — that array as JSON text.
     let ids = |v: &serde_json::Value| {
+        let parsed;
+        let v = match v.as_str() {
+            Some(text) => {
+                parsed = serde_json::from_str(text).unwrap_or(serde_json::Value::Null);
+                &parsed
+            }
+            None => v,
+        };
         v.as_array()
             .map(|a| a.iter().filter_map(|m| m.as_str().map(str::to_string)).collect::<Vec<_>>())
             .filter(|v: &Vec<String>| !v.is_empty())
     };
-    p.mbid_release = str_of(&mapping["release_mbid"]).or_else(|| str_of(&info["release_mbid"]));
-    p.mbid_release_group =
-        str_of(&mapping["release_group_mbid"]).or_else(|| str_of(&info["release_group_mbid"]));
+    // After the ListenBrainz places, each field's name in Tapedeck's own
+    // export (`tm` is the listen itself there): restoring a backup must not
+    // lose what the backup holds (#132).
+    p.mbid_release = str_of(&mapping["release_mbid"])
+        .or_else(|| str_of(&info["release_mbid"]))
+        .or_else(|| str_of(&tm["mbid_release"]));
+    p.mbid_release_group = str_of(&mapping["release_group_mbid"])
+        .or_else(|| str_of(&info["release_group_mbid"]))
+        .or_else(|| str_of(&tm["mbid_release_group"]));
     // ListenBrainz calls the release-track id `track_mbid`.
-    p.mbid_release_track =
-        str_of(&info["track_mbid"]).or_else(|| str_of(&info["release_track_mbid"]));
+    p.mbid_release_track = str_of(&info["track_mbid"])
+        .or_else(|| str_of(&info["release_track_mbid"]))
+        .or_else(|| str_of(&tm["mbid_release_track"]));
     p.mbid_work = ids(&info["work_mbids"])
         .and_then(|w| w.into_iter().next())
-        .or_else(|| str_of(&info["work_mbid"]));
-    p.mbid_artist = ids(&mapping["artist_mbids"]).or_else(|| ids(&info["artist_mbids"]));
-    p.mbid_album_artist =
-        ids(&info["album_artist_mbids"]).or_else(|| ids(&info["release_artist_mbids"]));
-    p.isrc = str_of(&info["isrc"]).map(|s| s.trim().to_uppercase()).filter(|s| !s.is_empty());
+        .or_else(|| str_of(&info["work_mbid"]))
+        .or_else(|| str_of(&tm["mbid_work"]));
+    p.mbid_artist = ids(&mapping["artist_mbids"])
+        .or_else(|| ids(&info["artist_mbids"]))
+        .or_else(|| ids(&tm["mbid_artist"]));
+    p.mbid_album_artist = ids(&info["album_artist_mbids"])
+        .or_else(|| ids(&info["release_artist_mbids"]))
+        .or_else(|| ids(&tm["mbid_album_artist"]));
+    p.isrc = str_of(&info["isrc"]).or_else(|| str_of(&tm["isrc"])).map(|s| s.to_uppercase());
     p.album_artist = str_of(&info["release_artist_name"])
         .or_else(|| str_of(&tm["release_artist_name"]))
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    p.caa_id = mapping["caa_id"].as_i64();
-    p.caa_release_mbid = str_of(&mapping["caa_release_mbid"]);
+        .or_else(|| str_of(&tm["album_artist"]))
+        .or_else(|| str_of(&tm["album_filed_under"]));
+    p.caa_id = mapping["caa_id"].as_i64().or_else(|| tm["caa_id"].as_i64());
+    p.caa_release_mbid =
+        str_of(&mapping["caa_release_mbid"]).or_else(|| str_of(&tm["caa_release_mbid"]));
+    // Tapedeck's export has the length in seconds at the top, as stored.
     p.duration = lenient_number(&info["duration_ms"])
         .map(|ms| (ms / 1000).max(0) as u64)
-        .or_else(|| lenient_number(&info["duration"]).map(|s| s.max(0) as u64));
+        .or_else(|| lenient_number(&info["duration"]).map(|s| s.max(0) as u64))
+        .or_else(|| lenient_number(&tm["duration"]).map(|s| s.max(0) as u64));
     p.track_number = lenient_number(&info["tracknumber"])
         .or_else(|| lenient_number(&info["track_number"]))
+        .or_else(|| lenient_number(&tm["track_number"]))
         .and_then(|n| i32::try_from(n).ok())
         .filter(|n| *n > 0);
 
@@ -1382,13 +1421,24 @@ fn listen_to_play(l: &serde_json::Value) -> Option<ImportedListen> {
             p.mbid_artist = Some(credit.iter().filter_map(|(_, m)| m.clone()).collect());
         }
         p.artists = Some(credit.into_iter().map(|(name, _)| name).collect());
+    } else if let Some(credit) = str_of(&tm["artist_credit"]) {
+        // Tapedeck's export: everyone credited, primary first, as stored.
+        let names: Vec<String> = credit
+            .split("; ")
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .collect();
+        if names.len() > 1 {
+            p.artists = Some(names);
+        }
     }
 
     // Kept, rather than every row saying "import": which app sent a listen is
     // the only thing that tells a relayed Spotify play from a Pano Scrobbler
     // one after the fact, and its absence is what made the duplicates this
     // import used to create impossible to separate from real listens.
-    let client = str_of(&info["submission_client"]).filter(|c| !c.trim().is_empty());
+    let client = str_of(&info["submission_client"]).or_else(|| str_of(&tm["submission_client"]));
     // How much was heard, which is not the track's length: a Deezer export
     // records the one and not the other, and putting a 40-second partial play
     // into `duration` would make every hours readout and `listened_fraction`
@@ -1398,9 +1448,15 @@ fn listen_to_play(l: &serde_json::Value) -> Option<ImportedListen> {
     // play reads it again below.
     let listened_ms = lenient_number(&info["listened_ms"])
         .or_else(|| lenient_number(&info["ms_played"]))
+        .or_else(|| lenient_number(&tm["listened_ms"]))
         .filter(|ms| *ms >= 0);
+    // Tapedeck's export says outright whether a listen is a skip (#133).
+    let skipped = match tm["skipped"].as_bool() {
+        Some(said) => said,
+        None => imported_skip(info, listened_ms, p.duration),
+    };
     let mut listen = ImportedListen {
-        skipped: imported_skip(info, listened_ms, p.duration),
+        skipped,
         play: p,
         provenance: ImportProvenance {
             submission_client: client,
@@ -1408,6 +1464,7 @@ fn listen_to_play(l: &serde_json::Value) -> Option<ImportedListen> {
             // The bag itself and what it says about where the music played,
             // read by the same function the live API uses.
             client: crate::models::ClientReport::from_additional_info(info),
+            quality: exported_quality(tm),
             ..Default::default()
         },
     };
@@ -1437,6 +1494,47 @@ fn listen_to_play(l: &serde_json::Value) -> Option<ImportedListen> {
         listen.provenance.listened_ms = i64::try_from(ms_played).ok();
     }
     Some(listen)
+}
+
+/// The audio format a listen in Tapedeck's own export carries, field for
+/// field as stored; `None` when it names none (every other format).
+fn exported_quality(l: &serde_json::Value) -> Option<crate::models::AudioQuality> {
+    let s = |k: &str| l[k].as_str().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    let n = |k: &str| l[k].as_i64();
+    let small = |k: &str| n(k).and_then(|v| i16::try_from(v).ok());
+    let int = |k: &str| n(k).and_then(|v| i32::try_from(v).ok());
+    let b = |k: &str| l[k].as_bool();
+    let q = crate::models::AudioQuality {
+        format_type: s("format_type"),
+        codec: s("codec"),
+        bitrate: int("bitrate"),
+        sample_rate: int("sample_rate"),
+        bit_depth: small("bit_depth"),
+        channels: small("channels"),
+        container: s("container"),
+        is_lossless: b("is_lossless"),
+        dsd_rate: n("dsd_rate"),
+        dsd_multiplier: small("dsd_multiplier"),
+        delivery_codec: s("delivery_codec"),
+        delivery_bitrate: int("delivery_bitrate"),
+        delivery_sample_rate: int("delivery_sample_rate"),
+        delivery_bit_depth: int("delivery_bit_depth"),
+        source_quality: s("source_quality"),
+        dsd_to_pcm_converted: b("dsd_to_pcm_converted"),
+        is_transcoded: b("is_transcoded"),
+        transcode_reason: s("transcode_reason"),
+        quality_score: l["quality_score"].as_f64(),
+    };
+    let any = q.format_type.is_some()
+        || q.codec.is_some()
+        || q.bitrate.is_some()
+        || q.sample_rate.is_some()
+        || q.bit_depth.is_some()
+        || q.channels.is_some()
+        || q.container.is_some()
+        || q.is_lossless.is_some()
+        || q.quality_score.is_some();
+    any.then_some(q)
 }
 
 /// Is an imported listen a skip?
@@ -2431,5 +2529,161 @@ mod tests {
         let l = &parse_listens(RELAYED_LINE).unwrap()[0];
         assert_eq!(l.provenance.listened_ms, Some(191_430));
         assert_eq!(l.provenance.ended_at, Some(1713148240));
+    }
+
+    /// #132 and #133: Tapedeck's own JSON export, imported into an empty
+    /// account, gives back the same listens with the same details — length,
+    /// everyone credited, identifiers, the audio format — and the skips, still
+    /// skips.
+    #[cfg(not(feature = "postgres"))]
+    #[tokio::test]
+    async fn a_tapedeck_export_reimports_with_its_details_and_its_skips() {
+        use crate::models::{AudioQuality, ListenDisposition};
+        let db = scratch_db().await;
+        let from = db.create_user("exporter", None, "pw", "user").await.unwrap();
+        let to = db.create_user("restorer", None, "pw", "user").await.unwrap();
+
+        let mut duet = Play::new(
+            "Duet".into(),
+            "Singer One".into(),
+            1_700_000_000,
+            "x-1".into(),
+            "Plex".into(),
+        );
+        duet.album = Some("Two Voices".into());
+        duet.duration = Some(214);
+        duet.artists = Some(vec!["Singer One".into(), "Singer Two".into()]);
+        duet.mbid_recording = Some("2f3f0b3f-9d1a-4f9a-8d3e-1c0b5b6a7c8d".into());
+        duet.mbid_release = Some("3a4b5c6d-7e8f-4a0b-9c1d-2e3f4a5b6c7d".into());
+        duet.isrc = Some("USRC17607839".into());
+        duet.track_number = Some(4);
+        let flac = AudioQuality {
+            format_type: Some("flac".into()),
+            codec: Some("flac".into()),
+            sample_rate: Some(96_000),
+            bit_depth: Some(24),
+            bitrate: Some(2_400),
+            channels: Some(2),
+            is_lossless: Some(true),
+            ..Default::default()
+        };
+        let mut cut = Play::new(
+            "Cut Short".into(),
+            "Singer One".into(),
+            1_700_000_600,
+            "x-2".into(),
+            "Plex".into(),
+        );
+        cut.duration = Some(300);
+        for (play, quality, skipped) in [(&duet, Some(&flac), false), (&cut, None, true)] {
+            let d = ListenDisposition { skipped, ..ListenDisposition::LIVE };
+            db.save_scrobble(from, play, quality, None, None, None, None, None, None, d)
+                .await
+                .unwrap();
+        }
+
+        let exported = db.export_page(from, 100, 0).await.unwrap();
+        assert_eq!(exported.len(), 2, "the skip is in the backup");
+        assert_eq!(exported.iter().filter(|r| r.skipped).count(), 1);
+        let file = serde_json::to_string(&exported).unwrap();
+
+        let mut claimed = HashSet::new();
+        for l in parse_listens(&file).unwrap() {
+            import_one(&db, to, &l, &mut claimed).await.unwrap();
+        }
+        let back = db.export_page(to, 100, 0).await.unwrap();
+        assert_eq!(back.len(), 2);
+        let pick = |rows: &[crate::db::ScrobbleRecord], t: &str| {
+            let r = rows.iter().find(|r| r.title == t).unwrap();
+            (
+                r.timestamp,
+                r.artist.clone(),
+                r.album.clone(),
+                r.duration,
+                r.artist_credit.clone(),
+                r.mbid_recording.clone(),
+                r.mbid_release.clone(),
+                r.isrc.clone(),
+                r.track_number,
+                (
+                    r.format_type.clone(),
+                    r.codec.clone(),
+                    r.sample_rate,
+                    r.bit_depth,
+                    r.bitrate,
+                    r.channels,
+                ),
+                r.skipped,
+            )
+        };
+        for t in ["Duet", "Cut Short"] {
+            assert_eq!(pick(&back, t), pick(&exported, t), "{t}");
+        }
+        assert_eq!(pick(&back, "Duet").4.as_deref(), Some("Singer One; Singer Two"));
+        assert!(pick(&back, "Cut Short").10, "still a skip");
+
+        // Restoring the same file again adds nothing.
+        for l in parse_listens(&file).unwrap() {
+            import_one(&db, to, &l, &mut HashSet::new()).await.unwrap();
+        }
+        assert_eq!(db.export_page(to, 100, 0).await.unwrap().len(), 2);
+    }
+
+    /// #107: a Spotify play and its copy relayed through a ListenBrainz
+    /// archive come out the same in either import order. Here the Spotify
+    /// export never saw the track finish, so it has no length and its
+    /// thirty-second floor calls a minute a listen; the relayed copy knows the
+    /// track runs 3:14, and by half-or-four-minutes a minute is a skip.
+    #[cfg(not(feature = "postgres"))]
+    #[tokio::test]
+    async fn a_spotify_play_and_its_relayed_copy_agree_in_either_order() {
+        const HEARD: &str = "60000";
+        let spotify =
+            SPOTIFY_ROW.replace("191430", HEARD).replace(r#""trackdone""#, r#""clickrow""#);
+        let relayed =
+            RELAYED_LINE.replace(r#""ms_played": 191430"#, &format!(r#""ms_played": {HEARD}"#));
+        let entry = crate::spotify::parse(&[spotify.as_str()]).entries.remove(0);
+        assert_eq!(entry.duration, None, "the export never saw it finish");
+        assert!(!entry.skipped, "a minute, by the thirty-second floor");
+
+        async fn from_spotify(db: &Database, uid: i64, e: &crate::spotify::Entry) {
+            let mut p = play(e.timestamp, e.title.clone(), e.artist.clone(), e.album.clone(), None);
+            p.source_id = crate::spotify::play_source_id(&e.track_id, e.timestamp);
+            p.source_name = crate::spotify::SOURCE_NAME.into();
+            p.duration = e.duration;
+            let provenance = ImportProvenance {
+                spotify_track_id: Some(e.track_id.clone()),
+                ended_at: Some(e.ended_at),
+                listened_ms: i64::try_from(e.ms_played).ok(),
+                ..Default::default()
+            };
+            db.import_listen_in_run(uid, &p, e.skipped, provenance, &mut HashSet::new())
+                .await
+                .unwrap();
+        }
+        async fn from_archive(db: &Database, uid: i64, line: &str) {
+            for l in parse_listens(line).unwrap() {
+                import_one(db, uid, &l, &mut HashSet::new()).await.unwrap();
+            }
+        }
+
+        let db = scratch_db().await;
+        let first = db.create_user("spotify-first", None, "pw", "user").await.unwrap();
+        let second = db.create_user("archive-first", None, "pw", "user").await.unwrap();
+        from_spotify(&db, first, &entry).await;
+        from_archive(&db, first, &relayed).await;
+        from_archive(&db, second, &relayed).await;
+        from_spotify(&db, second, &entry).await;
+
+        for (who, uid) in [("Spotify first", first), ("archive first", second)] {
+            let rows = db.export_page(uid, 10, 0).await.unwrap();
+            let got: Vec<(bool, Option<i64>)> =
+                rows.iter().map(|r| (r.skipped, r.duration)).collect();
+            assert_eq!(
+                got,
+                vec![(true, Some(194))],
+                "{who}: one play, a skip by half-or-four-minutes"
+            );
+        }
     }
 }

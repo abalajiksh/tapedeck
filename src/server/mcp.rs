@@ -30,16 +30,31 @@ use crate::openapi::Unauthorized;
 #[derive(ToSchema)]
 #[allow(dead_code)] // describes a body parsed by `protocol::parse`
 pub struct JsonRpcRequest {
-    /// `2.0`.
-    #[schema(example = "2.0")]
+    /// `2.0`, exactly. Anything else is `400` with `-32600`.
+    #[schema(example = "2.0", pattern = "^2\\.0$")]
     pub jsonrpc: String,
     /// A string or an integer. Absent for a notification, which is answered
-    /// `202`.
-    #[schema(value_type = Option<Object>)]
+    /// `202`. Any other JSON (an array, an object, a fraction) is `400` with
+    /// `-32600`.
+    #[schema(value_type = Option<JsonRpcId>)]
     pub id: Option<serde_json::Value>,
     #[schema(example = "tools/call")]
     pub method: String,
     pub params: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+/// A JSON-RPC id: a string or an integer. MCP rules out `null` on a request,
+/// and an id of any other JSON type is refused rather than echoed back.
+//
+// Documented as its own schema so both the request and the response point at
+// one definition. Until 2026-12-09 it was `Object`, which is the one thing an
+// id can never be, and Schemathesis sent `[null, null]` and got it echoed.
+#[derive(Serialize, ToSchema)]
+#[serde(untagged)]
+#[allow(dead_code)] // describes ids `protocol::parse` checks
+pub enum JsonRpcId {
+    Text(String),
+    Number(i64),
 }
 
 /// A JSON-RPC 2.0 response: `result` or `error`, never both.
@@ -47,7 +62,9 @@ pub struct JsonRpcRequest {
 #[allow(dead_code)] // built as JSON by `protocol`
 pub struct JsonRpcResponse {
     pub jsonrpc: String,
-    #[schema(value_type = Option<Object>)]
+    /// The request's own id; `null` when the request could not be read far
+    /// enough to have one.
+    #[schema(value_type = Option<JsonRpcId>)]
     pub id: Option<serde_json::Value>,
     pub result: Option<serde_json::Map<String, serde_json::Value>>,
     pub error: Option<JsonRpcError>,

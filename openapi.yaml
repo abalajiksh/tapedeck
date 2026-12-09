@@ -87,7 +87,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.137.5
+  version: 0.137.6
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -3440,8 +3440,11 @@ paths:
       summary: Export your listens.
       description: |-
         Session-only. Your whole history, newest first, streamed in pages so a
-        large one cannot exhaust the server's memory. JSON by default — an array of
-        `Listen`, the shape the importer reads back — or CSV with
+        large one cannot exhaust the server's memory. Skipped listens are in it too,
+        with `skipped: true`: they are stored though never counted (CSV leaves them
+        out, having no column to mark one with). JSON by default
+        — an array of `Listen`, the shape the importer reads back with its length,
+        credits, identifiers and audio format — or CSV with
         `title,artist,album,format,chain,mbid,time`.
       operationId: export
       parameters:
@@ -20337,6 +20340,14 @@ components:
           type:
           - object
           - 'null'
+    JsonRpcId:
+      oneOf:
+      - type: string
+      - type: integer
+        format: int64
+      description: |-
+        A JSON-RPC id: a string or an integer. MCP rules out `null` on a request,
+        and an id of any other JSON type is refused rather than echoed back.
     JsonRpcRequest:
       type: object
       description: A JSON-RPC 2.0 request. One message per POST; a batch is refused.
@@ -20346,15 +20357,17 @@ components:
       properties:
         jsonrpc:
           type: string
-          description: '`2.0`.'
+          description: '`2.0`, exactly. Anything else is `400` with `-32600`.'
           example: '2.0'
+          pattern: ^2\.0$
         id:
-          type:
-          - object
-          - 'null'
-          description: |-
-            A string or an integer. Absent for a notification, which is answered
-            `202`.
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/JsonRpcId'
+            description: |-
+              A string or an integer. Absent for a notification, which is answered
+              `202`. Any other JSON (an array, an object, a fraction) is `400` with
+              `-32600`.
         method:
           type: string
           example: tools/call
@@ -20374,9 +20387,12 @@ components:
         jsonrpc:
           type: string
         id:
-          type:
-          - object
-          - 'null'
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/JsonRpcId'
+            description: |-
+              The request's own id; `null` when the request could not be read far
+              enough to have one.
         result:
           type:
           - object
@@ -21124,6 +21140,7 @@ components:
       - source_id
       - source_name
       - status
+      - skipped
       properties:
         id:
           type: integer
@@ -21185,7 +21202,9 @@ components:
             `pending` is queued for forwarding, `synced` has been forwarded, and
             `imported` is stored only and will never be forwarded. Both an import
             and a skip land as `imported` — forwarding either would put a wrong
-            scrobble on a permanent public record.
+            scrobble on a permanent public record. So does a track of 30 seconds or
+            less, unless the listener set `forward_short_tracks`: it is counted
+            like any other listen, but not forwarded.
 
             There is no `sent` and no `failed`. A delivery that fails stays
             `pending` and is retried, and which sinks it has already reached is in
@@ -21488,6 +21507,12 @@ components:
             The listen's `additional_info` object exactly as the client sent it,
             as JSON text: every key, including those with no column of their own.
             Null for polled listens and for anything stored before v0.137.4.
+        skipped:
+          type: boolean
+          description: |-
+            A skip: stored, never counted, never forwarded. Only the backup export
+            and a single listen read by id ever return one; every list of listens
+            leaves skips out.
     ListenPage:
       type: object
       description: A page of the history, newest first.
@@ -25345,6 +25370,9 @@ components:
         scrobble_threshold_secs:
           type: integer
           description: …or this many seconds, whichever comes first, 10–3600.
+        forward_short_tracks:
+          type: boolean
+          description: 'Forward listens of tracks 30 seconds or shorter to Last.fm, ListenBrainz and Libre.fm. `false` when unset: such a listen is counted here but stored only, as Last.fm scrobbles a track only when it is longer than 30 seconds.'
         rating_scale:
           type: string
           description: The scale `rating_love_threshold` is written on. Set by `POST /api/v1/ratings/apply`.

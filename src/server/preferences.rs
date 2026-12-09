@@ -83,6 +83,15 @@ impl utoipa::PartialSchema for Preferences {
                 prop(Type::Integer, "…or this many seconds, whichever comes first, 10–3600."),
             )
             .property(
+                "forward_short_tracks",
+                prop(
+                    Type::Boolean,
+                    "Forward listens of tracks 30 seconds or shorter to Last.fm, ListenBrainz \
+                     and Libre.fm. `false` when unset: such a listen is counted here but stored \
+                     only, as Last.fm scrobbles a track only when it is longer than 30 seconds.",
+                ),
+            )
+            .property(
                 "rating_scale",
                 prop(Type::String, "The scale `rating_love_threshold` is written on. Set by `POST /api/v1/ratings/apply`."),
             )

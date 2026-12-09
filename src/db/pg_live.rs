@@ -1630,6 +1630,19 @@ mod tests {
         db.artists_by_genre(uid).await.unwrap_or_else(die("artists_by_genre"));
         db.listening_coverage(uid).await.unwrap_or_else(die("listening_coverage"));
         db.recording_mbid_coverage(uid).await.unwrap_or_else(die("recording_mbid_coverage"));
+        // A member with no listens yet: every SUM is NULL over no rows, which
+        // Postgres would not decode into an i64 (tapedeck-e2e #68, mcp-postgres).
+        let empty =
+            db.create_user("pg-empty", None, "pw", "user").await.unwrap_or_else(die("create_user"));
+        let cov = db
+            .listening_coverage(empty)
+            .await
+            .unwrap_or_else(die("listening_coverage, no listens"));
+        assert_eq!((cov.plays, cov.with_mbid, cov.with_quality), (0, 0, 0));
+        assert_eq!(
+            db.genre_coverage(empty).await.unwrap_or_else(die("genre_coverage, no listens")),
+            (0, 0)
+        );
 
         // ── Chains, gear and the Shelf ──
         let chains = db.get_chains(uid).await.unwrap_or_else(die("get_chains"));
