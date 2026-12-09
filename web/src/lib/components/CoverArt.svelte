@@ -28,6 +28,7 @@
 		alt=""
 		loading="lazy"
 		on:error={() => (failed = true)}
+		referrerpolicy="no-referrer"
 		style="width:{size}px;height:{size}px;flex:none;border-radius:{radius}px;object-fit:cover;background:var(--td-track);"
 	/>
 {:else}

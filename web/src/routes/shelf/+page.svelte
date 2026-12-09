@@ -2506,7 +2506,7 @@
 								{#each group.items as img}
 									<button class="thumb" on:click={() => (lightbox = flat.indexOf(img))}
 										title={img.caption ?? kindLabel(img.kind)}>
-										<img src={img.thumb} alt={img.caption ?? kindLabel(img.kind)} loading="lazy">
+										<img src={img.thumb} alt={img.caption ?? kindLabel(img.kind)} loading="lazy" referrerpolicy="no-referrer">
 										{#if img.provider === 'upload'}
 											<!-- Whose scan this is, at a glance. Your own copy and a
 											     stranger's upload of a different pressing are not the

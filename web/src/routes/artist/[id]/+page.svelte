@@ -291,7 +291,7 @@
 		     identity when it hasn't, not a placeholder to fill. -->
 		<div class="portrait-slot">
 			{#if artist.image_url && !imgFailed}
-				<img class="portrait" src={artist.image_url} alt="" loading="lazy"
+				<img class="portrait" src={artist.image_url} alt="" loading="lazy" referrerpolicy="no-referrer"
 					on:error={() => (imgFailed = true)}>
 			{/if}
 			<!-- Tapedeck is a listening journal, so the last word on what an
