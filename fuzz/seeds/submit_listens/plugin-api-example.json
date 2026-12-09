@@ -1,0 +1,39 @@
+{
+  "listen_type": "single",
+  "payload": [{
+    "listened_at": 1738500000,
+    "track_metadata": {
+      "artist_name": "Aphex Twin",
+      "track_name": "Xtal",
+      "release_name": "Selected Ambient Works 85-92",
+      "mbid_mapping": {
+        "recording_mbid": "1cecdf15-8596-4985-a865-6cbd624b483f",
+        "release_mbid": "480bdf50-a119-49cb-b3d1-54e1e811b4fd",
+        "artist_mbids": ["f22942a1-6f70-4f48-866e-238cb2308fbd"]
+      },
+      "additional_info": {
+        "submission_client": "navidrome-tapedeck",
+        "duration_ms": 293000,
+        "track_number": 1,
+        "tapedeck_audio": {
+          "format_type": "pcm",
+          "codec": "flac",
+          "bitrate": 987,
+          "sample_rate": 44100,
+          "bit_depth": 16,
+          "channels": 2,
+          "is_lossless": true,
+          "is_transcoded": true,
+          "transcode_reason": "player requested opus 192",
+          "delivery_codec": "opus",
+          "delivery_bitrate": 192
+        },
+        "tapedeck_device": {
+          "machine_id": "navidrome:client:symfonium:a3f9c1",
+          "player_name": "Symfonium",
+          "platform": "Android"
+        }
+      }
+    }
+  }]
+}

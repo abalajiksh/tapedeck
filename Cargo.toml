@@ -27,6 +27,11 @@ default = ["cjk"]
 [lib]
 doctest = false
 
+# `cfg(fuzzing)` is set by cargo-fuzz (fuzz/, src/fuzzing.rs); declared so
+# rustc's check-cfg does not warn about it in every other build.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
+
 [dependencies]
 # Async runtime
 tokio = { version = "1", features = ["full"] }

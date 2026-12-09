@@ -1179,7 +1179,7 @@ fn borrow_witnessed_quality(
 ///   unknown fidelity — outside the population the fidelity cards report on —
 ///   and scored as if the format were unknown.
 /// * **Score it**, but only where there is anything to score.
-fn prepare_quality(info: Option<&AdditionalInfo>) -> AudioQuality {
+pub(crate) fn prepare_quality(info: Option<&AdditionalInfo>) -> AudioQuality {
     let mut q = extract_audio_quality(info);
     q.normalise();
     q.fill_classification();
