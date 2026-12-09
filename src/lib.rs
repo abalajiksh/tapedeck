@@ -47,6 +47,12 @@ mod spotify;
 mod tidal;
 mod web_assets;
 
+// What the cargo-fuzz targets in fuzz/ call. cargo-fuzz builds with
+// `--cfg fuzzing`, so this exists in no other build.
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing;
+
 pub use app::{build, init_process, App};
 pub use config::Config;
 pub use logging::LogLevelHandle;

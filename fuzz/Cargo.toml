@@ -1,0 +1,66 @@
+# cargo-fuzz targets for Tapedeck's parsers. Its own workspace, so the root
+# crate's `cargo build` / `cargo test` never see it. The targets call
+# `tapedeck::fuzzing` (src/fuzzing.rs), which exists only under the
+# `--cfg fuzzing` cargo-fuzz sets.
+#
+#   cargo +nightly fuzz run submit_listens -- -max_total_time=60
+#
+# CI: Jenkins Tapedeck/tapedeck-fuzz (td-pipelines jobs/fuzz.Jenkinsfile).
+[package]
+name = "tapedeck-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+# Without `cjk`: no target reads lyrics, and its dictionaries are 72 MB in
+# every one of the five binaries (and a download in the build).
+[dependencies.tapedeck]
+path = ".."
+default-features = false
+
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "submit_listens"
+path = "fuzz_targets/submit_listens.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rockbox_log"
+path = "fuzz_targets/rockbox_log.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "spotify_export"
+path = "fuzz_targets/spotify_export.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "liner_note"
+path = "fuzz_targets/liner_note.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "artist_credit"
+path = "fuzz_targets/artist_credit.rs"
+test = false
+doc = false
+bench = false
