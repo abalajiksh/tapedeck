@@ -293,7 +293,7 @@
 									on:click={() => select({ type: 'default' })}>
 									<span class="frame">
 										{#if c.shared_url && !failed.has(c.shared_url)}
-											<img src={c.shared_url} alt="" loading="lazy" on:error={() => c?.shared_url && broken(c.shared_url)} />
+											<img src={c.shared_url} alt="" loading="lazy" referrerpolicy="no-referrer" on:error={() => c?.shared_url && broken(c.shared_url)} />
 										{:else}
 											<span class="blank">{artistName.charAt(0).toUpperCase()}</span>
 										{/if}
@@ -307,7 +307,7 @@
 										on:click={() => select({ type: 'current' })}>
 										<span class="frame">
 											{#if !failed.has(currentTile.url)}
-												<img src={currentTile.url} alt="" loading="lazy" on:error={() => currentTile && broken(currentTile.url)} />
+												<img src={currentTile.url} alt="" loading="lazy" referrerpolicy="no-referrer" on:error={() => currentTile && broken(currentTile.url)} />
 											{:else}
 												<span class="blank">?</span>
 											{/if}
@@ -327,7 +327,7 @@
 										<button class="tile" class:on={isOn({ type: 'candidate', c: cand }, sel, c)}
 											aria-pressed={isOn({ type: 'candidate', c: cand }, sel, c)}
 											on:click={() => select({ type: 'candidate', c: cand })}>
-											<span class="frame"><img src={cand.preview} alt="" loading="lazy" on:error={() => broken(cand.preview)} /></span>
+											<span class="frame"><img src={cand.preview} alt="" loading="lazy" referrerpolicy="no-referrer" on:error={() => broken(cand.preview)} /></span>
 											<span class="cap">
 												<strong>
 													{#if LIBRARY.includes(cand.source)}<SourceIcon source={cand.source} size={13} />{/if}

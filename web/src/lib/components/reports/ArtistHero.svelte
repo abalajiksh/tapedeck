@@ -32,7 +32,7 @@
 <button class="hero" class:photo={!!artist.landscape_url} style="aspect-ratio:{ratio};"
 	on:click={() => openArtist(artist.name)}>
 	{#if artist.landscape_url}
-		<img class="shot" src={artist.landscape_url} alt="" loading="lazy" />
+		<img class="shot" src={artist.landscape_url} alt="" loading="lazy" referrerpolicy="no-referrer" />
 		<!-- The name and the plays sit on top of it, so the bottom of the image
 		     has to darken or the text lands on whatever happens to be there. -->
 		<span class="scrim" aria-hidden="true"></span>
