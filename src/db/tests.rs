@@ -10458,6 +10458,31 @@ async fn re_timing_an_offer_does_not_orphan_it_from_its_play() {
     assert_eq!(view.plays[0].capture_id, Some(cap.id));
 }
 
+/// A re-timed capture is still the offer for its play when the evening is
+/// passed over again: "Hand the evening over again", widening someone's
+/// presence and joining all run that pass, and it matched "already offered"
+/// on the capture's (corrected) time, so it offered the play a second time
+/// and accepting both made two listens of one play (#130).
+#[tokio::test]
+async fn re_timing_a_capture_does_not_make_the_evening_offer_it_again() {
+    let db = testdb().await;
+    let (me, them, chain) = patched_pair(&db).await;
+    let spool = db.start_spool(them, None, &[me], &[]).await.unwrap();
+    db.set_spool_membership(&spool, me, true).await.unwrap();
+    listen(&db, them, Some(chain), "Teardrop", "Massive Attack", 1_760_000_000).await;
+
+    let cap = db.spool_captures(me).await.unwrap().remove(0);
+    assert!(db.set_capture_time(me, cap.id, 1_760_003_600).await.unwrap());
+    let passes = db.reoffer_spool(&spool, them).await.unwrap().expect("the host's sitting");
+    assert!(passes.iter().all(|(_, n)| *n == 0), "nothing new to offer: {passes:?}");
+    assert_eq!(db.spool_captures(me).await.unwrap().len(), 1, "still one offer");
+
+    // A second correction keeps the first original time, so it still matches.
+    assert!(db.set_capture_time(me, cap.id, 1_760_007_200).await.unwrap());
+    db.reoffer_spool(&spool, them).await.unwrap();
+    assert_eq!(db.spool_captures(me).await.unwrap().len(), 1);
+}
+
 /// Two plays of one track in an evening take one offer each.
 ///
 /// Nearest-time-wins is what separates them, and claiming each capture once is

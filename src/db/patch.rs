@@ -1493,7 +1493,8 @@ impl Database {
                  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
                   WHERE NOT EXISTS (
                         SELECT 1 FROM spool_captures
-                         WHERE user_id = ? AND played_at = ? AND title = ?
+                         WHERE user_id = ? AND title = ?
+                           AND COALESCE(original_played_at, played_at) = ?
                   )"
             ))
             .bind(spool_id)
@@ -1506,8 +1507,8 @@ impl Database {
             .bind(played_at)
             .bind(&company)
             .bind(user_id)
-            .bind(played_at)
             .bind(title)
+            .bind(played_at)
             .execute(&self.pool)
             .await?;
             offered += res.rows_affected() as i64;
@@ -2344,7 +2345,13 @@ impl Database {
         played_at: i64,
     ) -> Result<bool, sqlx::Error> {
         let res = sqlx::query(&crate::sql!(
-            "UPDATE spool_captures SET played_at = ?
+            // The first correction keeps the play's own time: SET reads the
+            // old played_at on both backends. "Already offered" matches on it,
+            // so a later pass over the evening does not offer the play again
+            // (#130).
+            "UPDATE spool_captures
+                SET original_played_at = COALESCE(original_played_at, played_at),
+                    played_at = ?
               WHERE id = ? AND user_id = ? AND state = 'pending'"
         ))
         .bind(played_at)
@@ -2683,7 +2690,8 @@ impl Database {
                  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
                   WHERE NOT EXISTS (
                         SELECT 1 FROM spool_captures
-                         WHERE user_id = ? AND played_at = ? AND title = ?
+                         WHERE user_id = ? AND title = ?
+                           AND COALESCE(original_played_at, played_at) = ?
                   )"
             ))
             .bind(spool_id)
@@ -2696,8 +2704,8 @@ impl Database {
             .bind(ts)
             .bind(&host_name)
             .bind(to_user_id)
-            .bind(ts)
             .bind(t)
+            .bind(ts)
             .execute(&mut *tx)
             .await?;
             offered += res.rows_affected() as i64;
@@ -3214,10 +3222,18 @@ impl Database {
         // somebody joining in between was not there for this one.
         for (other, _) in present.iter().filter(|(id, _)| *id != user_id) {
             sqlx::query(&crate::sql!(
+                // A re-report of a play whose capture was re-timed is the
+                // same play: matched on its original time as well (#130).
                 "INSERT INTO spool_captures
                     (spool_id, user_id, from_user_id, title, artist, album, duration, played_at,
                      company)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+                 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+                  WHERE NOT EXISTS (
+                        SELECT 1 FROM spool_captures
+                         WHERE user_id = ? AND spool_id = ? AND title = ?
+                           AND COALESCE(original_played_at, played_at) = ?
+                  )
+                 ON CONFLICT DO NOTHING"
             ))
             .bind(spool_id)
             .bind(other)
@@ -3228,6 +3244,10 @@ impl Database {
             .bind(play.duration.map(|d| d as i64))
             .bind(play.timestamp as i64)
             .bind(company_for(*other))
+            .bind(other)
+            .bind(spool_id)
+            .bind(&play.title)
+            .bind(play.timestamp as i64)
             .execute(&self.pool)
             .await?;
         }

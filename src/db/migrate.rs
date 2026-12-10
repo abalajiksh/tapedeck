@@ -1934,6 +1934,18 @@ impl Database {
             }
         }
 
+        // ── A corrected capture remembers the play it came from (#130) ──
+        //
+        // NULL on every existing row, which reads as "never corrected": the
+        // dedup falls back to played_at, as it always did. A capture already
+        // re-timed before this cannot be traced back, and is not guessed at.
+        if !has_column(&self.pool, "spool_captures", "original_played_at").await {
+            info!("⚙️ Migrating: Shared Spool captures keep their play's own time...");
+            let _ = sqlx::query("ALTER TABLE spool_captures ADD COLUMN original_played_at INTEGER")
+                .execute(&self.pool)
+                .await;
+        }
+
         Ok(())
     }
 }
