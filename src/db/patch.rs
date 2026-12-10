@@ -1264,7 +1264,7 @@ impl Database {
 
         let uuid = new_uuid();
         let now = Self::now_secs();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
 
         sqlx::query(&crate::sql!(
             "INSERT INTO spools (uuid, host_user_id, title, started_at, guests)
@@ -1493,7 +1493,8 @@ impl Database {
                  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
                   WHERE NOT EXISTS (
                         SELECT 1 FROM spool_captures
-                         WHERE user_id = ? AND played_at = ? AND title = ?
+                         WHERE user_id = ? AND title = ?
+                           AND COALESCE(original_played_at, played_at) = ?
                   )"
             ))
             .bind(spool_id)
@@ -1506,8 +1507,8 @@ impl Database {
             .bind(played_at)
             .bind(&company)
             .bind(user_id)
-            .bind(played_at)
             .bind(title)
+            .bind(played_at)
             .execute(&self.pool)
             .await?;
             offered += res.rows_affected() as i64;
@@ -1865,9 +1866,12 @@ impl Database {
             Option<String>,
             String,
         )> = sqlx::query_as(&crate::sql!(&format!(
+            // The CASE is cast: on Postgres it is INT4, which sqlx will not
+            // widen into the i64 it is read as, so a sitting with plays on it
+            // was a 500 there (#127).
             "SELECT s.user_id, u.username, u.display_name, s.title, s.artist, s.album,
                     s.duration, s.timestamp, s.source_name,
-                    CASE WHEN {} THEN 1 ELSE 0 END,
+                    CAST(CASE WHEN {} THEN 1 ELSE 0 END AS BIGINT),
                     s.artwork_url, s.caa_id, s.caa_release_mbid, s.source_id
                FROM scrobbles s
                JOIN users u ON u.id = s.user_id
@@ -2341,7 +2345,13 @@ impl Database {
         played_at: i64,
     ) -> Result<bool, sqlx::Error> {
         let res = sqlx::query(&crate::sql!(
-            "UPDATE spool_captures SET played_at = ?
+            // The first correction keeps the play's own time: SET reads the
+            // old played_at on both backends. "Already offered" matches on it,
+            // so a later pass over the evening does not offer the play again
+            // (#130).
+            "UPDATE spool_captures
+                SET original_played_at = COALESCE(original_played_at, played_at),
+                    played_at = ?
               WHERE id = ? AND user_id = ? AND state = 'pending'"
         ))
         .bind(played_at)
@@ -2561,7 +2571,7 @@ impl Database {
         };
 
         let now = Self::now_secs();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
 
         // Find or create the sitting. A second person added to the same evening
         // joins the spool that already exists — one event, however many people
@@ -2680,7 +2690,8 @@ impl Database {
                  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
                   WHERE NOT EXISTS (
                         SELECT 1 FROM spool_captures
-                         WHERE user_id = ? AND played_at = ? AND title = ?
+                         WHERE user_id = ? AND title = ?
+                           AND COALESCE(original_played_at, played_at) = ?
                   )"
             ))
             .bind(spool_id)
@@ -2693,8 +2704,8 @@ impl Database {
             .bind(ts)
             .bind(&host_name)
             .bind(to_user_id)
-            .bind(ts)
             .bind(t)
+            .bind(ts)
             .execute(&mut *tx)
             .await?;
             offered += res.rows_affected() as i64;
@@ -3211,10 +3222,18 @@ impl Database {
         // somebody joining in between was not there for this one.
         for (other, _) in present.iter().filter(|(id, _)| *id != user_id) {
             sqlx::query(&crate::sql!(
+                // A re-report of a play whose capture was re-timed is the
+                // same play: matched on its original time as well (#130).
                 "INSERT INTO spool_captures
                     (spool_id, user_id, from_user_id, title, artist, album, duration, played_at,
                      company)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+                 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+                  WHERE NOT EXISTS (
+                        SELECT 1 FROM spool_captures
+                         WHERE user_id = ? AND spool_id = ? AND title = ?
+                           AND COALESCE(original_played_at, played_at) = ?
+                  )
+                 ON CONFLICT DO NOTHING"
             ))
             .bind(spool_id)
             .bind(other)
@@ -3225,6 +3244,10 @@ impl Database {
             .bind(play.duration.map(|d| d as i64))
             .bind(play.timestamp as i64)
             .bind(company_for(*other))
+            .bind(other)
+            .bind(spool_id)
+            .bind(&play.title)
+            .bind(play.timestamp as i64)
             .execute(&self.pool)
             .await?;
         }
@@ -3564,7 +3587,7 @@ impl Database {
             .collect();
 
         let now = Self::now_secs();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
 
         // 1. The old base, as a variant that restores it.
         let old_overrides = crate::models::overrides_against(&new_base, &base);

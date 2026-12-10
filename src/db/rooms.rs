@@ -171,7 +171,7 @@ impl Database {
         .bind(user_id)
         .fetch_one(&self.pool)
         .await?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         sqlx::query(&crate::sql!(
             "UPDATE rooms SET sort = sort + 1 WHERE user_id = ? AND kind <> 'room' AND sort >= ?"
         ))
@@ -238,7 +238,7 @@ impl Database {
         let Some(kind) = self.room_kind(user_id, room_id).await? else {
             return Ok(Err(RoomRefusal::NotFound));
         };
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         if let Some(raw) = name {
             if kind != "room" {
                 return Ok(Err(RoomRefusal::BuiltIn));
@@ -288,7 +288,7 @@ impl Database {
             Some("room") => {}
             Some(_) => return Ok(Err(RoomRefusal::BuiltIn)),
         }
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         sqlx::query(&crate::sql!("DELETE FROM chain_rooms WHERE room_id = ? AND user_id = ?"))
             .bind(room_id)
             .bind(user_id)
@@ -330,7 +330,7 @@ impl Database {
                 return Ok(Err(RoomRefusal::NotFound));
             }
         }
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         sqlx::query(&crate::sql!("DELETE FROM chain_rooms WHERE chain_id = ? AND user_id = ?"))
             .bind(chain_id)
             .bind(user_id)

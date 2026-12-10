@@ -142,6 +142,33 @@ impl LastFmBio {
 }
 
 #[derive(Deserialize)]
+/// Last.fm refused the read itself (error 33 "Pro Required", a bad key…):
+/// something the operator can act on, as opposed to "no description" (#85).
+#[derive(Debug)]
+pub struct LastFmRefused(pub String);
+impl std::fmt::Display for LastFmRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for LastFmRefused {}
+
+/// A Last.fm answer read as JSON first, so a refusal is told apart from a
+/// miss. Error 6 is "not found", an ordinary miss; any other error is a
+/// refusal.
+fn lastfm_answer<T: serde::de::DeserializeOwned>(
+    v: serde_json::Value,
+) -> Result<Option<T>, Box<dyn std::error::Error + Send + Sync>> {
+    match v.get("error").and_then(|e| e.as_i64()) {
+        Some(6) => Ok(None),
+        Some(_) => Err(Box::new(LastFmRefused(
+            crate::sinks::lastfm::refusal(&v).unwrap_or_else(|| "Last.fm refused".into()),
+        ))),
+        None => Ok(Some(serde_json::from_value(v)?)),
+    }
+}
+
+#[derive(Deserialize)]
 struct LfmArtistResp {
     artist: Option<LfmArtist>,
 }
@@ -189,7 +216,7 @@ impl BioProvider for LastFmBio {
                 } else {
                     params.push(("artist", q.name.clone()));
                 }
-                let resp: LfmArtistResp = self
+                let v: serde_json::Value = self
                     .http
                     .get("https://ws.audioscrobbler.com/2.0/")
                     .query(&params)
@@ -197,6 +224,7 @@ impl BioProvider for LastFmBio {
                     .await?
                     .json()
                     .await?;
+                let Some(resp) = lastfm_answer::<LfmArtistResp>(v)? else { return Ok(None) };
                 let a = resp.artist;
                 let url = a.as_ref().and_then(|x| x.url.clone());
                 let text = a.and_then(|x| x.bio).and_then(|b| b.content.or(b.summary));
@@ -210,7 +238,7 @@ impl BioProvider for LastFmBio {
                     params.push(("artist", q.artist.clone()));
                     params.push(("album", q.name.clone()));
                 }
-                let resp: LfmAlbumResp = self
+                let v: serde_json::Value = self
                     .http
                     .get("https://ws.audioscrobbler.com/2.0/")
                     .query(&params)
@@ -218,6 +246,7 @@ impl BioProvider for LastFmBio {
                     .await?
                     .json()
                     .await?;
+                let Some(resp) = lastfm_answer::<LfmAlbumResp>(v)? else { return Ok(None) };
                 let a = resp.album;
                 let url = a.as_ref().and_then(|x| x.url.clone());
                 let text = a.and_then(|x| x.wiki).and_then(|b| b.content.or(b.summary));
@@ -509,30 +538,45 @@ pub fn default_chain(
     apple_storefront: Option<String>,
 ) -> Vec<BioProviderBox> {
     vec![
-        Box::new(LastFmBio::new(crate::sinks::LASTFM_API_KEY.to_string())),
+        Box::new(LastFmBio::new(crate::sinks::lastfm::api_key().to_string())),
         Box::new(AudioDbBio::new(audiodb_key)),
         Box::new(AppleMusicBio::new(apple_token, apple_storefront)),
         Box::new(MusicBrainzBio::new()),
     ]
 }
 
+/// What the chain found: the first real answer, and, when Last.fm refused the
+/// read on the way, what it said (#85).
+#[derive(Debug, Default)]
+pub struct BioOutcome {
+    pub bio: Option<Bio>,
+    pub refused: Option<String>,
+}
+
 /// First real answer wins. A provider erroring is logged and skipped — one
 /// service being down must not deny the page a description another one has.
-pub async fn fetch_bio(providers: &[BioProviderBox], q: &BioQuery) -> Option<Bio> {
+/// A Last.fm refusal is kept as well, so a page left with no description can
+/// say why instead of claiming nobody had one.
+pub async fn fetch_bio(providers: &[BioProviderBox], q: &BioQuery) -> BioOutcome {
+    let mut out = BioOutcome::default();
     for p in providers {
         match p.lookup(q).await {
             Ok(Some(bio)) => {
                 debug!("Bio for {} '{}' from {}", q.kind.as_str(), q.name, p.name());
-                return Some(bio);
+                out.bio = Some(bio);
+                return out;
             }
             Ok(None) => continue,
             Err(e) => {
                 debug!("Bio provider {} failed for '{}': {}", p.name(), q.name, e);
+                if let Some(r) = e.downcast_ref::<LastFmRefused>() {
+                    out.refused = Some(r.0.clone());
+                }
                 continue;
             }
         }
     }
-    None
+    out
 }
 
 #[cfg(test)]

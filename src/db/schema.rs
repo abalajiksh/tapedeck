@@ -529,6 +529,11 @@ impl Database {
                 session_id INTEGER REFERENCES sessions(id),
                 listening_context TEXT, submission_client TEXT,
                 delivered_sinks TEXT NOT NULL DEFAULT '[]',
+                -- The services that took this listen and declined it for good
+                -- (Last.fm's ignored scrobbles: artist or track filtered, a
+                -- timestamp out of range), as a JSON object of sink name to
+                -- reason. NULL when none. Settled, never retried (#85).
+                refused_sinks TEXT,
                 track_number INTEGER,
                 language TEXT,
                 -- Where that language came from: 'script' (the title's own
@@ -2328,6 +2333,11 @@ impl Database {
                 -- it is accepted, because those can be hours apart and somebody
                 -- who joined in between was not there for this play.
                 company TEXT,
+                -- The play's own time, kept when a guest corrects played_at.
+                -- NULL until a correction. Already-offered matches on
+                -- COALESCE(original_played_at, played_at), so a re-timed
+                -- capture still answers for the play it came from (#130).
+                original_played_at INTEGER,
                 -- One offer per person per play. A host whose deck re-reports a
                 -- listen must not fill somebody's inbox with copies.
                 UNIQUE (user_id, spool_id, played_at, title)

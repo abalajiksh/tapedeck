@@ -2006,4 +2006,116 @@ mod tests {
         }
         drop(db);
     }
+
+    /// Three listens a few minutes apart are one session of three. The
+    /// extension wrote `MAX(ended_at, ?)`, SQLite's two-argument MAX, which
+    /// Postgres refuses; ingest dropped the error, so every listen after a
+    /// session's first was left in none (#129).
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn a_session_grows_past_its_first_track() {
+        let url = fresh("session_grows").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let start = 1_760_000_000_i64;
+        let mut ids = Vec::new();
+        for i in 0..3 {
+            let id = db
+                .assign_session(
+                    uid,
+                    start + i * 240,
+                    200,
+                    None,
+                    None,
+                    Some(80.0),
+                    "active",
+                    1800,
+                    None,
+                )
+                .await
+                .unwrap_or_else(die("assign_session"));
+            ids.push(id);
+        }
+        assert!(ids.iter().all(|id| *id == ids[0]), "one session, got {ids:?}");
+        let (count, ended): (i64, i64) =
+            sqlx::query_as("SELECT track_count, ended_at FROM sessions WHERE id = $1")
+                .bind(ids[0])
+                .fetch_one(&db.pool)
+                .await
+                .unwrap_or_else(die("read session"));
+        assert_eq!(count, 3);
+        assert_eq!(ended, start + 480 + 200, "ended_at is the last listen's end");
+        // An earlier listen arriving late never moves the end backwards.
+        db.assign_session(uid, start + 10, 30, None, None, None, "active", 1800, None)
+            .await
+            .unwrap_or_else(die("assign_session, late"));
+        let (ended,): (i64,) = sqlx::query_as("SELECT ended_at FROM sessions WHERE id = $1")
+            .bind(ids[0])
+            .fetch_one(&db.pool)
+            .await
+            .unwrap_or_else(die("read session"));
+        assert_eq!(ended, start + 480 + 200);
+        drop(db);
+    }
+
+    /// A sitting with a play on its timeline reads on Postgres (#127): the
+    /// timeline's visibility flag is a CASE, INT4 there, read as an i64. A
+    /// second sitting while one runs is a unique violation the handler can
+    /// tell apart, not an error text that only SQLite words as "UNIQUE" (#128).
+    /// And the album-art check, the same CASE shape, answers.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn a_sitting_with_plays_reads_and_a_second_is_a_unique_violation() {
+        let url = fresh("spool_reads").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let uuid =
+            db.start_spool(uid, Some("Evening"), &[], &[]).await.unwrap_or_else(die("start_spool"));
+        let second = db.start_spool(uid, Some("Again"), &[], &[]).await;
+        let e = second.expect_err("a second running sitting is refused");
+        assert!(crate::db::is_unique_violation(&e), "{}", crate::logging::error_chain(&e));
+
+        let play = crate::models::Play::new(
+            "One".into(),
+            "Somebody".into(),
+            chrono::Utc::now().timestamp() as u64,
+            "pg-spool-1".into(),
+            "test".into(),
+        );
+        db.save_scrobble(uid, &play, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap_or_else(die("save_scrobble"));
+        sqlx::query("UPDATE scrobbles SET joint_session_id = $1 WHERE user_id = $2")
+            .bind(&uuid)
+            .bind(uid)
+            .execute(&db.pool)
+            .await
+            .unwrap_or_else(die("put the play on the timeline"));
+        let detail = db
+            .spool_detail(&uuid, uid)
+            .await
+            .unwrap_or_else(die("spool_detail"))
+            .expect("the host sees their sitting");
+        let json = serde_json::to_value(&detail).expect("serialise");
+        assert!(
+            json.to_string().contains("pg-spool-1") || json.to_string().contains("\"One\""),
+            "{json}"
+        );
+
+        assert!(!db
+            .album_art_held(uid, "Somebody", "Nothing")
+            .await
+            .unwrap_or_else(die("album_art_held")));
+        drop(db);
+    }
 }

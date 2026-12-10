@@ -329,7 +329,7 @@ impl Database {
         // makes a 20,000-row repair take minutes on a Pi's SD card, and one for
         // the lot holds the write lock for all of it.
         for chunk in pairs.chunks(500) {
-            let mut tx = self.pool.begin().await?;
+            let mut tx = crate::db::begin_write(&self.pool).await?;
             for &(c, k) in chunk {
                 let (copy, kept) = (&rows[c], &rows[k]);
                 if noted.contains(&copy.id) && noted.contains(&kept.id) {

@@ -242,7 +242,7 @@ impl Database {
         recording_mbid: &str,
         credits: &RecordingCredits,
     ) -> Result<(u64, u64), sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         #[allow(clippy::type_complexity)]
         let rows: Vec<CreditRow> = sqlx::query_as(&crate::sql!(
             "SELECT s.id, s.artist, s.artist_display, s.mbid_artist, u.credit_primary,
@@ -382,7 +382,7 @@ impl Database {
         // Music From The Hit TV Show (feat. Victoria Justice)".
         let title_key = normalise_artist(strip_featuring(&info.title));
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         let rows: Vec<(i64, Option<String>, Option<String>)> = sqlx::query_as(&crate::sql!(
             "SELECT id, album, album_artist FROM scrobbles WHERE mbid_release = ?"
         ))
@@ -491,7 +491,7 @@ impl Database {
         album: &str,
         found: Option<&crate::musicbrainz::ReleaseTracks>,
     ) -> Result<(u64, u64), sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         let rows: Vec<(i64, String)> = sqlx::query_as(&crate::sql!(
             "SELECT id, title FROM scrobbles
               WHERE credit_source IS NULL
@@ -624,7 +624,7 @@ impl Database {
                 left.push(format!("{name} — {artist}"));
                 continue;
             }
-            let mut tx = self.pool.begin().await?;
+            let mut tx = crate::db::begin_write(&self.pool).await?;
             sqlx::query(&crate::sql!(
                 "INSERT INTO entity_aliases (entity_id, alias_kind, value) VALUES (?, 'key', ?)
                  ON CONFLICT DO NOTHING"
@@ -686,7 +686,7 @@ impl Database {
                 if !same_spelling(loser_name, &name) {
                     continue;
                 }
-                let mut tx = self.pool.begin().await?;
+                let mut tx = crate::db::begin_write(&self.pool).await?;
                 // A listen already crediting the winning spelling would collide
                 // on the primary key; its duplicate row goes, not the listen.
                 sqlx::query(&crate::sql!(
@@ -763,7 +763,7 @@ impl Database {
                 if disagree {
                     continue;
                 }
-                let mut tx = self.pool.begin().await?;
+                let mut tx = crate::db::begin_write(&self.pool).await?;
                 sqlx::query(&crate::sql!(
                     "DELETE FROM scrobble_artists
                       WHERE artist_key = ?
@@ -899,7 +899,7 @@ impl Database {
     /// MusicBrainz credited are touched; the cache answers, so no lookup is
     /// spent.
     pub async fn set_credit_primary(&self, user_id: i64, value: &str) -> Result<(), sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         sqlx::query(&crate::sql!("UPDATE users SET credit_primary = ? WHERE id = ?"))
             .bind(value)
             .bind(user_id)

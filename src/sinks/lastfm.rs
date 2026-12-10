@@ -16,8 +16,94 @@ use tracing::{debug, error, info, warn};
 /// session key obtained through the auth flow and stored in `user_connections`.
 /// So this is not a secret worth protecting — it just means users don't have to
 /// register their own app before connecting Last.fm.
-pub const LASTFM_API_KEY: &str = "f90c2a1009b9e296ad339bd65e059ec7";
-pub const LASTFM_SECRET: &str = "7f5ef26759ce73de771845e65375050e";
+///
+/// They are only the default: an operator can set `LASTFM_API_KEY` and
+/// `LASTFM_API_SECRET` (or `[lastfm]` in tapedeck.toml) to an application of
+/// their own, which is how an instance keeps reading from Last.fm when the
+/// built-in key is refused (since 2026-12 every read with it answers 403,
+/// error 33 "Pro Required"; #85). Read them through [`api_key`] and
+/// [`api_secret`], never these.
+pub const BUILTIN_API_KEY: &str = "f90c2a1009b9e296ad339bd65e059ec7";
+pub const BUILTIN_SECRET: &str = "7f5ef26759ce73de771845e65375050e";
+
+static APP: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+
+/// Use this application key and secret for every Last.fm call, from startup
+/// on. Set once, from the config; a second call changes nothing.
+pub fn set_app_credentials(api_key: String, secret: String) {
+    let _ = APP.set((api_key, secret));
+}
+
+/// The Last.fm application key this instance uses: the operator's, else the
+/// built-in one.
+pub fn api_key() -> &'static str {
+    APP.get().map(|(k, _)| k.as_str()).unwrap_or(BUILTIN_API_KEY)
+}
+
+/// The secret that goes with [`api_key`].
+pub fn api_secret() -> &'static str {
+    APP.get().map(|(_, s)| s.as_str()).unwrap_or(BUILTIN_SECRET)
+}
+
+/// What a person is told when Last.fm refuses a read with error 33.
+pub const PRO_REQUIRED: &str = "Last.fm refused: reading from Last.fm with this instance's \
+     API key needs an active Last.fm Pro subscription on the key's account (error 33). \
+     The operator can set LASTFM_API_KEY and LASTFM_API_SECRET to an application of their own.";
+
+/// Last.fm's refusal in a response body (`{"error": n, "message": "…"}`), said
+/// for a person; `None` when the body is not one. Read before the HTTP status:
+/// a refusal comes as a 4xx *with* this body, and "Last.fm returned 403" says
+/// nothing about why (#85).
+pub fn refusal(body: &serde_json::Value) -> Option<String> {
+    let code = body.get("error")?.as_i64()?;
+    let message = body.get("message").and_then(|m| m.as_str()).unwrap_or("no reason given");
+    Some(match code {
+        33 => PRO_REQUIRED.to_string(),
+        _ => format!("Last.fm refused: {message} (error {code})"),
+    })
+}
+
+/// The first ignored scrobble in a `track.scrobble` answer, if any.
+///
+/// `scrobbles.scrobble` is an object for one scrobble and an array for
+/// several; each carries `ignoredMessage: {code, "#text"}`, code "0" when it
+/// was accepted. Codes 1–4 (artist ignored, track ignored, timestamp too old,
+/// too new) are for good; 5 (daily limit) and anything unknown may pass later.
+pub(crate) fn ignored_in(body: &serde_json::Value) -> Option<super::Ignored> {
+    let s = &body["scrobbles"]["scrobble"];
+    let all: Vec<&serde_json::Value> = match s {
+        serde_json::Value::Array(a) => a.iter().collect(),
+        serde_json::Value::Object(_) => vec![s],
+        _ => Vec::new(),
+    };
+    all.into_iter().find_map(|one| {
+        let m = &one["ignoredMessage"];
+        let code = match &m["code"] {
+            serde_json::Value::String(c) => c.trim().parse::<i64>().ok()?,
+            serde_json::Value::Number(n) => n.as_i64()?,
+            _ => return None,
+        };
+        if code == 0 {
+            return None;
+        }
+        let what = match code {
+            1 => "artist ignored",
+            2 => "track ignored",
+            3 => "timestamp too old",
+            4 => "timestamp too new",
+            5 => "daily scrobble limit reached",
+            _ => "ignored",
+        };
+        let text = m["#text"].as_str().map(str::trim).filter(|t| !t.is_empty());
+        let reason = match text {
+            Some(t) if !t.eq_ignore_ascii_case(what) => {
+                format!("Last.fm ignored it: {what} ({t}; code {code})")
+            }
+            _ => format!("Last.fm ignored it: {what} (code {code})"),
+        };
+        Some(super::Ignored { reason, permanent: (1..=4).contains(&code) })
+    })
+}
 
 /// A scrobble sink for Last.fm-compatible APIs (Last.fm, Libre.fm, or any GNU FM instance).
 pub struct LastFmSink {
@@ -185,6 +271,18 @@ impl ScrobbleSink for LastFmSink {
                 attempt += 1;
                 match self.client.post(self.api_endpoint()).form(&form_data).send().await {
                     Ok(resp) if resp.status().is_success() => {
+                        // A 200 is not an acceptance: Last.fm answers 200 for a
+                        // scrobble it ignores and says so in the body (#85).
+                        let body: serde_json::Value = resp.json().await.unwrap_or_default();
+                        if let Some(ignored) = ignored_in(&body) {
+                            warn!(
+                                "{} ignored a scrobble of {} plays: {}",
+                                self.service_name,
+                                chunk.len(),
+                                ignored.reason
+                            );
+                            return Err(Box::new(ignored));
+                        }
                         debug!(
                             "Successfully submitted chunk of {} plays to {}",
                             chunk.len(),
@@ -327,5 +425,49 @@ impl ScrobbleSink for LastFmSink {
             Err(format!("{} now-playing failed (status {}): {}", self.service_name, status, body)
                 .into())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ignored_in;
+
+    // The shape of Last.fm's `track.scrobble` answer (format=json) as its API
+    // documentation gives it: one scrobble is an object, `ignoredMessage.code`
+    // a string. Not a capture from a live account (#85 found the gap by
+    // reading the code), so the parse also accepts a number and an array.
+    const IGNORED_OLD: &str = r##"{"scrobbles":{"scrobble":{"artist":{"corrected":"0","#text":"Test"},
+        "album":{"corrected":"0"},"track":{"corrected":"0","#text":"Test"},
+        "ignoredMessage":{"code":"3","#text":"Timestamp failed filter"},
+        "albumArtist":{"corrected":"0","#text":""},"timestamp":"1000000"},
+        "@attr":{"ignored":1,"accepted":0}}}"##;
+    const ACCEPTED: &str = r##"{"scrobbles":{"scrobble":{"artist":{"corrected":"0","#text":"Test"},
+        "ignoredMessage":{"code":"0","#text":""},"timestamp":"1765000000"},
+        "@attr":{"ignored":0,"accepted":1}}}"##;
+
+    #[test]
+    fn an_ignored_scrobble_is_read_with_its_reason() {
+        let v: serde_json::Value = serde_json::from_str(IGNORED_OLD).unwrap();
+        let i = ignored_in(&v).expect("ignored");
+        assert!(i.permanent, "too old is for good");
+        assert!(i.reason.contains("timestamp too old"), "{}", i.reason);
+        assert!(i.reason.contains("Timestamp failed filter"), "{}", i.reason);
+    }
+
+    #[test]
+    fn an_accepted_scrobble_is_not_ignored() {
+        let v: serde_json::Value = serde_json::from_str(ACCEPTED).unwrap();
+        assert!(ignored_in(&v).is_none());
+    }
+
+    #[test]
+    fn the_daily_limit_is_asked_again_and_arrays_are_read() {
+        let v = serde_json::json!({"scrobbles": {"scrobble": [
+            {"ignoredMessage": {"code": "0", "#text": ""}},
+            {"ignoredMessage": {"code": 5, "#text": "Daily scrobble limit exceeded"}}
+        ]}});
+        let i = ignored_in(&v).expect("ignored");
+        assert!(!i.permanent);
+        assert!(i.reason.contains("daily scrobble limit"), "{}", i.reason);
     }
 }

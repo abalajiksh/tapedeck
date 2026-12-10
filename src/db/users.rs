@@ -269,7 +269,7 @@ impl Database {
     /// token, chain, device, session, binding, and import record scoped to the
     /// user is removed first so foreign keys stay consistent.
     pub async fn delete_user(&self, id: i64) -> Result<bool, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         // Revisions reference notes, and notes reference scrobbles, so both have
         // to be cleared before the rows they point at. Entities are shared
         // metadata and stay; the loves and notes that pointed at them go.
@@ -626,7 +626,7 @@ impl Database {
     /// delete failed on the foreign key for every token that had ever
     /// submitted, and left it authenticating.
     pub async fn delete_token(&self, user_id: i64, token_id: i64) -> Result<bool, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         sqlx::query(&crate::sql!(
             "UPDATE sessions SET token_id = NULL WHERE token_id = ? AND user_id = ?"
         ))

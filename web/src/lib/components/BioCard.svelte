@@ -43,6 +43,9 @@
 				</span>
 			{/if}
 		</div>
+	{:else if bio?.notice}
+		<!-- Not "nobody had one": a provider refused the read (#85). -->
+		<p class="empty">No description yet. {bio.notice}</p>
 	{:else}
 		<p class="empty">
 			No description on file — none of Last.fm, TheAudioDB, Apple Music or MusicBrainz had one.

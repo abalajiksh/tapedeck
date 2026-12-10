@@ -206,7 +206,7 @@ impl Database {
     /// null variant already means everywhere. Deleting the row without this is
     /// a foreign-key violation, the same trap `delete_chain` documents.
     pub async fn delete_variant(&self, user_id: i64, id: i64) -> Result<bool, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         // An output mapped to this setup keeps its chain and falls back to the
         // chain as wired, like the listens.
         for table in [
@@ -342,7 +342,7 @@ impl Database {
             )));
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         let now = Self::now_secs();
 
         let (variant_id, variant_name, created) = match variant {
@@ -968,7 +968,7 @@ impl Database {
         Ok(res.rows_affected() > 0)
     }
     pub async fn delete_equipment(&self, user_id: i64, id: i64) -> Result<bool, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         // Reporters tied to this box come loose, and the outputs learned from
         // it go with it: they described this box and no other.
         for table in ["devices", "tokens"] {
@@ -1017,12 +1017,16 @@ impl Database {
         let recent = recent.filter(|(_, _, prev_token)| *prev_token == token_id);
         if let Some((session_id, _, _)) = recent {
             sqlx::query(&crate::sql!(
-                "UPDATE sessions SET ended_at = MAX(ended_at, ?), track_count = track_count + 1,
+                // A CASE, not `MAX(ended_at, ?)`: two-argument MAX is SQLite's,
+                // Postgres has GREATEST, and neither has the other (#129).
+                "UPDATE sessions SET ended_at = CASE WHEN ended_at > ? THEN ended_at ELSE ? END,
+                    track_count = track_count + 1,
                     total_duration = total_duration + ?,
                     avg_quality_score = CASE WHEN ? IS NOT NULL THEN
                         (COALESCE(avg_quality_score, 0) * track_count + ?) / (track_count + 1)
                     ELSE avg_quality_score END WHERE id = ?",
             ))
+            .bind(ended_at)
             .bind(ended_at)
             .bind(duration_secs)
             .bind(quality_score)

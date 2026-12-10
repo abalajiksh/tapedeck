@@ -215,6 +215,21 @@ impl Database {
             .await?;
         }
 
+        // v0.137.7: a listen a service declined for good keeps the reason
+        // (#85), and a corrected Shared Spool capture remembers the play it
+        // came from (#130). `BIGINT`, as `INTEGER` in schema.rs comes out here.
+        for (table, column, ty) in [
+            ("scrobbles", "refused_sinks", "TEXT"),
+            ("spool_captures", "original_played_at", "BIGINT"),
+        ] {
+            if !has_column(&self.pool, table, column).await? {
+                info!("⚙️ Migrating: {table}.{column}...");
+                sqlx::query(&format!("ALTER TABLE {table} ADD COLUMN {column} {ty}"))
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+
         Ok(())
     }
 
@@ -852,7 +867,7 @@ impl Database {
             info!("⚙️ Migrating: letting the shelf hold CDs and SACDs...");
             let _ = sqlx::query("PRAGMA foreign_keys = OFF").execute(&self.pool).await;
             let rebuild = async {
-                let mut tx = self.pool.begin().await?;
+                let mut tx = crate::db::begin_write(&self.pool).await?;
                 sqlx::query(
                     "CREATE TABLE physical_releases_new (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1024,7 +1039,7 @@ impl Database {
             info!("⚙️ Migrating: letting a liner note hang off a report period...");
             let _ = sqlx::query("PRAGMA foreign_keys = OFF").execute(&self.pool).await;
             let rebuild = async {
-                let mut tx = self.pool.begin().await?;
+                let mut tx = crate::db::begin_write(&self.pool).await?;
                 sqlx::query(
                     "CREATE TABLE notes_new (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1095,7 +1110,7 @@ impl Database {
             info!("⚙️ Migrating: letting a liner note be pinned to a lyric line...");
             let _ = sqlx::query("PRAGMA foreign_keys = OFF").execute(&self.pool).await;
             let rebuild = async {
-                let mut tx = self.pool.begin().await?;
+                let mut tx = crate::db::begin_write(&self.pool).await?;
                 sqlx::query(
                     "CREATE TABLE notes_new (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1266,7 +1281,7 @@ impl Database {
                     .fetch_all(&self.pool)
                     .await
                     .unwrap_or_default();
-            let mut tx = self.pool.begin().await?;
+            let mut tx = crate::db::begin_write(&self.pool).await?;
             for (id, kind, artist, name) in &rows {
                 let _ = sqlx::query("UPDATE entities SET match_key = ? WHERE id = ?")
                     .bind(Self::match_key(kind, artist, name))
@@ -1671,7 +1686,7 @@ impl Database {
             // run past a proxy timeout on the real host (v0.61.0): no statement
             // is slow, there are simply fifty thousand of them.
             let count = ids.len();
-            match self.pool.begin().await {
+            match crate::db::begin_write(&self.pool).await {
                 Ok(mut tx) => {
                     for (id,) in ids {
                         let _ = sqlx::query(&format!("UPDATE {table} SET uuid = ? WHERE id = ?"))
@@ -1867,7 +1882,7 @@ impl Database {
         if presets_sql.is_some_and(|(sql,)| !sql.contains("'web'")) {
             info!("⚙️ Migrating: radio presets can be web stations...");
             let rebuild = async {
-                let mut tx = self.pool.begin().await?;
+                let mut tx = crate::db::begin_write(&self.pool).await?;
                 sqlx::query(
                     "CREATE TABLE radio_presets_new (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1932,6 +1947,26 @@ impl Database {
                     .execute(&self.pool)
                     .await;
             }
+        }
+
+        // ── A listen a service declined for good keeps the reason (#85) ──
+        if !has_column(&self.pool, "scrobbles", "refused_sinks").await {
+            info!("⚙️ Migrating: recording listens a service declined...");
+            let _ = sqlx::query("ALTER TABLE scrobbles ADD COLUMN refused_sinks TEXT")
+                .execute(&self.pool)
+                .await;
+        }
+
+        // ── A corrected capture remembers the play it came from (#130) ──
+        //
+        // NULL on every existing row, which reads as "never corrected": the
+        // dedup falls back to played_at, as it always did. A capture already
+        // re-timed before this cannot be traced back, and is not guessed at.
+        if !has_column(&self.pool, "spool_captures", "original_played_at").await {
+            info!("⚙️ Migrating: Shared Spool captures keep their play's own time...");
+            let _ = sqlx::query("ALTER TABLE spool_captures ADD COLUMN original_played_at INTEGER")
+                .execute(&self.pool)
+                .await;
         }
 
         Ok(())

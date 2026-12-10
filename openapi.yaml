@@ -87,7 +87,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.137.6
+  version: 0.137.7
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -2244,6 +2244,51 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          description: The body is missing `artist` or `title` outright.
+      security:
+      - sessionCookie: []
+  /api/v1/lyrics/keep:
+    post:
+      tags:
+      - Statistics
+      summary: Keep another listener's library words as your own copy.
+      description: |-
+        **Session only.** When your own library has no words for a track, the
+        reader shows another listener's, labelled as such. Keeping them copies
+        them to you, so they stay what you read even if theirs change; they stay
+        labelled as another listener's. Your own library still wins if it gains
+        words later. 409 when the words you are shown are not another listener's.
+      operationId: keep_lyrics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KeepLyricsRequest'
+        required: true
+      responses:
+        '200':
+          description: 'Kept: the document as it now stands.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LyricDocument'
+        '400':
+          description: A blank artist or title.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: The words you are shown are not another listener's.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -6602,7 +6647,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Ok'
         '400':
-          description: '`chain_id` absent, or `chain_variant_id` not a setup of it.'
+          description: '`chain_id` absent, or a setup sent without its chain.'
           content:
             application/json:
               schema:
@@ -6610,7 +6655,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          description: The chain or gear named is not yours.
+          description: The chain or gear named is not yours, or the setup is not one of that chain's.
           content:
             application/json:
               schema:
@@ -6695,7 +6740,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          description: The chain is not yours.
+          description: The chain is not yours, or the setup is not one of that chain's.
           content:
             application/json:
               schema:
@@ -7043,6 +7088,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: That step has no options to pick from.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -8687,6 +8738,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: Enabling it needs credentials the stored source does not have.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -9623,7 +9680,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PlaylistPushed'
         '400':
-          description: The source is off, or cannot receive a playlist.
+          description: The source cannot receive a playlist.
           content:
             application/json:
               schema:
@@ -9632,6 +9689,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           description: No such playlist, or none of the tracks are on that server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: That source is switched off.
           content:
             application/json:
               schema:
@@ -16275,6 +16338,13 @@ components:
           - string
           - 'null'
           description: Where the full text lives.
+        notice:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Why there is no text, when a provider refused rather than had none:
+            Last.fm's error 33 ("Pro Required") above all (#85). Null otherwise.
     Breadth:
       type: object
       description: |-
@@ -18875,6 +18945,12 @@ components:
           description: |-
             Likewise — LRCLIB matches on length, and a wrong-length record is the
             usual reason a well-known song comes back with somebody else's words.
+        lrclib:
+          type: boolean
+          description: |-
+            Ask LRCLIB even though words are held, because the words you are shown
+            are another listener's (or a copy of theirs you kept). Ignored
+            otherwise: words of your own, or shared ones, are not re-fetched.
     FetchedLyrics:
       oneOf:
       - type: object
@@ -18895,10 +18971,16 @@ components:
         - type: object
           required:
           - already_held
+          - lrclib_had_none
           properties:
             already_held:
               type: boolean
               description: The words were already held, so nothing was fetched.
+            lrclib_had_none:
+              type: boolean
+              description: |-
+                Asked LRCLIB instead of another listener's words (`lrclib: true`)
+                and it had none, so theirs are still shown.
         description: The document, as the reader should now show it.
       description: 'A lookup''s outcome: the whole lyric document, or why nobody could be asked.'
     FileSpoolRequest:
@@ -20404,6 +20486,23 @@ components:
           oneOf:
           - type: 'null'
           - $ref: '#/components/schemas/JsonRpcError'
+    KeepLyricsRequest:
+      type: object
+      required:
+      - artist
+      - title
+      properties:
+        artist:
+          type: string
+          pattern: \S
+        title:
+          type: string
+          pattern: \S
+        album:
+          type:
+          - string
+          - 'null'
+          description: The record the reader is drawing, for the tracklist in the answer.
     LabDim:
       type: object
       description: One axis.
@@ -21468,6 +21567,14 @@ components:
           description: |-
             JSON array of the sinks this has already reached, so a retry only hits
             the ones that have not. A string, not an array.
+        refused_sinks:
+          type:
+          - string
+          - 'null'
+          description: |-
+            JSON object of the sinks that took this listen and declined it for
+            good, each with the service's reason: Last.fm's ignored scrobbles
+            (#85). A string, not an object; null when none.
         music_service:
           type:
           - string
@@ -32892,6 +32999,8 @@ components:
         - lines
         - edited
         - chosen
+        - from_another_listener
+        - kept
         properties:
           language:
             type:
@@ -32953,7 +33062,19 @@ components:
             - 'null'
             description: |-
               Where the words came from — your library, LRCLIB, or you. Shown
-              wherever the words are, because they are not Tapedeck's.
+              wherever the words are, because they are not Tapedeck's. Words out
+              of another member's library say `another listener's library` and
+              never name their server.
+          from_another_listener:
+            type: boolean
+            description: |-
+              These are another listener's library words, shown because your own
+              library has none for this track. `POST /api/v1/lyrics/keep` keeps
+              them as yours; `POST /api/v1/lyrics/fetch` with `lrclib: true`
+              asks LRCLIB instead.
+          kept:
+            type: boolean
+            description: A copy of another listener's words that you kept.
       - type: object
         description: A track with no words — an answer, not a gap.
         required:

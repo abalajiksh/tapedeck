@@ -181,7 +181,7 @@ impl Database {
         Ok(res.rows_affected() > 0)
     }
     pub async fn delete_source(&self, user_id: i64, id: i64) -> Result<bool, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         // Artist pictures chosen from this server go with it: the proxy could
         // only ever answer them with a fallback, and the picker would keep
         // calling a picture "yours" that nothing can show.
@@ -216,7 +216,7 @@ impl Database {
         use rand::Rng;
         let raw: [u8; 24] = rand::rng().random();
         let token = format!("td_{}", hex::encode(raw));
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         Self::delete_source_tokens_in(&mut tx, user_id, source_id).await?;
         sqlx::query(&crate::sql!(
             "INSERT INTO tokens (user_id, token_hash, name, scopes, created_at, source_ref)
@@ -240,7 +240,7 @@ impl Database {
         user_id: i64,
         source_id: i64,
     ) -> Result<bool, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         let n = Self::delete_source_tokens_in(&mut tx, user_id, source_id).await?;
         tx.commit().await?;
         Ok(n > 0)

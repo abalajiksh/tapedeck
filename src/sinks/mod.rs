@@ -1,8 +1,8 @@
 mod health;
-mod lastfm;
+pub mod lastfm;
 mod listenbrainz;
 pub use health::health;
-pub use lastfm::{LastFmSink, LASTFM_API_KEY, LASTFM_SECRET};
+pub use lastfm::LastFmSink;
 pub use listenbrainz::ListenBrainzSink;
 
 use crate::db::Database;
@@ -11,9 +11,28 @@ use async_trait::async_trait;
 use std::any::Any;
 
 /// Default ListenBrainz endpoint. Overridable via config (`LISTENBRAINZ_URL`)
-/// because self-hosted ListenBrainz instances are a real deployment, unlike the
-/// Last.fm app credentials which are fixed to Tapedeck-the-application.
+/// because self-hosted ListenBrainz instances are a real deployment.
 pub const LISTENBRAINZ_DEFAULT_URL: &str = "https://api.listenbrainz.org";
+
+/// A service took the request and declined the listen: Last.fm answers 200
+/// for a scrobble it ignores, with a code and a reason (#85).
+///
+/// Not a failure of the service, so it never counts toward the breaker.
+/// `permanent` says asking again cannot help (artist or track filtered, a
+/// timestamp too old or too new): the listen is settled as refused by that
+/// service, with the reason kept. Otherwise (the daily limit) it stays pending
+/// and is asked again later.
+#[derive(Debug)]
+pub struct Ignored {
+    pub reason: String,
+    pub permanent: bool,
+}
+impl std::fmt::Display for Ignored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+impl std::error::Error for Ignored {}
 
 #[async_trait]
 pub trait ScrobbleSink: Any + Send + Sync {
@@ -124,8 +143,8 @@ pub async fn sinks_for_user(
             "lastfm" => {
                 if let Some(sk) = creds["session_key"].as_str() {
                     sinks.push(Box::new(LastFmSink::new(
-                        LASTFM_API_KEY.to_string(),
-                        LASTFM_SECRET.to_string(),
+                        lastfm::api_key().to_string(),
+                        lastfm::api_secret().to_string(),
                         sk.to_string(),
                     )));
                 }
@@ -133,8 +152,8 @@ pub async fn sinks_for_user(
             "librefm" => {
                 if let Some(sk) = creds["session_key"].as_str() {
                     sinks.push(Box::new(LastFmSink::libre_fm(
-                        LASTFM_API_KEY.to_string(),
-                        LASTFM_SECRET.to_string(),
+                        lastfm::api_key().to_string(),
+                        lastfm::api_secret().to_string(),
                         sk.to_string(),
                         None,
                     )));
@@ -163,6 +182,12 @@ where
         Ok(v) => {
             health().record_ok(name);
             Ok(v)
+        }
+        // The service answered; it declined this listen. That is not the
+        // service being down, so the breaker is told it is healthy.
+        Err(e) if e.downcast_ref::<Ignored>().is_some() => {
+            health().record_ok(name);
+            Err(e)
         }
         Err(e) => {
             health().record_failure(name, &e.to_string());

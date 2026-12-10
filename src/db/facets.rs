@@ -259,7 +259,7 @@ impl Database {
         o: &Outcome,
         inferred: &[PerformerRow],
     ) -> Result<(), sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         sqlx::query(&crate::sql!(
             "INSERT INTO recording_facts (fact_key, version, facets, piece_key, piece_title, movement,
                     composer_name, composer_mbid, leaf_key, part_count, composed_year, form,

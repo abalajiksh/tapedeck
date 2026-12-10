@@ -2063,7 +2063,7 @@ impl ScrobbleEngine {
                 // a retry after a partial failure can't double-scrobble.
                 for sink in targets.iter() {
                     let name = sink.name().to_string();
-                    if ps.delivered.contains(&name) {
+                    if ps.delivered.contains(&name) || ps.refused.contains(&name) {
                         continue;
                     }
                     // Through the breaker, so a service already known to be
@@ -2078,13 +2078,30 @@ impl ScrobbleEngine {
                                 error!("Failed to record delivery to {}: {}", name, e);
                             }
                         }
-                        Err(e) => debug!("Did not send to {}: {}", name, e),
+                        // Declined for good (Last.fm's ignored scrobble): settled
+                        // as refused, with the reason, and never sent again.
+                        // The daily limit is not for good: it stays pending (#85).
+                        Err(e) => match e.downcast_ref::<sinks::Ignored>() {
+                            Some(ig) if ig.permanent => {
+                                warn!(
+                                    "🚫 {} declined {} - {}: {}",
+                                    name, ps.play.artist, ps.play.title, ig.reason
+                                );
+                                ps.refused.push(name.clone());
+                                if let Err(e) =
+                                    self.db.mark_sink_refused(ps.id, &name, &ig.reason).await
+                                {
+                                    error!("Failed to record refusal by {}: {}", name, e);
+                                }
+                            }
+                            _ => debug!("Did not send to {}: {}", name, e),
+                        },
                     }
                 }
 
                 // Fully synced once every target sink has accepted it (trivially
                 // true when there are no sinks — store-locally-only mode).
-                if enabled.iter().all(|n| ps.delivered.contains(n)) {
+                if enabled.iter().all(|n| ps.delivered.contains(n) || ps.refused.contains(n)) {
                     if let Err(e) = self.db.mark_scrobble_synced(ps.id).await {
                         error!("Failed to mark synced: {}", e);
                     } else {

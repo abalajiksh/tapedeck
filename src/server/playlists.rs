@@ -427,8 +427,9 @@ pub async fn push_tracks(
             Ok(None) => return Err(fail(404, "No such source".into())),
             Err(e) => return Err(fail(500, e.to_string())),
         };
+        // 409: the request is fine, the stored source is off (#139).
         if !source.enabled {
-            return Err(fail(400, "That source is switched off".into()));
+            return Err(fail(409, "That source is switched off".into()));
         }
         let Some(protocol) = protocol_for(&source.kind) else {
             return Err(fail(400, format!("A {} source cannot receive a playlist", source.kind)));
@@ -836,9 +837,10 @@ struct PushSavedRequest {
     request_body = PushSavedRequest,
     responses(
         (status = 200, description = "Sent, wholly or partly.", body = PlaylistPushed),
-        (status = 400, description = "The source is off, or cannot receive a playlist.", body = ErrorResponse),
+        (status = 400, description = "The source cannot receive a playlist.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 404, description = "No such playlist, or none of the tracks are on that server.", body = ErrorResponse),
+        (status = 409, description = "That source is switched off.", body = ErrorResponse),
         (status = 502, description = "The server could not be reached, or refused the playlist.", body = ErrorResponse),
         (status = 501, description = "TIDAL was named and is not configured on this instance.", body = ErrorResponse),
     )

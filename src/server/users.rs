@@ -529,7 +529,9 @@ async fn create_user(
         Ok(id) => id,
         Err(e) => {
             let msg = e.to_string();
-            let (status, error) = if msg.contains("UNIQUE") {
+            // Asked of the error, not its text: "UNIQUE" is SQLite's wording,
+            // and Postgres's duplicate username was a 500 (the #128 shape).
+            let (status, error) = if crate::db::is_unique_violation(&e) {
                 (StatusCode::CONFLICT, format!("Username '{}' already exists", body.username))
             } else {
                 (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to create user: {}", msg))
@@ -778,7 +780,16 @@ async fn delete_user(
             .into_response();
     }
     match state.db.delete_user(id).await {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(true) => {
+            // Their library's words go with them; the lyrics store is its own
+            // table set, kept beside the database rather than in it (#137).
+            if let Some(lyrics) = state.lyrics.as_ref() {
+                if let Err(e) = lyrics.forget_listener(id).await {
+                    tracing::warn!("Deleted user {id}, but not their lyrics: {e}");
+                }
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
         Ok(false) => (
             StatusCode::NOT_FOUND,
             Json(ErrorResponse { code: 404, error: "User not found".into() }),

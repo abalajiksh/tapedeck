@@ -10,7 +10,7 @@
 	import { formatDuration, qualityLabel, tierTagClass } from '#lib/utils.js';
 	import { openAlbum } from '#lib/entities.js';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
-	import { lovedKeys, isLovedNamed } from '#lib/loves.js';
+	import { lovedKeys, isLovedNamed, toggleEntityLove } from '#lib/loves.js';
 	import StatStrip from '#lib/components/StatStrip.svelte';
 	import BioCard from '#lib/components/BioCard.svelte';
 	import BarChart from '#lib/components/BarChart.svelte';
@@ -43,29 +43,12 @@
 	$: id = Number($page.params.id);
 	$: topPlays = artist?.top_tracks.reduce((m, t) => Math.max(m, t.plays), 0) ?? 0;
 
-	// An artist entity's key carries an empty artist half — the name *is* the
-	// artist. Matches `Database::entity_key`.
-	$: artistKey = artist ? `artist||${artist.name.trim().toLowerCase()}` : '';
 	$: loved = artist ? isLovedNamed($lovedKeys, 'artist', artist.name, artist.name) : false;
 
 	async function toggleLove() {
 		if (!artist || loveBusy) return;
 		loveBusy = true;
-		const next = !loved;
-		lovedKeys.update((s) => {
-			const c = new Set(s);
-			if (next) c.add(artistKey); else c.delete(artistKey);
-			return c;
-		});
-		try {
-			await api.setLove({ entity_id: artist.id }, next);
-		} catch {
-			lovedKeys.update((s) => {
-				const c = new Set(s);
-				if (next) c.delete(artistKey); else c.add(artistKey);
-				return c;
-			});
-		}
+		await toggleEntityLove(artist.id, 'artist', artist.name, artist.name);
 		loveBusy = false;
 	}
 

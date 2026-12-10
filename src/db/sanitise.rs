@@ -309,7 +309,7 @@ impl Database {
         names: &[String],
     ) -> Result<u64, sqlx::Error> {
         let Some(primary) = names.first() else { return Ok(0) };
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         let ids: Vec<(i64, Option<String>)> = sqlx::query_as(&crate::sql!(
             "SELECT id, mbid_artist FROM scrobbles
              WHERE user_id = ? AND artist = ? AND COALESCE(artist_credit, '') = ?"

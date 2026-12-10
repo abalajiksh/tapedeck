@@ -413,9 +413,14 @@
 				{/each}
 			</div>
 		{:else}
+			<!--
+				Since 2026-11-11 a sitting hands over every play whatever chain it
+				ran through, so a private chain no longer empties it (#131). When
+				plays were withheld from this view, the note below says so instead.
+			-->
 			<div class="esub">
-				Nothing on the timeline. Either no deck in the room played anything, or what
-				played ran through chains nobody shares.
+				Nothing on the timeline.{#if !sitting.withheld}
+					No deck in the room played anything while the sitting ran.{/if}
 			</div>
 		{/if}
 

@@ -105,6 +105,23 @@ rules:
           regex: '^(?![A-Z][A-Z0-9_]*$)'
       - focus-metavariable: $A
 
+  - id: deferred-write-transaction
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      A transaction begun with pool.begin() is a deferred BEGIN on SQLite: it
+      takes the write lock only at its first write, and if it read first while
+      another connection writes, SQLite fails it at once with "database is
+      locked" whatever the busy timeout (#141). Begin it with
+      crate::db::begin_write(&pool), which is BEGIN IMMEDIATE on SQLite.
+    patterns:
+      - pattern-either:
+          - pattern: $P.pool.begin()
+          - pattern: pool.begin()
+      - pattern-not-inside: |
+          pub async fn begin_write(...) -> $R { ... }
+      - pattern-not-inside: mod tests { ... }
+
   - id: count-in-rust
     languages: [rust]
     severity: WARNING

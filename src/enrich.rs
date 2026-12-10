@@ -257,10 +257,18 @@ pub async fn resolve_lyrics(
     let mut from_library: Option<Found> = None;
     let mut label = "Library";
     if let Some(r) = lib_ref {
-        if let Some((plain, synced)) = servers.fetch(db, r).await {
+        let fetched = servers.fetch(db, r).await;
+        if fetched.is_none() {
+            // Theirs had none, or did not answer: the reader falls back to the
+            // shared words, or another listener's, for a day (#137).
+            if let Err(e) = lyrics.remember_library_miss(r.user_id, artist, title).await {
+                tracing::debug!("🎤 could not record a library miss: {e}");
+            }
+        }
+        if let Some((plain, synced)) = fetched {
             let timed = synced.is_some();
             label = library_label(&r.source_name);
-            match lyrics.remember_library(artist, title, plain, synced, label).await {
+            match lyrics.remember_library(r.user_id, artist, title, plain, synced, label).await {
                 Ok(f) => {
                     // A timed lyric of their own settles it: nothing LRCLIB
                     // could return would be preferred, so it is not asked.
@@ -319,7 +327,10 @@ pub async fn resolve_lyrics(
                 Found::Lyrics { plain, synced, .. } => (plain.clone(), synced.clone()),
                 _ => (None, None),
             };
-            let _ = lyrics.remember_library(artist, title, plain, synced, label).await;
+            if let Some(r) = lib_ref {
+                let _ =
+                    lyrics.remember_library(r.user_id, artist, title, plain, synced, label).await;
+            }
             lib.clone()
         }
         (None, _) => found,

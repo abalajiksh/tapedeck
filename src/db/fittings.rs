@@ -667,7 +667,7 @@ impl Database {
             }
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         for (s, end, was) in segments.iter().filter(|seg| changes(seg.2)) {
             let new = remap[was];
             let was_sql =
@@ -822,7 +822,7 @@ impl Database {
                 }
                 c.options = Some(opts);
             }
-            let mut tx = self.pool.begin().await?;
+            let mut tx = crate::db::begin_write(&self.pool).await?;
             sqlx::query(&crate::sql!(
                 "UPDATE signal_chains SET components = ? WHERE id = ? AND user_id = ?"
             ))

@@ -70,6 +70,9 @@ pub struct Bio {
     pub provider: Option<String>,
     /// Where the full text lives.
     pub url: Option<String>,
+    /// Why there is no text, when a provider refused rather than had none:
+    /// Last.fm's error 33 ("Pro Required") above all (#85). Null otherwise.
+    pub notice: Option<String>,
 }
 
 /// An album page: your listening of one record.
@@ -226,6 +229,7 @@ async fn bio_for(
                 attribution: row.attribution,
                 provider: row.provider,
                 url: row.url,
+                notice: None,
             };
         }
     }
@@ -236,7 +240,23 @@ async fn bio_for(
         artist: artist.to_string(),
         mbid: mbid.map(str::to_string),
     };
-    let found = fetch_bio(&state.bio_providers, &q).await;
+    let outcome = fetch_bio(&state.bio_providers, &q).await;
+    let found = outcome.bio;
+
+    // A refusal with nothing else found is not "nobody has one": no tombstone,
+    // so the page asks again (and finds one once the operator sets a key of
+    // their own), and it says why (#85).
+    if found.is_none() {
+        if let Some(why) = outcome.refused {
+            return Bio {
+                text: None,
+                attribution: None,
+                provider: None,
+                url: None,
+                notice: Some(why),
+            };
+        }
+    }
 
     // Written either way: `None` is the tombstone that stops us asking again.
     let _ = state
@@ -256,8 +276,9 @@ async fn bio_for(
             attribution: b.attribution,
             provider: Some(b.provider.to_string()),
             url: b.url,
+            notice: None,
         },
-        None => Bio { text: None, attribution: None, provider: None, url: None },
+        None => Bio { text: None, attribution: None, provider: None, url: None, notice: None },
     }
 }
 

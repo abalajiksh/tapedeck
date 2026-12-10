@@ -2090,8 +2090,10 @@ async fn start_spool(
         // this arm reports it rather than deciding it — the same shape `dub`
         // uses for the identical rule.
         Err(sqlx::Error::Protocol(msg)) => refused(StatusCode::FORBIDDEN, msg),
-        // The partial unique index, not a check this handler races.
-        Err(e) if e.to_string().contains("UNIQUE") => {
+        // The partial unique index, not a check this handler races. Asked of
+        // the database error itself: matching "UNIQUE" in the text was
+        // SQLite's wording only, and Postgres's fell through to a 500 (#128).
+        Err(e) if crate::db::is_unique_violation(&e) => {
             refused(StatusCode::CONFLICT, "You already have a sitting running")
         }
         Err(e) => {

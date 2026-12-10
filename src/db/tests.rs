@@ -2842,6 +2842,42 @@ async fn per_sink_delivery_is_tracked() {
     assert!(db.get_pending_scrobbles().await.unwrap().is_empty());
 }
 
+/// A listen a service declined for good is read back as refused by it, with
+/// the reason kept on the row, and never as delivered (#85).
+#[tokio::test]
+async fn a_refusal_is_kept_with_its_reason_and_is_not_a_delivery() {
+    let db = testdb().await;
+    db.create_user("alice", None, "not-used-yet", "admin").await.unwrap();
+    db.save_scrobble(
+        1,
+        &play("T", "A", 2000),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        ListenDisposition::LIVE,
+    )
+    .await
+    .unwrap();
+    let id = db.get_pending_scrobbles().await.unwrap()[0].id;
+    db.mark_sink_refused(id, "Last.fm", "Last.fm ignored it: timestamp too old (code 3)")
+        .await
+        .unwrap();
+    let pending = db.get_pending_scrobbles().await.unwrap();
+    assert_eq!(pending[0].refused, vec!["Last.fm".to_string()]);
+    assert!(pending[0].delivered.is_empty(), "a refusal is not a delivery");
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT refused_sinks FROM scrobbles WHERE id = ?")
+            .bind(id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert!(stored.unwrap().contains("timestamp too old"));
+}
+
 #[tokio::test]
 async fn chain_name_and_output_binding_resolve() {
     let db = testdb().await;
@@ -3238,7 +3274,7 @@ async fn statistics_refreshed_after_an_import_reach_the_whole_pool() {
     }
     drop(open);
 
-    let mut tx = db.pool.begin().await.unwrap();
+    let mut tx = crate::db::begin_write(&db.pool).await.unwrap();
     for n in 0..3_000i64 {
         sqlx::query(
             "INSERT INTO scrobbles (user_id, title, artist, timestamp, source_id, source_name)
@@ -10456,6 +10492,31 @@ async fn re_timing_an_offer_does_not_orphan_it_from_its_play() {
         "the offer is still yours to answer — correcting its clock said nothing about that"
     );
     assert_eq!(view.plays[0].capture_id, Some(cap.id));
+}
+
+/// A re-timed capture is still the offer for its play when the evening is
+/// passed over again: "Hand the evening over again", widening someone's
+/// presence and joining all run that pass, and it matched "already offered"
+/// on the capture's (corrected) time, so it offered the play a second time
+/// and accepting both made two listens of one play (#130).
+#[tokio::test]
+async fn re_timing_a_capture_does_not_make_the_evening_offer_it_again() {
+    let db = testdb().await;
+    let (me, them, chain) = patched_pair(&db).await;
+    let spool = db.start_spool(them, None, &[me], &[]).await.unwrap();
+    db.set_spool_membership(&spool, me, true).await.unwrap();
+    listen(&db, them, Some(chain), "Teardrop", "Massive Attack", 1_760_000_000).await;
+
+    let cap = db.spool_captures(me).await.unwrap().remove(0);
+    assert!(db.set_capture_time(me, cap.id, 1_760_003_600).await.unwrap());
+    let passes = db.reoffer_spool(&spool, them).await.unwrap().expect("the host's sitting");
+    assert!(passes.iter().all(|(_, n)| *n == 0), "nothing new to offer: {passes:?}");
+    assert_eq!(db.spool_captures(me).await.unwrap().len(), 1, "still one offer");
+
+    // A second correction keeps the first original time, so it still matches.
+    assert!(db.set_capture_time(me, cap.id, 1_760_007_200).await.unwrap());
+    db.reoffer_spool(&spool, them).await.unwrap();
+    assert_eq!(db.spool_captures(me).await.unwrap().len(), 1);
 }
 
 /// Two plays of one track in an evening take one offer each.

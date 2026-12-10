@@ -182,6 +182,9 @@ export function groupListen(row: Row): Group {
 	]);
 	placed.add('delivered_sinks');
 	stored.delivered_sinks = jsonList(row.delivered_sinks);
+	// The services that declined it for good, each with its reason (#85).
+	placed.add('refused_sinks');
+	stored.refused_sinks = jsonObject(row.refused_sinks);
 
 	const other: Group = {};
 	for (const [k, v] of Object.entries(row)) if (!placed.has(k) && present(v)) other[k] = v;

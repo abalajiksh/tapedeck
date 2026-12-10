@@ -48,6 +48,16 @@ use sqlx::Pool;
 /// that gains lyrics is picked up within a month.
 const MISS_TTL_SECS: i64 = 30 * 24 * 3600;
 
+/// How long "your library had no words for this" is believed before the
+/// reader asks your server again. A day, not a month: it is your own server,
+/// with no rate limit to be polite to, and a miss there may only mean it was
+/// down when asked.
+const LIBRARY_MISS_TTL_SECS: i64 = 24 * 3600;
+
+/// What the reader calls words that came out of someone else's library. Never
+/// their server's name: that would tell you what another member runs (#137).
+pub const ANOTHER_LISTENER: &str = "another listener's library";
+
 /// The gap between requests.
 ///
 /// The docs ask for 200–500ms and for requests to be made sequentially. The
@@ -245,6 +255,46 @@ pub struct Held {
     pub source: Option<String>,
     /// The LRCLIB record the words are, when they are one.
     pub lrclib_id: Option<i64>,
+    /// Whose library these shared words came out of, when they came out of
+    /// one (#137). `None` for LRCLIB, a correction, a pick — and for library
+    /// words stored before this was recorded, whose owner is not known.
+    pub library_user_id: Option<i64>,
+}
+
+impl Held {
+    /// Whether the shared words came out of somebody's library rather than
+    /// LRCLIB or a person. A row from before `library_user_id` was recorded
+    /// is judged by its label: anything but LRCLIB or "You" was a library.
+    pub fn came_from_a_library(&self) -> bool {
+        self.library_user_id.is_some()
+            || (!self.edited
+                && !self.chosen
+                && !matches!(self.source.as_deref(), None | Some("LRCLIB") | Some("You")))
+    }
+}
+
+/// Whose words one listener is shown (#137).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whose {
+    /// Out of this listener's own library. Always first for them.
+    Own,
+    /// A copy of another listener's library words that this listener kept.
+    Kept,
+    /// The words everyone shares: LRCLIB's, a correction, a pick.
+    Shared,
+    /// Another listener's library words, shown because this listener's own
+    /// library had none.
+    AnotherListener,
+}
+
+/// The words one listener is shown, and whose they are.
+#[derive(Debug, Clone)]
+pub struct View {
+    pub found: Found,
+    pub whose: Whose,
+    /// The label under the words. For [`Whose::Kept`] and
+    /// [`Whose::AnotherListener`] it is [`ANOTHER_LISTENER`], never a server.
+    pub source: Option<String>,
 }
 
 /// An LRCLIB record kept beside the held words, in the script they were
@@ -351,6 +401,40 @@ impl LyricsClient {
             let stmt = format!("ALTER TABLE lyrics_cache ADD COLUMN {col}");
             let _ = sqlx::query(&crate::sql!(&stmt)).execute(&self.pool).await;
         }
+        // Whose library the shared words came out of, so the reader can tell
+        // a listener's own words from someone else's (#137).
+        let _ = sqlx::query(&crate::sql!(
+            "ALTER TABLE lyrics_cache ADD COLUMN library_user_id BIGINT",
+        ))
+        .execute(&self.pool)
+        .await;
+        // Each listener's own words for a track (#137). `lyrics_cache` is one
+        // row per track for everyone, so the first member whose library had
+        // words decided what every other member saw, labelled with that
+        // member's server. Library words now also land here, per listener,
+        // and the reader prefers them. `kind`:
+        //   library  their own server's words
+        //   kept     a copy of another listener's library words they kept
+        //   yielded  they chose the shared words (a correction, a pick, a fresh
+        //            LRCLIB lookup) over their own; a library poll leaves it
+        //   missing  their server was asked and had none (or did not answer)
+        crate::db::run_ddl(
+            &self.pool,
+            r#"
+            CREATE TABLE IF NOT EXISTS lyrics_personal (
+                user_id BIGINT NOT NULL,
+                track_key TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                plain TEXT,
+                synced TEXT,
+                language TEXT,
+                source TEXT,
+                fetched_at BIGINT NOT NULL,
+                PRIMARY KEY (user_id, track_key)
+            );
+            "#,
+        )
+        .await?;
         // Romanizations, made on first read and kept. Beside the lyrics for the
         // same reason the lyrics are here: derived from third-party text, so not
         // in a backup either. `version` and `source_hash` say when one is stale
@@ -413,7 +497,7 @@ impl LyricsClient {
                 -- The words are yours now. Leaving the old provenance would
                 -- have the reader credit a server for something typed here,
                 -- which is a small lie about whose text it is.
-                source = 'You'",))
+                source = 'You', library_user_id = NULL",))
         .bind(&key)
         .bind(&plain)
         .bind(&synced)
@@ -435,8 +519,13 @@ impl LyricsClient {
     /// `source` is recorded rather than assumed: the reader says where a lyric
     /// came from, and "your Plex" is a materially different statement from
     /// "LRCLIB" — one of them is the pressing you actually played.
+    ///
+    /// **Whose library, too** (#137): the words are kept as `user_id`'s own,
+    /// which the reader shows them before anything shared, and the shared row
+    /// records whose they were so nobody else is told they are theirs.
     pub async fn remember_library(
         &self,
+        user_id: i64,
         artist: &str,
         title: &str,
         plain: Option<String>,
@@ -451,19 +540,41 @@ impl LyricsClient {
             synced: synced.clone(),
             language: language.clone(),
         };
+        let key = Self::track_key(artist, title);
+        let now = crate::db::Database::now_secs();
+        // Their own copy first. A listener who chose the shared words over
+        // theirs (`yielded`) keeps that choice; a kept copy of someone else's
+        // gives way, because their own server wins.
+        sqlx::query(&crate::sql!(
+            "INSERT INTO lyrics_personal
+                (user_id, track_key, kind, plain, synced, language, source, fetched_at)
+             VALUES (?, ?, 'library', ?, ?, ?, ?, ?)
+             ON CONFLICT(user_id, track_key) DO UPDATE SET
+                kind = 'library', plain = excluded.plain, synced = excluded.synced,
+                language = excluded.language, source = excluded.source,
+                fetched_at = excluded.fetched_at
+              WHERE lyrics_personal.kind <> 'yielded'",
+        ))
+        .bind(user_id)
+        .bind(&key)
+        .bind(&plain)
+        .bind(&synced)
+        .bind(&language)
+        .bind(source)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
         if self.is_kept(artist, title).await {
             return Ok(found);
         }
-        let key = Self::track_key(artist, title);
-        let now = crate::db::Database::now_secs();
         sqlx::query(&crate::sql!("INSERT INTO lyrics_cache
-                (track_key, lrclib_id, instrumental, plain, synced, language, found, fetched_at, edited, source)
-             VALUES (?, NULL, 0, ?, ?, ?, 1, ?, 0, ?)
+                (track_key, lrclib_id, instrumental, plain, synced, language, found, fetched_at, edited, source, library_user_id)
+             VALUES (?, NULL, 0, ?, ?, ?, 1, ?, 0, ?, ?)
              ON CONFLICT(track_key) DO UPDATE SET
                 plain = excluded.plain, synced = excluded.synced,
                 language = excluded.language, instrumental = 0, found = 1,
                 fetched_at = excluded.fetched_at, source = excluded.source,
-                lrclib_id = NULL
+                lrclib_id = NULL, library_user_id = excluded.library_user_id
               WHERE lyrics_cache.edited = 0 AND lyrics_cache.chosen = 0",))
         .bind(&key)
         .bind(&plain)
@@ -471,9 +582,222 @@ impl LyricsClient {
         .bind(&language)
         .bind(now)
         .bind(source)
+        .bind(user_id)
         .execute(&self.pool)
         .await?;
         Ok(found)
+    }
+
+    /// Their library was asked and had nothing (or did not answer). Believed
+    /// for a day, and never written over words they hold or a choice they
+    /// made.
+    pub async fn remember_library_miss(
+        &self,
+        user_id: i64,
+        artist: &str,
+        title: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(&crate::sql!(
+            "INSERT INTO lyrics_personal (user_id, track_key, kind, fetched_at)
+             VALUES (?, ?, 'missing', ?)
+             ON CONFLICT(user_id, track_key) DO UPDATE SET fetched_at = excluded.fetched_at
+              WHERE lyrics_personal.kind = 'missing'",
+        ))
+        .bind(user_id)
+        .bind(Self::track_key(artist, title))
+        .bind(crate::db::Database::now_secs())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Whether the reader need not ask this listener's library again yet:
+    /// they hold words, kept or chose some, or it missed within a day.
+    pub async fn library_settled(&self, user_id: i64, artist: &str, title: &str) -> bool {
+        let row: Option<(String, i64)> = sqlx::query_as(&crate::sql!(
+            "SELECT kind, fetched_at FROM lyrics_personal WHERE user_id = ? AND track_key = ?",
+        ))
+        .bind(user_id)
+        .bind(Self::track_key(artist, title))
+        .fetch_optional(&self.pool)
+        .await
+        .ok()
+        .flatten();
+        match row {
+            None => false,
+            Some((kind, at)) if kind == "missing" => {
+                crate::db::Database::now_secs() - at < LIBRARY_MISS_TTL_SECS
+            }
+            // Library words with no lines are not words: ask again.
+            Some(_) => true,
+        }
+    }
+
+    /// Keep a copy of the words as this listener's own, so they stay what
+    /// they read even if the other listener's change (#137). Still labelled
+    /// as another listener's: keeping them does not make them yours.
+    pub async fn keep_for(
+        &self,
+        user_id: i64,
+        artist: &str,
+        title: &str,
+        plain: Option<&str>,
+        synced: Option<&str>,
+        language: Option<&str>,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(&crate::sql!(
+            "INSERT INTO lyrics_personal
+                (user_id, track_key, kind, plain, synced, language, source, fetched_at)
+             VALUES (?, ?, 'kept', ?, ?, ?, NULL, ?)
+             ON CONFLICT(user_id, track_key) DO UPDATE SET
+                kind = 'kept', plain = excluded.plain, synced = excluded.synced,
+                language = excluded.language, source = NULL,
+                fetched_at = excluded.fetched_at",
+        ))
+        .bind(user_id)
+        .bind(Self::track_key(artist, title))
+        .bind(plain)
+        .bind(synced)
+        .bind(language)
+        .bind(crate::db::Database::now_secs())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// This listener chose the shared words over their own or a kept copy: a
+    /// correction typed, a record picked, LRCLIB asked instead. Their library
+    /// is not put back over that choice by a later poll.
+    pub async fn yield_to_shared(
+        &self,
+        user_id: i64,
+        artist: &str,
+        title: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(&crate::sql!(
+            "INSERT INTO lyrics_personal (user_id, track_key, kind, fetched_at)
+             VALUES (?, ?, 'yielded', ?)
+             ON CONFLICT(user_id, track_key) DO UPDATE SET
+                kind = 'yielded', plain = NULL, synced = NULL, language = NULL,
+                source = NULL, fetched_at = excluded.fetched_at",
+        ))
+        .bind(user_id)
+        .bind(Self::track_key(artist, title))
+        .bind(crate::db::Database::now_secs())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Everything one listener's words were kept under, for deleting them.
+    pub async fn forget_listener(&self, user_id: i64) -> Result<(), sqlx::Error> {
+        sqlx::query(&crate::sql!("DELETE FROM lyrics_personal WHERE user_id = ?"))
+            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        sqlx::query(&crate::sql!(
+            "UPDATE lyrics_cache SET library_user_id = NULL WHERE library_user_id = ?",
+        ))
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// The words this listener is shown, and whose they are (#137).
+    ///
+    /// Their own library first, always — with the one exception the fetch
+    /// order already makes: an untimed library lyric gives way to an LRCLIB
+    /// record with cues, which is what they would have got before. Then a copy
+    /// they kept, then the shared words. Shared words that came out of somebody
+    /// else's library, or (when nothing is shared) another listener's own
+    /// copy, are shown as [`Whose::AnotherListener`], never with that
+    /// listener's server named.
+    pub async fn words_for(&self, user_id: i64, artist: &str, title: &str) -> Option<View> {
+        let key = Self::track_key(artist, title);
+        type Row = (String, Option<String>, Option<String>, Option<String>, Option<String>);
+        let mine: Option<Row> = sqlx::query_as(&crate::sql!(
+            "SELECT kind, plain, synced, language, source FROM lyrics_personal
+              WHERE user_id = ? AND track_key = ?",
+        ))
+        .bind(user_id)
+        .bind(&key)
+        .fetch_optional(&self.pool)
+        .await
+        .ok()
+        .flatten();
+        let shared = self.cached(artist, title).await;
+        let held = self.held(artist, title).await;
+
+        if let Some((kind, plain, synced, language, source)) = mine {
+            let has_words = plain.as_deref().is_some_and(|t| !t.trim().is_empty())
+                || synced.as_deref().is_some_and(|t| !t.trim().is_empty());
+            if has_words && kind == "library" {
+                let cues_from_lrclib = synced.is_none()
+                    && matches!(&shared, Some(Found::Lyrics { synced: Some(_), .. }))
+                    && held.as_ref().is_some_and(|h| {
+                        !h.edited && !h.chosen && h.source.as_deref() == Some("LRCLIB")
+                    });
+                if !cues_from_lrclib {
+                    return Some(View {
+                        found: Found::Lyrics { plain, synced, language },
+                        whose: Whose::Own,
+                        source,
+                    });
+                }
+            } else if has_words && kind == "kept" {
+                return Some(View {
+                    found: Found::Lyrics { plain, synced, language },
+                    whose: Whose::Kept,
+                    source: Some(ANOTHER_LISTENER.to_string()),
+                });
+            }
+        }
+
+        match shared {
+            Some(found @ Found::Lyrics { .. }) => {
+                let h = held?;
+                let someone_elses = h.came_from_a_library() && h.library_user_id != Some(user_id);
+                Some(if someone_elses {
+                    View {
+                        found,
+                        whose: Whose::AnotherListener,
+                        source: Some(ANOTHER_LISTENER.to_string()),
+                    }
+                } else {
+                    View { found, whose: Whose::Shared, source: h.source }
+                })
+            }
+            Some(Found::Instrumental) => Some(View {
+                found: Found::Instrumental,
+                whose: Whose::Shared,
+                source: held?.source,
+            }),
+            other => {
+                // Nothing shared: another listener's own copy, if one has it.
+                let theirs: Option<(Option<String>, Option<String>, Option<String>)> =
+                    sqlx::query_as(&crate::sql!(
+                        "SELECT plain, synced, language FROM lyrics_personal
+                          WHERE track_key = ? AND user_id <> ? AND kind = 'library'
+                            AND (COALESCE(plain, '') <> '' OR COALESCE(synced, '') <> '')
+                          ORDER BY fetched_at DESC LIMIT 1",
+                    ))
+                    .bind(&key)
+                    .bind(user_id)
+                    .fetch_optional(&self.pool)
+                    .await
+                    .ok()
+                    .flatten();
+                match theirs {
+                    Some((plain, synced, language)) => Some(View {
+                        found: Found::Lyrics { plain, synced, language },
+                        whose: Whose::AnotherListener,
+                        source: Some(ANOTHER_LISTENER.to_string()),
+                    }),
+                    None => other.map(|found| View { found, whose: Whose::Shared, source: None }),
+                }
+            }
+        }
     }
 
     /// Where a track's stored words came from, for the line the reader prints
@@ -509,19 +833,21 @@ impl LyricsClient {
     /// How the stored words came to be here, in one read.
     pub async fn held(&self, artist: &str, title: &str) -> Option<Held> {
         let key = Self::track_key(artist, title);
-        sqlx::query_as::<_, (i64, i64, Option<String>, Option<i64>)>(&crate::sql!(
-            "SELECT edited, chosen, source, lrclib_id FROM lyrics_cache WHERE track_key = ?",
+        sqlx::query_as::<_, (i64, i64, Option<String>, Option<i64>, Option<i64>)>(&crate::sql!(
+            "SELECT edited, chosen, source, lrclib_id, library_user_id
+               FROM lyrics_cache WHERE track_key = ?",
         ))
         .bind(&key)
         .fetch_optional(&self.pool)
         .await
         .ok()
         .flatten()
-        .map(|(edited, chosen, source, lrclib_id)| Held {
+        .map(|(edited, chosen, source, lrclib_id, library_user_id)| Held {
             edited: edited != 0,
             chosen: chosen != 0,
             source,
             lrclib_id,
+            library_user_id,
         })
     }
 
@@ -783,7 +1109,8 @@ impl LyricsClient {
              ON CONFLICT(track_key) DO UPDATE SET
                 lrclib_id = excluded.lrclib_id, plain = excluded.plain, synced = excluded.synced,
                 language = excluded.language, instrumental = 0, found = 1,
-                fetched_at = excluded.fetched_at, edited = 0, source = 'LRCLIB', chosen = 1",))
+                fetched_at = excluded.fetched_at, edited = 0, source = 'LRCLIB', chosen = 1,
+                library_user_id = NULL",))
         .bind(&key)
         .bind(record.id)
         .bind(&plain)
@@ -878,12 +1205,28 @@ impl LyricsClient {
         title: &str,
         opts: crate::romanize::Options,
     ) -> Option<Romanized> {
-        let Found::Lyrics { plain, synced, language } = self.cached(artist, title).await? else {
+        let words = self.cached(artist, title).await?;
+        self.romanized_words(artist, title, &words, true, opts).await
+    }
+
+    /// [`Self::romanized`] for words given rather than the shared ones: what
+    /// one listener is shown (#137). The companion belongs to the shared
+    /// words, so `with_companion` is false for anyone else's.
+    pub async fn romanized_words(
+        &self,
+        artist: &str,
+        title: &str,
+        words: &Found,
+        with_companion: bool,
+        opts: crate::romanize::Options,
+    ) -> Option<Romanized> {
+        let Found::Lyrics { plain, synced, language } = words.clone() else {
             return None;
         };
         // From the original-script companion when one lines up with the words,
         // otherwise from the words themselves.
-        let companion = self.companion(artist, title).await.filter(|c| c.lines_up).and_then(|c| {
+        let companion = if with_companion { self.companion(artist, title).await } else { None };
+        let companion = companion.filter(|c| c.lines_up).and_then(|c| {
             let language = crate::romanize::language_for(c.language.as_deref(), &c.lines)?;
             Some((c.lines, language))
         });
@@ -1013,6 +1356,15 @@ impl LyricsClient {
         if self.is_kept(artist, title).await {
             return;
         }
+        // **LRCLIB having nothing does not erase a library's words** (#137):
+        // asking LRCLIB instead of reading another listener's words must not
+        // take those words from everyone else when LRCLIB has none.
+        if hit.is_none()
+            && matches!(self.cached(artist, title).await, Some(Found::Lyrics { .. }))
+            && self.held(artist, title).await.is_some_and(|h| h.came_from_a_library())
+        {
+            return;
+        }
         let now = crate::db::Database::now_secs();
         let (found, instrumental, plain, synced, language, id) = match hit {
             None => (0, 0, None, None, None, None),
@@ -1040,7 +1392,8 @@ impl LyricsClient {
                 lrclib_id = excluded.lrclib_id, instrumental = excluded.instrumental,
                 plain = excluded.plain, synced = excluded.synced,
                 language = excluded.language, found = excluded.found,
-                fetched_at = excluded.fetched_at, source = excluded.source",))
+                fetched_at = excluded.fetched_at, source = excluded.source,
+                library_user_id = NULL",))
         .bind(&key)
         .bind(id)
         .bind(instrumental)
@@ -1152,7 +1505,7 @@ mod tests {
         let pool = testpool().await;
         let c = LyricsClient::new(pool).await.unwrap();
 
-        c.remember_library("JISOO", "꽃", Some("Kkothyanggiman".into()), None, "Plex")
+        c.remember_library(1, "JISOO", "꽃", Some("Kkothyanggiman".into()), None, "Plex")
             .await
             .unwrap();
         c.adopt("JISOO", "꽃", &record(2312642, "꽃향기만 남기고 갔단다")).await.unwrap();
@@ -1167,7 +1520,7 @@ mod tests {
         ));
 
         // The next library poll and the next fetch both leave it alone.
-        c.remember_library("JISOO", "꽃", Some("Kkothyanggiman".into()), None, "Plex")
+        c.remember_library(1, "JISOO", "꽃", Some("Kkothyanggiman".into()), None, "Plex")
             .await
             .unwrap();
         c.remember("JISOO", "꽃", Some((&Found::Instrumental, Some(1)))).await;
@@ -1192,6 +1545,7 @@ mod tests {
         let c = LyricsClient::new(pool).await.unwrap();
         let opts = crate::romanize::Options::default();
         c.remember_library(
+            1,
             "JISOO",
             "꽃",
             Some("Kkothyanggiman\n\nnamgigo gatdanda".into()),
@@ -1219,7 +1573,9 @@ mod tests {
 
         // The held words change to a different line count: the companion no
         // longer lines up and is not used.
-        c.remember_library("JISOO", "꽃", Some("one line now".into()), None, "Plex").await.unwrap();
+        c.remember_library(1, "JISOO", "꽃", Some("one line now".into()), None, "Plex")
+            .await
+            .unwrap();
         assert!(!c.companion("JISOO", "꽃").await.unwrap().lines_up);
         assert!(c.romanized("JISOO", "꽃", opts).await.is_none());
     }
@@ -1235,9 +1591,92 @@ mod tests {
         c.remember("A", "t", Some((&found, Some(77)))).await;
         assert_eq!(c.held("A", "t").await.unwrap().lrclib_id, Some(77));
 
-        c.remember_library("A", "t", Some("tagged words".into()), None, "Plex").await.unwrap();
+        c.remember_library(1, "A", "t", Some("tagged words".into()), None, "Plex").await.unwrap();
         let held = c.held("A", "t").await.unwrap();
         assert_eq!((held.source.as_deref(), held.lrclib_id), (Some("Plex"), None));
+    }
+
+    fn plain_of(v: &View) -> Option<&str> {
+        match &v.found {
+            Found::Lyrics { plain, .. } => plain.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// #137: two members whose libraries both hold a track each read their
+    /// own, labelled with their own server; a third, with none, reads one of
+    /// theirs labelled as another listener's, never with a server's name.
+    #[tokio::test]
+    async fn each_listener_reads_their_own_library_first() {
+        let c = LyricsClient::new(testpool().await).await.unwrap();
+        c.remember_library(1, "Elvis", "Hound Dog", Some("emby words".into()), None, "Emby")
+            .await
+            .unwrap();
+        c.remember_library(2, "Elvis", "Hound Dog", Some("plex words".into()), None, "Plex")
+            .await
+            .unwrap();
+
+        let a = c.words_for(1, "Elvis", "Hound Dog").await.unwrap();
+        assert_eq!(
+            (a.whose, a.source.as_deref(), plain_of(&a)),
+            (Whose::Own, Some("Emby"), Some("emby words"))
+        );
+        let b = c.words_for(2, "Elvis", "Hound Dog").await.unwrap();
+        assert_eq!(
+            (b.whose, b.source.as_deref(), plain_of(&b)),
+            (Whose::Own, Some("Plex"), Some("plex words"))
+        );
+
+        let other = c.words_for(3, "Elvis", "Hound Dog").await.unwrap();
+        assert_eq!(other.whose, Whose::AnotherListener);
+        assert_eq!(other.source.as_deref(), Some(ANOTHER_LISTENER));
+    }
+
+    /// Keeping another listener's words makes a copy that stays when theirs
+    /// change, still labelled as theirs; the keeper's own library still wins.
+    #[tokio::test]
+    async fn kept_words_stay_and_your_own_library_still_wins() {
+        let c = LyricsClient::new(testpool().await).await.unwrap();
+        c.remember_library(1, "A", "t", Some("first".into()), None, "Emby").await.unwrap();
+        c.keep_for(3, "A", "t", Some("first"), None, None).await.unwrap();
+        c.remember_library(1, "A", "t", Some("changed".into()), None, "Emby").await.unwrap();
+
+        let kept = c.words_for(3, "A", "t").await.unwrap();
+        assert_eq!((kept.whose, plain_of(&kept)), (Whose::Kept, Some("first")));
+        assert_eq!(kept.source.as_deref(), Some(ANOTHER_LISTENER));
+
+        c.remember_library(3, "A", "t", Some("mine".into()), None, "Jellyfin").await.unwrap();
+        let mine = c.words_for(3, "A", "t").await.unwrap();
+        assert_eq!((mine.whose, plain_of(&mine)), (Whose::Own, Some("mine")));
+    }
+
+    /// LRCLIB having nothing never erases a library's words, and a listener
+    /// who chose the shared words is not put back on their library by a poll.
+    #[tokio::test]
+    async fn a_miss_keeps_library_words_and_a_choice_outlives_a_poll() {
+        let c = LyricsClient::new(testpool().await).await.unwrap();
+        c.remember_library(1, "A", "t", Some("library".into()), None, "Plex").await.unwrap();
+        c.remember("A", "t", None).await;
+        assert!(matches!(c.cached("A", "t").await, Some(Found::Lyrics { .. })));
+
+        c.set_words("A", "t", Some("corrected"), None).await.unwrap();
+        c.yield_to_shared(1, "A", "t").await.unwrap();
+        c.remember_library(1, "A", "t", Some("library again".into()), None, "Plex").await.unwrap();
+        let v = c.words_for(1, "A", "t").await.unwrap();
+        assert_eq!((v.whose, plain_of(&v)), (Whose::Shared, Some("corrected")));
+    }
+
+    /// Nothing shared, but another listener's library has words: they are
+    /// offered, labelled. A miss of your own library is believed for a day.
+    #[tokio::test]
+    async fn another_listeners_copy_answers_when_nothing_is_shared() {
+        let c = LyricsClient::new(testpool().await).await.unwrap();
+        c.remember_library(1, "A", "t", Some("theirs".into()), None, "Emby").await.unwrap();
+        sqlx::query(&crate::sql!("DELETE FROM lyrics_cache")).execute(&c.pool).await.unwrap();
+        c.remember_library_miss(2, "A", "t").await.unwrap();
+        assert!(c.library_settled(2, "A", "t").await);
+        let v = c.words_for(2, "A", "t").await.unwrap();
+        assert_eq!((v.whose, plain_of(&v)), (Whose::AnotherListener, Some("theirs")));
     }
 
     /// Words carry who they came from, and a miss carries nobody.
@@ -1264,7 +1703,7 @@ mod tests {
 
         // A library lyric names the server it came off, and LRCLIB not having
         // displaced it must not rewrite that.
-        c.remember_library("Burial", "Archangel", Some("words".into()), None, "Plex")
+        c.remember_library(1, "Burial", "Archangel", Some("words".into()), None, "Plex")
             .await
             .unwrap();
         assert_eq!(c.source_of("Burial", "Archangel").await.as_deref(), Some("Plex"));

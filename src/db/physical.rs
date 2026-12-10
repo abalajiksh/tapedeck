@@ -611,7 +611,7 @@ impl Database {
         release_id: i64,
         updates: &[(String, i64, i64)],
     ) -> Result<u64, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         let mut touched = 0u64;
         for (side, position, secs) in updates {
             if *secs <= 0 {

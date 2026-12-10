@@ -523,7 +523,22 @@ impl MusicBrainzClient {
                 ar.gid::text as artist_gid,
                 ar.name as artist_name,
                 rel.gid::text as release_gid,
-                rel.name as release_name
+                rel.name as release_name,
+                -- The release's earliest event, as the API's `date` is: a
+                -- country's or the unknown-country one, YYYY[-MM[-DD]]. Without
+                -- it a listen identified here never got a year, and the year
+                -- backfill tombstoned it with 0 (#136).
+                (SELECT lpad(e.date_year::text, 4, '0')
+                        || COALESCE('-' || lpad(e.date_month::text, 2, '0'), '')
+                        || COALESCE('-' || lpad(e.date_day::text, 2, '0'), '')
+                   FROM (SELECT date_year, date_month, date_day
+                           FROM release_country WHERE release = rel.id
+                         UNION ALL
+                         SELECT date_year, date_month, date_day
+                           FROM release_unknown_country WHERE release = rel.id) e
+                  WHERE e.date_year IS NOT NULL
+                  ORDER BY e.date_year, e.date_month NULLS LAST, e.date_day NULLS LAST
+                  LIMIT 1) as release_date
             FROM recording r
             JOIN artist_credit ac ON r.artist_credit = ac.id
             JOIN artist_credit_name acn ON ac.id = acn.artist_credit
@@ -549,7 +564,7 @@ impl MusicBrainzClient {
                 track_title: row.recording_name,
                 artist_name: row.artist_name,
                 album_name: row.release_name,
-                release_date: None,
+                release_date: row.release_date,
                 genres: Vec::new(),
                 caa_id: None,
                 caa_release_mbid: None,
@@ -1192,6 +1207,7 @@ struct PostgresMBRow {
     artist_name: String,
     release_gid: Option<String>,
     release_name: Option<String>,
+    release_date: Option<String>,
 }
 
 /// One artist named in a recording's credit, under MusicBrainz's canonical

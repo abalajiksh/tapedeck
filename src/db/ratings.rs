@@ -130,7 +130,7 @@ impl Database {
             return Ok(0);
         }
         let now = Self::now_secs();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         let mut written = 0usize;
         for r in rows {
             let entity_key = Self::entity_key(&r.kind, &r.artist, &r.name);

@@ -145,7 +145,7 @@
 </script>
 
 <div class="dialog-backdrop" on:click={() => dispatch('close')} on:keydown={() => {}} role="presentation">
-	<div class="dialog" style="width:min(680px,100%);" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+	<div class="dialog inspect" style="width:min(680px,100%);" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
 		<div class="dialog-title">Inspect listen</div>
 		<div class="dialog-body">
 			<p style="margin:0 0 12px;font-size:12.5px;color:var(--td-muted);">
@@ -284,6 +284,12 @@
 </div>
 
 <style>
+	/* Never taller than the window: the body scrolls and the actions stay in
+	   view as a footer, so Close and Copy JSON are reachable on a short screen
+	   (#108). The JSON block keeps its own scroll inside the body. */
+	.inspect { max-height: 90vh; }
+	.inspect .dialog-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
+	.inspect .dialog-actions { flex: none; margin-top: 0; }
 	.notes-block {
 		margin-bottom: 14px;
 		padding: 12px 14px;

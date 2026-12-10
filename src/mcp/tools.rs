@@ -1115,8 +1115,22 @@ pub async fn call(
             // LRCLIB: that would let an assistant drive an unbounded number of
             // requests at a free service Tapedeck has asked to be considerate
             // of, and the backfill is what paces that.
-            match lyrics.cached(&artist, &title).await {
-                Some(crate::lyrics::Found::Lyrics { plain, synced, language }) => {
+            // The words this person reads in the reader: their own library's
+            // first, never another member's labelled as theirs (#137).
+            let view = lyrics.words_for(auth.user.user_id, &artist, &title).await;
+            let shared = view.as_ref().is_some_and(|v| v.whose == crate::lyrics::Whose::Shared);
+            let from_another_listener = view.as_ref().is_some_and(|v| {
+                matches!(
+                    v.whose,
+                    crate::lyrics::Whose::AnotherListener | crate::lyrics::Whose::Kept
+                )
+            });
+            match view.map(|v| v.found) {
+                Some(found @ crate::lyrics::Found::Lyrics { .. }) => {
+                    let crate::lyrics::Found::Lyrics { plain, synced, language } = found.clone()
+                    else {
+                        unreachable!()
+                    };
                     // **Numbered lines, the same numbering the reader draws.**
                     // A model handed a blob and asked about line 12 has to
                     // count, and it will count blank lines differently from
@@ -1131,13 +1145,20 @@ pub async fn call(
                     // line out to someone who does not read the script. Same
                     // numbering; absent on a line that needs none.
                     let roman = lyrics
-                        .romanized(&artist, &title, crate::romanize::Options::default())
+                        .romanized_words(
+                            &artist,
+                            &title,
+                            &found,
+                            shared,
+                            crate::romanize::Options::default(),
+                        )
                         .await
                         .map(|r| r.lines)
                         .unwrap_or_default();
                     json!({
                         "artist": artist, "title": title,
                         "language": language,
+                        "from_another_listener": from_another_listener,
                         "timed": lines.iter().any(|l| l.at.is_some()),
                         "lines": lines.iter().map(|l| {
                             let mut line = json!({ "n": l.index, "at": l.at, "text": l.text });

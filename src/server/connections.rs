@@ -381,14 +381,14 @@ const LIBREFM: Scrobbler = Scrobbler {
 /// Step 1: get a request token and the URL the user approves it at.
 async fn scrobbler_start(svc: &Scrobbler) -> axum::response::Response {
     let mut params = BTreeMap::new();
-    params.insert("api_key", crate::sinks::LASTFM_API_KEY);
+    params.insert("api_key", crate::sinks::lastfm::api_key());
     params.insert("method", "auth.getToken");
-    let sig = lastfm_sign(&params, crate::sinks::LASTFM_SECRET);
+    let sig = lastfm_sign(&params, crate::sinks::lastfm::api_secret());
 
     let url = format!(
         "{}?method=auth.getToken&api_key={}&api_sig={}&format=json",
         svc.api,
-        crate::sinks::LASTFM_API_KEY,
+        crate::sinks::lastfm::api_key(),
         sig,
     );
     let resp = http().get(&url).send().await;
@@ -413,7 +413,7 @@ async fn scrobbler_start(svc: &Scrobbler) -> axum::response::Response {
     };
 
     let auth_url =
-        format!("{}?api_key={}&token={}", svc.auth_page, crate::sinks::LASTFM_API_KEY, token);
+        format!("{}?api_key={}&token={}", svc.auth_page, crate::sinks::lastfm::api_key(), token);
     (StatusCode::OK, Json(ScrobblerAuth { token, auth_url })).into_response()
 }
 
@@ -430,15 +430,15 @@ async fn scrobbler_complete(
     }
 
     let mut params = BTreeMap::new();
-    params.insert("api_key", crate::sinks::LASTFM_API_KEY);
+    params.insert("api_key", crate::sinks::lastfm::api_key());
     params.insert("method", "auth.getSession");
     params.insert("token", token);
-    let sig = lastfm_sign(&params, crate::sinks::LASTFM_SECRET);
+    let sig = lastfm_sign(&params, crate::sinks::lastfm::api_secret());
 
     let url = format!(
         "{}?method=auth.getSession&api_key={}&token={}&api_sig={}&format=json",
         svc.api,
-        crate::sinks::LASTFM_API_KEY,
+        crate::sinks::lastfm::api_key(),
         token,
         sig,
     );

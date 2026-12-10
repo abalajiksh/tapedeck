@@ -335,7 +335,7 @@ impl Database {
             return Ok(false);
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
 
         // Anything pointing at a *variant* of this chain has to let go before
         // the variants themselves can be deleted.

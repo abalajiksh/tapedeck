@@ -180,6 +180,12 @@ pub struct ScrobbleRecord {
     /// the ones that have not. A string, not an array.
     #[serde(default)]
     pub delivered_sinks: Option<String>,
+    /// JSON object of the sinks that took this listen and declined it for
+    /// good, each with the service's reason: Last.fm's ignored scrobbles
+    /// (#85). A string, not an object; null when none.
+    #[serde(default)]
+    #[sqlx(default)]
+    pub refused_sinks: Option<String>,
     /// The service the client said this was played on, as ListenBrainz names
     /// it (`spotify.com`), and its display name (`Spotify`).
     #[sqlx(default)]
@@ -348,6 +354,9 @@ pub struct PendingScrobble {
     pub user_id: i64,
     pub play: Play,
     pub delivered: Vec<String>,
+    /// The sinks that declined it for good (`refused_sinks`): settled like a
+    /// delivery, never sent again, never counted as one.
+    pub refused: Vec<String>,
     /// The `additional_info` keys a ListenBrainz sink passes on as the client
     /// sent them ([`crate::models::ClientReport::FORWARDED`]). Empty for most.
     pub forward: serde_json::Map<String, serde_json::Value>,
@@ -1076,6 +1085,28 @@ macro_rules! sql {
     ($q:expr $(,)?) => {
         $crate::db::dialect::rewrite($q)
     };
+}
+
+/// Begin a transaction that will write. **Every transaction here goes through
+/// this, never `pool.begin()`** (house rule `deferred-write-transaction`).
+///
+/// On SQLite a plain `BEGIN` is deferred: it takes the write lock only at the
+/// first write. A transaction that reads first and then writes, while another
+/// connection holds the write lock, cannot wait for it (waiting could
+/// deadlock), so SQLite fails it at once with `SQLITE_BUSY` whatever the
+/// `busy_timeout`. That was a radio preset edit answering 500 "database is
+/// locked" under four concurrent workers (#141). `BEGIN IMMEDIATE` takes the
+/// write lock up front, where the busy timeout applies. Postgres has no such
+/// upgrade and begins as usual.
+pub async fn begin_write(pool: &Pool<Db>) -> Result<sqlx::Transaction<'static, Db>, sqlx::Error> {
+    #[cfg(not(feature = "postgres"))]
+    {
+        pool.begin_with("BEGIN IMMEDIATE").await
+    }
+    #[cfg(feature = "postgres")]
+    {
+        pool.begin().await
+    }
 }
 
 pub async fn run_ddl(pool: &Pool<Db>, sql: &str) -> Result<(), sqlx::Error> {
