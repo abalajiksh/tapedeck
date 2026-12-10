@@ -444,15 +444,17 @@ impl Database {
     ) -> Result<bool, sqlx::Error> {
         let (a, al) = (artist.trim().to_lowercase(), album.trim().to_lowercase());
         let held: (i64,) = sqlx::query_as(&crate::sql!(
+            // Cast for Postgres, where a bare CASE is INT4 and is not read as
+            // an i64 (the #127 shape).
             "SELECT
-               CASE WHEN EXISTS(
+               CAST(CASE WHEN EXISTS(
                  SELECT 1 FROM scrobbles
                   WHERE user_id = ? AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = ? AND LOWER(TRIM(album)) = ?
                     AND (artwork_url IS NOT NULL AND artwork_url != '' OR caa_id > 0)
                ) OR EXISTS(
                  SELECT 1 FROM entities
                   WHERE entity_key = ? AND image_url IS NOT NULL AND image_url != ''
-               ) THEN 1 ELSE 0 END"
+               ) THEN 1 ELSE 0 END AS BIGINT)"
         ))
         .bind(user_id)
         .bind(&a)

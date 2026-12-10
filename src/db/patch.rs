@@ -1865,9 +1865,12 @@ impl Database {
             Option<String>,
             String,
         )> = sqlx::query_as(&crate::sql!(&format!(
+            // The CASE is cast: on Postgres it is INT4, which sqlx will not
+            // widen into the i64 it is read as, so a sitting with plays on it
+            // was a 500 there (#127).
             "SELECT s.user_id, u.username, u.display_name, s.title, s.artist, s.album,
                     s.duration, s.timestamp, s.source_name,
-                    CASE WHEN {} THEN 1 ELSE 0 END,
+                    CAST(CASE WHEN {} THEN 1 ELSE 0 END AS BIGINT),
                     s.artwork_url, s.caa_id, s.caa_release_mbid, s.source_id
                FROM scrobbles s
                JOIN users u ON u.id = s.user_id
