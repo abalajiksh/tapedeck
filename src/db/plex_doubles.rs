@@ -227,7 +227,7 @@ impl Database {
         let mut applied = PlexDoublesApplied { removed: 0, kept_for_notes: 0, notes_moved: 0 };
         let mut sessions: BTreeSet<i64> = BTreeSet::new();
         for chunk in pairs.chunks(500) {
-            let mut tx = self.pool.begin().await?;
+            let mut tx = crate::db::begin_write(&self.pool).await?;
             for &(c, k) in chunk {
                 let (copy, kept) = (&rows[c], &rows[k]);
                 if noted.contains(&copy.id) && noted.contains(&kept.id) {

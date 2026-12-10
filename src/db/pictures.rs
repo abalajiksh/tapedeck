@@ -157,7 +157,7 @@ impl Database {
         .await?;
 
         let mut moved = 0u64;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         for (artist_id, portrait, wide) in rows {
             for (kind, value, column) in
                 [("portrait", portrait, "image_url"), ("wide", wide, "landscape_url")]

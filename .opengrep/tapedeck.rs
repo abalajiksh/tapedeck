@@ -116,6 +116,20 @@ async fn handler(state: State<Arc<AppState>>, uid: i64) {
     let n = sock.read(&mut buf).await.unwrap_or(0);
 }
 
+async fn transactions(&self, pool: &Pool<Db>) {
+    // ruleid: deferred-write-transaction
+    let mut tx = self.pool.begin().await?;
+    // ruleid: deferred-write-transaction
+    let mut tx = pool.begin().await?;
+    // ok: deferred-write-transaction
+    let mut tx = crate::db::begin_write(&self.pool).await?;
+}
+
+pub async fn begin_write(pool: &Pool<Db>) -> Result<sqlx::Transaction<'static, Db>, sqlx::Error> {
+    // ok: deferred-write-transaction
+    pool.begin().await
+}
+
 fn logging() {
     // ruleid: log-crate-not-tracing
     log::info!("hi");
@@ -133,5 +147,7 @@ mod tests {
         println!("{}", 1);
         // ok: reqwest-client-without-timeout
         let c = reqwest::Client::new();
+        // ok: deferred-write-transaction
+        let tx = db.pool.begin().await.unwrap();
     }
 }

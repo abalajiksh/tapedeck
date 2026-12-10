@@ -852,7 +852,7 @@ impl Database {
             info!("⚙️ Migrating: letting the shelf hold CDs and SACDs...");
             let _ = sqlx::query("PRAGMA foreign_keys = OFF").execute(&self.pool).await;
             let rebuild = async {
-                let mut tx = self.pool.begin().await?;
+                let mut tx = crate::db::begin_write(&self.pool).await?;
                 sqlx::query(
                     "CREATE TABLE physical_releases_new (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1024,7 +1024,7 @@ impl Database {
             info!("⚙️ Migrating: letting a liner note hang off a report period...");
             let _ = sqlx::query("PRAGMA foreign_keys = OFF").execute(&self.pool).await;
             let rebuild = async {
-                let mut tx = self.pool.begin().await?;
+                let mut tx = crate::db::begin_write(&self.pool).await?;
                 sqlx::query(
                     "CREATE TABLE notes_new (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1095,7 +1095,7 @@ impl Database {
             info!("⚙️ Migrating: letting a liner note be pinned to a lyric line...");
             let _ = sqlx::query("PRAGMA foreign_keys = OFF").execute(&self.pool).await;
             let rebuild = async {
-                let mut tx = self.pool.begin().await?;
+                let mut tx = crate::db::begin_write(&self.pool).await?;
                 sqlx::query(
                     "CREATE TABLE notes_new (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1266,7 +1266,7 @@ impl Database {
                     .fetch_all(&self.pool)
                     .await
                     .unwrap_or_default();
-            let mut tx = self.pool.begin().await?;
+            let mut tx = crate::db::begin_write(&self.pool).await?;
             for (id, kind, artist, name) in &rows {
                 let _ = sqlx::query("UPDATE entities SET match_key = ? WHERE id = ?")
                     .bind(Self::match_key(kind, artist, name))
@@ -1671,7 +1671,7 @@ impl Database {
             // run past a proxy timeout on the real host (v0.61.0): no statement
             // is slow, there are simply fifty thousand of them.
             let count = ids.len();
-            match self.pool.begin().await {
+            match crate::db::begin_write(&self.pool).await {
                 Ok(mut tx) => {
                     for (id,) in ids {
                         let _ = sqlx::query(&format!("UPDATE {table} SET uuid = ? WHERE id = ?"))
@@ -1867,7 +1867,7 @@ impl Database {
         if presets_sql.is_some_and(|(sql,)| !sql.contains("'web'")) {
             info!("⚙️ Migrating: radio presets can be web stations...");
             let rebuild = async {
-                let mut tx = self.pool.begin().await?;
+                let mut tx = crate::db::begin_write(&self.pool).await?;
                 sqlx::query(
                     "CREATE TABLE radio_presets_new (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,

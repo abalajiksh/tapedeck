@@ -364,7 +364,7 @@ impl Database {
         device_ids: &[i64],
         token_ids: &[i64],
     ) -> Result<(), sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         for (table, ids) in [("devices", device_ids), ("tokens", token_ids)] {
             for id in ids {
                 sqlx::query(&crate::sql!(&format!(

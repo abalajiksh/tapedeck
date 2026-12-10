@@ -276,7 +276,7 @@ impl Database {
         id: i64,
         change: &WebStationChange<'_>,
     ) -> Result<bool, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         let found: Option<(i64,)> = sqlx::query_as(&crate::sql!(
             "SELECT id FROM radio_presets WHERE user_id = ? AND id = ? AND band = 'web'"
         ))
@@ -333,7 +333,7 @@ impl Database {
         city: Option<Option<&str>>,
         position: Option<i64>,
     ) -> Result<bool, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         let found: Option<(i64,)> = sqlx::query_as(&crate::sql!(
             "SELECT id FROM radio_presets WHERE user_id = ? AND id = ?"
         ))
@@ -692,6 +692,39 @@ mod tests {
 
     fn web<'a>(station_id: &'a str, name: &'a str, url: &'a str) -> NewWebStation<'a> {
         NewWebStation { station_id, name, stream_url: url, homepage: None, logo: None }
+    }
+
+    /// Concurrent edits of one preset wait for each other rather than fail.
+    /// Each update reads the row and then writes it in one transaction; begun
+    /// deferred, the second of two overlapping ones could not upgrade its read
+    /// lock and SQLite failed it at once with "database is locked", whatever
+    /// the busy timeout (#141). Begun IMMEDIATE, they queue on the timeout.
+    #[tokio::test]
+    async fn concurrent_preset_edits_wait_rather_than_fail() {
+        let (db, me) = testdb().await;
+        let soma = db
+            .add_web_preset(me, &web("web-0123456789ab", "Groove Salad", "https://x.example/s"))
+            .await
+            .unwrap()
+            .unwrap();
+        let db = std::sync::Arc::new(db);
+        let mut tasks = Vec::new();
+        for i in 0..16 {
+            let db = db.clone();
+            tasks.push(tokio::spawn(async move {
+                for j in 0..10 {
+                    let logo = format!("https://x.example/{i}-{j}.png");
+                    let change =
+                        WebStationChange { name: None, homepage: None, logo: Some(Some(&logo)) };
+                    db.update_web_preset(me, soma.id, &change).await?;
+                    db.update_radio_preset(me, soma.id, None, Some(Some("Leipzig")), None).await?;
+                }
+                Ok::<(), sqlx::Error>(())
+            }));
+        }
+        for t in tasks {
+            t.await.unwrap().expect("an overlapping edit waits for the lock");
+        }
     }
 
     /// A web station sits on the same row as FM and DAB, one per stream, and

@@ -1078,6 +1078,28 @@ macro_rules! sql {
     };
 }
 
+/// Begin a transaction that will write. **Every transaction here goes through
+/// this, never `pool.begin()`** (house rule `deferred-write-transaction`).
+///
+/// On SQLite a plain `BEGIN` is deferred: it takes the write lock only at the
+/// first write. A transaction that reads first and then writes, while another
+/// connection holds the write lock, cannot wait for it (waiting could
+/// deadlock), so SQLite fails it at once with `SQLITE_BUSY` whatever the
+/// `busy_timeout`. That was a radio preset edit answering 500 "database is
+/// locked" under four concurrent workers (#141). `BEGIN IMMEDIATE` takes the
+/// write lock up front, where the busy timeout applies. Postgres has no such
+/// upgrade and begins as usual.
+pub async fn begin_write(pool: &Pool<Db>) -> Result<sqlx::Transaction<'static, Db>, sqlx::Error> {
+    #[cfg(not(feature = "postgres"))]
+    {
+        pool.begin_with("BEGIN IMMEDIATE").await
+    }
+    #[cfg(feature = "postgres")]
+    {
+        pool.begin().await
+    }
+}
+
 pub async fn run_ddl(pool: &Pool<Db>, sql: &str) -> Result<(), sqlx::Error> {
     for stmt in dialect::statements(&dialect::rewrite_ddl(sql)) {
         sqlx::query(&stmt).execute(pool).await?;

@@ -1264,7 +1264,7 @@ impl Database {
 
         let uuid = new_uuid();
         let now = Self::now_secs();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
 
         sqlx::query(&crate::sql!(
             "INSERT INTO spools (uuid, host_user_id, title, started_at, guests)
@@ -2571,7 +2571,7 @@ impl Database {
         };
 
         let now = Self::now_secs();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
 
         // Find or create the sitting. A second person added to the same evening
         // joins the spool that already exists — one event, however many people
@@ -3587,7 +3587,7 @@ impl Database {
             .collect();
 
         let now = Self::now_secs();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
 
         // 1. The old base, as a variant that restores it.
         let old_overrides = crate::models::overrides_against(&new_base, &base);

@@ -246,7 +246,7 @@ impl Database {
         tracks: &[SavedPlaylistTrack],
     ) -> Result<(i64, bool), sqlx::Error> {
         let now = Self::now_secs();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
 
         let existing: Option<(i64,)> = match idempotency_key {
             Some(key) => {
@@ -416,7 +416,7 @@ impl Database {
             .collect())
     }
     pub async fn delete_playlist(&self, user_id: i64, id: i64) -> Result<bool, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         // Tracks reference the playlist and foreign keys are on, so they go
         // first — the same rule `delete_chain` follows.
         sqlx::query(&crate::sql!(

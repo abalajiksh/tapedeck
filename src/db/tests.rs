@@ -3238,7 +3238,7 @@ async fn statistics_refreshed_after_an_import_reach_the_whole_pool() {
     }
     drop(open);
 
-    let mut tx = db.pool.begin().await.unwrap();
+    let mut tx = crate::db::begin_write(&db.pool).await.unwrap();
     for n in 0..3_000i64 {
         sqlx::query(
             "INSERT INTO scrobbles (user_id, title, artist, timestamp, source_id, source_name)

@@ -1048,7 +1048,7 @@ impl Database {
 
         let mut edit = TimeEdit::default();
         let mut sessions: Vec<i64> = Vec::new();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
 
         for (id, timestamp, session_id, status, title, artist) in &rows {
             let moved_to = timestamp + offset;

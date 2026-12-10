@@ -103,7 +103,7 @@ impl Database {
         // Same wiring, or a rewrite: the steps change in place.
         let unchanged = same_route(&old, &new);
         if unchanged || !keep {
-            let mut tx = self.pool.begin().await?;
+            let mut tx = crate::db::begin_write(&self.pool).await?;
             sqlx::query(&crate::sql!(
                 "UPDATE signal_chains SET components = ? WHERE id = ? AND user_id = ?"
             ))
@@ -258,7 +258,7 @@ impl Database {
             pick_variant.insert(k, id);
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         sqlx::query(&crate::sql!(
             "UPDATE signal_chains SET components = ? WHERE id = ? AND user_id = ?"
         ))

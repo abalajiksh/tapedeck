@@ -199,7 +199,7 @@ impl EveryNoiseStore {
     /// transaction — a partial map is worse than the previous one.
     pub async fn put_genres(&self, genres: &[Genre]) -> Result<u64, sqlx::Error> {
         let now = Self::now();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         for g in genres {
             sqlx::query(&crate::sql!(
                 "INSERT INTO genres (slug, name, name_key, loose_key, x, y, color, font_size,
@@ -244,7 +244,7 @@ impl EveryNoiseStore {
         neighbours: &[Neighbour],
     ) -> Result<(), sqlx::Error> {
         let now = Self::now();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
 
         sqlx::query(&crate::sql!("DELETE FROM genre_artists WHERE genre_slug = ?"))
             .bind(slug)
@@ -400,7 +400,7 @@ impl EveryNoiseStore {
         if rows.is_empty() {
             return Ok(());
         }
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         for (slug, name) in &rows {
             sqlx::query(&crate::sql!("UPDATE genres SET loose_key = ? WHERE slug = ?"))
                 .bind(genre_key(name))

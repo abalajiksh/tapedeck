@@ -573,7 +573,7 @@ impl Database {
 
         // One transaction, not one per row — the shape that made
         // `rebuild_sessions` run past a proxy timeout on the real host.
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         let mut done = 0u64;
         for (
             id,
@@ -670,7 +670,7 @@ impl Database {
             rows.len()
         );
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         let mut done = 0u64;
         for (
             id,
@@ -750,7 +750,7 @@ impl Database {
         }
         info!("⚙️ Migrating: re-filing {} DSD listens stored as lossy PCM...", rows.len());
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         let mut done = 0u64;
         for (
             id,
@@ -819,7 +819,7 @@ impl Database {
                 break;
             }
 
-            let mut tx = self.pool.begin().await?;
+            let mut tx = crate::db::begin_write(&self.pool).await?;
             for (id, artist, credit, mbid_json) in &rows {
                 after = *id;
                 // `artist_credit` is everyone credited joined with "; ", primary
@@ -998,7 +998,7 @@ impl Database {
             // The first statement below is a write, on purpose: a transaction
             // that reads first and then writes is refused at once, without the
             // `busy_timeout`, if anyone else wrote in between.
-            let mut tx = self.pool.begin().await?;
+            let mut tx = crate::db::begin_write(&self.pool).await?;
             // Every session this batch gave listens to or took them from.
             let mut touched: HashSet<i64> = HashSet::new();
 
