@@ -8,7 +8,7 @@
 	import { formatDuration, qualityLabel, tierTagClass } from '#lib/utils.js';
 	import { openArtist } from '#lib/entities.js';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
-	import { lovedKeys, isLovedNamed, toggleLoveByName } from '#lib/loves.js';
+	import { lovedKeys, isLovedNamed, toggleLoveByName, toggleEntityLove } from '#lib/loves.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
 	import StatStrip from '#lib/components/StatStrip.svelte';
 	import BioCard from '#lib/components/BioCard.svelte';
@@ -302,27 +302,13 @@
 
 	// The love state lives in the shared store so a heart toggled here matches
 	// the one on the history rows without either refetching.
-	$: albumKey = album ? `release|${album.artist.trim().toLowerCase()}|${album.title.trim().toLowerCase()}` : '';
 	$: loved = album ? isLovedNamed($lovedKeys, 'album', album.artist, album.title) : false;
 
 	async function toggleLove() {
 		if (!album || loveBusy) return;
 		loveBusy = true;
-		const next = !loved;
-		lovedKeys.update((s) => {
-			const c = new Set(s);
-			if (next) c.add(albumKey); else c.delete(albumKey);
-			return c;
-		});
-		try {
-			await api.setLove({ entity_id: album.id }, next);
-		} catch {
-			lovedKeys.update((s) => {
-				const c = new Set(s);
-				if (next) c.delete(albumKey); else c.add(albumKey);
-				return c;
-			});
-		}
+		// Every key the heart can be lit by, not only the exact one (#100).
+		await toggleEntityLove(album.id, 'album', album.artist, album.title);
 		loveBusy = false;
 	}
 

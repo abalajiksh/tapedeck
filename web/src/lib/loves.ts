@@ -241,6 +241,35 @@ export async function toggleLoveByName(
 }
 
 /**
+ * Toggle a love for an entity the page already holds the id of (the artist
+ * page).
+ *
+ * Optimistic like the others, and over every form the heart can be lit by:
+ * `/api/v1/loves/keys` hands back the exact and the folded key, and
+ * `isLovedNamed` matches either, so removing only the exact one left the heart
+ * filled after a reload although the server had un-loved it (#100).
+ */
+export async function toggleEntityLove(
+	entityId: number,
+	kind: LoveKind,
+	artist: string,
+	name: string
+): Promise<void> {
+	const key = loveKeyOf(kind, artist, name);
+	if (!key) return;
+
+	const before = get(lovedKeys);
+	const wanted = !isLovedNamed(before, kind, artist, name);
+	lovedKeys.set(applyLove(before, wanted, [key, foldedKeyFor(kind, artist, name)]));
+
+	try {
+		await api.setLove({ entity_id: entityId }, wanted);
+	} catch {
+		lovedKeys.set(before);
+	}
+}
+
+/**
  * Toggle a love from a listen row.
  *
  * Optimistic: the key is flipped locally first so the heart responds to the
