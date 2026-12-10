@@ -2006,4 +2006,60 @@ mod tests {
         }
         drop(db);
     }
+
+    /// Three listens a few minutes apart are one session of three. The
+    /// extension wrote `MAX(ended_at, ?)`, SQLite's two-argument MAX, which
+    /// Postgres refuses; ingest dropped the error, so every listen after a
+    /// session's first was left in none (#129).
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn a_session_grows_past_its_first_track() {
+        let url = fresh("session_grows").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let start = 1_760_000_000_i64;
+        let mut ids = Vec::new();
+        for i in 0..3 {
+            let id = db
+                .assign_session(
+                    uid,
+                    start + i * 240,
+                    200,
+                    None,
+                    None,
+                    Some(80.0),
+                    "active",
+                    1800,
+                    None,
+                )
+                .await
+                .unwrap_or_else(die("assign_session"));
+            ids.push(id);
+        }
+        assert!(ids.iter().all(|id| *id == ids[0]), "one session, got {ids:?}");
+        let (count, ended): (i64, i64) =
+            sqlx::query_as("SELECT track_count, ended_at FROM sessions WHERE id = $1")
+                .bind(ids[0])
+                .fetch_one(&db.pool)
+                .await
+                .unwrap_or_else(die("read session"));
+        assert_eq!(count, 3);
+        assert_eq!(ended, start + 480 + 200, "ended_at is the last listen's end");
+        // An earlier listen arriving late never moves the end backwards.
+        db.assign_session(uid, start + 10, 30, None, None, None, "active", 1800, None)
+            .await
+            .unwrap_or_else(die("assign_session, late"));
+        let (ended,): (i64,) = sqlx::query_as("SELECT ended_at FROM sessions WHERE id = $1")
+            .bind(ids[0])
+            .fetch_one(&db.pool)
+            .await
+            .unwrap_or_else(die("read session"));
+        assert_eq!(ended, start + 480 + 200);
+        drop(db);
+    }
 }

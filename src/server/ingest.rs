@@ -1029,7 +1029,10 @@ pub async fn submit_listens(
                         // sources write them now.
                         let dur = play.duration.unwrap_or(180) as i64;
                         if !disposition.skipped {
-                            if let Ok(session_id) = state
+                            // Logged, not dropped: a failing statement here
+                            // (#129, Postgres) left every listen after a
+                            // session's first in no session, and said nothing.
+                            if let Some(session_id) = state
                                 .db
                                 .assign_session(
                                     user.user_id,
@@ -1043,6 +1046,7 @@ pub async fn submit_listens(
                                     token_id,
                                 )
                                 .await
+                                .or_warn("submit_listens: assign_session")
                             {
                                 let _ = state
                                     .db

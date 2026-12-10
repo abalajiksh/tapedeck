@@ -1017,12 +1017,16 @@ impl Database {
         let recent = recent.filter(|(_, _, prev_token)| *prev_token == token_id);
         if let Some((session_id, _, _)) = recent {
             sqlx::query(&crate::sql!(
-                "UPDATE sessions SET ended_at = MAX(ended_at, ?), track_count = track_count + 1,
+                // A CASE, not `MAX(ended_at, ?)`: two-argument MAX is SQLite's,
+                // Postgres has GREATEST, and neither has the other (#129).
+                "UPDATE sessions SET ended_at = CASE WHEN ended_at > ? THEN ended_at ELSE ? END,
+                    track_count = track_count + 1,
                     total_duration = total_duration + ?,
                     avg_quality_score = CASE WHEN ? IS NOT NULL THEN
                         (COALESCE(avg_quality_score, 0) * track_count + ?) / (track_count + 1)
                     ELSE avg_quality_score END WHERE id = ?",
             ))
+            .bind(ended_at)
             .bind(ended_at)
             .bind(duration_secs)
             .bind(quality_score)
