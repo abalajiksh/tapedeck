@@ -1214,9 +1214,9 @@ pub struct SetBindingRequest {
     request_body = SetBindingRequest,
     responses(
         (status = 200, description = "Saved. `status` is `ok`.", body = OkResponse),
-        (status = 400, description = "`chain_id` absent, or `chain_variant_id` not a setup of it.", body = ErrorResponse),
+        (status = 400, description = "`chain_id` absent, or a setup sent without its chain.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
-        (status = 404, description = "The chain or gear named is not yours.", body = ErrorResponse),
+        (status = 404, description = "The chain or gear named is not yours, or the setup is not one of that chain's.", body = ErrorResponse),
     )
 )]
 async fn set_binding(
@@ -1247,7 +1247,9 @@ async fn set_binding(
         };
         match state.db.variant_fits_chain(user.user_id, vid, cid).await {
             Ok(true) => {}
-            Ok(false) => return bad("That setup isn't one of that chain's"),
+            // A 404, not a 400: the request is well formed, and that setup
+            // does not exist *for that chain* (#139).
+            Ok(false) => return not_found("That setup isn't one of that chain's"),
             Err(e) => return internal(e),
         }
     }
@@ -1532,6 +1534,7 @@ pub struct FitRequest {
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
+        (status = 409, description = "That step has no options to pick from.", body = ErrorResponse),
     )
 )]
 async fn fit_slot(
@@ -1547,7 +1550,9 @@ async fn fit_slot(
     {
         Ok(Ok(out)) => (StatusCode::OK, Json(out)).into_response(),
         Ok(Err(FitRefusal::NoChain)) => not_found("No such chain"),
-        Ok(Err(FitRefusal::NotASlot)) => bad("That step has no options to pick from"),
+        // The chain as stored has no choice at that step: a conflict with
+        // what is there, not a malformed request (#139).
+        Ok(Err(FitRefusal::NotASlot)) => conflict("That step has no options to pick from"),
         Ok(Err(FitRefusal::NotAnOption)) => bad("That gear is not one of this step's options"),
         Ok(Err(FitRefusal::InFuture)) => bad("A switch cannot start in the future"),
         Ok(Err(FitRefusal::BeforeRouteChange)) => {
@@ -1741,7 +1746,7 @@ async fn chain_inbox(State(state): State<Arc<AppState>>, user: AuthUser) -> impl
         (status = 200, description = "The rule written and the plays filed.", body = WhereAnswered),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
-        (status = 404, description = "The chain is not yours.", body = ErrorResponse),
+        (status = 404, description = "The chain is not yours, or the setup is not one of that chain's.", body = ErrorResponse),
     )
 )]
 async fn answer_inbox_where(
@@ -1760,7 +1765,9 @@ async fn answer_inbox_where(
     if let Some(vid) = body.chain_variant_id {
         match state.db.variant_fits_chain(user.user_id, vid, body.chain_id).await {
             Ok(true) => {}
-            Ok(false) => return bad("That setup isn't one of that chain's"),
+            // A 404, not a 400: the request is well formed, and that setup
+            // does not exist *for that chain* (#139).
+            Ok(false) => return not_found("That setup isn't one of that chain's"),
             Err(e) => return internal(e),
         }
     }

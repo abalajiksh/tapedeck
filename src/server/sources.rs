@@ -312,9 +312,13 @@ async fn resolve_save(
         "roon" => !url.is_empty(),
         _ => false,
     };
+    // Enabling a source whose parts are missing. On an update the missing
+    // parts are the stored ones (a request cannot blank a stored value), so
+    // it conflicts with what is stored: 409. On create nothing is stored and
+    // the request itself is incomplete: 400 (#139).
     if enabled && !complete {
         return Err(err(
-            400,
+            if current.is_some() { 409 } else { 400 },
             match kind {
                 "navidrome" => {
                     "A server URL, username and password are required to enable Navidrome"
@@ -568,6 +572,7 @@ async fn create_source(
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
+        (status = 409, description = "Enabling it needs credentials the stored source does not have.", body = ErrorResponse),
     )
 )]
 async fn update_source(

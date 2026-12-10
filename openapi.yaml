@@ -6602,7 +6602,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Ok'
         '400':
-          description: '`chain_id` absent, or `chain_variant_id` not a setup of it.'
+          description: '`chain_id` absent, or a setup sent without its chain.'
           content:
             application/json:
               schema:
@@ -6610,7 +6610,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          description: The chain or gear named is not yours.
+          description: The chain or gear named is not yours, or the setup is not one of that chain's.
           content:
             application/json:
               schema:
@@ -6695,7 +6695,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          description: The chain is not yours.
+          description: The chain is not yours, or the setup is not one of that chain's.
           content:
             application/json:
               schema:
@@ -7043,6 +7043,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: That step has no options to pick from.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -8687,6 +8693,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: Enabling it needs credentials the stored source does not have.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -9623,7 +9635,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PlaylistPushed'
         '400':
-          description: The source is off, or cannot receive a playlist.
+          description: The source cannot receive a playlist.
           content:
             application/json:
               schema:
@@ -9632,6 +9644,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           description: No such playlist, or none of the tracks are on that server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: That source is switched off.
           content:
             application/json:
               schema:
