@@ -2064,31 +2064,40 @@ async fn lyric_document(
     }
     let quoted = crate::server::notes::quoted_lines(&state.db, user_id, artist, title).await;
 
-    // Nothing held yet: try the user's own library before answering. Free —
-    // their server, no rate limit — and it is the whole point of the tier: they
-    // tag their albums, so the words are usually right there while the LRCLIB
-    // trickle is still hours away from this track.
+    // Their own library first, before answering. Free — their server, no rate
+    // limit — and it is the whole point of the tier: they tag their albums, so
+    // the words are usually right there while the LRCLIB trickle is still
+    // hours away from this track.
     //
-    // Only when the cache has *nothing*. A stored `Missing` means LRCLIB was
-    // asked and had none, which says nothing about their library, so that is
-    // retried too — but a stored lyric is never re-fetched on a page load.
-    if !matches!(
-        lyrics.cached(artist, title).await,
-        Some(crate::lyrics::Found::Lyrics { .. }) | Some(crate::lyrics::Found::Instrumental)
-    ) {
+    // **Theirs, whatever the shared row holds** (#137). That row is one per
+    // track for everyone, and asking only when it was empty meant the first
+    // member whose library had words decided what every other member saw,
+    // labelled with that member's server. Asked until their library has
+    // answered: words, a choice of theirs, or a miss believed for a day.
+    if !lyrics.library_settled(user_id, artist, title).await {
         crate::enrich::lyrics_from_library_now(&state.db, &lyrics, user_id, artist, title).await;
     }
 
-    let words = match lyrics.cached(artist, title).await {
-        Some(crate::lyrics::Found::Lyrics { plain, synced, language }) => {
+    let view = lyrics.words_for(user_id, artist, title).await;
+    let whose = view.as_ref().map(|v| v.whose);
+    let shared = whose == Some(crate::lyrics::Whose::Shared);
+    let view_source = view.as_ref().and_then(|v| v.source.clone());
+    let words = match view.map(|v| v.found) {
+        Some(found @ crate::lyrics::Found::Lyrics { .. }) => {
+            let crate::lyrics::Found::Lyrics { plain, synced, language } = found.clone() else {
+                unreachable!()
+            };
             let lines = crate::lyrics::parse_lines(plain.as_deref(), synced.as_deref());
-            let held = lyrics.held(artist, title).await;
+            // What the shared row says about itself applies only to the shared
+            // words: a correction, a pick and the record id are not facts
+            // about your own library's words.
+            let held = if shared { lyrics.held(artist, title).await } else { None };
             // In Latin letters, line for line, when the lyric is in a script
             // that is romanized — made once and kept, in the reader's chosen
             // style. Index i is line i + 1, the same numbering as `lines`.
             let opts = romanize_options(state, user_id).await;
-            let romanized = lyrics.romanized(artist, title, opts).await;
-            let companion = lyrics.companion(artist, title).await;
+            let romanized = lyrics.romanized_words(artist, title, &found, shared, opts).await;
+            let companion = if shared { lyrics.companion(artist, title).await } else { None };
             let mut roman = romanized.as_ref().map(|r| r.lines.clone()).unwrap_or_default();
             Words::Lyrics {
                 language,
@@ -2136,8 +2145,14 @@ async fn lyric_document(
                 // are the pressing you played with your own tagging in it,
                 // where "LRCLIB" says a stranger uploaded them. A row from
                 // before provenance was recorded says so rather than
-                // claiming a source it cannot vouch for.
-                source: held.and_then(|h| h.source),
+                // claiming a source it cannot vouch for. Somebody else's
+                // library is never named (#137).
+                source: view_source,
+                from_another_listener: matches!(
+                    whose,
+                    Some(crate::lyrics::Whose::AnotherListener | crate::lyrics::Whose::Kept)
+                ),
+                kept: whose == Some(crate::lyrics::Whose::Kept),
             }
         }
         Some(crate::lyrics::Found::Instrumental) => {
@@ -2216,8 +2231,17 @@ pub enum Words {
         /// The LRCLIB record these words are, when they are one.
         lrclib_id: Option<i64>,
         /// Where the words came from — your library, LRCLIB, or you. Shown
-        /// wherever the words are, because they are not Tapedeck's.
+        /// wherever the words are, because they are not Tapedeck's. Words out
+        /// of another member's library say `another listener's library` and
+        /// never name their server.
         source: Option<String>,
+        /// These are another listener's library words, shown because your own
+        /// library has none for this track. `POST /api/v1/lyrics/keep` keeps
+        /// them as yours; `POST /api/v1/lyrics/fetch` with `lrclib: true`
+        /// asks LRCLIB instead.
+        from_another_listener: bool,
+        /// A copy of another listener's words that you kept.
+        kept: bool,
     },
     /// A track with no words — an answer, not a gap.
     Instrumental {
@@ -2436,6 +2460,11 @@ pub struct FetchLyricsRequest {
     /// Likewise — LRCLIB matches on length, and a wrong-length record is the
     /// usual reason a well-known song comes back with somebody else's words.
     pub duration: Option<i64>,
+    /// Ask LRCLIB even though words are held, because the words you are shown
+    /// are another listener's (or a copy of theirs you kept). Ignored
+    /// otherwise: words of your own, or shared ones, are not re-fetched.
+    #[serde(default)]
+    pub lrclib: bool,
 }
 
 // POST /api/v1/lyrics/fetch — look for this track's words now.
@@ -2507,6 +2536,21 @@ async fn fetch_lyrics_now(
         return bad_request("A lookup needs an artist and a title");
     }
 
+    // Another listener's words, and the reader asked LRCLIB for its own
+    // instead (#137): the one case where words held are looked up again.
+    if body.lrclib {
+        let theirs =
+            lyrics.words_for(user.user_id, &body.artist, &body.title).await.is_some_and(|v| {
+                matches!(
+                    v.whose,
+                    crate::lyrics::Whose::AnotherListener | crate::lyrics::Whose::Kept
+                )
+            });
+        if theirs {
+            return lrclib_instead(&state, &lyrics, user.user_id, &body).await;
+        }
+    }
+
     // Words already held are not re-fetched. There is nothing to force here:
     // the cache has an answer, and *Pick a different match* is the control for
     // disagreeing with it — which already exists and spends its request on the
@@ -2567,7 +2611,161 @@ async fn fetch_lyrics_now(
         body.album.clone(),
     )
     .await;
-    (StatusCode::OK, Json(FetchedLyrics::Document { already_held: held, doc })).into_response()
+    (
+        StatusCode::OK,
+        Json(FetchedLyrics::Document { already_held: held, lrclib_had_none: false, doc }),
+    )
+        .into_response()
+}
+
+/// LRCLIB's words in place of another listener's, for one reader (#137).
+///
+/// What LRCLIB holds becomes the shared words, as any lookup's do, and this
+/// reader is moved onto them (`yield_to_shared`, which also drops a copy they
+/// kept). LRCLIB having nothing changes nothing: the other listener's words
+/// stay, for this reader and everyone else.
+async fn lrclib_instead(
+    state: &Arc<AppState>,
+    lyrics: &Arc<crate::lyrics::LyricsClient>,
+    user_id: i64,
+    body: &FetchLyricsRequest,
+) -> axum::response::Response {
+    let found =
+        match lyrics.fetch(&body.artist, &body.title, body.album.as_deref(), body.duration).await {
+            Ok(f) => f,
+            Err(crate::lyrics::LyricsError::RateLimited(secs)) => {
+                return (
+                    StatusCode::OK,
+                    Json(FetchedLyrics::Unavailable {
+                        unavailable: true,
+                        why: format!("LRCLIB asked us to wait {secs}s — try again shortly."),
+                    }),
+                )
+                    .into_response();
+            }
+            Err(e) => {
+                tracing::debug!("🎤 LRCLIB lookup for a reader failed: {e:?}");
+                return (
+                    StatusCode::OK,
+                    Json(FetchedLyrics::Unavailable {
+                        unavailable: true,
+                        why: "Could not reach LRCLIB just now — try again shortly.".to_string(),
+                    }),
+                )
+                    .into_response();
+            }
+        };
+    let had_none = matches!(found, crate::lyrics::Found::Missing);
+    if !had_none {
+        if let Err(e) = lyrics.yield_to_shared(user_id, &body.artist, &body.title).await {
+            return server_error(format!("Could not switch to LRCLIB's words: {e}"));
+        }
+        let language = match &found {
+            crate::lyrics::Found::Instrumental => Some(crate::language::INSTRUMENTAL.to_string()),
+            crate::lyrics::Found::Lyrics { language, .. } => language.clone(),
+            crate::lyrics::Found::Missing => None,
+        };
+        if let Some(lang) = language {
+            state
+                .db
+                .set_track_language(&body.artist, &body.title, &lang, "lyrics")
+                .await
+                .or_warn("lrclib_instead: set_track_language");
+        }
+    }
+    let doc =
+        lyric_document(state, lyrics, user_id, &body.artist, &body.title, body.album.clone()).await;
+    (
+        StatusCode::OK,
+        Json(FetchedLyrics::Document { already_held: false, lrclib_had_none: had_none, doc }),
+    )
+        .into_response()
+}
+
+#[derive(serde::Deserialize, ToSchema)]
+pub struct KeepLyricsRequest {
+    #[schema(pattern = "\\S")]
+    pub artist: String,
+    #[schema(pattern = "\\S")]
+    pub title: String,
+    /// The record the reader is drawing, for the tracklist in the answer.
+    pub album: Option<String>,
+}
+
+// POST /api/v1/lyrics/keep — keep another listener's words as your own copy.
+//
+// Session only, like the other lyric writes. (#137)
+/// Keep another listener's library words as your own copy.
+///
+/// **Session only.** When your own library has no words for a track, the
+/// reader shows another listener's, labelled as such. Keeping them copies
+/// them to you, so they stay what you read even if theirs change; they stay
+/// labelled as another listener's. Your own library still wins if it gains
+/// words later. 409 when the words you are shown are not another listener's.
+#[utoipa::path(
+    post,
+    path = "/api/v1/lyrics/keep",
+    tag = "Statistics",
+    security(("sessionCookie" = [])),
+    request_body = KeepLyricsRequest,
+    responses(
+        (status = 200, description = "Kept: the document as it now stands.", body = LyricDocument),
+        (status = 400, description = "A blank artist or title.", body = ErrorResponse),
+        (status = 401, response = Unauthorized),
+        (status = 409, description = "The words you are shown are not another listener's.", body = ErrorResponse),
+        (status = 422, description = "The body is missing `artist` or `title` outright."),
+    )
+)]
+async fn keep_lyrics(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    JsonObject(body): JsonObject<KeepLyricsRequest>,
+) -> impl IntoResponse {
+    let Some(lyrics) = state.lyrics.clone() else {
+        return server_error("This instance has no lyrics cache".to_string());
+    };
+    if body.artist.trim().is_empty() || body.title.trim().is_empty() {
+        return bad_request("Keeping words needs an artist and a title");
+    }
+    let view = lyrics.words_for(user.user_id, &body.artist, &body.title).await;
+    let Some(crate::lyrics::View {
+        found: crate::lyrics::Found::Lyrics { plain, synced, language },
+        whose: crate::lyrics::Whose::AnotherListener | crate::lyrics::Whose::Kept,
+        ..
+    }) = view
+    else {
+        return (
+            StatusCode::CONFLICT,
+            Json(ErrorResponse {
+                code: StatusCode::CONFLICT.as_u16(),
+                error: "These words are not another listener's to keep".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    if let Err(e) = lyrics
+        .keep_for(
+            user.user_id,
+            &body.artist,
+            &body.title,
+            plain.as_deref(),
+            synced.as_deref(),
+            language.as_deref(),
+        )
+        .await
+    {
+        return server_error(format!("Could not keep those words: {e}"));
+    }
+    let doc = lyric_document(
+        &state,
+        &lyrics,
+        user.user_id,
+        &body.artist,
+        &body.title,
+        body.album.clone(),
+    )
+    .await;
+    (StatusCode::OK, Json(doc)).into_response()
 }
 
 /// A lookup's outcome: the whole lyric document, or why nobody could be asked.
@@ -2587,6 +2785,9 @@ pub enum FetchedLyrics {
     Document {
         /// The words were already held, so nothing was fetched.
         already_held: bool,
+        /// Asked LRCLIB instead of another listener's words (`lrclib: true`)
+        /// and it had none, so theirs are still shown.
+        lrclib_had_none: bool,
         #[serde(flatten)]
         doc: LyricDocument,
     },
@@ -2779,6 +2980,7 @@ async fn library_lyrics(
     let chosen = held.as_ref().is_some_and(|h| h.chosen);
     match lyrics
         .remember_library(
+            auth.user.user_id,
             &body.artist,
             &body.title,
             body.plain.clone(),
@@ -2787,25 +2989,22 @@ async fn library_lyrics(
         )
         .await
     {
-        Ok(crate::lyrics::Found::Lyrics { plain, synced, language }) => {
-            let _ = auth;
-            (
-                StatusCode::OK,
-                Json(LibraryLyricsStored {
-                    status: if edited || chosen { "kept" } else { "saved" },
-                    why: if edited {
-                        Some("A correction typed in here outranks a file's own tags")
-                    } else if chosen {
-                        Some("A version picked from Other versions outranks a file's own tags")
-                    } else {
-                        None
-                    },
-                    language,
-                    lines: crate::lyrics::parse_lines(plain.as_deref(), synced.as_deref()).len(),
-                }),
-            )
-                .into_response()
-        }
+        Ok(crate::lyrics::Found::Lyrics { plain, synced, language }) => (
+            StatusCode::OK,
+            Json(LibraryLyricsStored {
+                status: if edited || chosen { "kept" } else { "saved" },
+                why: if edited {
+                    Some("A correction typed in here outranks a file's own tags")
+                } else if chosen {
+                    Some("A version picked from Other versions outranks a file's own tags")
+                } else {
+                    None
+                },
+                language,
+                lines: crate::lyrics::parse_lines(plain.as_deref(), synced.as_deref()).len(),
+            }),
+        )
+            .into_response(),
         Ok(_) => server_error("The words did not come back".to_string()),
         Err(e) => server_error(format!("Could not store those words: {e}")),
     }
@@ -2875,10 +3074,12 @@ async fn fix_lyrics(
         return bad_request("There are no words in that");
     }
 
-    let before = match lyrics.cached(&body.artist, &body.title).await {
-        Some(crate::lyrics::Found::Lyrics { plain, synced, .. }) => {
-            crate::lyrics::parse_lines(plain.as_deref(), synced.as_deref()).len()
-        }
+    // Counted on the words this reader was shown, which are what they edited.
+    let before = match lyrics.words_for(user.user_id, &body.artist, &body.title).await {
+        Some(crate::lyrics::View {
+            found: crate::lyrics::Found::Lyrics { plain, synced, .. },
+            ..
+        }) => crate::lyrics::parse_lines(plain.as_deref(), synced.as_deref()).len(),
         _ => 0,
     };
     match lyrics
@@ -2887,7 +3088,11 @@ async fn fix_lyrics(
     {
         Ok(crate::lyrics::Found::Lyrics { plain, synced, language }) => {
             let after = crate::lyrics::parse_lines(plain.as_deref(), synced.as_deref()).len();
-            let _ = user;
+            // A correction is shared; the person who typed it reads it too,
+            // rather than their own library's words they just corrected (#137).
+            if let Err(e) = lyrics.yield_to_shared(user.user_id, &body.artist, &body.title).await {
+                tracing::warn!("🎤 correction stored, but not switched to for its author: {e}");
+            }
             (
                 StatusCode::OK,
                 Json(LyricsCorrected {
@@ -3209,16 +3414,20 @@ async fn adopt_lyrics(
         return keep_companion(&lyrics, &body, &record).await;
     }
 
-    let before = match lyrics.cached(&body.artist, &body.title).await {
-        Some(crate::lyrics::Found::Lyrics { plain, synced, .. }) => {
-            crate::lyrics::parse_lines(plain.as_deref(), synced.as_deref()).len()
-        }
+    let before = match lyrics.words_for(user.user_id, &body.artist, &body.title).await {
+        Some(crate::lyrics::View {
+            found: crate::lyrics::Found::Lyrics { plain, synced, .. },
+            ..
+        }) => crate::lyrics::parse_lines(plain.as_deref(), synced.as_deref()).len(),
         _ => 0,
     };
     match lyrics.adopt(&body.artist, &body.title, &record).await {
         Ok(crate::lyrics::Found::Lyrics { plain, synced, language }) => {
             let after = crate::lyrics::parse_lines(plain.as_deref(), synced.as_deref()).len();
-            let _ = user;
+            // Picked by this reader, so this reader reads it (#137).
+            if let Err(e) = lyrics.yield_to_shared(user.user_id, &body.artist, &body.title).await {
+                tracing::warn!("🎤 pick stored, but not switched to for its picker: {e}");
+            }
             (
                 StatusCode::OK,
                 Json(AdoptedLyrics::Adopted {
@@ -3857,6 +4066,7 @@ fn server_error(msg: String) -> axum::response::Response {
     library_lyrics,
     live_lyrics,
     fetch_lyrics_now,
+    keep_lyrics,
     lyric_matches,
     adopt_lyrics,
     clear_companion,
@@ -3901,6 +4111,7 @@ pub fn create_scrobbles_router() -> Router<Arc<AppState>> {
         .route("/api/v1/lyrics/library", axum::routing::post(library_lyrics))
         .route("/api/v1/lyrics/live", get(live_lyrics))
         .route("/api/v1/lyrics/fetch", axum::routing::post(fetch_lyrics_now))
+        .route("/api/v1/lyrics/keep", axum::routing::post(keep_lyrics))
         .route("/api/v1/lyrics/keys", get(lyrics_keys))
         .route("/api/v1/lyrics/matches", get(lyric_matches))
         .route("/api/v1/lyrics/adopt", axum::routing::post(adopt_lyrics))

@@ -1787,6 +1787,11 @@ export interface LyricDoc {
 	lines: LyricLine[];
 	tracklist?: LyricSibling[];
 	source?: string;
+	/** Another listener's library words, shown because yours has none (#137).
+	 *  Never names their server. */
+	from_another_listener?: boolean;
+	/** A copy of another listener's words that you kept. */
+	kept?: boolean;
 }
 
 /** One LRCLIB record for a track, from `lyricMatches`. */
@@ -4019,11 +4024,23 @@ class TapedeckAPI {
 		title: string;
 		album?: string;
 		duration?: number;
+		/** Ask LRCLIB instead of reading another listener's words. */
+		lrclib?: boolean;
 	}) {
-		return this.post<LyricDoc & { already_held?: boolean; unavailable?: boolean; why?: string }>(
-			'/api/v1/lyrics/fetch',
-			body
-		);
+		return this.post<
+			LyricDoc & {
+				already_held?: boolean;
+				lrclib_had_none?: boolean;
+				unavailable?: boolean;
+				why?: string;
+			}
+		>('/api/v1/lyrics/fetch', body);
+	}
+
+	/** Keep another listener's words as your own copy, so they stay what you
+	 *  read if theirs change. Answers with the document as it now stands. */
+	async keepLyrics(body: { artist: string; title: string; album?: string }) {
+		return this.post<LyricDoc>('/api/v1/lyrics/keep', body);
 	}
 
 	/** Every track this instance holds words for, as `artist|title` keys.

@@ -231,7 +231,7 @@ async fn resolve_line(
     block: bool,
 ) -> Option<Resolved> {
     let LineRef { artist, title, n, chip } = line_ref(db, user_id, target, ctx).await?;
-    line_resolution(lyrics, &artist, &title, n, chip, block).await
+    line_resolution(lyrics, user_id, &artist, &title, n, chip, block).await
 }
 
 /// Which track and which line a `[[line:…]]` in some prose actually names.
@@ -333,6 +333,7 @@ pub async fn quoted_lines(
 /// The shared half: look the lyric up and turn one line into a rendering.
 async fn line_resolution(
     lyrics: Option<&crate::lyrics::LyricsClient>,
+    user_id: i64,
     artist: &str,
     title: &str,
     n: usize,
@@ -340,8 +341,12 @@ async fn line_resolution(
     block: bool,
 ) -> Option<Resolved> {
     let lyrics = lyrics?;
-    let crate::lyrics::Found::Lyrics { plain, synced, .. } = lyrics.cached(artist, title).await?
-    else {
+    // The words the note's writer reads, which are what its line numbers
+    // count: their own library's first (#137).
+    let view = lyrics.words_for(user_id, artist, title).await?;
+    let shared = view.whose == crate::lyrics::Whose::Shared;
+    let words = view.found;
+    let crate::lyrics::Found::Lyrics { plain, synced, .. } = words.clone() else {
         // An instrumental has no lines, and saying so by not resolving is
         // better than linking to an empty reader.
         return None;
@@ -372,7 +377,7 @@ async fn line_resolution(
         // The same line in Latin letters, in the default style: a note is
         // rendered once for whoever reads it, not per reader's preference.
         let roman = lyrics
-            .romanized(artist, title, crate::romanize::Options::default())
+            .romanized_words(artist, title, &words, shared, crate::romanize::Options::default())
             .await
             .and_then(|r| r.lines.into_iter().nth(n - 1).flatten())
             .map(|r| r.text);

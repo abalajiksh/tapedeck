@@ -239,6 +239,50 @@
 		}
 	}
 
+	/** Another listener's words (#137): keep a copy as yours, or ask LRCLIB
+	 *  for its own instead. */
+	let theirsBusy = false;
+	let theirsMsg = '';
+	async function keepTheirs() {
+		if (!doc || theirsBusy) return;
+		theirsBusy = true;
+		theirsMsg = '';
+		try {
+			doc = await api.keepLyrics({ artist: doc.artist, title: doc.title, album: doc.album ?? undefined });
+			settle();
+		} catch (e) {
+			theirsMsg = clean(e);
+		} finally {
+			theirsBusy = false;
+		}
+	}
+	async function lrclibInstead() {
+		if (!doc || theirsBusy) return;
+		theirsBusy = true;
+		theirsMsg = '';
+		try {
+			const r = await api.fetchLyricsNow({
+				artist: doc.artist,
+				title: doc.title,
+				album: doc.album ?? undefined,
+				duration: onDeck ? ($deck.track?.duration ?? undefined) : undefined,
+				lrclib: true
+			});
+			if (r.unavailable) {
+				theirsMsg = r.why ?? 'Could not ask just now — try again shortly.';
+				return;
+			}
+			doc = r;
+			cursor = null;
+			settle();
+			if (r.lrclib_had_none) theirsMsg = 'LRCLIB has no words for this one, so these stay.';
+		} catch (e) {
+			theirsMsg = clean(e);
+		} finally {
+			theirsBusy = false;
+		}
+	}
+
 	/** The track's own length, to set each LRCLIB record's against: from the
 	 *  record's tracklist, or the deck when it is playing this. */
 	$: trackDuration =
@@ -895,6 +939,7 @@
 					{#if doc.language}<span class="wpill">{doc.language}</span>{/if}
 					{#if doc.edited}<span class="wpill">corrected here</span>{/if}
 					{#if doc.chosen}<span class="wpill">picked here</span>{/if}
+					{#if doc.kept}<span class="wpill">kept</span>{/if}
 					{#if idle && live}
 						<span class="wpill">Deck is quiet</span>
 					{/if}
@@ -962,6 +1007,21 @@
 						not used.
 						<button class="wlink" on:click={forgetCompanion}>Forget it</button>
 					</p>
+				{/if}
+				{#if doc.from_another_listener && spoken.length}
+					<!-- Your own library had none, so these are someone else's
+					     (#137). Their server is never named. -->
+					<p class="wmsg">
+						From another listener's library{doc.kept ? ', kept as yours' : ''}. Your own library had no
+						words for this track.
+					</p>
+					<div class="wacts">
+						{#if !doc.kept}
+							<button class="wpill wbtn" on:click={keepTheirs} disabled={theirsBusy}>Keep these</button>
+						{/if}
+						<button class="wpill wbtn" on:click={lrclibInstead} disabled={theirsBusy}>Find on LRCLIB</button>
+					</div>
+					{#if theirsMsg}<p class="wmsg">{theirsMsg}</p>{/if}
 				{/if}
 				{#if spoken.length}
 					<div class="wacts">
@@ -1040,8 +1100,8 @@
 		     there are none: "where these words came from was not recorded" over
 		     an empty theatre reads as a fact about a lyric nobody holds. -->
 		{#if spoken.length || doc.instrumental}
-			{#if doc.source}Words via {doc.source}.{:else}Where these words came from was not
-				recorded.{/if}
+			{#if doc.from_another_listener}From another listener's library.{:else if doc.source}Words via {doc.source}.{:else}Where
+				these words came from was not recorded.{/if}
 			Cached here so a note can point at a line — they are not ours, and they never leave this
 			instance: not in a backup, not in an export, not to anyone you have patched with.
 		{:else}

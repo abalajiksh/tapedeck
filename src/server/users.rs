@@ -780,7 +780,16 @@ async fn delete_user(
             .into_response();
     }
     match state.db.delete_user(id).await {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(true) => {
+            // Their library's words go with them; the lyrics store is its own
+            // table set, kept beside the database rather than in it (#137).
+            if let Some(lyrics) = state.lyrics.as_ref() {
+                if let Err(e) = lyrics.forget_listener(id).await {
+                    tracing::warn!("Deleted user {id}, but not their lyrics: {e}");
+                }
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
         Ok(false) => (
             StatusCode::NOT_FOUND,
             Json(ErrorResponse { code: 404, error: "User not found".into() }),
