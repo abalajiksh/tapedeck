@@ -15,7 +15,8 @@
 	/// after a successful login is the most credible kind.
 	function nextPath(): string {
 		const next = new URLSearchParams(window.location.search).get('next');
-		if (next && next.startsWith('/') && !next.startsWith('//')) return next;
+		// `/\host` too: browsers read a backslash as a slash, so it is `//host`.
+		if (next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\')) return next;
 		return '/';
 	}
 

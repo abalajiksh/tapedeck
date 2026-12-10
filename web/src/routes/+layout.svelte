@@ -155,7 +155,13 @@
 				// typed: this was the one bare fetch of an endpoint api.ts already had.
 				const data = await api.authStatus();
 				if (data.needs_setup) return (window.location.href = '/setup');
-				if (!data.authenticated) return (window.location.href = '/login');
+				// Carry the page asked for, so signing in lands back on it
+				// (#99). /login honours only a same-site path.
+				if (!data.authenticated) {
+					const here = window.location.pathname + window.location.search + window.location.hash;
+					const next = here === '/' ? '' : `?next=${encodeURIComponent(here)}`;
+					return (window.location.href = `/login${next}`);
+				}
 				isAdmin = !!data.is_admin;
 				state = 'authenticated';
 
