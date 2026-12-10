@@ -529,7 +529,9 @@ async fn create_user(
         Ok(id) => id,
         Err(e) => {
             let msg = e.to_string();
-            let (status, error) = if msg.contains("UNIQUE") {
+            // Asked of the error, not its text: "UNIQUE" is SQLite's wording,
+            // and Postgres's duplicate username was a 500 (the #128 shape).
+            let (status, error) = if crate::db::is_unique_violation(&e) {
                 (StatusCode::CONFLICT, format!("Username '{}' already exists", body.username))
             } else {
                 (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to create user: {}", msg))
