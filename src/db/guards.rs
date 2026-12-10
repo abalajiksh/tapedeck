@@ -109,6 +109,7 @@ const EXEMPT: &[(&str, &str)] = &[
                                never appear here — see ListenDisposition",
     ),
     ("mark_sink_delivered", "reads delivered_sinks for one listen by id"),
+    ("mark_sink_refused", "reads refused_sinks for one listen by id"),
     ("link_scrobble_artists", "writes credit rows for one listen by id"),
     (
         "apply_release_info",

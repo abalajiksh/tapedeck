@@ -38,6 +38,44 @@ pub struct Config {
     // Its own parse, not `env_or_bool`: that reads every value but true/1/yes
     // as false, which on a switch that defaults on would make `=on` turn it off.
     pub artwork_lookups: bool,
+    /// The Last.fm application key and secret: `LASTFM_API_KEY` /
+    /// `LASTFM_API_SECRET`, or `[lastfm]` in tapedeck.toml. Both or neither;
+    /// unset means the built-in ones (#85).
+    //
+    // Infrastructure, not a person's credential: one application key per
+    // instance, which every user's own session key is issued against.
+    pub lastfm: LastFmApp,
+}
+
+#[derive(Debug, Clone)]
+pub struct LastFmApp {
+    pub api_key: String,
+    pub api_secret: String,
+    /// True when the operator set their own.
+    pub custom: bool,
+    /// Only one half of a pair was given, so the built-in pair is used.
+    /// Said when logging starts: the config is read before it does.
+    pub half_given: bool,
+}
+
+impl LastFmApp {
+    /// The operator's pair when both halves are given, else the built-in one.
+    /// Half a pair is refused rather than mixed with the built-in other half,
+    /// which would sign every call wrongly.
+    fn resolve(key: Option<String>, secret: Option<String>) -> Self {
+        let given = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        match (given(key), given(secret)) {
+            (Some(api_key), Some(api_secret)) => {
+                Self { api_key, api_secret, custom: true, half_given: false }
+            }
+            (k, s) => Self {
+                api_key: crate::sinks::lastfm::BUILTIN_API_KEY.into(),
+                api_secret: crate::sinks::lastfm::BUILTIN_SECRET.into(),
+                custom: false,
+                half_given: k.is_some() || s.is_some(),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -134,6 +172,14 @@ struct TomlConfig {
     musicbrainz: TomlMusicBrainz,
     sources: TomlSources,
     listenbrainz: TomlListenBrainz,
+    lastfm: TomlLastFm,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct TomlLastFm {
+    api_key: Option<String>,
+    api_secret: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -420,6 +466,10 @@ impl Config {
                     t.sources.plex.libraries_block,
                 ),
             },
+            lastfm: LastFmApp::resolve(
+                env("LASTFM_API_KEY").or(t.lastfm.api_key),
+                env("LASTFM_API_SECRET").or(t.lastfm.api_secret),
+            ),
             bio: BioConfig {
                 audiodb_key: env("TAPEDECK_AUDIODB_KEY"),
                 apple_music_token: env("TAPEDECK_APPLE_MUSIC_TOKEN"),

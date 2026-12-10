@@ -1934,6 +1934,14 @@ impl Database {
             }
         }
 
+        // ── A listen a service declined for good keeps the reason (#85) ──
+        if !has_column(&self.pool, "scrobbles", "refused_sinks").await {
+            info!("⚙️ Migrating: recording listens a service declined...");
+            let _ = sqlx::query("ALTER TABLE scrobbles ADD COLUMN refused_sinks TEXT")
+                .execute(&self.pool)
+                .await;
+        }
+
         // ── A corrected capture remembers the play it came from (#130) ──
         //
         // NULL on every existing row, which reads as "never corrected": the

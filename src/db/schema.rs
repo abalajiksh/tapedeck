@@ -529,6 +529,11 @@ impl Database {
                 session_id INTEGER REFERENCES sessions(id),
                 listening_context TEXT, submission_client TEXT,
                 delivered_sinks TEXT NOT NULL DEFAULT '[]',
+                -- The services that took this listen and declined it for good
+                -- (Last.fm's ignored scrobbles: artist or track filtered, a
+                -- timestamp out of range), as a JSON object of sink name to
+                -- reason. NULL when none. Settled, never retried (#85).
+                refused_sinks TEXT,
                 track_number INTEGER,
                 language TEXT,
                 -- Where that language came from: 'script' (the title's own

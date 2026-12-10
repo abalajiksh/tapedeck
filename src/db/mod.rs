@@ -180,6 +180,12 @@ pub struct ScrobbleRecord {
     /// the ones that have not. A string, not an array.
     #[serde(default)]
     pub delivered_sinks: Option<String>,
+    /// JSON object of the sinks that took this listen and declined it for
+    /// good, each with the service's reason: Last.fm's ignored scrobbles
+    /// (#85). A string, not an object; null when none.
+    #[serde(default)]
+    #[sqlx(default)]
+    pub refused_sinks: Option<String>,
     /// The service the client said this was played on, as ListenBrainz names
     /// it (`spotify.com`), and its display name (`Spotify`).
     #[sqlx(default)]
@@ -348,6 +354,9 @@ pub struct PendingScrobble {
     pub user_id: i64,
     pub play: Play,
     pub delivered: Vec<String>,
+    /// The sinks that declined it for good (`refused_sinks`): settled like a
+    /// delivery, never sent again, never counted as one.
+    pub refused: Vec<String>,
     /// The `additional_info` keys a ListenBrainz sink passes on as the client
     /// sent them ([`crate::models::ClientReport::FORWARDED`]). Empty for most.
     pub forward: serde_json::Map<String, serde_json::Value>,

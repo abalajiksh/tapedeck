@@ -312,7 +312,7 @@ async fn import_lastfm(
     user: AuthUser,
     JsonObject(body): JsonObject<ServiceImport>,
 ) -> impl IntoResponse {
-    if crate::sinks::LASTFM_API_KEY.is_empty() {
+    if crate::sinks::lastfm::api_key().is_empty() {
         return (
             StatusCode::BAD_REQUEST,
             Json(ErrorResponse {
@@ -327,7 +327,7 @@ async fn import_lastfm(
         state.imports.clone(),
         state.db.clone(),
         user.user_id,
-        crate::sinks::LASTFM_API_KEY.to_string(),
+        crate::sinks::lastfm::api_key().to_string(),
     );
     let ret = id.clone();
     tokio::spawn(async move {
@@ -733,12 +733,19 @@ async fn run_lastfm(
             .send()
             .await
             .map_err(|e| e.to_string())?;
-        if !resp.status().is_success() {
-            return Err(format!("Last.fm returned {}", resp.status()));
+        let status = resp.status();
+        let v: serde_json::Value = match resp.json().await {
+            Ok(v) => v,
+            Err(_) if !status.is_success() => return Err(format!("Last.fm returned {status}")),
+            Err(e) => return Err(e.to_string()),
+        };
+        // The refusal before the status: a 403 with error 33 is "this key
+        // needs Pro", which the import screen can say (#85).
+        if let Some(msg) = crate::sinks::lastfm::refusal(&v) {
+            return Err(msg);
         }
-        let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-        if let Some(msg) = v["message"].as_str() {
-            return Err(format!("Last.fm: {msg}"));
+        if !status.is_success() {
+            return Err(format!("Last.fm returned {status}"));
         }
 
         let rt = &v["recenttracks"];

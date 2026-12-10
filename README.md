@@ -103,6 +103,7 @@ These are the ones you're likely to touch:
 | `PUBLIC_URL`, `TRUST_PROXY` | Set both behind an HTTPS reverse proxy. |
 | `TAPEDECK_TRUSTED_PROXY_HOPS` | With `TRUST_PROXY`: how many proxies are in front (default 1). Set 2 for two that both append to `X-Forwarded-For`. |
 | `TAPEDECK_SOURCE_NETWORKS` | Private networks a member's media server may live on, e.g. `192.168.1.0/24`. |
+| `LASTFM_API_KEY`, `LASTFM_API_SECRET` | A Last.fm application of your own. Since December 2026 Last.fm refuses reads with the built-in key (error 33), so the Last.fm import, pulling loves and Last.fm descriptions need one; scrobbling works either way. |
 | `TAPEDECK_ARTWORK_LOOKUPS` | `off` stops every lookup for covers and portraits (Deezer, Cover Art Archive, media servers). Admins can also switch them in Settings → Operations. |
 | `DATABASE_URL` | SQLite file (default) or a Postgres URL for a Postgres build. |
 | `PORT`, `HOST` | Default `8080` on `0.0.0.0`. |

@@ -1989,6 +1989,8 @@ export interface BioBlock {
 	attribution: string | null;
 	provider: string | null;
 	url: string | null;
+	/** Why there is no text when a provider refused, e.g. Last.fm's error 33. */
+	notice?: string | null;
 }
 
 export interface AlbumView {

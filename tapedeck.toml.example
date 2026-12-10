@@ -70,6 +70,12 @@ rate_limit_per_second = 1
 enable_postgres = false
 postgres_url = ""
 
+# Last.fm application key and secret, both or neither; unset uses Tapedeck's
+# built-in one (LASTFM_API_KEY / LASTFM_API_SECRET; .env.example says more).
+# [lastfm]
+# api_key = ""
+# api_secret = ""
+
 [sources]
 # Private networks a *member's* media-server source may point at, as CIDRs.
 # Tapedeck fetches source URLs itself, so a member's are held to the public

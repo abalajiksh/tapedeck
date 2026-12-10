@@ -16293,6 +16293,13 @@ components:
           - string
           - 'null'
           description: Where the full text lives.
+        notice:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Why there is no text, when a provider refused rather than had none:
+            Last.fm's error 33 ("Pro Required") above all (#85). Null otherwise.
     Breadth:
       type: object
       description: |-
@@ -21486,6 +21493,14 @@ components:
           description: |-
             JSON array of the sinks this has already reached, so a retry only hits
             the ones that have not. A string, not an array.
+        refused_sinks:
+          type:
+          - string
+          - 'null'
+          description: |-
+            JSON object of the sinks that took this listen and declined it for
+            good, each with the service's reason: Last.fm's ignored scrobbles
+            (#85). A string, not an object; null when none.
         music_service:
           type:
           - string

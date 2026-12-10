@@ -2842,6 +2842,42 @@ async fn per_sink_delivery_is_tracked() {
     assert!(db.get_pending_scrobbles().await.unwrap().is_empty());
 }
 
+/// A listen a service declined for good is read back as refused by it, with
+/// the reason kept on the row, and never as delivered (#85).
+#[tokio::test]
+async fn a_refusal_is_kept_with_its_reason_and_is_not_a_delivery() {
+    let db = testdb().await;
+    db.create_user("alice", None, "not-used-yet", "admin").await.unwrap();
+    db.save_scrobble(
+        1,
+        &play("T", "A", 2000),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        ListenDisposition::LIVE,
+    )
+    .await
+    .unwrap();
+    let id = db.get_pending_scrobbles().await.unwrap()[0].id;
+    db.mark_sink_refused(id, "Last.fm", "Last.fm ignored it: timestamp too old (code 3)")
+        .await
+        .unwrap();
+    let pending = db.get_pending_scrobbles().await.unwrap();
+    assert_eq!(pending[0].refused, vec!["Last.fm".to_string()]);
+    assert!(pending[0].delivered.is_empty(), "a refusal is not a delivery");
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT refused_sinks FROM scrobbles WHERE id = ?")
+            .bind(id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert!(stored.unwrap().contains("timestamp too old"));
+}
+
 #[tokio::test]
 async fn chain_name_and_output_binding_resolve() {
     let db = testdb().await;

@@ -299,6 +299,17 @@
 				<a class="btn btn-primary" href="/history" style="text-decoration:none;">View history</a>
 			</div>
 		</div>
+	{:else if job?.state === 'error'}
+		<!-- A job that failed says why. It used to show nothing at all, so a
+		     refused Last.fm read (#85: error 33, "Pro required") looked like an
+		     import that had simply found no listens. -->
+		<div role="alert" style="border:1px solid var(--td-border);border-radius:18px;padding:18px 20px;margin-top:20px;display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+			<div style="font-size:13.5px;color:var(--td-accent-hi);max-width:64ch;">
+				<div style="font-weight:600;margin-bottom:4px;">The import from {job.source} stopped</div>
+				<div>{job.status}</div>
+			</div>
+			<button class="btn btn-secondary" on:click={reset}>Try again</button>
+		</div>
 	{/if}
 </div>
 

@@ -739,10 +739,19 @@ impl Database {
                     .as_deref()
                     .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
                     .unwrap_or_default();
+                let refused = r
+                    .refused_sinks
+                    .as_deref()
+                    .and_then(|s| {
+                        serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(s).ok()
+                    })
+                    .map(|m| m.keys().cloned().collect())
+                    .unwrap_or_default();
                 PendingScrobble {
                     id: r.id,
                     user_id: r.user_id,
                     delivered,
+                    refused,
                     forward,
                     play: Play {
                         title: r.title,
@@ -791,6 +800,29 @@ impl Database {
                 .execute(&self.pool)
                 .await?;
         }
+        Ok(())
+    }
+    /// A sink took this listen and declined it for good: keep its reason, so
+    /// the listen settles instead of being sent again every tick (#85).
+    pub async fn mark_sink_refused(
+        &self,
+        id: i64,
+        sink_name: &str,
+        reason: &str,
+    ) -> Result<(), sqlx::Error> {
+        let row: Option<(Option<String>,)> =
+            sqlx::query_as(&crate::sql!("SELECT refused_sinks FROM scrobbles WHERE id = ?"))
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
+        let mut map: serde_json::Map<String, serde_json::Value> =
+            row.and_then(|(s,)| s).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        map.insert(sink_name.to_string(), serde_json::Value::String(reason.to_string()));
+        sqlx::query(&crate::sql!("UPDATE scrobbles SET refused_sinks = ? WHERE id = ?"))
+            .bind(serde_json::Value::Object(map).to_string())
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
     /// Persist MusicBrainz IDs onto a stored listen after the engine enriches it

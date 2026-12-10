@@ -52,6 +52,18 @@ pub fn init_process(config: &Config) -> Result<LogLevelHandle, Box<dyn std::erro
     // Before anything builds a source client — the engine's first tick does.
     sources::egress::set_networks(&config.source_networks);
     crate::metadata::set_lookups_allowed_by_env(config.artwork_lookups);
+    crate::sinks::lastfm::set_app_credentials(
+        config.lastfm.api_key.clone(),
+        config.lastfm.api_secret.clone(),
+    );
+    if config.lastfm.custom {
+        info!("🎵 Last.fm: using this instance's own application key (LASTFM_API_KEY)");
+    } else if config.lastfm.half_given {
+        warn!(
+            "⚠️ Only one of LASTFM_API_KEY and LASTFM_API_SECRET is set; using the built-in \
+             Last.fm application instead. Set both to use your own."
+        );
+    }
     if !config.artwork_lookups {
         info!(
             "🖼️ Artwork lookups are off (TAPEDECK_ARTWORK_LOOKUPS): no picture is asked of anyone"

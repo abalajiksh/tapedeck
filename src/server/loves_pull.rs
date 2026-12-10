@@ -218,11 +218,28 @@ pub async fn pull_lastfm(
                 break;
             }
         };
-        if !resp.status().is_success() {
-            report.error = Some(format!("Last.fm returned {}", resp.status()));
+        let status = resp.status();
+        let raw: serde_json::Value = match resp.json().await {
+            Ok(v) => v,
+            Err(e) => {
+                report.error = Some(if status.is_success() {
+                    e.to_string()
+                } else {
+                    format!("Last.fm returned {status}")
+                });
+                break;
+            }
+        };
+        // Said as Last.fm's reason, error 33 above all, not "returned 403" (#85).
+        if let Some(msg) = crate::sinks::lastfm::refusal(&raw) {
+            report.error = Some(msg);
             break;
         }
-        let body: LfmLovedResp = match resp.json().await {
+        if !status.is_success() {
+            report.error = Some(format!("Last.fm returned {status}"));
+            break;
+        }
+        let body: LfmLovedResp = match serde_json::from_value(raw) {
             Ok(b) => b,
             Err(e) => {
                 report.error = Some(e.to_string());
@@ -363,7 +380,8 @@ async fn pull_loves(State(state): State<Arc<AppState>>, user: AuthUser) -> impl 
                     .await,
             ),
             "lastfm" => reports.push(
-                pull_lastfm(&state.db, user.user_id, crate::sinks::LASTFM_API_KEY, &username).await,
+                pull_lastfm(&state.db, user.user_id, crate::sinks::lastfm::api_key(), &username)
+                    .await,
             ),
             // Libre.fm's GNU FM does not implement `user.getLovedTracks`.
             _ => {}
