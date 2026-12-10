@@ -215,6 +215,21 @@ impl Database {
             .await?;
         }
 
+        // v0.137.7: a listen a service declined for good keeps the reason
+        // (#85), and a corrected Shared Spool capture remembers the play it
+        // came from (#130). `BIGINT`, as `INTEGER` in schema.rs comes out here.
+        for (table, column, ty) in [
+            ("scrobbles", "refused_sinks", "TEXT"),
+            ("spool_captures", "original_played_at", "BIGINT"),
+        ] {
+            if !has_column(&self.pool, table, column).await? {
+                info!("⚙️ Migrating: {table}.{column}...");
+                sqlx::query(&format!("ALTER TABLE {table} ADD COLUMN {column} {ty}"))
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+
         Ok(())
     }
 
