@@ -1417,7 +1417,12 @@ pub async fn report_graphs(
         _ => return err(400, "unit must be week, month or year"),
     };
     let tz = crate::server::scrobbles::user_tz_for(&state, user.user_id).await;
-    let gap = state.db.session_gap(user.user_id).await.unwrap_or(crate::sittings::DEFAULT_GAP_SECS);
+    let gap = state
+        .db
+        .session_gap(user.user_id)
+        .await
+        .or_warn("report graphs: session gap")
+        .unwrap_or(crate::sittings::DEFAULT_GAP_SECS);
     let Some((start, before)) = crate::graphs::period_bounds(&q.key, tz).filter(|_| shape_ok)
     else {
         return err(400, format!("{} is not a {} key", q.key, q.unit));

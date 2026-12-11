@@ -1432,7 +1432,12 @@ pub async fn stats_graphs(
     };
     let capped = rows.len() as i64 >= state.analytics_row_cap;
     let tz = user_tz(&state, user.user_id).await;
-    let gap = state.db.session_gap(user.user_id).await.unwrap_or(crate::sittings::DEFAULT_GAP_SECS);
+    let gap = state
+        .db
+        .session_gap(user.user_id)
+        .await
+        .or_warn("graphs: session gap")
+        .unwrap_or(crate::sittings::DEFAULT_GAP_SECS);
     let now = chrono::Utc::now().timestamp();
     // Synchronous work over the whole history: off the async workers, for the
     // reason `reports` gives — four of them on a Pi.

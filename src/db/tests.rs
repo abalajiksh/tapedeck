@@ -15236,3 +15236,43 @@ async fn a_portrait_miss_waits_and_lets_the_next_artist_through() {
     let later = db.artists_without_images(uid, 5, now + 86_400).await.unwrap();
     assert!(later.contains(&"Often".to_string()), "{later:?}");
 }
+
+/// A sitting that crosses an hour line settles, and stays settled: the two
+/// hours' marks used to re-mark each other for ever, because the sitting lies
+/// wholly inside one stretch while neither hour does. Found by settling the
+/// household export (2026-12-11).
+#[tokio::test]
+async fn a_sitting_across_an_hour_line_settles_once() {
+    let db = testdb().await;
+    let uid = db.create_user("wes", None, "x", "user").await.unwrap();
+    let h = 479_170u64 * 3600;
+    // Three listens either side of the hour line, a fourth 38 minutes on.
+    for (i, (ts, dur)) in
+        [(h - 116, 201u64), (h + 86, 216), (h + 301, 216), (h + 2_816, 216)].iter().enumerate()
+    {
+        let mut p = play(&format!("t{i}"), "A", *ts);
+        p.duration = Some(*dur);
+        db.save_scrobble(
+            uid,
+            &p,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            ListenDisposition::LIVE,
+        )
+        .await
+        .unwrap();
+    }
+    db.settle_sessions_now(uid).await.unwrap();
+    assert_eq!(db.unsettled_session_hours(uid).await.unwrap(), 0);
+    // A second look finds nothing to do, and marks nothing.
+    db.mark_session_hours(uid, &[(h - 116) as i64]).await.unwrap();
+    db.settle_sessions(uid, 200, None).await.unwrap();
+    assert_eq!(db.unsettled_session_hours(uid).await.unwrap(), 0, "the hours re-marked each other");
+    let s = db.list_sessions(uid, 50, 0).await.unwrap();
+    assert_eq!(s.iter().map(|s| s.track_count).collect::<Vec<_>>(), vec![1, 3]);
+}

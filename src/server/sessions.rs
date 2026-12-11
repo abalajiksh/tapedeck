@@ -624,8 +624,18 @@ async fn rebuild_status(
     if job.state == "running" {
         match state.db.unsettled_session_hours(user.user_id).await {
             Ok(0) => {
-                let listed = state.db.count_sessions(user.user_id).await.unwrap_or(0);
-                let linked = state.db.linked_listens(user.user_id).await.unwrap_or(0);
+                let listed = state
+                    .db
+                    .count_sessions(user.user_id)
+                    .await
+                    .or_warn("rebuild: count")
+                    .unwrap_or(0);
+                let linked = state
+                    .db
+                    .linked_listens(user.user_id)
+                    .await
+                    .or_warn("rebuild: linked")
+                    .unwrap_or(0);
                 job.state = "done".into();
                 job.sessions = listed as u64;
                 job.listens = linked as u64;

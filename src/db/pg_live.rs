@@ -2007,14 +2007,16 @@ mod tests {
         drop(db);
     }
 
-    /// Three listens a few minutes apart are one session of three. The
-    /// extension wrote `MAX(ended_at, ?)`, SQLite's two-argument MAX, which
-    /// Postgres refuses; ingest dropped the error, so every listen after a
-    /// session's first was left in none (#129).
+    /// Derived sessions on Postgres (#102), end to end: the plpgsql trigger marks
+    /// every write, the settler groups three listens a few minutes apart into
+    /// one session of three (#129 was every listen after a session's first left
+    /// in none), a late listen lands where it was played, merge and split are
+    /// edge marks that outlive a change of gap and keep names, and a delete that
+    /// empties a session removes it.
     #[tokio::test]
     #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
-    async fn a_session_grows_past_its_first_track() {
-        let url = fresh("session_grows").await;
+    async fn sessions_are_derived_and_settle_on_postgres() {
+        let url = fresh("sessions_derived").await;
         let db = Database::new(&url, Arc::new(SecretBox::test_key()))
             .await
             .unwrap_or_else(die("Database::new"));
@@ -2022,44 +2024,95 @@ mod tests {
             .setup_admin("tester", None, "not-a-real-hash")
             .await
             .unwrap_or_else(die("setup_admin"));
+        let save = |title: &str, ts: i64| {
+            let mut p = crate::models::Play::new(
+                title.into(),
+                "Aphex Twin".into(),
+                ts as u64,
+                format!("pg-s-{ts}"),
+                "test".into(),
+            );
+            p.duration = Some(200);
+            p
+        };
         let start = 1_760_000_000_i64;
-        let mut ids = Vec::new();
         for i in 0..3 {
-            let id = db
-                .assign_session(
-                    uid,
-                    start + i * 240,
-                    200,
-                    None,
-                    None,
-                    Some(80.0),
-                    "active",
-                    1800,
-                    None,
-                )
+            let p = save(&format!("t{i}"), start + i * 240);
+            db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
                 .await
-                .unwrap_or_else(die("assign_session"));
-            ids.push(id);
+                .unwrap_or_else(die("save_scrobble"));
         }
-        assert!(ids.iter().all(|id| *id == ids[0]), "one session, got {ids:?}");
-        let (count, ended): (i64, i64) =
-            sqlx::query_as("SELECT track_count, ended_at FROM sessions WHERE id = $1")
-                .bind(ids[0])
+        let marked: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM session_dirty WHERE user_id = $1")
+                .bind(uid)
                 .fetch_one(&db.pool)
                 .await
-                .unwrap_or_else(die("read session"));
-        assert_eq!(count, 3);
-        assert_eq!(ended, start + 480 + 200, "ended_at is the last listen's end");
-        // An earlier listen arriving late never moves the end backwards.
-        db.assign_session(uid, start + 10, 30, None, None, None, "active", 1800, None)
+                .unwrap_or_else(die("read marks"));
+        assert!(marked > 0, "the trigger marked the hours written");
+
+        db.settle_sessions_now(uid).await.unwrap_or_else(die("settle"));
+        let s = db.list_sessions(uid, 50, 0).await.unwrap_or_else(die("list_sessions"));
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].track_count, 3);
+        assert_eq!(s[0].ended_at, Some(start + 480 + 200), "ended_at is the last listen's end");
+        assert_eq!(db.unsettled_session_hours(uid).await.unwrap_or_else(die("unsettled")), 0);
+        let first = s[0].id;
+
+        // A second sitting two hours on, then a late listen inside the first.
+        for (title, ts) in [("u0", start + 7200), ("u1", start + 7400), ("late", start + 100)] {
+            let p = save(title, ts);
+            db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+                .await
+                .unwrap_or_else(die("save_scrobble"));
+        }
+        db.settle_sessions_now(uid).await.unwrap_or_else(die("settle"));
+        let s = db.list_sessions(uid, 50, 0).await.unwrap_or_else(die("list_sessions"));
+        assert_eq!(s.iter().map(|s| s.track_count).collect::<Vec<_>>(), vec![2, 4]);
+        assert_eq!(s[1].id, first, "the late listen joined the sitting it was played in");
+        let second = s[0].id;
+
+        // Name the first, merge, then regroup by a day: still one, still named.
+        db.set_session_title(uid, first, Some("Morning"))
             .await
-            .unwrap_or_else(die("assign_session, late"));
-        let (ended,): (i64,) = sqlx::query_as("SELECT ended_at FROM sessions WHERE id = $1")
-            .bind(ids[0])
+            .unwrap_or_else(die("set_session_title"));
+        let merged = db
+            .merge_sessions(uid, &[first, second])
+            .await
+            .unwrap_or_else(die("merge_sessions"))
+            .expect("both are the caller's");
+        assert_eq!(merged, first);
+        db.rebuild_sessions(uid, 600).await.unwrap_or_else(die("rebuild_sessions"));
+        let s = db.list_sessions(uid, 50, 0).await.unwrap_or_else(die("list_sessions"));
+        assert_eq!(s.len(), 1, "the join outlives a smaller gap");
+        assert_eq!(s[0].title.as_deref(), Some("Morning"));
+        assert_eq!(s[0].track_count, 6);
+
+        // Split at the second sitting's first listen, then delete what was split off.
+        let listens =
+            db.session_scrobbles(uid, first).await.unwrap_or_else(die("session_scrobbles"));
+        let tail = db
+            .split_session(uid, first, listens[4].id)
+            .await
+            .unwrap_or_else(die("split_session"))
+            .expect("a split mid-session");
+        assert_eq!(db.list_sessions(uid, 50, 0).await.unwrap_or_else(die("list")).len(), 2);
+        for l in &listens[4..] {
+            db.delete_scrobble(uid, l.id).await.unwrap_or_else(die("delete_scrobble"));
+        }
+        db.settle_sessions_now(uid).await.unwrap_or_else(die("settle"));
+        let s = db.list_sessions(uid, 50, 0).await.unwrap_or_else(die("list_sessions"));
+        assert_eq!(s.len(), 1);
+        assert!(s.iter().all(|s| s.id != tail), "the emptied session is gone");
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE id = $1")
+            .bind(tail)
             .fetch_one(&db.pool)
             .await
-            .unwrap_or_else(die("read session"));
-        assert_eq!(ended, start + 480 + 200);
+            .unwrap_or_else(die("read sessions"));
+        assert_eq!(left, 0);
+
+        // The gap preview reads the same history.
+        let rows = db.session_preview_rows(uid).await.unwrap_or_else(die("session_preview_rows"));
+        assert_eq!(rows.len(), 4);
         drop(db);
     }
 

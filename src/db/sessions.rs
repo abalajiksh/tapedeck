@@ -81,15 +81,38 @@ pub struct Settled {
     pub more: bool,
 }
 
-/// One planned stretch: what to write, and which marks that write settles.
+/// One planned stretch of timeline.
+///
+/// The stretches of one pass **tile**: each older one is clipped at the left
+/// edge of the newer one, which is a real boundary, so no listen is planned
+/// twice. Two stretches for neighbouring hours would otherwise both hold the
+/// sitting that crosses the hour line.
 struct Plan {
     /// Timestamps the stretch covers, `[left, right)`. Infinite at the ends of a
     /// history.
     left: i64,
     right: i64,
     groups: Vec<PlannedGroup>,
-    /// The `(hour, seq)` marks this plan settles.
-    consumes: Vec<(i64, i64)>,
+}
+
+/// Whether the stretches together cover `[a, b)`.
+fn covered(plans: &[Plan], a: i64, b: i64) -> bool {
+    let mut spans: Vec<(i64, i64)> = plans.iter().map(|p| (p.left, p.right)).collect();
+    spans.sort_unstable();
+    let mut reach: Option<(i64, i64)> = None;
+    for (l, r) in spans {
+        reach = match reach {
+            Some((cl, cr)) if l <= cr => Some((cl, cr.max(r))),
+            Some((cl, cr)) if cl <= a && b <= cr => return true,
+            _ => Some((l, r)),
+        };
+    }
+    reach.is_some_and(|(cl, cr)| cl <= a && b <= cr)
+}
+
+/// The start and end of an hour mark, saturating at the ends of time.
+fn hour_span(hour: i64) -> (i64, i64) {
+    (hour.saturating_mul(3600), hour.saturating_add(1).saturating_mul(3600))
 }
 
 struct PlannedGroup {
@@ -261,9 +284,10 @@ impl Database {
             .await
     }
 
-    /// Settle until nothing is marked. For edits that answer with the result,
-    /// for `rebuild_sessions`, and for tests; the background loop takes one
-    /// batch at a time instead.
+    /// Settle until nothing is marked: for tests and `rebuild_sessions`. The
+    /// background loop takes one batch at a time instead, and an edit settles
+    /// only its own hours (`settle_session_hours`).
+    #[cfg(test)]
     pub async fn settle_sessions_now(&self, user_id: i64) -> Result<Settled, sqlx::Error> {
         let mut total = Settled::default();
         loop {
@@ -339,34 +363,30 @@ impl Database {
         };
 
         let mut plans: Vec<Plan> = Vec::new();
-        let mut consumed: HashSet<i64> = HashSet::new();
         let mut moving = 0usize;
         let mut done = Settled::default();
 
         for &(hour, _) in &marks {
-            if consumed.contains(&hour) || only.is_some_and(|o| !o.contains(&hour)) {
+            if only.is_some_and(|o| !o.contains(&hour)) {
                 continue;
             }
-            let mut plan = self.plan_stretch(user_id, hour, gap, bounds, &marks).await?;
-            if plans.iter().any(|p| p.left < plan.right && plan.left < p.right) {
-                // Overlaps a stretch already planned from the same snapshot.
-                // Write what is planned, then plan this one again from what that
-                // wrote, so no sitting is created twice.
-                let w = self.write_plans(user_id, std::mem::take(&mut plans)).await?;
-                done.hours += w.0;
-                done.moved += w.1;
-                moving = 0;
-                plan = self.plan_stretch(user_id, hour, gap, bounds, &marks).await?;
+            let (a, b) = hour_span(hour);
+            if covered(&plans, a, b) {
+                continue;
             }
-            consumed.extend(plan.consumes.iter().map(|(h, _)| *h));
+            // Marks are newest first, so the last stretch planned has the
+            // smallest left edge: clip at it.
+            let clip = plans.last().map(|p| p.left);
+            let plan = self.plan_stretch(user_id, hour, gap, bounds, clip).await?;
             moving += plan.groups.iter().map(|g| g.moving.len()).sum::<usize>();
+            let everything = plan.left == i64::MIN && plan.right == i64::MAX;
             plans.push(plan);
-            if moving >= budget {
+            if moving >= budget || everything {
                 break;
             }
         }
         if !plans.is_empty() {
-            let w = self.write_plans(user_id, plans).await?;
+            let w = self.write_plans(user_id, plans, &marks).await?;
             done.hours += w.0;
             done.moved += w.1;
         }
@@ -381,25 +401,11 @@ impl Database {
         hour: i64,
         gap: i64,
         bounds: Option<(i64, i64)>,
-        marks: &[(i64, i64)],
+        clip: Option<i64>,
     ) -> Result<Plan, sqlx::Error> {
-        let consumes = |left: i64, right: i64| -> Vec<(i64, i64)> {
-            marks
-                .iter()
-                .copied()
-                .filter(|&(h, _)| {
-                    h.saturating_mul(3600) >= left && (h + 1).saturating_mul(3600) <= right
-                })
-                .collect()
-        };
         let Some((first_ts, last_ts)) = bounds else {
             // No listens at all: every mark is settled by clearing what is left.
-            return Ok(Plan {
-                left: i64::MIN,
-                right: i64::MAX,
-                groups: Vec::new(),
-                consumes: marks.to_vec(),
-            });
+            return Ok(Plan { left: i64::MIN, right: i64::MAX, groups: Vec::new() });
         };
 
         let (a, b) = (hour * 3600, hour * 3600 + 3600);
@@ -422,13 +428,17 @@ impl Database {
                 .collect();
             let opening = sittings::opens(&listens, gap);
             let n = listens.len();
+            // A boundary is a timestamp, so one shared with the listen before it
+            // (a cut or a device change in the same second) cannot be one.
+            let edge =
+                |i: usize| opening[i].is_some() && (i == 0 || listens[i - 1].ts < listens[i].ts);
 
             // The last real boundary at or before the hour.
             let left = (0..n)
                 .rev()
                 .find(|&i| {
                     listens[i].ts <= a
-                        && opening[i].is_some()
+                        && edge(i)
                         && sittings::certain(&listens, &opening, i, lo, covers_start, gap)
                 })
                 .or_else(|| {
@@ -440,7 +450,7 @@ impl Database {
             };
             // The first boundary after it. Everything from the left boundary on
             // is far enough inside the window to be certain.
-            let right = (i_l + 1..n).find(|&i| listens[i].ts >= b && opening[i].is_some());
+            let right = (i_l + 1..n).find(|&i| listens[i].ts >= b && edge(i));
             let i_r = match right {
                 Some(i) => i,
                 None if covers_end => n,
@@ -449,16 +459,27 @@ impl Database {
                     continue;
                 }
             };
+            // Stop where the newer stretch of this pass begins: its left edge is
+            // a real boundary, and what lies beyond it is planned already.
+            let (i_r, clipped) = match clip {
+                Some(c) if i_r == n || listens[i_r].ts > c => {
+                    ((i_l..n).find(|&i| listens[i].ts >= c).unwrap_or(n), true)
+                }
+                _ => (i_r, false),
+            };
 
             let left_ts =
                 if (i_l == 0 && covers_start) || n == 0 { i64::MIN } else { listens[i_l].ts };
-            let right_ts = if i_r == n { i64::MAX } else { listens[i_r].ts };
+            let right_ts = match clip {
+                Some(c) if clipped => c,
+                _ if i_r == n => i64::MAX,
+                _ => listens[i_r].ts,
+            };
             if n == 0 || i_l >= i_r {
                 return Ok(Plan {
                     left: left_ts,
-                    right: right_ts,
+                    right: right_ts.max(left_ts),
                     groups: Vec::new(),
-                    consumes: consumes(left_ts, right_ts),
                 });
             }
 
@@ -488,12 +509,7 @@ impl Database {
                     }
                 })
                 .collect();
-            return Ok(Plan {
-                left: left_ts,
-                right: right_ts,
-                groups,
-                consumes: consumes(left_ts, right_ts),
-            });
+            return Ok(Plan { left: left_ts, right: right_ts, groups });
         }
     }
 
@@ -565,6 +581,7 @@ impl Database {
         &self,
         user_id: i64,
         plans: Vec<Plan>,
+        marks: &[(i64, i64)],
     ) -> Result<(usize, usize), sqlx::Error> {
         let mut tx = crate::db::begin_write(&self.pool).await?;
         // Two Tapedecks on one Postgres database settle one user at a time.
@@ -596,21 +613,23 @@ impl Database {
                         .await?;
                         sid
                     }
-                    None => sqlx::query_scalar(&crate::sql!(
+                    None => {
+                        sqlx::query_scalar(&crate::sql!(
                         "INSERT INTO sessions (user_id, device_id, chain_id, started_at, ended_at,
                                 track_count, total_duration, listening_context, uuid, updated_at)
                              VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?) RETURNING id"
                     ))
-                    .bind(user_id)
-                    .bind(g.device_id)
-                    .bind(g.chain_id)
-                    .bind(g.started_at)
-                    .bind(g.started_at)
-                    .bind(g.context.as_deref().unwrap_or("unknown"))
-                    .bind(new_uuid())
-                    .bind(now)
-                    .fetch_one(&mut *tx)
-                    .await?,
+                        .bind(user_id)
+                        .bind(g.device_id)
+                        .bind(g.chain_id)
+                        .bind(g.started_at)
+                        .bind(g.started_at)
+                        .bind(g.context.as_deref().unwrap_or("unknown"))
+                        .bind(new_uuid())
+                        .bind(now)
+                        .fetch_one(&mut *tx)
+                        .await?
+                    }
                 };
                 touched.insert(sid);
                 // A sitting that lost to the elder hands over its name and notes
@@ -692,25 +711,30 @@ impl Database {
             }
         }
 
-        // A sitting touched here that still has listens outside every stretch
-        // written reached across a boundary that is real now. Mark those hours,
-        // so the next pass gives them a sitting of their own.
+        // A sitting touched here that still has a listen outside every stretch
+        // written reached across a boundary that is real now. Mark that
+        // listen's hour, so the next pass gives it a sitting of its own.
+        //
+        // By the listen's own time, not by its hour: a sitting that crosses an
+        // hour line lies wholly inside one stretch while neither hour is wholly
+        // inside it, and judging by hours had the two hours re-marking each
+        // other for ever.
+        let mut remark: HashSet<i64> = HashSet::new();
         for sid in &touched {
-            let outside: Vec<i64> = sqlx::query_scalar(&crate::sql!(
-                "SELECT DISTINCT timestamp / 3600 FROM scrobbles
-                  WHERE session_id = ? AND skipped = FALSE"
+            let times: Vec<i64> = sqlx::query_scalar(&crate::sql!(
+                "SELECT timestamp FROM scrobbles WHERE session_id = ? AND skipped = FALSE"
             ))
             .bind(sid)
             .fetch_all(&mut *tx)
             .await?;
-            for h in outside {
-                let inside = plans.iter().any(|p| {
-                    h.saturating_mul(3600) >= p.left && (h + 1).saturating_mul(3600) <= p.right
-                });
-                if !inside {
-                    Self::mark_hour_on(&mut *tx, user_id, h).await?;
+            for ts in times {
+                if !plans.iter().any(|p| p.left <= ts && ts < p.right) {
+                    remark.insert(ts.div_euclid(3600));
                 }
             }
+        }
+        for h in remark {
+            Self::mark_hour_on(&mut *tx, user_id, h).await?;
         }
 
         if plans.iter().any(|p| p.left == i64::MIN && p.right == i64::MAX && p.groups.is_empty()) {
@@ -728,8 +752,11 @@ impl Database {
             Self::recompute_session_on(&mut tx, *sid).await?;
         }
 
-        for plan in &plans {
-            for (hour, seq) in &plan.consumes {
+        // Compare-and-delete: a mark whose counter moved since it was read
+        // stays, and the next pass looks again.
+        for (hour, seq) in marks {
+            let (a, b) = hour_span(*hour);
+            if covered(&plans, a, b) {
                 let res = sqlx::query(&crate::sql!(
                     "DELETE FROM session_dirty WHERE user_id = ? AND hour = ? AND seq = ?"
                 ))
@@ -910,7 +937,8 @@ impl Database {
     /// **No longer destructive.** Hand edits are marks on edges and names stay
     /// on the sitting that opens with the same listen, so nothing the user did
     /// is lost. The background settler makes this unnecessary in normal use; it
-    /// remains for `POST /api/v1/sessions/rebuild` and for tests.
+    /// remains for tests; `POST /api/v1/sessions/rebuild` only marks.
+    #[cfg(test)]
     pub async fn rebuild_sessions(
         &self,
         user_id: i64,
@@ -942,13 +970,14 @@ impl Database {
     }
 
     /// Everything the gap preview reads: every listen in play order with its
-    /// marks, and the title and artist of those in the last `recent_from`
-    /// seconds for the examples.
+    /// mark, title and artist.
     pub async fn session_preview_rows(
         &self,
         user_id: i64,
     ) -> Result<Vec<(Listen, String, String)>, sqlx::Error> {
-        let rows: Vec<(i64, i64, Option<i64>, Option<i64>, Option<i64>, Option<String>, String, String)> =
+        type PreviewRow =
+            (i64, i64, Option<i64>, Option<i64>, Option<i64>, Option<String>, String, String);
+        let rows: Vec<PreviewRow> =
             sqlx::query_as(&crate::sql!(
                 "SELECT s.id, s.timestamp, s.duration, s.device_id, s.session_id, e.kind, s.title, s.artist
                    FROM scrobbles s

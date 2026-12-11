@@ -2369,8 +2369,45 @@ export interface Session {
 	chain_variant_name: string | null;
 	device_id: number | null;
 	device_name: string | null;
+	/** Sessions from before v0.138.0 only: the token that opened them. */
 	token_id: number | null;
 	token_name: string | null;
+	/** The clients its listens came from, `"; "`-joined, first seen first. */
+	clients: string | null;
+}
+
+/** What one session gap makes of a history. */
+export interface GapShape {
+	gap_seconds: number;
+	sessions: number;
+	median_listens: number;
+	longest_listens: number;
+	/** Breaks within five minutes of the gap, either way. */
+	fragile_breaks: number;
+}
+
+export interface GapListen { title: string; artist: string; at: number }
+
+/** A session the previewed gap would split, or two it would join. */
+export interface GapChange {
+	kind: 'split' | 'join';
+	pause_seconds: number;
+	before: GapListen;
+	after: GapListen;
+	from: number;
+	to: number;
+	listens: number;
+	named: string | null;
+}
+
+export interface GapPreview {
+	current: GapShape;
+	preview: GapShape;
+	suggestion: { gap_seconds: number; clear: boolean; depth: number; pauses: number } | null;
+	verdict: string;
+	changes: GapChange[];
+	changes_recent: number;
+	named: string[];
 }
 
 export interface ReleaseCandidate { mbid: string; plays: number }
@@ -4479,13 +4516,28 @@ class TapedeckAPI {
 	}
 
 	// ── Sessions ──
-	async getSessions(limit = 50, offset = 0): Promise<{ sessions: Session[]; count: number; total: number }> {
+	/** `settling`: some listens are still being grouped in the background —
+	 *  just after a change of gap, an import or a burst of listens. */
+	async getSessions(limit = 50, offset = 0): Promise<{
+		sessions: Session[];
+		count: number;
+		total: number;
+		settling: boolean;
+		waiting_hours: number;
+	}> {
 		return this.get(`/api/v1/sessions?limit=${limit}&offset=${offset}`);
+	}
+	/** What a session gap would make of the history, beside the current one.
+	 *  Reads only; saving the gap is `putPreferences({ session_gap_secs })`. */
+	async getGapPreview(gap_seconds?: number): Promise<GapPreview> {
+		return this.get(`/api/v1/sessions/gap-preview${gap_seconds ? `?gap_seconds=${gap_seconds}` : ''}`);
 	}
 	async getSession(id: number): Promise<{ session: Session; scrobbles: Scrobble[] }> {
 		return this.get(`/api/v1/sessions/${id}`);
 	}
-	/** Two or more ids; the earliest survives and absorbs the rest. */
+	/** Two or more ids; the earliest survives and absorbs the rest — and any
+	 *  session lying between them, since a session is contiguous. Remembered
+	 *  as a join, so it survives a later change of gap. */
 	async mergeSessions(ids: number[]): Promise<{ session: Session }> {
 		return this.post('/api/v1/sessions/merge', { ids });
 	}
@@ -4493,8 +4545,9 @@ class TapedeckAPI {
 	async splitSession(id: number, at_scrobble_id: number): Promise<{ session: Session; new_session: Session }> {
 		return this.post(`/api/v1/sessions/${id}/split`, { at_scrobble_id });
 	}
-	/** Regroup every listen from scratch. Discards manual merges and splits. */
-	/** Start a regroup. Returns a job id to poll — the work runs in the
+	/** Regroup the whole history by a gap, saving it as the preference. Keeps
+	 *  merges, splits and names. Rarely needed: changing `session_gap_secs`
+	 *  regroups by itself. Start a regroup. Returns a job id to poll — the work runs in the
 	 *  background because on a real history it ran past a reverse proxy's
 	 *  origin timeout, and the browser got a 524 while the rebuild carried on
 	 *  unseen. A 409 means one is already running and carries its id. */
