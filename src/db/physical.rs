@@ -1404,8 +1404,12 @@ impl Database {
         // Pass one: the candidates. One scan, no subquery.
         let rows: Vec<(String, String, String, Option<String>, i64)> =
             sqlx::query_as(&crate::sql!(&format!(
+                // MAX: one spelling of the group, as `notes` takes it. A bare
+                // column outside the GROUP BY is SQLite's leniency; Postgres
+                // refuses the query, and the backfill read that as nothing to
+                // do, so it fetched no words there at all (#147).
                 "SELECT LOWER(TRIM(title)) || CHAR(31) || LOWER(TRIM(artist)) AS k,
-                    title, artist, MAX(album) AS album, COUNT(*) AS plays
+                    MAX(title) AS title, MAX(artist) AS artist, MAX(album) AS album, COUNT(*) AS plays
                FROM scrobbles
               WHERE {}
               GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
@@ -1837,7 +1841,7 @@ impl Database {
         limit: i64,
     ) -> Result<Vec<(String, String, Option<String>)>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
-            "SELECT title, artist, MAX(album) FROM scrobbles
+            "SELECT MAX(title), MAX(artist), MAX(album) FROM scrobbles
               WHERE mbid_recording IS NULL AND skipped = FALSE
               GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
               ORDER BY MAX(timestamp) DESC

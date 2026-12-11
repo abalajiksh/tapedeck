@@ -273,7 +273,7 @@ impl Database {
         let mut keys: HashSet<String> = HashSet::new();
         for (kind, name_col) in [("recording", "title"), ("release", "album")] {
             let rows: Vec<(String, String)> = sqlx::query_as(&crate::sql!(&format!(
-                "SELECT artist, {name_col} FROM scrobbles
+                "SELECT MAX(artist), MAX({name_col}) FROM scrobbles
                   WHERE user_id = ? AND skipped = FALSE
                     AND {name_col} IS NOT NULL AND TRIM({name_col}) != ''
                     AND TRIM(artist) != ''
@@ -288,7 +288,7 @@ impl Database {
             }
         }
         let artists: Vec<(String,)> = sqlx::query_as(&crate::sql!(
-            "SELECT artist FROM scrobbles
+            "SELECT MAX(artist) FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE AND TRIM(artist) != ''
               GROUP BY LOWER(TRIM(artist))"
         ))

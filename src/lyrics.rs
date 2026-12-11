@@ -874,14 +874,17 @@ impl LyricsClient {
                FROM lyrics_cache WHERE found = 1 AND track_key IN ({holes})"
         );
         let stmt = crate::sql!(&sql);
-        let mut q = sqlx::query_as::<_, (String, i64, i64)>(&stmt);
+        // `has_words` is a comparison: a BOOLEAN on Postgres, 0 or 1 on
+        // SQLite, and `bool` reads both. Read as a number, Postgres refused
+        // the row and every track looked unasked there (#147).
+        let mut q = sqlx::query_as::<_, (String, i64, bool)>(&stmt);
         for k in &keys {
             q = q.bind(k);
         }
         for (key, instrumental, has_words) in q.fetch_all(&self.pool).await.unwrap_or_default() {
             if instrumental != 0 {
                 out.insert(key, "instrumental");
-            } else if has_words != 0 {
+            } else if has_words {
                 out.insert(key, "words");
             }
         }
