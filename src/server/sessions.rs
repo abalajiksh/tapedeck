@@ -33,7 +33,7 @@ use super::auth::{AuthUser, ReadAuth};
 use super::models::ErrorResponse;
 use super::AppState;
 use crate::db::{ScrobbleRecord, SessionRow};
-use crate::openapi::{BadRequest, NotFound, Unauthorized};
+use crate::openapi::{BadRequest, Forbidden, NotFound, Unauthorized};
 use utoipa::{IntoParams, ToSchema};
 
 fn err(code: StatusCode, msg: impl Into<String>) -> axum::response::Response {
@@ -769,6 +769,7 @@ pub struct GapPreview {
         (status = 200, description = "OK.", body = GapPreview),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
     )
 )]
 async fn gap_preview(
