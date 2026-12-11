@@ -1164,6 +1164,8 @@ pub struct Database {
     /// Encrypts the credential blobs Tapedeck must keep replayable. Held here so
     /// ciphertext never escapes this module — callers pass and receive plaintext.
     secrets: Arc<SecretBox>,
+    /// The session settler's nudge and lock (`db::sessions`).
+    settle: sessions::SettleState,
 }
 
 /// What moving a listen in time actually did, and what it could not do.
@@ -1184,17 +1186,16 @@ pub struct TimeEdit {
     /// that did not say this would be letting somebody believe they had
     /// corrected a public record they had not.
     pub already_forwarded: i64,
-    /// Sessions whose aggregates were recomputed to match.
+    /// Sessions the moved listens were in. They are regrouped before the
+    /// answer is sent.
     pub sessions_touched: i64,
-    /// Whether a moved listen now sits far enough from its session's
-    /// neighbours that the *grouping* is stale.
+    /// Always `false` since v0.138.0.
     ///
-    /// The aggregates are fixed here; the grouping is not, and deliberately.
-    /// Sessions are stored rather than computed (which is what lets a manual
-    /// merge survive), `sessions.uuid` is what a handed-over sitting points at,
-    /// and re-grouping silently on a metadata edit would move an identity
-    /// somebody else is holding a reference to. So this reports, and Rebuild
-    /// remains a thing the user asks for.
+    /// It used to say a moved listen had left its session's grouping stale,
+    /// because regrouping was a destructive rebuild the user had to ask for.
+    /// Sittings are derived now (#102) — hand edits and names survive any
+    /// regroup — so a time edit regroups its own stretch and nothing is left
+    /// stale. Kept so clients reading it do not break.
     pub grouping_stale: bool,
 }
 
@@ -1217,16 +1218,6 @@ pub const PLEX_HISTORY_PREFIX: &str = "plex-hist-";
 /// this, a stored row cannot still have been playing. A bound for the index
 /// range only; each candidate is held to its own length.
 const LONGEST_PLAY_SECS: i64 = 4 * 3600;
-
-/// The silence that ends a session.
-///
-/// Was written out as a bare `1800` at both call sites. It is named here
-/// because `shift_listen_times` has to ask the same question in a third place
-/// — whether moving a listen has left its session holding a gap it was grouped
-/// to exclude — and three copies of a rule about what counts as contiguous
-/// listening is how two of them come to disagree. A rebuild still takes it as
-/// a parameter, which is the honest place for it: changing it means regrouping.
-pub const SESSION_GAP_SECS: i64 = 1800;
 
 /// How far either side of a skip to look for the tracks that bracketed it.
 ///
@@ -1255,17 +1246,11 @@ pub struct SkipRow {
     pub after: Option<(String, String)>,
 }
 
-/// How many listen ids one `UPDATE … WHERE id IN (…)` carries during a session
-/// rebuild. Comfortably under SQLite's parameter limit, and large enough that a
-/// 49k-listen history is about a hundred statements rather than 49,000.
+/// How many listen ids one `UPDATE … WHERE id IN (…)` carries when the session
+/// settler moves listens. Comfortably under SQLite's parameter limit, and large
+/// enough that a 49k-listen regroup is about a hundred statements rather than
+/// 49,000.
 const SESSION_LINK_CHUNK: usize = 500;
-
-/// How many sessions a rebuild writes before letting go of the write lock.
-const SESSION_REBUILD_BATCH: usize = 200;
-
-/// How long a rebuild leaves the write lock free between batches. SQLite's busy
-/// handler sleeps at most 100 ms between tries, so anyone waiting gets a turn.
-const SESSION_REBUILD_PAUSE: Duration = Duration::from_millis(120);
 
 /// How many track keys one duration lookup may bind at a time.
 ///
@@ -1817,7 +1802,7 @@ impl Database {
     pub async fn new(database_url: &str, secrets: Arc<SecretBox>) -> Result<Self, sqlx::Error> {
         check_database_url(database_url)?;
         let pool = Self::connect(database_url).await?;
-        let db = Self { pool, secrets };
+        let db = Self { pool, secrets, settle: Default::default() };
         // The current shape, then walking an existing database up to it, then
         // the indexes over whatever those two produced. `indexes()` is last
         // because it names columns `migrate()` may only just have added — see
@@ -1825,6 +1810,7 @@ impl Database {
         db.init().await?;
         db.migrate().await?;
         db.indexes().await?;
+        db.session_triggers().await?;
         db.encrypt_legacy_credentials().await?;
         db.plan_stats().await;
         Ok(db)
@@ -3018,10 +3004,14 @@ pub struct SessionRow {
     pub chain_variant_name: Option<String>,
     pub device_id: Option<i64>,
     pub device_name: Option<String>,
-    /// The API token the listens were submitted with. A change of token
-    /// starts a new session.
+    /// The API token that opened the session, for sessions from before
+    /// v0.138.0. A listen never recorded its token, so a sitting grouped since
+    /// then has none: read `clients` instead.
     pub token_id: Option<i64>,
     pub token_name: Option<String>,
+    /// The clients its listens came from, `"; "`-joined in the order they first
+    /// appear, e.g. `Plex; Pano Scrobbler`.
+    pub clients: Option<String>,
 }
 
 /// How recent a Shared Spool play must be for accepting it to relay it onward.
@@ -3987,6 +3977,8 @@ mod migrate;
 pub(crate) mod migrations;
 mod notes;
 mod patch;
+mod sessions;
+pub use sessions::spawn_settler;
 mod physical;
 mod pictures;
 pub use pictures::{ArtistPicture, NewArtistPicture};

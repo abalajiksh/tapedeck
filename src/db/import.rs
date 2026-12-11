@@ -286,53 +286,87 @@ impl Database {
         let mut conn = self.pool.acquire().await?;
         fill_blanks(&mut conn, id, play, provenance).await
     }
-    /// Judge a Spotify play again by Spotify's rule, on the row as it now
-    /// stands. Returns whether its skip flag changed.
-    ///
-    /// The same play arrives through two doors — Spotify's own export, and a
-    /// ListenBrainz archive it was relayed through — and the copies merge.
-    /// Each door judged the play when it arrived, on what *it* knew: the
-    /// Spotify export often has no track length (it knows one only for a
-    /// track that played to the end somewhere in it) and falls back on the
-    /// thirty-second floor, while the relayed copy brings the length and the
-    /// half-or-four-minutes rule. The merge filled the length in but kept the
-    /// first copy's verdict, so the import order decided 428 plays of one
-    /// history (#107). Judging the merged row when the second copy supplied
-    /// the length gives both orders the answer the fuller facts give. Only
-    /// then: a row that already had its length was judged with it, and
-    /// judging it again on the whole seconds stored could flip a play that
-    /// sits within a second of half the track on a re-import.
-    async fn lacks_duration(&self, user_id: i64, id: i64) -> Result<bool, sqlx::Error> {
-        let n: i64 = sqlx::query_scalar(&crate::sql!(
-            "SELECT COUNT(*) FROM scrobbles WHERE id = ? AND user_id = ? AND duration IS NULL"
-        ))
-        .bind(id)
-        .bind(user_id)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(n > 0)
-    }
-    async fn rejudge_spotify_skip(&self, user_id: i64, id: i64) -> Result<bool, sqlx::Error> {
-        let row: Option<(Option<i64>, Option<i64>, bool)> = sqlx::query_as(&crate::sql!(
-            "SELECT listened_ms, duration, skipped FROM scrobbles
-             WHERE id = ? AND user_id = ? AND spotify_track_id IS NOT NULL"
-        ))
-        .bind(id)
-        .bind(user_id)
-        .fetch_optional(&self.pool)
-        .await?;
-        let Some((Some(heard), duration, skipped)) = row else { return Ok(false) };
-        let duration_ms = duration.filter(|d| *d > 0).map(|d| d as u64 * 1000);
-        let verdict = !crate::spotify::counts_as_listen(heard.max(0) as u64, duration_ms);
-        if verdict == skipped {
-            return Ok(false);
-        }
-        sqlx::query(&crate::sql!("UPDATE scrobbles SET skipped = ? WHERE id = ? AND user_id = ?"))
-            .bind(verdict)
+    /// What a held Spotify row knows that decides how a second copy of its
+    /// play merges in: how long was heard, its length, whether that length is
+    /// Spotify's own figure, and its verdict. `None` for any other row.
+    async fn spotify_held(
+        &self,
+        user_id: i64,
+        id: i64,
+    ) -> Result<Option<SpotifyHeld>, sqlx::Error> {
+        let row: Option<(Option<i64>, Option<i64>, bool, Option<String>)> =
+            sqlx::query_as(&crate::sql!(
+                "SELECT listened_ms, duration, skipped, additional_info FROM scrobbles
+                 WHERE id = ? AND user_id = ? AND spotify_track_id IS NOT NULL"
+            ))
             .bind(id)
             .bind(user_id)
-            .execute(&self.pool)
+            .fetch_optional(&self.pool)
             .await?;
+        Ok(row.map(|(heard, duration, skipped, info)| SpotifyHeld {
+            heard,
+            duration,
+            skipped,
+            // A relayed copy keeps the archive's `additional_info`, and with
+            // it Spotify's `duration_ms`: so does a row a relayed copy merged
+            // into, which takes the bag onto its blank.
+            reported_length: info
+                .and_then(|i| serde_json::from_str::<serde_json::Value>(&i).ok())
+                .and_then(|v| v["duration_ms"].as_u64())
+                .is_some_and(|ms| ms > 0),
+        }))
+    }
+    /// Settle a Spotify play once a second copy of it has merged in: its
+    /// length and its verdict. Returns whether the row changed.
+    ///
+    /// The same play arrives through two doors — Spotify's own export, and a
+    /// ListenBrainz archive it was relayed through — and each judged it when
+    /// it arrived, on what *it* knew of the track's length. The export knows a
+    /// length only by guessing it from plays that ran to the end, and has none
+    /// for a track that never did; the relayed copy has Spotify's own figure.
+    /// Merging kept the first copy's length and verdict, so the import order
+    /// decided 428 plays of one history (#107), and after a first fix still
+    /// 26 (a guess the relayed copy contradicts) plus 2 (re-judged on the
+    /// whole seconds stored rather than the milliseconds the other order
+    /// used). So, whichever copy came first:
+    ///
+    /// - Spotify's own length beats a guess, and replaces it. The one place a
+    ///   merge overwrites: the guess is ours, not something a source said.
+    /// - A length beats none.
+    /// - The verdict follows the length that won, in its exact milliseconds.
+    ///
+    /// Otherwise the row stays as it was judged: a guess does not move a
+    /// guess, and a row with Spotify's figure already has the best one.
+    async fn settle_spotify_play(
+        &self,
+        user_id: i64,
+        id: i64,
+        held: &SpotifyHeld,
+        play: &Play,
+        provenance: &ImportProvenance,
+    ) -> Result<bool, sqlx::Error> {
+        let Some(length) = provenance.spotify_length else { return Ok(false) };
+        let replaces = length.reported && !held.reported_length;
+        if !replaces && held.duration.is_some() {
+            return Ok(false);
+        }
+        let Some(heard) = held.heard.or(provenance.listened_ms) else { return Ok(false) };
+        let skipped = !crate::spotify::counts_as_listen(heard.max(0) as u64, Some(length.ms));
+        // The length that won, as this copy stores it: onto a blank that is
+        // what `fill_blanks` already wrote, over a guess it replaces it.
+        let duration = play.duration.map(|d| d as i64).or(held.duration);
+        if skipped == held.skipped && duration == held.duration {
+            return Ok(false);
+        }
+        sqlx::query(&crate::sql!(
+            "UPDATE scrobbles SET skipped = ?, duration = ? WHERE id = ? AND user_id = ?"
+        ))
+        .bind(skipped)
+        .bind(duration)
+        .bind(id)
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
         Ok(true)
     }
     /// Import a listen, keeping what the export knew about *where* it happened.
@@ -373,13 +407,35 @@ impl Database {
         let sent = play;
         let mut play = play.clone();
         let artist_display = normalise_credit(&mut play);
+        let mut held = self.existing_id(user_id, &play.source_id, &play.source_name).await?;
+        // Two plays of one track begun in the same second share a Spotify key.
+        // The row under it is this play only if it heard as much; otherwise
+        // this is the other play, under a key of its own, and the row under
+        // the plain key is not a copy of it for the fuzzy match either.
+        if let (Some(id), Some(track_id), Some(heard)) =
+            (held, provenance.spotify_track_id.as_deref(), provenance.listened_ms)
+        {
+            let other_play = self
+                .spotify_held(user_id, id)
+                .await?
+                .and_then(|h| h.heard)
+                .is_some_and(|h| h != heard);
+            if other_play {
+                claimed.insert(id);
+                play.source_id = crate::spotify::other_play_source_id(
+                    track_id,
+                    play.timestamp as i64,
+                    heard.max(0) as u64,
+                );
+                held = self.existing_id(user_id, &play.source_id, &play.source_name).await?;
+            }
+        }
         let play = &play;
         // A duplicate is no longer the end of it. The incoming copy may know
         // things the stored one never did — a ListenBrainz archive carries a
         // full `mbid_mapping` — and dropping it whole meant the enrichment
         // backfill later bought the same facts through a rate-limited search.
         // Nothing is ever overwritten; see `enrich_existing`.
-        let mut held = self.existing_id(user_id, &play.source_id, &play.source_name).await?;
         if held.is_none() {
             if let Some(previous) = provenance.previous_source_id.as_deref() {
                 // Every key an importer wrote before `ImportProvenance` existed
@@ -391,20 +447,24 @@ impl Database {
             held = self.import_fuzzy_match(user_id, sent, skipped, &provenance, claimed).await?;
         }
         if let Some(id) = held {
-            // Whether the held copy of a Spotify play lacks the length this one
-            // may bring; see `rejudge_spotify_skip`.
-            let lacked_length = provenance.spotify_track_id.is_some()
-                && play.duration.is_some()
-                && self.lacks_duration(user_id, id).await?;
+            // The held copy of a Spotify play as it was before this one
+            // merged in; see `settle_spotify_play`.
+            let spotify = match provenance.spotify_length {
+                Some(_) => self.spotify_held(user_id, id).await?,
+                None => None,
+            };
             let enriched = self.enrich_existing(id, play, &provenance).await?;
             // The format too, onto blanks only (#132).
             let formatted = match &provenance.quality {
                 Some(q) => self.fill_quality_blanks(user_id, id, q).await?,
                 None => false,
             };
-            // A Spotify play met through its second door is judged again on
-            // what the two copies know together (#107).
-            let rejudged = lacked_length && self.rejudge_spotify_skip(user_id, id).await?;
+            // A Spotify play met through its second door is settled on what
+            // the two copies know together (#107).
+            let rejudged = match &spotify {
+                Some(h) => self.settle_spotify_play(user_id, id, h, play, &provenance).await?,
+                None => false,
+            };
             return Ok(if enriched || formatted || rejudged {
                 ImportOutcome::Enriched
             } else {
@@ -539,6 +599,15 @@ impl Database {
         }
         Ok(None)
     }
+}
+
+/// A held Spotify row, as `Database::settle_spotify_play` needs it.
+#[derive(Debug)]
+struct SpotifyHeld {
+    heard: Option<i64>,
+    duration: Option<i64>,
+    skipped: bool,
+    reported_length: bool,
 }
 
 /// One column a duplicate may write onto the row already held.

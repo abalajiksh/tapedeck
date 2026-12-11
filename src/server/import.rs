@@ -941,26 +941,7 @@ async fn run_spotify_archive(
     let (mut skips, mut held) = (0usize, 0usize);
     let mut claimed = HashSet::new();
     for e in &parsed.entries {
-        let mut p = play(e.timestamp, e.title.clone(), e.artist.clone(), e.album.clone(), None);
-        p.source_id = crate::spotify::play_source_id(&e.track_id, e.timestamp);
-        p.source_name = crate::spotify::SOURCE_NAME.into();
-        p.duration = e.duration;
-
-        let provenance = ImportProvenance {
-            // "Spotify (android)" rather than a bare OS name: the row's client
-            // really was Spotify, and the platform is what distinguishes one of
-            // these listens from another.
-            submission_client: Some(match &e.platform {
-                Some(plat) => format!("Spotify ({plat})"),
-                None => "Spotify".into(),
-            }),
-            spotify_track_id: Some(e.track_id.clone()),
-            ended_at: Some(e.ended_at),
-            listened_ms: i64::try_from(e.ms_played).ok(),
-            client: crate::spotify::client_report(&e.track_id),
-            ..Default::default()
-        };
-
+        let (p, provenance) = spotify_listen(e);
         let outcome = db
             .import_listen_in_run(uid, &p, e.skipped, provenance, &mut claimed)
             .await
@@ -1494,13 +1475,45 @@ fn listen_to_play(l: &serde_json::Value) -> Option<ImportedListen> {
         p.source_id = crate::spotify::play_source_id(&track_id, start);
         p.source_name = crate::spotify::SOURCE_NAME.into();
         p.timestamp = start.max(0) as u64;
-        listen.skipped = !crate::spotify::counts_as_listen(ms_played, info["duration_ms"].as_u64());
+        // Spotify's own length for the track, which the export never has.
+        let length = info["duration_ms"].as_u64().filter(|ms| *ms > 0);
+        listen.skipped = !crate::spotify::counts_as_listen(ms_played, length);
+        listen.provenance.spotify_length =
+            length.map(|ms| crate::models::SpotifyLength { ms, reported: true });
         listen.provenance.submission_client = Some("Spotify".into());
         listen.provenance.spotify_track_id = Some(track_id);
         listen.provenance.ended_at = Some(ts);
         listen.provenance.listened_ms = i64::try_from(ms_played).ok();
     }
     Some(listen)
+}
+
+/// One play of a Spotify export, as the import stores it.
+fn spotify_listen(e: &crate::spotify::Entry) -> (crate::models::Play, ImportProvenance) {
+    let mut p = play(e.timestamp, e.title.clone(), e.artist.clone(), e.album.clone(), None);
+    p.source_id = crate::spotify::play_source_id(&e.track_id, e.timestamp);
+    p.source_name = crate::spotify::SOURCE_NAME.into();
+    p.duration = e.duration;
+
+    let provenance = ImportProvenance {
+        // "Spotify (android)" rather than a bare OS name: the row's client
+        // really was Spotify, and the platform is what distinguishes one of
+        // these listens from another.
+        submission_client: Some(match &e.platform {
+            Some(plat) => format!("Spotify ({plat})"),
+            None => "Spotify".into(),
+        }),
+        spotify_track_id: Some(e.track_id.clone()),
+        ended_at: Some(e.ended_at),
+        listened_ms: i64::try_from(e.ms_played).ok(),
+        client: crate::spotify::client_report(&e.track_id),
+        // The export's guess, never Spotify's own figure.
+        spotify_length: e
+            .duration_ms
+            .map(|ms| crate::models::SpotifyLength { ms, reported: false }),
+        ..Default::default()
+    };
+    (p, provenance)
 }
 
 /// The audio format a listen in Tapedeck's own export carries, field for
@@ -2654,16 +2667,7 @@ mod tests {
         assert!(!entry.skipped, "a minute, by the thirty-second floor");
 
         async fn from_spotify(db: &Database, uid: i64, e: &crate::spotify::Entry) {
-            let mut p = play(e.timestamp, e.title.clone(), e.artist.clone(), e.album.clone(), None);
-            p.source_id = crate::spotify::play_source_id(&e.track_id, e.timestamp);
-            p.source_name = crate::spotify::SOURCE_NAME.into();
-            p.duration = e.duration;
-            let provenance = ImportProvenance {
-                spotify_track_id: Some(e.track_id.clone()),
-                ended_at: Some(e.ended_at),
-                listened_ms: i64::try_from(e.ms_played).ok(),
-                ..Default::default()
-            };
+            let (p, provenance) = spotify_listen(e);
             db.import_listen_in_run(uid, &p, e.skipped, provenance, &mut HashSet::new())
                 .await
                 .unwrap();
@@ -2691,6 +2695,120 @@ mod tests {
                 vec![(true, Some(194))],
                 "{who}: one play, a skip by half-or-four-minutes"
             );
+        }
+    }
+
+    /// A Spotify export and a ListenBrainz archive relaying it, imported into
+    /// two fresh databases in the two orders, each file then imported again:
+    /// every row of each, oldest first. The second pass must change nothing.
+    #[cfg(not(feature = "postgres"))]
+    async fn both_orders(export: &str, archive: &str) -> [Vec<HeldRow>; 2] {
+        async fn from_export(db: &Database, uid: i64, export: &str) {
+            let mut claimed = HashSet::new();
+            for e in &crate::spotify::parse(&[export]).entries {
+                let (p, provenance) = spotify_listen(e);
+                db.import_listen_in_run(uid, &p, e.skipped, provenance, &mut claimed)
+                    .await
+                    .unwrap();
+            }
+        }
+        async fn from_archive(db: &Database, uid: i64, archive: &str) {
+            let mut claimed = HashSet::new();
+            for l in parse_listens(archive).unwrap() {
+                import_one(db, uid, &l, &mut claimed).await.unwrap();
+            }
+        }
+        let mut out: [Vec<HeldRow>; 2] = [Vec::new(), Vec::new()];
+        for (i, export_first) in [true, false].into_iter().enumerate() {
+            let (db, url) = scratch_db_at().await;
+            let uid = db.create_user("orders", None, "pw", "user").await.unwrap();
+            for _pass in 0..2 {
+                if export_first {
+                    from_export(&db, uid, export).await;
+                    from_archive(&db, uid, archive).await;
+                } else {
+                    from_archive(&db, uid, archive).await;
+                    from_export(&db, uid, export).await;
+                }
+                let rows = held_rows(&url).await;
+                if out[i].is_empty() {
+                    out[i] = rows;
+                } else {
+                    assert_eq!(rows, out[i], "imported again, export first: {export_first}");
+                }
+            }
+        }
+        out
+    }
+
+    /// #107, the guess: one cut-short play marked `trackdone` makes the
+    /// export guess the track is 0:30, so thirty seconds is a listen; the
+    /// relayed copy has Spotify's own 3:14, by which it is a skip. Spotify's
+    /// figure decides, and takes the guess's place, whichever came first.
+    #[cfg(not(feature = "postgres"))]
+    #[tokio::test]
+    async fn spotifys_own_length_beats_the_exports_guess_in_either_order() {
+        let export = SPOTIFY_ROW
+            .replace("191430", "30000")
+            .replace(r#""reason_end": "logout""#, r#""reason_end": "trackdone""#);
+        let archive = RELAYED_LINE.replace(r#""ms_played": 191430"#, r#""ms_played": 30000"#);
+        let e = &crate::spotify::parse(&[export.as_str()]).entries[0];
+        assert_eq!((e.duration, e.skipped), (Some(30), false), "the export's guess");
+
+        for (who, rows) in
+            ["export first", "archive first"].iter().zip(both_orders(&export, &archive).await)
+        {
+            let got: Vec<_> = rows.iter().map(|r| (r.skipped, r.duration, r.listened_ms)).collect();
+            assert_eq!(got, vec![(true, Some(194), Some(30000))], "{who}");
+        }
+    }
+
+    /// #107, the rounding: 97.1 s of a 194,480 ms track is under half of it,
+    /// though over half of the 194 whole seconds stored. The export knows no
+    /// length here, so the verdict comes from the relayed copy's figure, in
+    /// its milliseconds, whichever came first.
+    #[cfg(not(feature = "postgres"))]
+    #[tokio::test]
+    async fn a_merged_spotify_play_is_judged_in_milliseconds() {
+        let export = SPOTIFY_ROW.replace("191430", "97100");
+        let archive = RELAYED_LINE.replace(r#""ms_played": 191430"#, r#""ms_played": 97100"#);
+        let e = &crate::spotify::parse(&[export.as_str()]).entries[0];
+        assert_eq!((e.duration, e.skipped), (None, false), "no length: the thirty-second floor");
+
+        for (who, rows) in
+            ["export first", "archive first"].iter().zip(both_orders(&export, &archive).await)
+        {
+            let got: Vec<_> = rows.iter().map(|r| (r.skipped, r.duration)).collect();
+            assert_eq!(got, vec![(true, Some(194))], "{who}");
+        }
+    }
+
+    /// #107, the same second: a 0.2-second false start and the play after it
+    /// begin in one second, so they share the play's key. Both are kept, the
+    /// listen as a listen, and the relayed copy of the listen finds the
+    /// listen, whichever file came first.
+    #[cfg(not(feature = "postgres"))]
+    #[tokio::test]
+    async fn two_plays_begun_in_one_second_are_both_kept_in_either_order() {
+        let false_start = r#"{"ts": "2024-04-15T02:27:29Z", "platform": "android", "ms_played": 212,
+            "master_metadata_track_name": "La grenade", "master_metadata_album_artist_name": "Clara Luciani",
+            "master_metadata_album_album_name": "Sainte-Victoire",
+            "spotify_track_uri": "spotify:track:7ixCRBD0FZMRBeOBhTu2KD", "spotify_episode_uri": null,
+            "audiobook_uri": null, "reason_start": "playbtn", "reason_end": "endplay", "skipped": false}"#;
+        // The listen listed first, the false start after it: the order of
+        // the file must not decide which takes the key either.
+        let export = SPOTIFY_ROW.replacen("}]", &format!("}}, {false_start}]"), 1);
+        let parsed = crate::spotify::parse(&[export.as_str()]);
+        assert_eq!(parsed.duplicates, 0, "not one play listed twice");
+        let starts: Vec<_> = parsed.entries.iter().map(|e| (e.timestamp, e.ms_played)).collect();
+        assert_eq!(starts, vec![(1713148049, 212), (1713148049, 191430)]);
+
+        for (who, rows) in
+            ["export first", "archive first"].iter().zip(both_orders(&export, RELAYED_LINE).await)
+        {
+            let mut got: Vec<_> = rows.iter().map(|r| (r.skipped, r.listened_ms)).collect();
+            got.sort_by_key(|r| r.1);
+            assert_eq!(got, vec![(true, Some(212)), (false, Some(191430))], "{who}");
         }
     }
 }

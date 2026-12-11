@@ -87,7 +87,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.137.7
+  version: 0.138.0
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -1569,7 +1569,7 @@ paths:
           runs at ingest and never again, so a duplicate created here is one
           nothing will ever reconcile. Such a listen is skipped and is not
           counted in `moved`.
-        * **Sessions are recomputed** — their aggregates, not their grouping.
+        * **Sessions regroup** around the listens' old and new times before it answers.
 
         What it reports, because it cannot fix them:
 
@@ -1578,13 +1578,8 @@ paths:
           keeps the time it was sent with, permanently and silently. The edit is
           still right; a screen that did not say this would let somebody believe
           they had corrected a public record they had not.
-        * `grouping_stale` — whether a moved listen now sits further from its
-          session's neighbours than the gap those sessions were grouped by.
-          Sessions are stored rather than computed, which is what lets a manual
-          merge survive, and `sessions.uuid` is what a handed-over sitting
-          points at — so re-grouping silently on a time edit would move an
-          identity somebody else holds a reference to. Rebuild stays something
-          the user asks for.
+        * `grouping_stale` — always `false` since v0.138.0, when sessions became
+          derived and regroup by themselves (#102). Kept for older clients.
       operationId: bulk_set_time
       requestBody:
         content:
@@ -2805,10 +2800,14 @@ paths:
       - Sessions
       summary: Listening sessions.
       description: |-
-        Scope: `read` *(since v0.120)*. Contiguous listening with gaps under 30 minutes. A change
-        of submitting token also breaks a session — one token per app is how
-        people organise these, so "fooyin stopped, Pano started" is a different
-        setup even a minute later.
+        Scope: `read` *(since v0.120)*. Contiguous listening: a silence longer than your
+        session gap (30 minutes unless you chose another, `session_gap_secs` in
+        preferences) starts a new session, and so does a change of device when both
+        listens name theirs.
+
+        *(since v0.138.0)* Grouping happens in the background as listens arrive. A
+        listen can be without a session for a second or two, and for longer after a
+        change of gap; `settling` says when that is the case.
       operationId: list_sessions
       parameters:
       - name: limit
@@ -2927,6 +2926,12 @@ paths:
         anything else already refers to. Ownership is checked for every id
         before anything moves, so a merge naming someone else's session changes
         nothing rather than half-completing.
+
+        *(since v0.138.0)* A merge is remembered as a "join" between each pair of
+        listens from the first session's start to the last one's end, so it
+        survives any later change of gap. A session lying between the ones named
+        is folded in too: a session is contiguous. A folded session's name and
+        notes carry over where the survivor has none.
       operationId: merge
       requestBody:
         content:
@@ -2964,6 +2969,10 @@ paths:
         Splitting at the *first* listen is a no-op, not an error — it would
         leave one empty half, which is the session you already had. Aggregates
         are recomputed from the listens rather than adjusted arithmetically.
+
+        *(since v0.138.0)* A split is remembered as a "cut" before that listen, so
+        it survives any later change of gap. The first half keeps the session's
+        id, uuid, name and notes.
       operationId: split
       parameters:
       - name: id
@@ -3009,23 +3018,18 @@ paths:
     post:
       tags:
       - Sessions
-      summary: Start a regroup of every listen into sessions.
+      summary: Regroup every listen into sessions.
       description: |-
-        Session-only. **Destructive** — it rewrites the column that manual
-        merges and splits live in, discarding them. Exists for histories that
-        predate session linking, and for imports, which bypass the ingest path
-        entirely.
+        Session-only. Saves `gap_seconds` as your session gap and regroups the
+        whole history by it, in the background. **Not destructive** *(since
+        v0.138.0)*: merges and splits are remembered as marks between listens and
+        survive, and a session keeps its name, notes and uuid when it still opens
+        on the same listen.
 
-        *(since v0.70.2)* Runs in the **background** and answers `202` with a
-        `job_id`; poll `/api/v1/sessions/rebuild/{job_id}`. It used to do the
-        work inline, and on a real history that ran past a reverse proxy's
-        origin timeout — the browser got a 524 while the rebuild carried on
-        unseen, which is worse than failing outright for something destructive.
-
-        One rebuild per user at a time. A second request while one is running is
-        a **409** carrying the running `job_id`, so a client can attach to it
-        rather than starting a second pass that would clear the first's work
-        halfway through.
+        Rarely needed: listens are grouped as they arrive, and changing
+        `session_gap_secs` in preferences regroups by itself. Answers `202` with a
+        `job_id`; poll `/api/v1/sessions/rebuild/{job_id}`. One per user at a time —
+        a second request while one runs is a **409** carrying the running `job_id`.
       operationId: rebuild
       requestBody:
         content:
@@ -3045,7 +3049,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '409':
-          description: A rebuild is already running; the body carries its `job_id`.
+          description: A regroup is already running; the body carries its `job_id`.
           content:
             application/json:
               schema:
@@ -3062,12 +3066,11 @@ paths:
       description: |-
         Session-only, and scoped to the caller — an unknown id and someone
         else's are the same 404, so polling cannot be used to learn that a job
-        exists.
+        exists. `done` once no hour of your history is waiting to settle.
 
-        The registry is in memory, so a job is lost if the process restarts.
-        That is safe: the rebuild is written in batches, and every listen has a
-        session after each one. A process that dies partway leaves the older part
-        of the history regrouped and the rest as it was; start it again to finish.
+        The registry is in memory, so a job is lost if the process restarts. The
+        regroup is not: what is left to do is recorded in the database, and the
+        settler picks it up again on start.
       operationId: rebuild_status
       parameters:
       - name: job_id
@@ -3089,6 +3092,46 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/sessions/gap-preview:
+    get:
+      tags:
+      - Sessions
+      summary: Preview a session gap.
+      description: |-
+        Scope: `read` *(since v0.138.0)*. Reads only. Says what the gap would make
+        of your history — how many sessions, how long, how many breaks lie close to
+        the line — beside your current gap, with the newest sessions it would split
+        or join as examples, and where your own pauses suggest the gap goes.
+      operationId: gap_preview
+      parameters:
+      - name: gap_seconds
+        in: query
+        description: |-
+          The gap to preview, in seconds: 5 minutes to 4 hours. Your current gap
+          when absent.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          maximum: 14400
+          minimum: 300
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GapPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
   /api/v1/now-playing:
     get:
       tags:
@@ -19290,6 +19333,164 @@ components:
           description: |-
             This one carries variants of its own, so it cannot be the side that
             folds. Surfaced here rather than left for the fold to refuse.
+    GapChange:
+      type: object
+      description: A session the previewed gap would treat differently.
+      required:
+      - kind
+      - pause_seconds
+      - before
+      - after
+      - from
+      - to
+      - listens
+      properties:
+        kind:
+          type: string
+          description: |-
+            `split`: one of today's sessions would break in two here. `join`: two of
+            today's sessions would become one.
+        pause_seconds:
+          type: integer
+          format: int64
+          description: The pause, in seconds.
+        before:
+          $ref: '#/components/schemas/GapListen'
+          description: The last listen before the pause and the first after it.
+        after:
+          $ref: '#/components/schemas/GapListen'
+        from:
+          type: integer
+          format: int64
+          description: Today's session (for a split) or the span of both (for a join).
+        to:
+          type: integer
+          format: int64
+        listens:
+          type: integer
+          minimum: 0
+        named:
+          type:
+          - string
+          - 'null'
+          description: The name of a named session this touches.
+    GapListen:
+      type: object
+      description: One listen, for an example.
+      required:
+      - title
+      - artist
+      - at
+      properties:
+        title:
+          type: string
+        artist:
+          type: string
+        at:
+          type: integer
+          format: int64
+          description: Unix seconds.
+    GapPreview:
+      type: object
+      description: What a session gap would make of your history, before you choose it.
+      required:
+      - current
+      - preview
+      - verdict
+      - changes
+      - changes_recent
+      - named
+      properties:
+        current:
+          $ref: '#/components/schemas/GapShape'
+          description: Your gap now.
+        preview:
+          $ref: '#/components/schemas/GapShape'
+          description: The gap asked about.
+        suggestion:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/GapSuggestion'
+            description: From your own pauses. Absent with too little history to say.
+        verdict:
+          type: string
+          description: One plain sentence about the suggestion.
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/GapChange'
+          description: |-
+            The newest sessions the previewed gap would split or join, from the
+            last 90 days. At most eight.
+        changes_recent:
+          type: integer
+          description: How many splits and joins there would be in the last 90 days.
+          minimum: 0
+        named:
+          type: array
+          items:
+            type: string
+          description: Named sessions in your whole history the change would touch.
+    GapShape:
+      type: object
+      description: What one gap makes of your history.
+      required:
+      - gap_seconds
+      - sessions
+      - median_listens
+      - longest_listens
+      - fragile_breaks
+      properties:
+        gap_seconds:
+          type: integer
+          format: int64
+          description: Seconds.
+        sessions:
+          type: integer
+          minimum: 0
+        median_listens:
+          type: integer
+          description: Listens in the median session.
+          minimum: 0
+        longest_listens:
+          type: integer
+          description: Listens in the longest session.
+          minimum: 0
+        fragile_breaks:
+          type: integer
+          description: |-
+            Breaks between sessions that lie within five minutes of this gap either
+            way: the ones a small change of gap, or of a clock, would flip.
+          minimum: 0
+    GapSuggestion:
+      type: object
+      description: Where your own pauses suggest the gap goes.
+      required:
+      - gap_seconds
+      - clear
+      - depth
+      - pauses
+      properties:
+        gap_seconds:
+          type: integer
+          format: int64
+          description: Seconds, a whole number of minutes.
+        clear:
+          type: boolean
+          description: |-
+            Whether your history has a real break there. When false the suggestion
+            is only the shallowest point of a flat landscape, and the default is as
+            good as any.
+        depth:
+          type: number
+          format: double
+          description: |-
+            How common pauses of about that length are, relative to the typical
+            length between 10 and 90 minutes. Lower is a clearer break.
+        pauses:
+          type: integer
+          description: Pauses between 5 minutes and 6 hours the estimate was made from.
+          minimum: 0
     GearChain:
       type: object
       required:
@@ -25501,6 +25702,9 @@ components:
         lyrics_view:
           type: string
           description: '`original`, `romanized` or `both` — what the reader, deck strip and notes show for a lyric that is romanized. The web UI''s.'
+        session_gap_secs:
+          type: integer
+          description: Seconds of silence that start a new listening session, 300–14400. 1800 (30 minutes) when unset. Changing it regroups your history in the background; merges, splits, names and notes are kept. Preview a value first with `GET /api/v1/sessions/gap-preview`.
         theme:
           type: string
           description: '`light`, `dark` or `system`. The web UI''s.'
@@ -26658,7 +26862,7 @@ components:
           minimum: 0
     RebuildJob:
       type: object
-      description: One rebuild, as it runs.
+      description: One regroup, as it runs.
       required:
       - job_id
       - state
@@ -26675,12 +26879,12 @@ components:
         sessions:
           type: integer
           format: int64
-          description: Sessions written. Only meaningful once `state` is `done`.
+          description: Sessions there are now. Only meaningful once `state` is `done`.
           minimum: 0
         listens:
           type: integer
           format: int64
-          description: Listens regrouped. Only meaningful once `state` is `done`.
+          description: Listens in a session. Only meaningful once `state` is `done`.
           minimum: 0
         status:
           type: string
@@ -26698,14 +26902,14 @@ components:
           - 'null'
           format: int64
           description: |-
-            Gap in seconds that starts a new session: 1800 (the 30 minutes the live
-            assigner uses) by default, between a minute and a day.
-          default: 1800
-          maximum: 86400
-          minimum: 60
+            Seconds of silence that start a new session. Saved as your
+            `session_gap_secs` preference. Between 5 minutes and 4 hours; your
+            current gap when absent.
+          maximum: 14400
+          minimum: 300
     RebuildRunning:
       type: object
-      description: A rebuild is already running; attach to it.
+      description: A regroup is already running; attach to it.
       required:
       - code
       - error
@@ -26720,10 +26924,10 @@ components:
           type: string
         job_id:
           type: string
-          description: The running rebuild.
+          description: The running regroup.
     RebuildStarted:
       type: object
-      description: A rebuild, begun.
+      description: A regroup, begun.
       required:
       - job_id
       - state
@@ -28285,6 +28489,8 @@ components:
       - sessions
       - count
       - total
+      - settling
+      - waiting_hours
       properties:
         sessions:
           type: array
@@ -28298,6 +28504,16 @@ components:
           type: integer
           format: int64
           description: Sessions across every page.
+        settling:
+          type: boolean
+          description: |-
+            Whether some listens are still waiting for the background settler —
+            just after a change of gap, an import, or a burst of listens. The page
+            can say "grouping…" and look again in a moment.
+        waiting_hours:
+          type: integer
+          format: int64
+          description: Hours of history waiting to settle. Zero when `settling` is false.
     SessionRow:
       type: object
       description: |-
@@ -28395,12 +28611,20 @@ components:
           - 'null'
           format: int64
           description: |-
-            The API token the listens were submitted with. A change of token
-            starts a new session.
+            The API token that opened the session, for sessions from before
+            v0.138.0. A listen never recorded its token, so a sitting grouped since
+            then has none: read `clients` instead.
         token_name:
           type:
           - string
           - 'null'
+        clients:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The clients its listens came from, `"; "`-joined in the order they first
+            appear, e.g. `Plex; Pano Scrobbler`.
     Sessions:
       type: object
       required:
@@ -31703,19 +31927,19 @@ components:
         sessions_touched:
           type: integer
           format: int64
-          description: Sessions whose aggregates were recomputed to match.
+          description: |-
+            Sessions the moved listens were in. They are regrouped before the
+            answer is sent.
         grouping_stale:
           type: boolean
           description: |-
-            Whether a moved listen now sits far enough from its session's
-            neighbours that the *grouping* is stale.
+            Always `false` since v0.138.0.
 
-            The aggregates are fixed here; the grouping is not, and deliberately.
-            Sessions are stored rather than computed (which is what lets a manual
-            merge survive), `sessions.uuid` is what a handed-over sitting points at,
-            and re-grouping silently on a metadata edit would move an identity
-            somebody else is holding a reference to. So this reports, and Rebuild
-            remains a thing the user asks for.
+            It used to say a moved listen had left its session's grouping stale,
+            because regrouping was a destructive rebuild the user had to ask for.
+            Sittings are derived now (#102) — hand edits and names survive any
+            regroup — so a time edit regroups its own stretch and nothing is left
+            stale. Kept so clients reading it do not break.
     Timeline:
       type: object
       required:

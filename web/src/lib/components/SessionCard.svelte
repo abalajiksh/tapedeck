@@ -196,7 +196,7 @@
 					{/if}
 					{#if session.notes}· <span class="hasnote" title={session.notes}>noted</span>{/if}
 					{#if quality}· {quality}/100{/if}
-					{#if session.token_name}· {session.token_name}{/if}
+					{#if session.clients}· {session.clients}{:else if session.token_name}· {session.token_name}{/if}
 				</span>
 			</span>
 			<span class="ago">{timeAgo(session.started_at)}</span>

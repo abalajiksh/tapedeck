@@ -221,6 +221,8 @@ impl Database {
         for (table, column, ty) in [
             ("scrobbles", "refused_sinks", "TEXT"),
             ("spool_captures", "original_played_at", "BIGINT"),
+            // v0.138.0: the clients a sitting's listens came from (#102).
+            ("sessions", "clients", "TEXT"),
         ] {
             if !has_column(&self.pool, table, column).await? {
                 info!("⚙️ Migrating: {table}.{column}...");
@@ -1969,6 +1971,93 @@ impl Database {
                 .await;
         }
 
+        // ── The clients a sitting's listens came from (#102) ──
+        //
+        // Filled as the settler recomputes each sitting, which the first start
+        // of v0.138.0 does for every history.
+        if !has_column(&self.pool, "sessions", "clients").await {
+            info!("⚙️ Migrating: adding sessions.clients...");
+            let _ = sqlx::query("ALTER TABLE sessions ADD COLUMN clients TEXT")
+                .execute(&self.pool)
+                .await;
+        }
+
+        Ok(())
+    }
+}
+
+impl Database {
+    /// The triggers that mark which hours of a history need their sittings
+    /// settled (#102), one spelling per backend.
+    ///
+    /// Run after `init`, `migrate` and `indexes` on every start. `IF NOT
+    /// EXISTS` / `OR REPLACE` make that free, and running every time is what
+    /// puts them back after a SQLite table rebuild of `scrobbles`, which drops
+    /// a table's triggers with it.
+    ///
+    /// They fire on what grouping reads: a listen's time, length, skip flag,
+    /// device and owner. Each touch upserts `(user_id, hour)` in
+    /// `session_dirty` and bumps `seq`; an update marks the hour it left and
+    /// the hour it arrived in. They live in the writer's own transaction, so
+    /// nothing that changes a listen can forget to say so.
+    ///
+    /// Not in `schema.rs` and not through `run_ddl`: a SQLite trigger body
+    /// holds `;` inside `BEGIN … END`, which `dialect::statements` would cut,
+    /// and a plpgsql body is not SQLite's to parse. Each is sent whole.
+    pub(super) async fn session_triggers(&self) -> Result<(), sqlx::Error> {
+        #[cfg(not(feature = "postgres"))]
+        {
+            const MARK: &str = "INSERT INTO session_dirty (user_id, hour, seq) VALUES ({who}.user_id, {who}.timestamp / 3600, 1)
+                   ON CONFLICT (user_id, hour) DO UPDATE SET seq = session_dirty.seq + 1;";
+            let new = MARK.replace("{who}", "NEW");
+            let old = MARK.replace("{who}", "OLD");
+            for stmt in [
+                format!(
+                    "CREATE TRIGGER IF NOT EXISTS scrobbles_sittings_insert AFTER INSERT ON scrobbles
+                     BEGIN {new} END"
+                ),
+                format!(
+                    "CREATE TRIGGER IF NOT EXISTS scrobbles_sittings_delete AFTER DELETE ON scrobbles
+                     BEGIN {old} END"
+                ),
+                format!(
+                    "CREATE TRIGGER IF NOT EXISTS scrobbles_sittings_update
+                     AFTER UPDATE OF timestamp, duration, skipped, device_id, user_id ON scrobbles
+                     BEGIN {old} {new} END"
+                ),
+            ] {
+                sqlx::query(&stmt).execute(&self.pool).await?;
+            }
+        }
+        #[cfg(feature = "postgres")]
+        {
+            for stmt in [
+                "CREATE OR REPLACE FUNCTION tapedeck_mark_sittings() RETURNS trigger
+                 LANGUAGE plpgsql AS $$
+                 BEGIN
+                     IF TG_OP IN ('UPDATE', 'DELETE') THEN
+                         INSERT INTO session_dirty (user_id, hour, seq)
+                         VALUES (OLD.user_id, OLD.timestamp / 3600, 1)
+                         ON CONFLICT (user_id, hour) DO UPDATE SET seq = session_dirty.seq + 1;
+                     END IF;
+                     IF TG_OP IN ('INSERT', 'UPDATE') THEN
+                         INSERT INTO session_dirty (user_id, hour, seq)
+                         VALUES (NEW.user_id, NEW.timestamp / 3600, 1)
+                         ON CONFLICT (user_id, hour) DO UPDATE SET seq = session_dirty.seq + 1;
+                     END IF;
+                     RETURN NULL;
+                 END
+                 $$",
+                "CREATE OR REPLACE TRIGGER scrobbles_sittings_insert_delete
+                 AFTER INSERT OR DELETE ON scrobbles
+                 FOR EACH ROW EXECUTE FUNCTION tapedeck_mark_sittings()",
+                "CREATE OR REPLACE TRIGGER scrobbles_sittings_update
+                 AFTER UPDATE OF timestamp, duration, skipped, device_id, user_id ON scrobbles
+                 FOR EACH ROW EXECUTE FUNCTION tapedeck_mark_sittings()",
+            ] {
+                sqlx::query(stmt).execute(&self.pool).await?;
+            }
+        }
         Ok(())
     }
 }

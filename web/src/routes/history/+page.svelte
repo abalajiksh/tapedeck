@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 	import { lifetime } from '#lib/lifetime.js';
 	import { syncUrl } from '#lib/url.js';
 	import { api, lyricKey } from '#lib/api.js';
@@ -46,15 +46,31 @@
 	let merging = false;
 	$: mergeCount = mergePick.size;
 
-	async function loadSessions() {
+	// Sessions are grouped in the background (#102). While some hours of
+	// history still wait, the list says so and looks again on its own — a few
+	// seconds after a burst of listens, longer after a change of gap.
+	let settling = false;
+	let waitingHours = 0;
+	let settleTimer: ReturnType<typeof setTimeout> | undefined;
+	let settleLooks = 0;
+	async function loadSessions(again = false) {
+		if (!again) settleLooks = 0;
 		sessionsLoading = true;
 		try {
 			const res = await api.getSessions(SESS_PAGE, (sessPage - 1) * SESS_PAGE);
 			sessions = res.sessions;
 			sessTotal = res.total;
+			settling = res.settling;
+			waitingHours = res.waiting_hours;
 		} catch (e) { console.warn('sessions', e); }
 		sessionsLoading = false;
+		clearTimeout(settleTimer);
+		if (settling && groupBy === 'session' && settleLooks < 40) {
+			settleLooks += 1;
+			settleTimer = setTimeout(() => loadSessions(true), settleLooks < 5 ? 2000 : 6000);
+		}
 	}
+	onDestroy(() => clearTimeout(settleTimer));
 
 	function setGroupBy(g: 'day' | 'session') {
 		groupBy = g;
@@ -112,6 +128,18 @@
 
 	async function applyMerge() {
 		if (mergePick.size < 2) return;
+		// A session is contiguous, so anything between the picked ones folds
+		// in too. Say so before it happens, naming what this page can see.
+		const picked = sessions.filter((x) => mergePick.has(x.id));
+		if (picked.length === mergePick.size) {
+			const from = Math.min(...picked.map((x) => x.started_at));
+			const to = Math.max(...picked.map((x) => x.started_at));
+			const between = sessions.filter((x) => !mergePick.has(x.id) && x.started_at > from && x.started_at < to);
+			if (between.length && !confirm(
+				`${between.length} other session${between.length === 1 ? ' lies' : 's lie'} between the ones you picked. ` +
+				'A session is one stretch of time, so ' + (between.length === 1 ? 'it' : 'they') + ' will be merged in too. Merge?'
+			)) return;
+		}
 		merging = true;
 		try {
 			await api.mergeSessions([...mergePick]);
@@ -251,8 +279,6 @@
 				bits.push(
 					`${r.already_forwarded} had already gone to Last.fm or ListenBrainz, and neither can be edited — their copy keeps the old time`
 				);
-			if (r.grouping_stale)
-				bits.push('sessions no longer match the gap they were grouped by — rebuild when you want them regrouped');
 			timeNotice = bits.join('. ') + '.';
 			// A full reload rather than patching the rows in place: moving a
 			// listen can reorder the list and change which day it falls under,
@@ -648,7 +674,7 @@
 		<div class="panel" style="position:sticky;top:0;z-index:30;border-radius:14px;padding:12px 16px;margin-bottom:16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--td-surface2);">
 			<span style="font-weight:600;font-size:14px;">{mergeCount} selected</span>
 			<span style="font-size:12.5px;color:var(--td-muted-2);">
-				They fold into the earliest one, keeping its identity.
+				They fold into the earliest one, keeping its identity — with any session in between.
 			</span>
 			<span style="flex:1;"></span>
 			<button class="btn btn-primary" on:click={applyMerge} disabled={mergeCount < 2 || merging}>
@@ -657,6 +683,11 @@
 		</div>
 	{/if}
 
+	{#if settling}
+		<p style="font-size:12.5px;color:var(--td-muted-2);margin:0 0 12px;">
+			Regrouping your sessions in the background ({waitingHours.toLocaleString()} hour{waitingHours === 1 ? '' : 's'} of history to go) — this list catches up by itself.
+		</p>
+	{/if}
 	{#if sessionsLoading && !sessions.length}
 		<div style="display:flex;justify-content:center;padding:60px;"><div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
 	{:else if sessions.length}
@@ -669,7 +700,7 @@
 				selectable={mergeMode}
 				selected={mergePick.has(sess.id)}
 				on:toggle={(e) => toggleMergePick(e.detail)}
-				on:changed={loadSessions}
+				on:changed={() => loadSessions()}
 			/>
 		{/each}
 		<Pager page={sessPage} size={SESS_PAGE} total={sessTotal} noun="sessions" busy={sessionsLoading} on:go={(e) => goSessPage(e.detail)} />

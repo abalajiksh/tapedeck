@@ -190,7 +190,7 @@ impl Database {
         limit: i64,
     ) -> Result<Vec<RediscoveryRow>, sqlx::Error> {
         let mut rows: Vec<RediscoveryRow> = sqlx::query_as(&crate::sql!(&format!(
-            "SELECT title AS name, artist, MAX(album) AS album, COUNT(*) AS plays,
+            "SELECT MAX(title) AS name, MAX(artist) AS artist, MAX(album) AS album, COUNT(*) AS plays,
                     MAX(timestamp) AS last_played,
                     {COVER_PICK} AS cover_pick
                FROM scrobbles
@@ -287,7 +287,7 @@ impl Database {
         limit: i64,
     ) -> Result<Vec<RediscoveryRow>, sqlx::Error> {
         let mut rows: Vec<RediscoveryRow> = sqlx::query_as(&crate::sql!(&format!(
-            "SELECT title AS name, artist, MAX(album) AS album, COUNT(*) AS plays,
+            "SELECT MAX(title) AS name, MAX(artist) AS artist, MAX(album) AS album, COUNT(*) AS plays,
                     MAX(timestamp) AS last_played,
                     {COVER_PICK} AS cover_pick
                FROM scrobbles
@@ -317,16 +317,12 @@ impl Database {
         limit: i64,
     ) -> Result<Vec<RediscoveryRow>, sqlx::Error> {
         let mut rows: Vec<RediscoveryRow> = sqlx::query_as(&crate::sql!(&format!(
-            "SELECT title AS name, artist, MAX(album) AS album, COUNT(*) AS plays,
+            "SELECT MAX(title) AS name, MAX(artist) AS artist, MAX(album) AS album, COUNT(*) AS plays,
                     MAX(timestamp) AS last_played,
                     {COVER_PICK} AS cover_pick
                FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE
-                AND STRFTIME('%Y', timestamp, 'unixepoch') <> STRFTIME('%Y', 'now')
-                AND ABS(
-                      CAST(STRFTIME('%j', timestamp, 'unixepoch') AS INTEGER)
-                    - CAST(STRFTIME('%j', 'now') AS INTEGER)
-                    ) <= 21
+                AND {SEASON}
               GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
               ORDER BY COUNT(*) DESC
               LIMIT ?"
@@ -383,7 +379,7 @@ impl Database {
         limit: i64,
     ) -> Result<Vec<RediscoveryRow>, sqlx::Error> {
         let mut rows: Vec<RediscoveryRow> = sqlx::query_as(&crate::sql!(&format!(
-            "SELECT title AS name, artist, MAX(album) AS album, COUNT(*) AS plays,
+            "SELECT MAX(title) AS name, MAX(artist) AS artist, MAX(album) AS album, COUNT(*) AS plays,
                     MAX(timestamp) AS last_played,
                     {COVER_PICK} AS cover_pick
                FROM scrobbles
@@ -391,9 +387,7 @@ impl Database {
               GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
              HAVING COUNT(*) >= 3
                 AND SUM(
-                      CASE WHEN CAST(STRFTIME('%H', timestamp + ?, 'unixepoch') AS INTEGER)
-                                 >= 0
-                            AND CAST(STRFTIME('%H', timestamp + ?, 'unixepoch') AS INTEGER) < 5
+                      CASE WHEN {HOUR_SHIFTED} >= 0 AND {HOUR_SHIFTED} < 5
                            THEN 1 ELSE 0 END
                     ) * 1.0 / COUNT(*) >= 0.7
               ORDER BY COUNT(*) DESC
@@ -419,7 +413,7 @@ impl Database {
         limit: i64,
     ) -> Result<Vec<RediscoveryRow>, sqlx::Error> {
         let mut rows: Vec<RediscoveryRow> = sqlx::query_as(&crate::sql!(&format!(
-            "SELECT title AS name, artist, MAX(album) AS album, COUNT(*) AS plays,
+            "SELECT MAX(title) AS name, MAX(artist) AS artist, MAX(album) AS album, COUNT(*) AS plays,
                     MAX(timestamp) AS last_played,
                     {COVER_PICK} AS cover_pick
                FROM scrobbles
@@ -775,3 +769,29 @@ impl Database {
         Ok((total.0, with_image.0))
     }
 }
+
+// Spelled once per backend, like `physical::period_of`: SQLite's `strftime`
+// does not exist on Postgres, and with it Rediscovery's seasonal and
+// late-night shelves failed there (found with #147). Both in UTC, as before.
+
+/// Played within three weeks of today's date, in an earlier year.
+#[cfg(not(feature = "postgres"))]
+const SEASON: &str = "STRFTIME('%Y', timestamp, 'unixepoch') <> STRFTIME('%Y', 'now')
+                AND ABS(
+                      CAST(STRFTIME('%j', timestamp, 'unixepoch') AS INTEGER)
+                    - CAST(STRFTIME('%j', 'now') AS INTEGER)
+                    ) <= 21";
+#[cfg(feature = "postgres")]
+const SEASON: &str = "EXTRACT(YEAR FROM to_timestamp(timestamp) AT TIME ZONE 'UTC')
+                    <> EXTRACT(YEAR FROM now() AT TIME ZONE 'UTC')
+                AND ABS(
+                      EXTRACT(DOY FROM to_timestamp(timestamp) AT TIME ZONE 'UTC')
+                    - EXTRACT(DOY FROM now() AT TIME ZONE 'UTC')
+                    ) <= 21";
+
+/// The hour of a listen moved by a bound offset in seconds: the listener's
+/// zone, for "late at night".
+#[cfg(not(feature = "postgres"))]
+const HOUR_SHIFTED: &str = "CAST(STRFTIME('%H', timestamp + ?, 'unixepoch') AS INTEGER)";
+#[cfg(feature = "postgres")]
+const HOUR_SHIFTED: &str = "EXTRACT(HOUR FROM to_timestamp(timestamp + ?) AT TIME ZONE 'UTC')";

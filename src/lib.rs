@@ -43,6 +43,7 @@ mod rockbox;
 mod romanize;
 mod server;
 mod sinks;
+mod sittings;
 mod sources;
 mod spotify;
 mod tidal;

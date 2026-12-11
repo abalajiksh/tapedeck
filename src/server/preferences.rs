@@ -120,6 +120,16 @@ impl utoipa::PartialSchema for Preferences {
                 prop(Type::String, "`original`, `romanized` or `both` — what the reader, deck strip and notes show for a lyric that is romanized. The web UI's."),
             )
             .property(
+                "session_gap_secs",
+                prop(
+                    Type::Integer,
+                    "Seconds of silence that start a new listening session, 300–14400. 1800 (30 \
+                     minutes) when unset. Changing it regroups your history in the background; \
+                     merges, splits, names and notes are kept. Preview a value first with \
+                     `GET /api/v1/sessions/gap-preview`.",
+                ),
+            )
+            .property(
                 "theme",
                 prop(Type::String, "`light`, `dark` or `system`. The web UI's."),
             )
@@ -280,8 +290,42 @@ async fn put_preferences(
             }
         }
     }
+    // The session gap groups the whole history: in range, and a change marks
+    // every hour for the settler to regroup in the background (#102).
+    let mut regroup = false;
+    if let Some(v) = body.get("session_gap_secs") {
+        use crate::sittings::{MAX_GAP_SECS, MIN_GAP_SECS};
+        let Some(g) = v.as_i64().filter(|g| (MIN_GAP_SECS..=MAX_GAP_SECS).contains(g)) else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse {
+                    code: 400,
+                    error: format!(
+                        "session_gap_secs is a whole number of seconds from {MIN_GAP_SECS} to {MAX_GAP_SECS}"
+                    ),
+                }),
+            )
+                .into_response();
+        };
+        let current = state
+            .db
+            .session_gap(user.user_id)
+            .await
+            .or_warn("put_preferences: session_gap")
+            .unwrap_or(crate::sittings::DEFAULT_GAP_SECS);
+        regroup = current != g;
+    }
     match state.db.merge_preferences(user.user_id, &body).await {
-        Ok(prefs) => (StatusCode::OK, Json(prefs)).into_response(),
+        Ok(prefs) => {
+            if regroup {
+                state
+                    .db
+                    .mark_all_sessions(user.user_id)
+                    .await
+                    .or_warn("put_preferences: regroup sessions");
+            }
+            (StatusCode::OK, Json(prefs)).into_response()
+        }
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ErrorResponse { code: 500, error: e.to_string() }),

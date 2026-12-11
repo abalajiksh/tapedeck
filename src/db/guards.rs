@@ -166,12 +166,9 @@ const EXEMPT: &[(&str, &str)] = &[
     ("sparse_columns", "reads the blanks of a listen already matched by identity, to merge into"),
     ("get_all_scrobbles", "the backup: it must carry everything, skips included"),
     (
-        "rejudge_spotify_skip",
-        "decides whether one merged Spotify row is a skip, by id: it has to see the row either way (#107)",
-    ),
-    (
-        "lacks_duration",
-        "reads whether one row, by id, has a length yet; a skip or not, it is the same question",
+        "spotify_held",
+        "reads one held Spotify row by id, to settle a second copy of its play onto it: \
+                                a skip or not, it is the same row (#107)",
     ),
     (
         "export_page",
@@ -188,9 +185,9 @@ const EXEMPT: &[(&str, &str)] = &[
     ("recompute_session_on", "recomputes a session's aggregates from its own rows"),
     ("session_scrobbles", "one session's listens by session_id"),
     (
-        "session_has_a_gap",
-        "one session's listens by session_id, to ask whether a \
-                          time edit has left the stored grouping stale",
+        "split_session",
+        "the session one listen was put in by a split, read back by id; the \
+                          listen was checked to be in the session's (skip-free) listens",
     ),
     // ── Editing a listen, which is about the row and not about listening ──
     (

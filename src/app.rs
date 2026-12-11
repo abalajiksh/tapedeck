@@ -179,6 +179,16 @@ pub async fn build(
     // edits from the UI. Startup only migrates the old server-wide Plex row.
     crate::db::migrations::migrate_global_plex(&db, &config.plex).await?;
 
+    // ── Sessions ──
+    // Every history not yet grouped by the current rules is marked for the
+    // settler, which `run` starts beside the engine (#102). Only marks: the
+    // regroup itself happens in the background, after the server answers.
+    match db.adopt_session_grouping().await {
+        Ok(0) => {}
+        Ok(n) => info!("🧵 Regrouping the sessions of {n} user(s) in the background"),
+        Err(e) => warn!("🧵 Could not mark histories for regrouping: {e}"),
+    }
+
     // ── Sinks ──
     // There are no server-wide sinks: every listen forwards only to the
     // accounts its own user connected (Settings → Scrobble Connections), built
@@ -270,8 +280,11 @@ impl App {
     where
         F: Future<Output = ()> + Send + 'static,
     {
-        let App { router, mut engine, addr, .. } = self;
+        let App { router, db, mut engine, addr } = self;
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+
+        // ── Session settler (background) ── keeps every listen in its sitting.
+        let settler = crate::db::spawn_settler(db, shutdown_rx.clone());
 
         // ── HTTP server (background task; drains in-flight requests on shutdown) ──
         let server_task = tokio::spawn(async move {
@@ -301,5 +314,6 @@ impl App {
         // signals shutdown.
         engine.run(shutdown_rx).await;
         let _ = server_task.await;
+        let _ = settler.await;
     }
 }

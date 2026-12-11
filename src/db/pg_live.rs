@@ -2007,14 +2007,16 @@ mod tests {
         drop(db);
     }
 
-    /// Three listens a few minutes apart are one session of three. The
-    /// extension wrote `MAX(ended_at, ?)`, SQLite's two-argument MAX, which
-    /// Postgres refuses; ingest dropped the error, so every listen after a
-    /// session's first was left in none (#129).
+    /// Derived sessions on Postgres (#102), end to end: the plpgsql trigger marks
+    /// every write, the settler groups three listens a few minutes apart into
+    /// one session of three (#129 was every listen after a session's first left
+    /// in none), a late listen lands where it was played, merge and split are
+    /// edge marks that outlive a change of gap and keep names, and a delete that
+    /// empties a session removes it.
     #[tokio::test]
     #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
-    async fn a_session_grows_past_its_first_track() {
-        let url = fresh("session_grows").await;
+    async fn sessions_are_derived_and_settle_on_postgres() {
+        let url = fresh("sessions_derived").await;
         let db = Database::new(&url, Arc::new(SecretBox::test_key()))
             .await
             .unwrap_or_else(die("Database::new"));
@@ -2022,44 +2024,95 @@ mod tests {
             .setup_admin("tester", None, "not-a-real-hash")
             .await
             .unwrap_or_else(die("setup_admin"));
+        let save = |title: &str, ts: i64| {
+            let mut p = crate::models::Play::new(
+                title.into(),
+                "Aphex Twin".into(),
+                ts as u64,
+                format!("pg-s-{ts}"),
+                "test".into(),
+            );
+            p.duration = Some(200);
+            p
+        };
         let start = 1_760_000_000_i64;
-        let mut ids = Vec::new();
         for i in 0..3 {
-            let id = db
-                .assign_session(
-                    uid,
-                    start + i * 240,
-                    200,
-                    None,
-                    None,
-                    Some(80.0),
-                    "active",
-                    1800,
-                    None,
-                )
+            let p = save(&format!("t{i}"), start + i * 240);
+            db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
                 .await
-                .unwrap_or_else(die("assign_session"));
-            ids.push(id);
+                .unwrap_or_else(die("save_scrobble"));
         }
-        assert!(ids.iter().all(|id| *id == ids[0]), "one session, got {ids:?}");
-        let (count, ended): (i64, i64) =
-            sqlx::query_as("SELECT track_count, ended_at FROM sessions WHERE id = $1")
-                .bind(ids[0])
+        let marked: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM session_dirty WHERE user_id = $1")
+                .bind(uid)
                 .fetch_one(&db.pool)
                 .await
-                .unwrap_or_else(die("read session"));
-        assert_eq!(count, 3);
-        assert_eq!(ended, start + 480 + 200, "ended_at is the last listen's end");
-        // An earlier listen arriving late never moves the end backwards.
-        db.assign_session(uid, start + 10, 30, None, None, None, "active", 1800, None)
+                .unwrap_or_else(die("read marks"));
+        assert!(marked > 0, "the trigger marked the hours written");
+
+        db.settle_sessions_now(uid).await.unwrap_or_else(die("settle"));
+        let s = db.list_sessions(uid, 50, 0).await.unwrap_or_else(die("list_sessions"));
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].track_count, 3);
+        assert_eq!(s[0].ended_at, Some(start + 480 + 200), "ended_at is the last listen's end");
+        assert_eq!(db.unsettled_session_hours(uid).await.unwrap_or_else(die("unsettled")), 0);
+        let first = s[0].id;
+
+        // A second sitting two hours on, then a late listen inside the first.
+        for (title, ts) in [("u0", start + 7200), ("u1", start + 7400), ("late", start + 100)] {
+            let p = save(title, ts);
+            db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+                .await
+                .unwrap_or_else(die("save_scrobble"));
+        }
+        db.settle_sessions_now(uid).await.unwrap_or_else(die("settle"));
+        let s = db.list_sessions(uid, 50, 0).await.unwrap_or_else(die("list_sessions"));
+        assert_eq!(s.iter().map(|s| s.track_count).collect::<Vec<_>>(), vec![2, 4]);
+        assert_eq!(s[1].id, first, "the late listen joined the sitting it was played in");
+        let second = s[0].id;
+
+        // Name the first, merge, then regroup by a day: still one, still named.
+        db.set_session_title(uid, first, Some("Morning"))
             .await
-            .unwrap_or_else(die("assign_session, late"));
-        let (ended,): (i64,) = sqlx::query_as("SELECT ended_at FROM sessions WHERE id = $1")
-            .bind(ids[0])
+            .unwrap_or_else(die("set_session_title"));
+        let merged = db
+            .merge_sessions(uid, &[first, second])
+            .await
+            .unwrap_or_else(die("merge_sessions"))
+            .expect("both are the caller's");
+        assert_eq!(merged, first);
+        db.rebuild_sessions(uid, 600).await.unwrap_or_else(die("rebuild_sessions"));
+        let s = db.list_sessions(uid, 50, 0).await.unwrap_or_else(die("list_sessions"));
+        assert_eq!(s.len(), 1, "the join outlives a smaller gap");
+        assert_eq!(s[0].title.as_deref(), Some("Morning"));
+        assert_eq!(s[0].track_count, 6);
+
+        // Split at the second sitting's first listen, then delete what was split off.
+        let listens =
+            db.session_scrobbles(uid, first).await.unwrap_or_else(die("session_scrobbles"));
+        let tail = db
+            .split_session(uid, first, listens[4].id)
+            .await
+            .unwrap_or_else(die("split_session"))
+            .expect("a split mid-session");
+        assert_eq!(db.list_sessions(uid, 50, 0).await.unwrap_or_else(die("list")).len(), 2);
+        for l in &listens[4..] {
+            db.delete_scrobble(uid, l.id).await.unwrap_or_else(die("delete_scrobble"));
+        }
+        db.settle_sessions_now(uid).await.unwrap_or_else(die("settle"));
+        let s = db.list_sessions(uid, 50, 0).await.unwrap_or_else(die("list_sessions"));
+        assert_eq!(s.len(), 1);
+        assert!(s.iter().all(|s| s.id != tail), "the emptied session is gone");
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE id = $1")
+            .bind(tail)
             .fetch_one(&db.pool)
             .await
-            .unwrap_or_else(die("read session"));
-        assert_eq!(ended, start + 480 + 200);
+            .unwrap_or_else(die("read sessions"));
+        assert_eq!(left, 0);
+
+        // The gap preview reads the same history.
+        let rows = db.session_preview_rows(uid).await.unwrap_or_else(die("session_preview_rows"));
+        assert_eq!(rows.len(), 4);
         drop(db);
     }
 
@@ -2116,6 +2169,203 @@ mod tests {
             .album_art_held(uid, "Somebody", "Nothing")
             .await
             .unwrap_or_else(die("album_art_held")));
+        drop(db);
+    }
+
+    /// #147: on Postgres only a track's first listen got its words. Every step
+    /// the lyrics backfill takes for two listens of two tracks, in order.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn the_lyrics_backfill_reaches_every_track_on_postgres() {
+        let url = fresh("lyrics_backfill").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        for (i, (title, artist)) in
+            [("Xtal", "Aphex Twin"), ("Windowlicker", "Aphex Twin")].iter().enumerate()
+        {
+            let mut play = crate::models::Play::new(
+                (*title).into(),
+                (*artist).into(),
+                1_700_000_000 + i as u64 * 600,
+                format!("pg-lyrics-{i}"),
+                "test".into(),
+            );
+            play.duration = Some(290);
+            db.save_scrobble(
+                uid,
+                &play,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap_or_else(die("save_scrobble"));
+        }
+
+        let wanting =
+            db.tracks_wanting_language(160).await.unwrap_or_else(die("tracks_wanting_language"));
+        let mut titles: Vec<&str> = wanting.iter().map(|c| c.title.as_str()).collect();
+        titles.sort();
+        assert_eq!(titles, ["Windowlicker", "Xtal"], "both tracks wait for words");
+        assert_eq!(db.count_tracks_wanting_language().await.unwrap_or_else(die("count")), 2);
+        let keys: Vec<String> = wanting.iter().map(|c| c.key.clone()).collect();
+        db.library_refs_for_tracks(&keys).await.unwrap_or_else(die("library_refs_for_tracks"));
+
+        let lyrics = crate::lyrics::LyricsClient::new(db.pool.clone())
+            .await
+            .unwrap_or_else(|e| panic!("LyricsClient::new: {e}"));
+        for c in &wanting {
+            lyrics
+                .set_words(&c.artist, &c.title, Some("one line\nanother"), None)
+                .await
+                .unwrap_or_else(die("set_words"));
+            db.set_track_language(&c.artist, &c.title, "en", "lyrics")
+                .await
+                .unwrap_or_else(die("set_track_language"));
+        }
+        let mut held = lyrics.keys_with_lyrics().await;
+        held.sort();
+        assert_eq!(held, ["aphex twin|windowlicker", "aphex twin|xtal"]);
+
+        // Every read of the stored words answers "nothing" on an error, so a
+        // type Postgres refuses would look like a track without words.
+        for c in &wanting {
+            let what = format!("{} - {}", c.artist, c.title);
+            assert!(
+                matches!(
+                    lyrics.cached(&c.artist, &c.title).await,
+                    Some(crate::lyrics::Found::Lyrics { .. })
+                ),
+                "cached: {what}"
+            );
+            assert!(
+                lyrics.words_for(uid, &c.artist, &c.title).await.is_some(),
+                "words_for: {what}"
+            );
+            assert!(lyrics.held(&c.artist, &c.title).await.is_some(), "held: {what}");
+            assert_eq!(
+                lyrics.source_of(&c.artist, &c.title).await.as_deref(),
+                Some("You"),
+                "source_of: {what}"
+            );
+        }
+        let tracks: Vec<(String, String)> =
+            wanting.iter().map(|c| (c.artist.clone(), c.title.clone())).collect();
+        assert_eq!(lyrics.states_for(&tracks).await.len(), 2, "states_for");
+        assert!(lyrics.coverage().await.is_some(), "coverage");
+        assert_eq!(
+            db.count_tracks_wanting_language().await.unwrap_or_else(die("count")),
+            0,
+            "both settled"
+        );
+
+        // A listener's own library words (#137) read back as theirs.
+        let other =
+            db.create_user("other", None, "x", "member").await.unwrap_or_else(die("create_user"));
+        lyrics
+            .remember_library(
+                other,
+                "Aphex Twin",
+                "Xtal",
+                Some("their own words".into()),
+                None,
+                "Jellyfin",
+            )
+            .await
+            .unwrap_or_else(die("remember_library"));
+        assert!(lyrics.library_settled(other, "Aphex Twin", "Xtal").await, "library_settled");
+        let theirs =
+            lyrics.words_for(other, "Aphex Twin", "Xtal").await.expect("words_for, library");
+        assert!(
+            matches!(theirs.whose, crate::lyrics::Whose::Own),
+            "their own library's words come first"
+        );
+        lyrics
+            .remember_library_miss(other, "Aphex Twin", "Windowlicker")
+            .await
+            .unwrap_or_else(die("library_miss"));
+        drop(db);
+    }
+
+    /// The same bare `title, artist` under `GROUP BY LOWER(TRIM(…))` that hid
+    /// every lyric on Postgres (#147), in the recording-MBID backfill and
+    /// every rediscovery shelf: each must run, and name the track it found.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn grouped_track_reads_run_on_postgres() {
+        let url = fresh("grouped_tracks").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        // Three plays a year ago, late at night, and one of another track.
+        for (i, title) in ["Xtal", "Xtal", "Xtal", "Ageispolis"].iter().enumerate() {
+            let play = crate::models::Play::new(
+                (*title).into(),
+                "Aphex Twin".into(),
+                1_700_000_000 + i as u64 * 600,
+                format!("pg-grouped-{i}"),
+                "test".into(),
+            );
+            db.save_scrobble(
+                uid,
+                &play,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap_or_else(die("save_scrobble"));
+        }
+        let names = |rows: Vec<crate::db::RediscoveryRow>| {
+            let mut n: Vec<String> = rows.into_iter().map(|r| r.name).collect();
+            n.sort();
+            n
+        };
+        let mbid = db
+            .tracks_needing_recording_mbid(10)
+            .await
+            .unwrap_or_else(die("tracks_needing_recording_mbid"));
+        assert_eq!(mbid.len(), 2, "tracks_needing_recording_mbid");
+        let now = 1_800_000_000;
+        assert_eq!(
+            names(
+                db.forgotten_favourites(uid, now, 10)
+                    .await
+                    .unwrap_or_else(die("forgotten_favourites"))
+            ),
+            ["Xtal"]
+        );
+        assert_eq!(
+            names(db.heard_once(uid, now, 10).await.unwrap_or_else(die("heard_once"))),
+            ["Ageispolis"]
+        );
+        db.seasonal(uid, 10).await.unwrap_or_else(die("seasonal"));
+        db.late_night(uid, 0, 10).await.unwrap_or_else(die("late_night"));
+        db.deep_cuts(uid, 10).await.unwrap_or_else(die("deep_cuts"));
+        // Loves from a media server's ratings are matched against the
+        // history grouped the same way.
+        db.apply_rating_loves(uid, crate::ratings::LoveRule::new(0.8, true), true)
+            .await
+            .unwrap_or_else(die("apply_rating_loves"));
         drop(db);
     }
 }

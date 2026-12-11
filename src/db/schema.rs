@@ -416,6 +416,54 @@ impl Database {
                 -- A note about the sitting itself, distinct from a liner note
                 -- about a record, e.g. a first listen on a new cartridge.
                 notes TEXT,
+                updated_at INTEGER,
+                -- The clients its listens came from, joined with semicolons in
+                -- order of first appearance. Recomputed with the aggregates.
+                clients TEXT
+            )",
+        )
+        .await?;
+
+        // ── Derived sittings (#102) ──
+        //
+        // `scrobbles.session_id` is a cache of a grouping derived from the
+        // listens' times, the user's gap and these hand edits; `db::sessions`
+        // keeps it in step. See design/0006-derived-sessions.md.
+        //
+        // A hand edit on the edge *before* a listen: `cut` opens a sitting
+        // there whatever the gap, `join` never does. No foreign key to
+        // `scrobbles` on purpose: a SQLite table rebuild of `scrobbles` drops
+        // the old table, and a cascading key would empty this one with it.
+        // The settler ignores a mark whose listen is gone, and
+        // `mark_all_sessions` clears them.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS session_edges (
+                scrobble_id INTEGER PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('cut', 'join')),
+                created_at INTEGER
+            )",
+        )
+        .await?;
+        // Hours whose sittings need settling. Written by the triggers on
+        // `scrobbles` in the same transaction as the change; `seq` is bumped on
+        // every touch so the settler deletes a mark only if nothing touched the
+        // hour while it worked.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS session_dirty (
+                user_id INTEGER NOT NULL,
+                hour INTEGER NOT NULL,
+                seq INTEGER NOT NULL DEFAULT 1,
+                PRIMARY KEY (user_id, hour)
+            )",
+        )
+        .await?;
+        // Which version of the grouping rules each history was last regrouped
+        // by (`db::sessions::GROUPING_VERSION`).
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS session_grouping (
+                user_id INTEGER PRIMARY KEY,
+                version INTEGER NOT NULL,
                 updated_at INTEGER
             )",
         )

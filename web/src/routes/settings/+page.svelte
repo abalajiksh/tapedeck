@@ -10,7 +10,7 @@
 		SourceHealth
 	} from '#lib/api.js';
 	import { api, ApiError } from '#lib/api.js';
-	import type { DvinylImported, TokenInfo } from '#lib/api.js';
+	import type { DvinylImported, GapPreview, TokenInfo } from '#lib/api.js';
 	import { formatDateTime, formatDuration } from '#lib/utils.js';
 	import { theme, setTheme, type ThemeMode } from '#lib/theme.js';
 	import { showArtwork, setShowArtwork } from '#lib/prefs.js';
@@ -428,63 +428,81 @@
 		pickedAlbums.size + pickedCredits.size + pickedVariants.size + pickedSplits.size +
 		pickedJoined.size;
 
-	// ── Rebuilding sessions ──
-	// Needed on any existing install: `assign_session` kept the session rows but
-	// nothing ever wrote `scrobbles.session_id`, so the sessions had no contents
-	// until this runs once. Also the only way an imported history gets grouped.
-	let rebuildingSessions = false;
+	// ── The session gap ──
+	// Sessions are grouped in the background as listens arrive (#102); the gap
+	// is the one thing the user decides. Saving it regroups the history in the
+	// background and keeps merges, splits, names and notes. The preview reads
+	// only, so it follows the input as it changes.
+	let gapMinutes = 30;
+	let savedGapMinutes = 30;
+	let gapLoaded = false;
+	let gapPreview: GapPreview | null = null;
+	let gapPreviewError = '';
+	let gapPreviewing = false;
+	let savingGap = false;
 	let sessionMsg = '';
-	let sessionGapMinutes = 30;
-	async function rebuildSessions() {
-		if (!confirm('Regroup every listen into sessions?\n\nThis discards any sessions you have merged or split by hand.')) return;
-		rebuildingSessions = true;
-		sessionMsg = 'Regrouping your listens…';
+	let gapTimer: ReturnType<typeof setTimeout> | undefined;
+	let gapAsked = 0;
+
+	async function loadGap() {
+		gapLoaded = true;
 		try {
-			const { job_id } = await api.rebuildSessions(Math.max(1, sessionGapMinutes) * 60);
-			await followRebuild(job_id);
+			const prefs = await api.getPreferences();
+			if (typeof prefs.session_gap_secs === 'number' && prefs.session_gap_secs > 0)
+				gapMinutes = savedGapMinutes = Math.round(prefs.session_gap_secs / 60);
+		} catch { /* the default stands */ }
+		await previewGap();
+	}
+	$: if (section === 'maintenance' && !gapLoaded) loadGap();
+
+	$: gapValid = Number.isInteger(gapMinutes) && gapMinutes >= 5 && gapMinutes <= 240;
+
+	async function previewGap() {
+		if (!gapValid) return;
+		const asked = ++gapAsked;
+		gapPreviewing = true;
+		try {
+			const p = await api.getGapPreview(gapMinutes * 60);
+			// A slower answer for an older value never overwrites a newer one.
+			if (asked === gapAsked) { gapPreview = p; gapPreviewError = ''; }
 		} catch (e) {
-			// A 409 carries the id of the rebuild already running, so attach to
-			// that one rather than reporting a failure for work in progress.
-			// `ApiError.message` is the sentence; the id is in the raw body.
-			const running = (e instanceof ApiError ? e.body : String(e)).match(/"job_id"\s*:\s*"([0-9a-f]+)"/);
-			if (running) {
-				sessionMsg = 'A rebuild was already running — following it.';
-				await followRebuild(running[1]);
-			} else {
-				sessionMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
-				rebuildingSessions = false;
-			}
+			if (asked === gapAsked) gapPreviewError = String(e).replace(/^API \d+: /, '');
+		} finally {
+			if (asked === gapAsked) gapPreviewing = false;
 		}
 	}
-
-	/** Poll until it finishes.
-	 *
-	 *  Every two seconds: the whole point is that this can run for minutes, and
-	 *  a tighter poll would be one more writer competing with the rebuild for
-	 *  the same database. */
-	async function followRebuild(jobId: string) {
-		for (;;) {
-			await new Promise((r) => setTimeout(r, 2000));
-			try {
-				const s = await api.rebuildStatus(jobId);
-				if (s.state === 'running') {
-					const mins = Math.floor((Date.now() / 1000 - s.started_at) / 60);
-					sessionMsg = mins
-						? `Regrouping your listens… (${mins} min so far)`
-						: 'Regrouping your listens…';
-					continue;
-				}
-				sessionMsg = s.state === 'done' ? s.status : 'Failed: ' + s.status;
-				break;
-			} catch (e) {
-				// The job is gone — the process restarted mid-rebuild, which
-				// rolls the whole transaction back rather than leaving half a
-				// regrouping behind.
-				sessionMsg = 'Lost track of the rebuild: ' + String(e).replace(/^API \d+: /, '');
-				break;
-			}
+	function gapChanged() {
+		sessionMsg = '';
+		clearTimeout(gapTimer);
+		gapTimer = setTimeout(previewGap, 350);
+	}
+	function useSuggestion() {
+		if (!gapPreview?.suggestion) return;
+		gapMinutes = Math.round(gapPreview.suggestion.gap_seconds / 60);
+		gapChanged();
+	}
+	async function saveGap() {
+		if (!gapValid) return;
+		savingGap = true;
+		try {
+			await api.putPreferences({ session_gap_secs: gapMinutes * 60 });
+			savedGapMinutes = gapMinutes;
+			sessionMsg = 'Saved. Your history is being regrouped in the background — the Sessions page catches up within a minute or two.';
+			await previewGap();
+		} catch (e) {
+			sessionMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
+		} finally {
+			savingGap = false;
 		}
-		rebuildingSessions = false;
+	}
+	onDestroy(() => clearTimeout(gapTimer));
+
+	function pause(secs: number): string {
+		if (secs >= 3600) {
+			const h = Math.floor(secs / 3600), m = Math.round((secs % 3600) / 60);
+			return m ? `${h} h ${m} min` : `${h} h`;
+		}
+		return `${Math.max(1, Math.round(secs / 60))} min`;
 	}
 
 	// ── Pulling loves from connected services ──
@@ -3902,25 +3920,84 @@
 		{#if section === 'maintenance'}
 			<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
 				<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Listening Sessions</h3>
-				<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;">
-					Listens are grouped into sessions as they arrive — contiguous listening, split by a
-					long gap or a change of app. Rebuilding regroups your whole history from scratch,
-					which is what an imported backlog needs, and lets you reconsider the gap.
+				<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;max-width:66ch;">
+					Listens are grouped into sessions as they arrive: a silence longer than the gap below
+					starts a new one, and so does switching to another device. A change here regroups
+					your whole history in the background. Sessions you merged, split, named or wrote
+					about keep that.
 				</p>
 				<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
 					<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:center;gap:8px;">
 						New session after
-						<input class="input" type="number" min="1" max="1440" bind:value={sessionGapMinutes} style="width:80px;">
-						minutes
+						<input class="input" type="number" min="5" max="240" step="1" bind:value={gapMinutes}
+							on:input={gapChanged} style="width:80px;" aria-label="Session gap in minutes">
+						minutes of silence
 					</label>
-					<button class="btn btn-secondary" on:click={rebuildSessions} disabled={rebuildingSessions}>
-						{rebuildingSessions ? 'Regrouping…' : 'Rebuild sessions'}
+					<button class="btn btn-secondary" on:click={saveGap}
+						disabled={savingGap || !gapValid || gapMinutes === savedGapMinutes}>
+						{savingGap ? 'Saving…' : 'Save'}
 					</button>
 				</div>
-				<p style="font-size:12px;color:var(--td-muted-3);margin:10px 0 0;">
-					Discards sessions you've merged or split by hand — those choices live in the same
-					place this rewrites.
-				</p>
+				{#if !gapValid}
+					<p style="font-size:12px;color:var(--td-bad-fg);margin:8px 0 0;">A whole number of minutes from 5 to 240.</p>
+				{/if}
+
+				{#if gapPreviewError}
+					<p style="font-size:13px;color:var(--td-bad-fg);margin:14px 0 0;">Could not preview: {gapPreviewError}</p>
+				{:else if gapPreview}
+					<div class="gap-preview" class:gap-stale={gapPreviewing}>
+						<div class="gap-shapes">
+							{#each [gapPreview.current, gapPreview.preview] as shape, i}
+								{#if i === 0 || shape.gap_seconds !== gapPreview.current.gap_seconds}
+									<div class="gap-shape">
+										<div class="gap-shape-label">{i === 0 ? 'Now' : 'With'} · {pause(shape.gap_seconds)}</div>
+										<div class="gap-shape-big">{shape.sessions.toLocaleString()} sessions</div>
+										<div class="gap-shape-small">
+											median {shape.median_listens} listens · longest {shape.longest_listens}
+										</div>
+										<div class="gap-shape-small">
+											{shape.fragile_breaks.toLocaleString()} breaks within 5 min of the line
+										</div>
+									</div>
+								{/if}
+							{/each}
+						</div>
+
+						<p class="gap-verdict">{gapPreview.verdict}</p>
+						{#if gapPreview.suggestion && Math.round(gapPreview.suggestion.gap_seconds / 60) !== gapMinutes}
+							<button class="btn btn-ghost" style="font-size:13px;" on:click={useSuggestion}>
+								Try {Math.round(gapPreview.suggestion.gap_seconds / 60)} minutes
+							</button>
+						{/if}
+
+						{#if gapPreview.preview.gap_seconds !== gapPreview.current.gap_seconds}
+							{#if gapPreview.changes.length}
+								<h4 class="gap-h">
+									In the last 90 days: {gapPreview.changes_recent} change{gapPreview.changes_recent === 1 ? '' : 's'}{gapPreview.changes_recent > gapPreview.changes.length ? ', the newest:' : ''}
+								</h4>
+								<ul class="gap-changes">
+									{#each gapPreview.changes as c}
+										<li>
+											<span class="gap-kind" class:gap-split={c.kind === 'split'}>{c.kind === 'split' ? 'Splits' : 'Joins'}</span>
+											<span class="gap-when">{formatDateTime(c.after.at)}</span>
+											after a {pause(c.pause_seconds)} pause:
+											<em>{c.before.title}</em> → <em>{c.after.title}</em>
+											<span class="gap-when">({c.listens} listens{c.named ? ` · “${c.named}”` : ''})</span>
+										</li>
+									{/each}
+								</ul>
+							{:else}
+								<p class="gap-shape-small" style="margin-top:12px;">Nothing in the last 90 days would change.</p>
+							{/if}
+							{#if gapPreview.named.length}
+								<p class="gap-shape-small" style="margin-top:10px;">
+									Named sessions this touches: {gapPreview.named.slice(0, 6).join(', ')}{gapPreview.named.length > 6 ? ` and ${gapPreview.named.length - 6} more` : ''}.
+									They keep their names; two named sessions are never folded into one unless you merge them.
+								</p>
+							{/if}
+						{/if}
+					</div>
+				{/if}
 				{#if sessionMsg}
 					<p style="font-size:13px;color:var(--td-good-fg);margin:12px 0 0;">{sessionMsg}</p>
 				{/if}
@@ -4789,4 +4866,23 @@
 	}
 	.logline.warn { color: var(--td-accent); }
 	.logline.err { color: var(--td-bad-fg); }
+	.gap-preview { margin-top: 18px; transition: opacity 0.15s; }
+	.gap-stale { opacity: 0.6; }
+	.gap-shapes { display: flex; gap: 14px; flex-wrap: wrap; }
+	.gap-shape {
+		flex: 1 1 200px;
+		border: 1px solid var(--td-border, rgba(127, 127, 127, 0.25));
+		border-radius: 14px;
+		padding: 12px 14px;
+	}
+	.gap-shape-label { font-size: 12px; color: var(--td-muted-3); text-transform: uppercase; letter-spacing: 0.04em; }
+	.gap-shape-big { font-size: 18px; margin: 2px 0; }
+	.gap-shape-small { font-size: 12px; color: var(--td-muted); }
+	.gap-verdict { font-size: 13px; color: var(--td-muted); margin: 14px 0 8px; max-width: 70ch; }
+	.gap-h { font-size: 13px; margin: 16px 0 6px; font-weight: 600; }
+	.gap-changes { list-style: none; padding: 0; margin: 0; font-size: 13px; }
+	.gap-changes li { padding: 4px 0; }
+	.gap-kind { font-size: 11px; padding: 1px 7px; border-radius: 999px; margin-right: 6px; background: var(--td-good-bg, rgba(127, 127, 127, 0.15)); }
+	.gap-split { background: var(--td-warn-bg, rgba(127, 127, 127, 0.15)); }
+	.gap-when { color: var(--td-muted-3); font-size: 12px; }
 </style>

@@ -75,6 +75,10 @@ pub struct Entry {
     pub timestamp: i64,
     /// Track length in seconds, when some `trackdone` row revealed it.
     pub duration: Option<u64>,
+    /// The same length in milliseconds, as the guess made it: what the skip
+    /// verdict was reached with, and what a merge with a relayed copy of this
+    /// play compares against (see `models::SpotifyLength`).
+    pub duration_ms: Option<u64>,
     /// The bare Spotify track id, without the `spotify:track:` prefix. Stored
     /// so a later pass can map these to MusicBrainz without re-reading the
     /// export; nothing in Tapedeck resolves it yet.
@@ -233,6 +237,19 @@ pub fn play_source_id(track_id: &str, start: i64) -> String {
     format!("spotify-{track_id}-{start}")
 }
 
+/// The key of a second play of one track that began in the same second as
+/// another, told apart by how long it played.
+///
+/// Rare, but real: a false start of a fraction of a second, then the play
+/// itself, both stamped with one start; or a Spotify Connect hand-over that
+/// lists the play once per device. Both doors know `ms_played` to the
+/// millisecond, so a copy finds its own play under this key whichever
+/// arrived first. The plain key stays with whichever play was stored first,
+/// and never changes: every history imported before this was keyed by it.
+pub fn other_play_source_id(track_id: &str, start: i64, ms_played: u64) -> String {
+    format!("{}-{ms_played}", play_source_id(track_id, start))
+}
+
 /// Parse every history file of an export together.
 ///
 /// They are read as one batch rather than file by file because the duration
@@ -304,6 +321,7 @@ pub fn parse<S: AsRef<str>>(files: &[S]) -> Parsed {
             album: row.master_metadata_album_album_name.filter(|a| !a.trim().is_empty()),
             timestamp: start_of_play(end, row.ms_played),
             duration: duration_ms.map(|ms| ((ms + 500) / 1000).max(1)),
+            duration_ms,
             track_id: id,
             platform: row.platform.filter(|p| !p.trim().is_empty() && p != "unknown"),
             skipped: !counts_as_listen(row.ms_played, duration_ms),
@@ -315,13 +333,29 @@ pub fn parse<S: AsRef<str>>(files: &[S]) -> Parsed {
     // Oldest first, so an interrupted import leaves a contiguous history rather
     // than a hole in the middle — the same reason the ListenBrainz archive
     // sorts.
-    entries.sort_by(|a, b| a.timestamp.cmp(&b.timestamp).then_with(|| a.track_id.cmp(&b.track_id)));
+    // Two plays of one track can begin in the same second; the shorter goes
+    // first, so which of them takes the play's key never depends on the
+    // order of the export's files (see `other_play_source_id`).
+    entries.sort_by(|a, b| {
+        a.timestamp
+            .cmp(&b.timestamp)
+            .then_with(|| a.track_id.cmp(&b.track_id))
+            .then_with(|| a.ms_played.cmp(&b.ms_played))
+    });
     // The export lists some plays twice, identically (183 in a 32,575-row
     // sample). Those are artifacts of the export rather than repeats — a real
     // repeat is a track length later — so they are dropped here instead of
     // being left for the database's fuzzy window, which costs a query each.
+    //
+    // Identically means the time played too. A false start and the play
+    // that follows it in the same second are two rows with one start: a
+    // 0.2-second `endplay` and four and a half minutes of Bach, say. Matched
+    // on start and track alone, the false start was kept and the listen
+    // dropped (#107).
     let before = entries.len();
-    entries.dedup_by(|a, b| a.timestamp == b.timestamp && a.track_id == b.track_id);
+    entries.dedup_by(|a, b| {
+        a.timestamp == b.timestamp && a.track_id == b.track_id && a.ms_played == b.ms_played
+    });
     out.duplicates = before - entries.len();
 
     out.entries = entries;
