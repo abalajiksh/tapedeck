@@ -2171,4 +2171,201 @@ mod tests {
             .unwrap_or_else(die("album_art_held")));
         drop(db);
     }
+
+    /// #147: on Postgres only a track's first listen got its words. Every step
+    /// the lyrics backfill takes for two listens of two tracks, in order.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn the_lyrics_backfill_reaches_every_track_on_postgres() {
+        let url = fresh("lyrics_backfill").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        for (i, (title, artist)) in
+            [("Xtal", "Aphex Twin"), ("Windowlicker", "Aphex Twin")].iter().enumerate()
+        {
+            let mut play = crate::models::Play::new(
+                (*title).into(),
+                (*artist).into(),
+                1_700_000_000 + i as u64 * 600,
+                format!("pg-lyrics-{i}"),
+                "test".into(),
+            );
+            play.duration = Some(290);
+            db.save_scrobble(
+                uid,
+                &play,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap_or_else(die("save_scrobble"));
+        }
+
+        let wanting =
+            db.tracks_wanting_language(160).await.unwrap_or_else(die("tracks_wanting_language"));
+        let mut titles: Vec<&str> = wanting.iter().map(|c| c.title.as_str()).collect();
+        titles.sort();
+        assert_eq!(titles, ["Windowlicker", "Xtal"], "both tracks wait for words");
+        assert_eq!(db.count_tracks_wanting_language().await.unwrap_or_else(die("count")), 2);
+        let keys: Vec<String> = wanting.iter().map(|c| c.key.clone()).collect();
+        db.library_refs_for_tracks(&keys).await.unwrap_or_else(die("library_refs_for_tracks"));
+
+        let lyrics = crate::lyrics::LyricsClient::new(db.pool.clone())
+            .await
+            .unwrap_or_else(|e| panic!("LyricsClient::new: {e}"));
+        for c in &wanting {
+            lyrics
+                .set_words(&c.artist, &c.title, Some("one line\nanother"), None)
+                .await
+                .unwrap_or_else(die("set_words"));
+            db.set_track_language(&c.artist, &c.title, "en", "lyrics")
+                .await
+                .unwrap_or_else(die("set_track_language"));
+        }
+        let mut held = lyrics.keys_with_lyrics().await;
+        held.sort();
+        assert_eq!(held, ["aphex twin|windowlicker", "aphex twin|xtal"]);
+
+        // Every read of the stored words answers "nothing" on an error, so a
+        // type Postgres refuses would look like a track without words.
+        for c in &wanting {
+            let what = format!("{} - {}", c.artist, c.title);
+            assert!(
+                matches!(
+                    lyrics.cached(&c.artist, &c.title).await,
+                    Some(crate::lyrics::Found::Lyrics { .. })
+                ),
+                "cached: {what}"
+            );
+            assert!(
+                lyrics.words_for(uid, &c.artist, &c.title).await.is_some(),
+                "words_for: {what}"
+            );
+            assert!(lyrics.held(&c.artist, &c.title).await.is_some(), "held: {what}");
+            assert_eq!(
+                lyrics.source_of(&c.artist, &c.title).await.as_deref(),
+                Some("You"),
+                "source_of: {what}"
+            );
+        }
+        let tracks: Vec<(String, String)> =
+            wanting.iter().map(|c| (c.artist.clone(), c.title.clone())).collect();
+        assert_eq!(lyrics.states_for(&tracks).await.len(), 2, "states_for");
+        assert!(lyrics.coverage().await.is_some(), "coverage");
+        assert_eq!(
+            db.count_tracks_wanting_language().await.unwrap_or_else(die("count")),
+            0,
+            "both settled"
+        );
+
+        // A listener's own library words (#137) read back as theirs.
+        let other =
+            db.create_user("other", None, "x", "member").await.unwrap_or_else(die("create_user"));
+        lyrics
+            .remember_library(
+                other,
+                "Aphex Twin",
+                "Xtal",
+                Some("their own words".into()),
+                None,
+                "Jellyfin",
+            )
+            .await
+            .unwrap_or_else(die("remember_library"));
+        assert!(lyrics.library_settled(other, "Aphex Twin", "Xtal").await, "library_settled");
+        let theirs =
+            lyrics.words_for(other, "Aphex Twin", "Xtal").await.expect("words_for, library");
+        assert!(
+            matches!(theirs.whose, crate::lyrics::Whose::Own),
+            "their own library's words come first"
+        );
+        lyrics
+            .remember_library_miss(other, "Aphex Twin", "Windowlicker")
+            .await
+            .unwrap_or_else(die("library_miss"));
+        drop(db);
+    }
+
+    /// The same bare `title, artist` under `GROUP BY LOWER(TRIM(…))` that hid
+    /// every lyric on Postgres (#147), in the recording-MBID backfill and
+    /// every rediscovery shelf: each must run, and name the track it found.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn grouped_track_reads_run_on_postgres() {
+        let url = fresh("grouped_tracks").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        // Three plays a year ago, late at night, and one of another track.
+        for (i, title) in ["Xtal", "Xtal", "Xtal", "Ageispolis"].iter().enumerate() {
+            let play = crate::models::Play::new(
+                (*title).into(),
+                "Aphex Twin".into(),
+                1_700_000_000 + i as u64 * 600,
+                format!("pg-grouped-{i}"),
+                "test".into(),
+            );
+            db.save_scrobble(
+                uid,
+                &play,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap_or_else(die("save_scrobble"));
+        }
+        let names = |rows: Vec<crate::db::RediscoveryRow>| {
+            let mut n: Vec<String> = rows.into_iter().map(|r| r.name).collect();
+            n.sort();
+            n
+        };
+        let mbid = db
+            .tracks_needing_recording_mbid(10)
+            .await
+            .unwrap_or_else(die("tracks_needing_recording_mbid"));
+        assert_eq!(mbid.len(), 2, "tracks_needing_recording_mbid");
+        let now = 1_800_000_000;
+        assert_eq!(
+            names(
+                db.forgotten_favourites(uid, now, 10)
+                    .await
+                    .unwrap_or_else(die("forgotten_favourites"))
+            ),
+            ["Xtal"]
+        );
+        assert_eq!(
+            names(db.heard_once(uid, now, 10).await.unwrap_or_else(die("heard_once"))),
+            ["Ageispolis"]
+        );
+        db.seasonal(uid, 10).await.unwrap_or_else(die("seasonal"));
+        db.late_night(uid, 0, 10).await.unwrap_or_else(die("late_night"));
+        db.deep_cuts(uid, 10).await.unwrap_or_else(die("deep_cuts"));
+        // Loves from a media server's ratings are matched against the
+        // history grouped the same way.
+        db.apply_rating_loves(uid, crate::ratings::LoveRule::new(0.8, true), true)
+            .await
+            .unwrap_or_else(die("apply_rating_loves"));
+        drop(db);
+    }
 }
