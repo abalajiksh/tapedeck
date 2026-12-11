@@ -357,6 +357,27 @@ pub struct ImportProvenance {
     /// Written onto the row's blanks only, like everything else an import
     /// brings to a listen already held.
     pub quality: Option<AudioQuality>,
+    /// The track length a Spotify play was judged by, and where it came from.
+    /// `None` for anything that is not a Spotify play, and for one judged with
+    /// no length at all (the thirty-second floor).
+    pub spotify_length: Option<SpotifyLength>,
+}
+
+/// A Spotify track's length, as one copy of a play knows it.
+///
+/// The two doors a Spotify play comes in by know its length differently. A
+/// ListenBrainz archive relaying the play carries `duration_ms`, Spotify's own
+/// figure for the track. The Spotify export carries no length at all, so
+/// `spotify::durations` guesses one from the plays that ran to the end — and a
+/// guess can be wrong: one cut-short play marked `trackdone` makes a 3:39
+/// track 0:30 long. When the copies merge, Spotify's figure decides (#107).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpotifyLength {
+    /// Milliseconds, exactly as the copy had it — not the whole seconds the
+    /// row stores, which can put a play on the other side of half the track.
+    pub ms: u64,
+    /// `true` for Spotify's own figure, `false` for the export's guess.
+    pub reported: bool,
 }
 
 /// What a client said about where a listen was played, out of ListenBrainz's
