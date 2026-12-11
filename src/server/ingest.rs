@@ -1012,51 +1012,12 @@ pub async fn submit_listens(
                             }
                         }
 
-                        // Assign to a session, and — the part that was missing —
-                        // point the listen back at it. `assign_session` has
-                        // maintained `sessions.track_count` since Phase 2 while
-                        // every `scrobbles.session_id` stayed NULL, so the
-                        // sessions existed but had no contents.
-                        //
-                        // **A skip is not part of a session**, and this was the
-                        // one path that put one there. `rebuild_sessions`
-                        // filters `skipped = FALSE`, so a client-submitted skip
-                        // got a `session_id` here and silently lost it at the
-                        // next rebuild — the session's `track_count` and
-                        // `total_duration` disagreeing with themselves either
-                        // side of that. It mattered little while skips arrived
-                        // only from imports, which never take this path; live
-                        // sources write them now.
-                        let dur = play.duration.unwrap_or(180) as i64;
+                        // Its sitting is the settler's business (#102): the
+                        // insert marked this hour, and the nudge saves it the
+                        // wait for its own two-second look. A skip is never in
+                        // a sitting; the settler leaves it out.
                         if !disposition.skipped {
-                            // Logged, not dropped: a failing statement here
-                            // (#129, Postgres) left every listen after a
-                            // session's first in no session, and said nothing.
-                            if let Some(session_id) = state
-                                .db
-                                .assign_session(
-                                    user.user_id,
-                                    timestamp,
-                                    dur,
-                                    device_id,
-                                    chain_id,
-                                    quality.quality_score,
-                                    listening_context.as_deref().unwrap_or("unknown"),
-                                    crate::db::SESSION_GAP_SECS,
-                                    token_id,
-                                )
-                                .await
-                                .or_warn("submit_listens: assign_session")
-                            {
-                                let _ = state
-                                    .db
-                                    .link_scrobble_session(
-                                        user.user_id,
-                                        &play.source_id,
-                                        session_id,
-                                    )
-                                    .await;
-                            }
+                            state.db.nudge_sessions();
                         }
 
                         // Chain hours used to be accumulated here, and *only*

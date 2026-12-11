@@ -301,26 +301,6 @@ impl Database {
         let id = self.upsert_entity(kind, &name, &artist, mbid.as_deref()).await?;
         Ok(Some((id, name)))
     }
-    /// Point a just-saved listen at its session.
-    ///
-    /// Keyed on `source_id`, which is the per-listen identity the dedup checks
-    /// already rely on.
-    pub async fn link_scrobble_session(
-        &self,
-        user_id: i64,
-        source_id: &str,
-        session_id: i64,
-    ) -> Result<(), sqlx::Error> {
-        sqlx::query(&crate::sql!(
-            "UPDATE scrobbles SET session_id = ? WHERE user_id = ? AND source_id = ?",
-        ))
-        .bind(session_id)
-        .bind(user_id)
-        .bind(source_id)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
-    }
     /// The skips, with what was playing either side of each one.
     ///
     /// The second-most-useful column here is `listened_ms` and the most useful
@@ -458,7 +438,7 @@ impl Database {
         Self::recompute_session_on(&mut conn, session_id).await
     }
     /// `recompute_session`, inside a transaction the caller already holds.
-    async fn recompute_session_on(
+    pub(super) async fn recompute_session_on(
         conn: &mut <Db as sqlx::Database>::Connection,
         session_id: i64,
     ) -> Result<bool, sqlx::Error> {
@@ -483,9 +463,25 @@ impl Database {
             return Ok(false);
         }
 
+        // Which clients its listens came from, in the order they first
+        // appear. A sitting no longer records the token that opened it (a
+        // listen never recorded its token, so a regroup could not keep it);
+        // this is what the listens themselves say.
+        let clients: Vec<(String, i64)> = sqlx::query_as(&crate::sql!(
+            "SELECT submission_client, MIN(timestamp) AS first_at FROM scrobbles
+              WHERE session_id = ? AND skipped = FALSE AND submission_client IS NOT NULL
+                AND submission_client <> ''
+              GROUP BY submission_client ORDER BY first_at"
+        ))
+        .bind(session_id)
+        .fetch_all(&mut *conn)
+        .await?;
+        let clients = (!clients.is_empty())
+            .then(|| clients.into_iter().map(|(c, _)| c).take(6).collect::<Vec<_>>().join("; "));
+
         sqlx::query(&crate::sql!(
             "UPDATE sessions SET started_at = ?, ended_at = ?, track_count = ?,
-                    total_duration = ?, avg_quality_score = ?, updated_at = ?
+                    total_duration = ?, avg_quality_score = ?, updated_at = ?, clients = ?
              WHERE id = ?"
         ))
         .bind(started.unwrap_or(0))
@@ -494,6 +490,7 @@ impl Database {
         .bind(total.unwrap_or(0))
         .bind(avg)
         .bind(Self::now_secs())
+        .bind(clients)
         .bind(session_id)
         .execute(&mut *conn)
         .await?;
@@ -873,230 +870,6 @@ impl Database {
         info!("🎻 Credited the performers on {} listens", done);
         Ok(done)
     }
-    /// Rebuild every session for one user from their listens.
-    ///
-    /// Needed because `assign_session` maintained the session rows while nothing
-    /// ever wrote `scrobbles.session_id`, so an existing database has sessions
-    /// with track counts and no contents. It's also the only way to re-group
-    /// after changing the gap, and the way an *imported* history — which never
-    /// went through the ingest path — gets sessions at all.
-    ///
-    /// Destructive by design: manual merges and splits are stored in this same
-    /// column, so a rebuild discards them. The caller is expected to say so.
-    ///
-    /// **Written in batches, and a listen is never without a session in
-    /// between.** Each batch moves its listens straight from the old sitting to
-    /// the new one and settles both, so every commit is a valid history. A
-    /// process that dies partway leaves the older part regrouped and the rest
-    /// as it was, and running it again finishes the job. One transaction for
-    /// everything gave the same safety by holding SQLite's only write lock
-    /// throughout, and every sign-in and setting saved meanwhile failed (#87).
-    pub async fn rebuild_sessions(
-        &self,
-        user_id: i64,
-        gap_seconds: i64,
-    ) -> Result<(u64, u64), sqlx::Error> {
-        // A skip is not part of a session. Ingest stopped filing them in one in
-        // v0.71.0; this clears any that were filed before, which would
-        // otherwise hold a sitting open after its listens had left it.
-        sqlx::query(&crate::sql!(
-            "UPDATE scrobbles SET session_id = NULL
-              WHERE user_id = ? AND skipped = TRUE AND session_id IS NOT NULL"
-        ))
-        .bind(user_id)
-        .execute(&self.pool)
-        .await?;
-
-        // Ordered walk. Only the gap is available here: a listen doesn't record
-        // which token submitted it, so the token-change rule that `assign_session`
-        // applies live can't be reconstructed after the fact.
-        let rows: Vec<(
-            i64,
-            i64,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            Option<String>,
-            Option<i64>,
-        )> = sqlx::query_as(&crate::sql!(
-            "SELECT id, timestamp, duration, device_id, chain_id,
-                        listening_context, session_id
-                   FROM scrobbles WHERE user_id = ? AND skipped = FALSE
-                  ORDER BY timestamp ASC",
-        ))
-        .bind(user_id)
-        .fetch_all(&self.pool)
-        .await?;
-        // Sessions that exist now. A live listen can open another while this
-        // runs, and that one is not ours to tidy away at the end.
-        let newest: Option<(Option<i64>,)> =
-            sqlx::query_as(&crate::sql!("SELECT MAX(id) FROM sessions WHERE user_id = ?"))
-                .bind(user_id)
-                .fetch_optional(&self.pool)
-                .await?;
-        let newest = newest.and_then(|(id,)| id).unwrap_or(0);
-
-        // **What a sitting is called, and the id other people hold, survive a
-        // regroup.**
-        //
-        // A sitting is identified by the listen it opens with. Where a regroup
-        // produces a group starting on the same listen, it *is* that sitting and
-        // keeps its row — and with it the title, the notes and the `uuid` a
-        // hand-over points at. Anything else is new. That rule falls out the
-        // same way `merge_sessions` already resolves this — the earliest
-        // session's identity is the one that survives — so a larger gap folding
-        // two sittings together keeps the first one's name, and a smaller gap
-        // splitting one keeps it on the opening half.
-        let mut opened: HashSet<i64> = HashSet::new();
-        let mut opens_with: HashMap<i64, i64> = HashMap::new();
-        for (id, .., session_id) in &rows {
-            if let Some(sid) = session_id {
-                if opened.insert(*sid) {
-                    opens_with.insert(*id, *sid);
-                }
-            }
-        }
-
-        // Grouped in Rust first, written afterwards: a round trip per listen is
-        // ~50,000 commits on a 49k-listen history, which a Pi with the database
-        // on an SD card does not finish before a proxy gives up on it.
-        struct Pending {
-            device_id: Option<i64>,
-            chain_id: Option<i64>,
-            context: Option<String>,
-            started_at: i64,
-            /// Each listen, with the session it is in now.
-            listens: Vec<(i64, Option<i64>)>,
-        }
-
-        let mut groups: Vec<Pending> = Vec::new();
-        let mut prev_end = i64::MIN;
-
-        for (id, ts, dur, device_id, chain_id, context, session_id) in rows {
-            if groups.is_empty() || ts - prev_end > gap_seconds {
-                groups.push(Pending {
-                    device_id,
-                    chain_id,
-                    context,
-                    started_at: ts,
-                    listens: Vec::new(),
-                });
-            }
-            // Safe: the branch above guarantees there is one.
-            let g = groups.last_mut().expect("a session was just started");
-            g.listens.push((id, session_id));
-            prev_end = ts + dur.unwrap_or(0);
-        }
-
-        let sessions = groups.len() as u64;
-        let linked: u64 = groups.iter().map(|g| g.listens.len() as u64).sum();
-
-        for (n, batch) in groups.chunks(SESSION_REBUILD_BATCH).enumerate() {
-            if n > 0 {
-                tokio::time::sleep(SESSION_REBUILD_PAUSE).await;
-            }
-            // The first statement below is a write, on purpose: a transaction
-            // that reads first and then writes is refused at once, without the
-            // `busy_timeout`, if anyone else wrote in between.
-            let mut tx = crate::db::begin_write(&self.pool).await?;
-            // Every session this batch gave listens to or took them from.
-            let mut touched: HashSet<i64> = HashSet::new();
-
-            for g in batch {
-                let mut sid = None;
-                if let Some(kept) = opens_with.get(&g.listens[0].0) {
-                    let res = sqlx::query(&crate::sql!(
-                        "UPDATE sessions SET device_id = ?, chain_id = ?, listening_context = ?,
-                                token_id = NULL, skip_count = 0, uuid = COALESCE(uuid, ?)
-                          WHERE id = ? AND user_id = ?"
-                    ))
-                    .bind(g.device_id)
-                    .bind(g.chain_id)
-                    .bind(g.context.as_deref().unwrap_or("unknown"))
-                    .bind(new_uuid())
-                    .bind(kept)
-                    .bind(user_id)
-                    .execute(&mut *tx)
-                    .await?;
-                    // Gone if somebody merged it away since the read above.
-                    sid = (res.rows_affected() > 0).then_some(*kept);
-                }
-                let sid = match sid {
-                    Some(sid) => sid,
-                    None => {
-                        let (id,): (i64,) = sqlx::query_as(&crate::sql!(
-                            "INSERT INTO sessions (user_id, device_id, chain_id, started_at,
-                                listening_context, uuid, updated_at)
-                             VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
-                        ))
-                        .bind(user_id)
-                        .bind(g.device_id)
-                        .bind(g.chain_id)
-                        .bind(g.started_at)
-                        .bind(g.context.as_deref().unwrap_or("unknown"))
-                        .bind(new_uuid())
-                        .bind(Self::now_secs())
-                        .fetch_one(&mut *tx)
-                        .await?;
-                        id
-                    }
-                };
-                touched.insert(sid);
-
-                let moving: Vec<i64> = g
-                    .listens
-                    .iter()
-                    .filter(|(_, from)| *from != Some(sid))
-                    .map(|(id, from)| {
-                        touched.extend(*from);
-                        *id
-                    })
-                    .collect();
-                // Chunked rather than one statement per listen. The cap is well
-                // under SQLite's parameter limit and keeps a long session from
-                // building a statement thousands of placeholders wide.
-                for chunk in moving.chunks(SESSION_LINK_CHUNK) {
-                    let placeholders =
-                        std::iter::repeat_n("?", chunk.len()).collect::<Vec<_>>().join(",");
-                    // `+user_id` keeps the ownership check but stops SQLite
-                    // answering it from an index. Without statistics it picks
-                    // `idx_scrobbles_user_time` over the ids and reads the whole
-                    // history for every session, which made this take a minute.
-                    let sql = format!(
-                        "UPDATE scrobbles SET session_id = ? WHERE +user_id = ? AND id IN ({placeholders})"
-                    );
-                    let stmt = crate::sql!(&sql);
-                    let mut q = sqlx::query(&stmt).bind(sid).bind(user_id);
-                    for id in chunk {
-                        q = q.bind(id);
-                    }
-                    q.execute(&mut *tx).await?;
-                }
-            }
-
-            // Counted from the listens rather than carried from the read above,
-            // so one that arrived or was deleted meanwhile is counted right.
-            // This is also what deletes a sitting whose listens have all left.
-            for sid in touched {
-                Self::recompute_session_on(&mut tx, sid).await?;
-            }
-            tx.commit().await?;
-        }
-
-        // Sessions that never had a listen to move: what `assign_session` left
-        // behind before listens were linked.
-        sqlx::query(&crate::sql!(
-            "DELETE FROM sessions WHERE user_id = ? AND id <= ?
-                AND NOT EXISTS (SELECT 1 FROM scrobbles WHERE scrobbles.session_id = sessions.id)"
-        ))
-        .bind(user_id)
-        .bind(newest)
-        .execute(&self.pool)
-        .await?;
-
-        info!("🧵 Rebuilt {} sessions across {} listens for user {}", sessions, linked, user_id);
-        Ok((sessions, linked))
-    }
     /// A user's sessions, most recent first, with the chain's name joined so the
     /// list doesn't need a second request per row.
     pub async fn list_sessions(
@@ -1117,7 +890,7 @@ impl Database {
                     sv.chain_variant_id AS chain_variant_id,
                     v.name AS chain_variant_name,
                     s.device_id, d.name AS device_name,
-                    s.token_id, t.name AS token_name
+                    s.token_id, t.name AS token_name, s.clients
                FROM sessions s
                LEFT JOIN signal_chains c ON c.id = s.chain_id
                LEFT JOIN devices d ON d.id = s.device_id
@@ -1164,7 +937,7 @@ impl Database {
                     sv.chain_variant_id AS chain_variant_id,
                     v.name AS chain_variant_name,
                     s.device_id, d.name AS device_name,
-                    s.token_id, t.name AS token_name
+                    s.token_id, t.name AS token_name, s.clients
                FROM sessions s
                LEFT JOIN signal_chains c ON c.id = s.chain_id
                LEFT JOIN devices d ON d.id = s.device_id
@@ -1201,131 +974,6 @@ impl Database {
         .bind(session_id)
         .fetch_all(&self.pool)
         .await
-    }
-    /// Fold several sessions into one.
-    ///
-    /// The **earliest** session survives, because its id is the one already
-    /// referenced by anything pointing at "that listening"; the rest hand over
-    /// their listens and are deleted by the recompute. Ownership is checked for
-    /// every id before anything moves, so a request naming someone else's
-    /// session changes nothing at all rather than half-merging.
-    pub async fn merge_sessions(
-        &self,
-        user_id: i64,
-        ids: &[i64],
-    ) -> Result<Option<i64>, sqlx::Error> {
-        if ids.len() < 2 {
-            return Ok(None);
-        }
-        let placeholders = vec!["?"; ids.len()].join(",");
-        let owned: Vec<(i64,)> = {
-            let sql = format!(
-                "SELECT id FROM sessions WHERE user_id = ? AND id IN ({}) ORDER BY started_at ASC",
-                placeholders
-            );
-            let stmt = crate::sql!(&sql);
-            let mut q = sqlx::query_as(&stmt).bind(user_id);
-            for id in ids {
-                q = q.bind(id);
-            }
-            q.fetch_all(&self.pool).await?
-        };
-        if owned.len() != ids.len() {
-            return Ok(None);
-        }
-
-        let target = owned[0].0;
-        let others: Vec<i64> = owned[1..].iter().map(|(id,)| *id).collect();
-        let others_ph = vec!["?"; others.len()].join(",");
-
-        {
-            let sql = format!(
-                "UPDATE scrobbles SET session_id = ? WHERE user_id = ? AND session_id IN ({})",
-                others_ph
-            );
-            let stmt = crate::sql!(&sql);
-            let mut q = sqlx::query(&stmt).bind(target).bind(user_id);
-            for id in &others {
-                q = q.bind(id);
-            }
-            q.execute(&self.pool).await?;
-        }
-
-        // Now empty; the recompute deletes each one.
-        for id in &others {
-            self.recompute_session(*id).await?;
-        }
-        self.recompute_session(target).await?;
-        Ok(Some(target))
-    }
-    /// Cut a session in two at `at_scrobble_id`, which becomes the first listen
-    /// of the new session.
-    ///
-    /// Returns the new session's id. Splitting at the very first listen is a
-    /// no-op rather than an error: it would leave one empty half, which is just
-    /// the session you already had.
-    pub async fn split_session(
-        &self,
-        user_id: i64,
-        session_id: i64,
-        at_scrobble_id: i64,
-    ) -> Result<Option<i64>, sqlx::Error> {
-        let listens = self.session_scrobbles(user_id, session_id).await?;
-        let Some(pos) = listens.iter().position(|s| s.id == at_scrobble_id) else {
-            return Ok(None);
-        };
-        if pos == 0 {
-            return Ok(None);
-        }
-
-        let old: Option<(i64, Option<i64>, Option<i64>, Option<String>)> =
-            sqlx::query_as(&crate::sql!(
-                "SELECT started_at, device_id, chain_id, listening_context
-               FROM sessions WHERE id = ? AND user_id = ?"
-            ))
-            .bind(session_id)
-            .bind(user_id)
-            .fetch_optional(&self.pool)
-            .await?;
-        let Some((_, device_id, chain_id, context)) = old else {
-            return Ok(None);
-        };
-
-        // The tail inherits the setup — a split says "this was a separate
-        // sitting", not "this was different gear".
-        let moving: Vec<i64> = listens[pos..].iter().map(|s| s.id).collect();
-        let started = listens[pos].timestamp;
-
-        let res = sqlx::query_as::<_, (i64,)>(&crate::sql!(
-            "INSERT INTO sessions (user_id, device_id, chain_id, started_at, ended_at,
-                track_count, total_duration, listening_context, uuid, updated_at)
-             VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?) RETURNING id",
-        ))
-        .bind(user_id)
-        .bind(device_id)
-        .bind(chain_id)
-        .bind(started)
-        .bind(started)
-        .bind(context.unwrap_or_else(|| "unknown".into()))
-        .bind(new_uuid())
-        .bind(Self::now_secs())
-        .fetch_all(&self.pool)
-        .await?;
-        let new_id = res.first().map(|r| r.0).ok_or(sqlx::Error::RowNotFound)?;
-
-        let ph = vec!["?"; moving.len()].join(",");
-        let sql =
-            format!("UPDATE scrobbles SET session_id = ? WHERE user_id = ? AND id IN ({})", ph);
-        let stmt = crate::sql!(&sql);
-        let mut q = sqlx::query(&stmt).bind(new_id).bind(user_id);
-        for id in &moving {
-            q = q.bind(id);
-        }
-        q.execute(&self.pool).await?;
-
-        self.recompute_session(session_id).await?;
-        self.recompute_session(new_id).await?;
-        Ok(Some(new_id))
     }
     /// Retag a whole session's listens onto a chain, and the session with them.
     ///

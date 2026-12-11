@@ -188,9 +188,9 @@ const EXEMPT: &[(&str, &str)] = &[
     ("recompute_session_on", "recomputes a session's aggregates from its own rows"),
     ("session_scrobbles", "one session's listens by session_id"),
     (
-        "session_has_a_gap",
-        "one session's listens by session_id, to ask whether a \
-                          time edit has left the stored grouping stale",
+        "split_session",
+        "the session one listen was put in by a split, read back by id; the \
+                          listen was checked to be in the session's (skip-free) listens",
     ),
     // ── Editing a listen, which is about the row and not about listening ──
     (

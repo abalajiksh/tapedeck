@@ -1432,11 +1432,12 @@ pub async fn stats_graphs(
     };
     let capped = rows.len() as i64 >= state.analytics_row_cap;
     let tz = user_tz(&state, user.user_id).await;
+    let gap = state.db.session_gap(user.user_id).await.unwrap_or(crate::sittings::DEFAULT_GAP_SECS);
     let now = chrono::Utc::now().timestamp();
     // Synchronous work over the whole history: off the async workers, for the
     // reason `reports` gives — four of them on a Pi.
     match tokio::task::spawn_blocking(move || {
-        crate::graphs::compute(&rows, &range, after, None, now, tz, capped)
+        crate::graphs::compute(&rows, &range, after, None, now, tz, capped, gap)
     })
     .await
     {
@@ -1737,7 +1738,7 @@ pub struct BulkTime {
 ///   runs at ingest and never again, so a duplicate created here is one
 ///   nothing will ever reconcile. Such a listen is skipped and is not
 ///   counted in `moved`.
-/// * **Sessions are recomputed** — their aggregates, not their grouping.
+/// * **Sessions regroup** around the listens' old and new times before it answers.
 ///
 /// What it reports, because it cannot fix them:
 ///
@@ -1746,13 +1747,8 @@ pub struct BulkTime {
 ///   keeps the time it was sent with, permanently and silently. The edit is
 ///   still right; a screen that did not say this would let somebody believe
 ///   they had corrected a public record they had not.
-/// * `grouping_stale` — whether a moved listen now sits further from its
-///   session's neighbours than the gap those sessions were grouped by.
-///   Sessions are stored rather than computed, which is what lets a manual
-///   merge survive, and `sessions.uuid` is what a handed-over sitting
-///   points at — so re-grouping silently on a time edit would move an
-///   identity somebody else holds a reference to. Rebuild stays something
-///   the user asks for.
+/// * `grouping_stale` — always `false` since v0.138.0, when sessions became
+///   derived and regroup by themselves (#102). Kept for older clients.
 #[utoipa::path(
     post,
     path = "/api/v1/scrobbles/bulk-time",

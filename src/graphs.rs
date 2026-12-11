@@ -357,6 +357,10 @@ pub fn compute(
     now: i64,
     tz: Tz,
     capped: bool,
+    // The user's session gap: the sitting-length chart groups by the same rule
+    // the Sessions page does (#102), so the two never disagree about what a
+    // sitting is.
+    gap: i64,
 ) -> StatsGraphs {
     // All-time first and last listen per artist, before the range narrows.
     let mut ever: HashMap<String, (i64, i64)> = HashMap::new();
@@ -392,7 +396,6 @@ pub fn compute(
     let mut artists: HashMap<String, Artist> = HashMap::new();
 
     // Sessions walk the range in order, so they fold here too.
-    let gap = crate::db::SESSION_GAP_SECS;
     let mut lengths = [0i64; 8];
     let (mut devoted, mut mixed, mut scattered) = (0i64, 0i64, 0i64);
     let mut session: Vec<String> = Vec::new();
@@ -846,7 +849,16 @@ mod tests {
     }
 
     fn run(rows: &[GraphRow], after: Option<i64>, now: i64) -> StatsGraphs {
-        compute(rows, "all", after, None, now, chrono_tz::UTC, false)
+        compute(
+            rows,
+            "all",
+            after,
+            None,
+            now,
+            chrono_tz::UTC,
+            false,
+            crate::sittings::DEFAULT_GAP_SECS,
+        )
     }
 
     #[test]
@@ -873,8 +885,26 @@ mod tests {
         // 23:30 UTC on Monday is 00:30 Tuesday in Berlin.
         let late = T0 + 11 * 3600 + 1800;
         let rows = vec![row(T0, "A", "x", None), row(late, "A", "y", None)];
-        let utc = compute(&rows, "all", None, None, late, chrono_tz::UTC, false);
-        let berlin = compute(&rows, "all", None, None, late, chrono_tz::Europe::Berlin, false);
+        let utc = compute(
+            &rows,
+            "all",
+            None,
+            None,
+            late,
+            chrono_tz::UTC,
+            false,
+            crate::sittings::DEFAULT_GAP_SECS,
+        );
+        let berlin = compute(
+            &rows,
+            "all",
+            None,
+            None,
+            late,
+            chrono_tz::Europe::Berlin,
+            false,
+            crate::sittings::DEFAULT_GAP_SECS,
+        );
         assert_eq!(utc.daily, vec![2]);
         assert_eq!(berlin.daily, vec![1, 1]);
         assert_eq!(berlin.timezone, "Europe/Berlin");
@@ -920,7 +950,7 @@ mod tests {
 
     #[test]
     fn a_long_gap_starts_a_new_session_and_short_ones_skip_devotion() {
-        let gap = crate::db::SESSION_GAP_SECS;
+        let gap = crate::sittings::DEFAULT_GAP_SECS;
         let mut rows = vec![
             row(T0, "A", "x", None),
             row(T0 + 60, "A", "y", None),
@@ -1052,6 +1082,7 @@ mod tests {
             before + 40 * DAY,
             chrono_tz::UTC,
             false,
+            crate::sittings::DEFAULT_GAP_SECS,
         );
         assert_eq!((g.volume.plays, g.daily.len()), (1, 31));
         // A running period stops at today instead.
@@ -1063,6 +1094,7 @@ mod tests {
             start + 9 * DAY,
             chrono_tz::UTC,
             false,
+            crate::sittings::DEFAULT_GAP_SECS,
         );
         assert_eq!(g.daily.len(), 10);
     }

@@ -1,19 +1,20 @@
 //! Listening sessions as something you can look at and edit.
 //!
-//! `assign_session` has grouped listens since Phase 2 — contiguous listening
-//! with gaps under 30 minutes, broken also by a change of submitting token —
-//! but nothing ever read the result. These endpoints expose what was already
-//! being written, and add the two edits a heuristic can't get right on its own:
+//! A session ("sitting") is contiguous listening: a silence longer than the
+//! user's gap starts a new one, and so does a change of device when both
+//! listens name theirs. Since v0.138.0 (#102) the grouping is **derived**:
+//! `scrobbles.session_id` is a cache the background settler (`db::sessions`)
+//! keeps in step with the listens, the gap and the user's hand edits, and no
+//! request has to ask for a regroup. The rules are in `crate::sittings`.
+//!
+//! The two edits a heuristic can't get right on its own are marks on the
+//! edges between listens, not rewrites of the grouping, so they survive any
+//! later change of gap:
 //!
 //! * **Merge**, when one sitting was split by a long pause, a phone call, or
 //!   swapping apps mid-record.
 //! * **Split**, when two unrelated sittings ran together because you never
 //!   stopped for thirty minutes.
-//!
-//! Those edits are the reason the grouping stays **stored** rather than being
-//! recomputed at read time from a configurable gap: a manual merge is a decision
-//! no heuristic can re-derive, so `scrobbles.session_id` is the source of truth
-//! and these rewrite it.
 
 use crate::logging::OrWarn;
 use crate::server::JsonObject;
@@ -57,6 +58,12 @@ pub struct SessionList {
     pub count: usize,
     /// Sessions across every page.
     pub total: i64,
+    /// Whether some listens are still waiting for the background settler —
+    /// just after a change of gap, an import, or a burst of listens. The page
+    /// can say "grouping…" and look again in a moment.
+    pub settling: bool,
+    /// Hours of history waiting to settle. Zero when `settling` is false.
+    pub waiting_hours: i64,
 }
 
 /// One session and its listens, in play order.
@@ -100,10 +107,14 @@ pub struct SplitSessions {
 
 /// Listening sessions.
 ///
-/// Scope: `read` *(since v0.120)*. Contiguous listening with gaps under 30 minutes. A change
-/// of submitting token also breaks a session — one token per app is how
-/// people organise these, so "fooyin stopped, Pano started" is a different
-/// setup even a minute later.
+/// Scope: `read` *(since v0.120)*. Contiguous listening: a silence longer than your
+/// session gap (30 minutes unless you chose another, `session_gap_secs` in
+/// preferences) starts a new session, and so does a change of device when both
+/// listens name theirs.
+///
+/// *(since v0.138.0)* Grouping happens in the background as listens arrive. A
+/// listen can be without a session for a second or two, and for longer after a
+/// change of gap; `settling` says when that is the case.
 #[utoipa::path(
     get,
     path = "/api/v1/sessions",
@@ -128,11 +139,22 @@ pub async fn list_sessions(
         (Err(e), _) | (_, Err(e)) => return super::bad_input(e),
     };
     let page = state.db.list_sessions(user.user_id, limit, offset);
-    match tokio::try_join!(page, state.db.count_sessions(user.user_id)) {
-        Ok((sessions, total)) => {
-            (StatusCode::OK, Json(SessionList { count: sessions.len(), total, sessions }))
-                .into_response()
-        }
+    match tokio::try_join!(
+        page,
+        state.db.count_sessions(user.user_id),
+        state.db.unsettled_session_hours(user.user_id)
+    ) {
+        Ok((sessions, total, waiting_hours)) => (
+            StatusCode::OK,
+            Json(SessionList {
+                count: sessions.len(),
+                total,
+                sessions,
+                settling: waiting_hours > 0,
+                waiting_hours,
+            }),
+        )
+            .into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -184,6 +206,12 @@ pub struct MergeRequest {
 /// anything else already refers to. Ownership is checked for every id
 /// before anything moves, so a merge naming someone else's session changes
 /// nothing rather than half-completing.
+///
+/// *(since v0.138.0)* A merge is remembered as a "join" between each pair of
+/// listens from the first session's start to the last one's end, so it
+/// survives any later change of gap. A session lying between the ones named
+/// is folded in too: a session is contiguous. A folded session's name and
+/// notes carry over where the survivor has none.
 #[utoipa::path(
     post,
     path = "/api/v1/sessions/merge",
@@ -227,6 +255,10 @@ pub struct SplitRequest {
 /// Splitting at the *first* listen is a no-op, not an error — it would
 /// leave one empty half, which is the session you already had. Aggregates
 /// are recomputed from the listens rather than adjusted arithmetically.
+///
+/// *(since v0.138.0)* A split is remembered as a "cut" before that listen, so
+/// it survives any later change of gap. The first half keeps the session's
+/// id, uuid, name and notes.
 #[utoipa::path(
     post,
     path = "/api/v1/sessions/{id}/split",
@@ -390,32 +422,23 @@ async fn update_session(
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct RebuildRequest {
-    /// Gap in seconds that starts a new session: 1800 (the 30 minutes the live
-    /// assigner uses) by default, between a minute and a day.
-    // Exposed because that constant is a guess and a rebuild is the only place
-    // it can be reconsidered.
-    #[schema(minimum = 60, maximum = 86400, default = 1800)]
+    /// Seconds of silence that start a new session. Saved as your
+    /// `session_gap_secs` preference. Between 5 minutes and 4 hours; your
+    /// current gap when absent.
+    #[schema(minimum = 300, maximum = 14400)]
     pub gap_seconds: Option<i64>,
 }
 
-// ── Rebuilding in the background ──
+// ── Regrouping a whole history ──
 //
-// A rebuild rewrites `session_id` on every listen the user has, inside one
-// transaction so a crash cannot leave a history with no sessions at all. On the
-// real host that ran past **100 seconds**, which is Cloudflare's origin timeout:
-// the browser got a 524 while the rebuild carried on unseen, which is worse
-// than failing — a destructive regroup half-visible, with no way to tell
-// whether it finished.
-//
-// So the request starts the work and returns an id, and the page polls. Same
-// shape as an import, and for the same reason.
-//
-// The registry is in memory and a running job is lost on restart, exactly like
-// an import's. That is acceptable here for the reason it is there: the *work*
-// is one transaction, so a process that dies mid-rebuild rolls back rather than
-// leaving half a regrouping behind. Only the progress report is lost.
+// Until v0.138.0 this rewrote `session_id` on every listen in a background
+// task and discarded hand edits. Sittings are derived now (#102): this saves
+// the gap, marks the whole history, and the settler does the work in short
+// transactions, newest first. The job here only watches the marks drain, so a
+// restart loses the progress report and nothing else — the marks are in the
+// database and the settler carries on.
 
-/// One rebuild, as it runs.
+/// One regroup, as it runs.
 #[derive(Clone, Serialize, ToSchema)]
 pub struct RebuildJob {
     pub job_id: String,
@@ -423,9 +446,9 @@ pub struct RebuildJob {
     pub user_id: i64,
     /// `running`, `done` or `error`.
     pub state: String,
-    /// Sessions written. Only meaningful once `state` is `done`.
+    /// Sessions there are now. Only meaningful once `state` is `done`.
     pub sessions: u64,
-    /// Listens regrouped. Only meaningful once `state` is `done`.
+    /// Listens in a session. Only meaningful once `state` is `done`.
     pub listens: u64,
     /// A sentence saying how it went — the error, when `state` is `error`.
     pub status: String,
@@ -433,7 +456,7 @@ pub struct RebuildJob {
     pub started_at: i64,
 }
 
-/// A rebuild, begun.
+/// A regroup, begun.
 #[derive(Serialize, ToSchema)]
 pub struct RebuildStarted {
     /// Poll `/api/v1/sessions/rebuild/{job_id}` with this.
@@ -442,13 +465,13 @@ pub struct RebuildStarted {
     pub state: &'static str,
 }
 
-/// A rebuild is already running; attach to it.
+/// A regroup is already running; attach to it.
 #[derive(Serialize, ToSchema)]
 pub struct RebuildRunning {
     /// Always 409.
     pub code: u16,
     pub error: &'static str,
-    /// The running rebuild.
+    /// The running regroup.
     pub job_id: String,
 }
 
@@ -459,32 +482,18 @@ fn now_secs() -> i64 {
         as i64
 }
 
-// POST /api/v1/sessions/rebuild — start a regroup and return its id.
-//
-// **Discards manual merges and splits**, because they live in the same column
-// this rewrites. It exists because sessions were never linked to their listens
-// until v0.42, and because an imported history bypasses the ingest path that
-// would have grouped it.
-//
-// Answers **202** with a `job_id` rather than doing the work inline; poll
-// `/api/v1/sessions/rebuild/:job_id` for the outcome.
-/// Start a regroup of every listen into sessions.
+/// Regroup every listen into sessions.
 ///
-/// Session-only. **Destructive** — it rewrites the column that manual
-/// merges and splits live in, discarding them. Exists for histories that
-/// predate session linking, and for imports, which bypass the ingest path
-/// entirely.
+/// Session-only. Saves `gap_seconds` as your session gap and regroups the
+/// whole history by it, in the background. **Not destructive** *(since
+/// v0.138.0)*: merges and splits are remembered as marks between listens and
+/// survive, and a session keeps its name, notes and uuid when it still opens
+/// on the same listen.
 ///
-/// *(since v0.70.2)* Runs in the **background** and answers `202` with a
-/// `job_id`; poll `/api/v1/sessions/rebuild/{job_id}`. It used to do the
-/// work inline, and on a real history that ran past a reverse proxy's
-/// origin timeout — the browser got a 524 while the rebuild carried on
-/// unseen, which is worse than failing outright for something destructive.
-///
-/// One rebuild per user at a time. A second request while one is running is
-/// a **409** carrying the running `job_id`, so a client can attach to it
-/// rather than starting a second pass that would clear the first's work
-/// halfway through.
+/// Rarely needed: listens are grouped as they arrive, and changing
+/// `session_gap_secs` in preferences regroups by itself. Answers `202` with a
+/// `job_id`; poll `/api/v1/sessions/rebuild/{job_id}`. One per user at a time —
+/// a second request while one runs is a **409** carrying the running `job_id`.
 #[utoipa::path(
     post,
     path = "/api/v1/sessions/rebuild",
@@ -492,7 +501,8 @@ fn now_secs() -> i64 {
     request_body = RebuildRequest,
     responses(
         (status = 202, description = "Started.", body = RebuildStarted),
-        (status = 409, description = "A rebuild is already running; the body carries its `job_id`.", body = RebuildRunning),
+        (status = 400, response = BadRequest),
+        (status = 409, description = "A regroup is already running; the body carries its `job_id`.", body = RebuildRunning),
         (status = 401, response = Unauthorized),
     )
 )]
@@ -501,7 +511,16 @@ async fn rebuild(
     user: AuthUser,
     JsonObject(body): JsonObject<RebuildRequest>,
 ) -> impl IntoResponse {
-    let gap = match super::bounded("gap_seconds", body.gap_seconds, 1800, 60..=24 * 3600) {
+    let current = match state.db.session_gap(user.user_id).await {
+        Ok(g) => g,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    let gap = match super::bounded(
+        "gap_seconds",
+        body.gap_seconds,
+        current.clamp(crate::sittings::MIN_GAP_SECS, crate::sittings::MAX_GAP_SECS),
+        crate::sittings::MIN_GAP_SECS..=crate::sittings::MAX_GAP_SECS,
+    ) {
         Ok(g) => g,
         Err(e) => return super::bad_input(e),
     };
@@ -510,18 +529,8 @@ async fn rebuild(
         use rand::Rng;
         hex::encode(rand::rng().random::<[u8; 8]>())
     };
-
-    // One at a time per user, decided under a **single** lock acquisition.
-    //
-    // Checking and then inserting in two separate acquisitions is a race, and
-    // not a theoretical one: a rebuild here runs for minutes, so the way to hit
-    // it is to click the button twice. Two concurrent rebuilds would each clear
-    // the other's work halfway through, and this is destructive — the column it
-    // rewrites is where manual merges and splits live.
-    //
-    // Reported as 409 carrying the running job's id, so the page attaches to
-    // the one already going rather than reporting a failure for work that is
-    // very much in progress.
+    // One at a time per user, decided under a single lock acquisition, so two
+    // clicks cannot both start one.
     let claimed = {
         let Ok(mut m) = state.rebuilds.lock() else {
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Could not read the rebuild registry");
@@ -529,8 +538,6 @@ async fn rebuild(
         match m.values().find(|j| j.user_id == user.user_id && j.state == "running") {
             Some(running) => Err(running.job_id.clone()),
             None => {
-                // Finished jobs of this user's are dropped as a new one starts,
-                // so the registry cannot grow without bound.
                 m.retain(|_, j| j.state == "running" || j.user_id != user.user_id);
                 m.insert(
                     job_id.clone(),
@@ -560,51 +567,32 @@ async fn rebuild(
             .into_response();
     }
 
-    let (db, reg, uid, id) =
-        (state.db.clone(), state.rebuilds.clone(), user.user_id, job_id.clone());
-    tokio::spawn(async move {
-        let outcome = db.rebuild_sessions(uid, gap).await;
-        if let Ok(mut m) = reg.lock() {
-            if let Some(j) = m.get_mut(&id) {
-                match outcome {
-                    Ok((sessions, listens)) => {
-                        j.state = "done".into();
-                        j.sessions = sessions;
-                        j.listens = listens;
-                        j.status = format!(
-                            "Regrouped {listens} listen{} into {sessions} session{}",
-                            if listens == 1 { "" } else { "s" },
-                            if sessions == 1 { "" } else { "s" }
-                        );
-                    }
-                    Err(e) => {
-                        j.state = "error".into();
-                        j.status = e.to_string();
-                    }
-                }
-            }
+    let saved = state
+        .db
+        .merge_preferences(user.user_id, &serde_json::json!({ "session_gap_secs": gap }))
+        .await;
+    let marked = match saved {
+        Ok(_) => state.db.mark_all_sessions(user.user_id).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = marked {
+        if let Ok(mut m) = state.rebuilds.lock() {
+            m.remove(&job_id);
         }
-    });
-
+        return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    }
     (StatusCode::ACCEPTED, Json(RebuildStarted { job_id, state: "running" })).into_response()
 }
 
-// GET /api/v1/sessions/rebuild/:job_id — how the regroup is going.
-//
-// Scoped to the caller: a job id is short and this is the only thing that
-// stops one household member watching another's. An unknown id and someone
-// else's are the same 404, so polling cannot be used to learn that a job
-// exists.
 /// How a running regroup is going.
 ///
 /// Session-only, and scoped to the caller — an unknown id and someone
 /// else's are the same 404, so polling cannot be used to learn that a job
-/// exists.
+/// exists. `done` once no hour of your history is waiting to settle.
 ///
-/// The registry is in memory, so a job is lost if the process restarts.
-/// That is safe: the rebuild is written in batches, and every listen has a
-/// session after each one. A process that dies partway leaves the older part
-/// of the history regrouped and the rest as it was; start it again to finish.
+/// The registry is in memory, so a job is lost if the process restarts. The
+/// regroup is not: what is left to do is recorded in the database, and the
+/// settler picks it up again on start.
 #[utoipa::path(
     get,
     path = "/api/v1/sessions/rebuild/{job_id}",
@@ -627,14 +615,306 @@ async fn rebuild_status(
         .ok()
         .and_then(|m| m.get(&job_id).cloned())
         .filter(|j| j.user_id == user.user_id);
-    match job {
-        Some(j) => (StatusCode::OK, Json(j)).into_response(),
-        // Also what a restart mid-rebuild looks like, which is why the message
-        // says so rather than only "not found".
-        None => err(
+    let Some(mut job) = job else {
+        return err(
             StatusCode::NOT_FOUND,
             "No such rebuild — it may have finished before this process restarted",
+        );
+    };
+    if job.state == "running" {
+        match state.db.unsettled_session_hours(user.user_id).await {
+            Ok(0) => {
+                let listed = state.db.count_sessions(user.user_id).await.unwrap_or(0);
+                let linked = state.db.linked_listens(user.user_id).await.unwrap_or(0);
+                job.state = "done".into();
+                job.sessions = listed as u64;
+                job.listens = linked as u64;
+                job.status = format!(
+                    "Regrouped {linked} listen{} into {listed} session{}",
+                    if linked == 1 { "" } else { "s" },
+                    if listed == 1 { "" } else { "s" }
+                );
+            }
+            Ok(waiting) => {
+                job.status = format!(
+                    "Regrouping your listens… {waiting} hour{} of history to go",
+                    if waiting == 1 { "" } else { "s" }
+                );
+            }
+            Err(e) => {
+                job.state = "error".into();
+                job.status = e.to_string();
+            }
+        }
+        if let Ok(mut m) = state.rebuilds.lock() {
+            m.insert(job.job_id.clone(), job.clone());
+        }
+    }
+    (StatusCode::OK, Json(job)).into_response()
+}
+
+// ── The gap preview ──
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct GapPreviewQuery {
+    /// The gap to preview, in seconds: 5 minutes to 4 hours. Your current gap
+    /// when absent.
+    #[param(minimum = 300, maximum = 14400)]
+    pub gap_seconds: Option<i64>,
+}
+
+/// What one gap makes of your history.
+#[derive(Serialize, ToSchema)]
+pub struct GapShape {
+    /// Seconds.
+    pub gap_seconds: i64,
+    pub sessions: usize,
+    /// Listens in the median session.
+    pub median_listens: usize,
+    /// Listens in the longest session.
+    pub longest_listens: usize,
+    /// Breaks between sessions that lie within five minutes of this gap either
+    /// way: the ones a small change of gap, or of a clock, would flip.
+    pub fragile_breaks: usize,
+}
+
+/// Where your own pauses suggest the gap goes.
+#[derive(Serialize, ToSchema)]
+pub struct GapSuggestion {
+    /// Seconds, a whole number of minutes.
+    pub gap_seconds: i64,
+    /// Whether your history has a real break there. When false the suggestion
+    /// is only the shallowest point of a flat landscape, and the default is as
+    /// good as any.
+    pub clear: bool,
+    /// How common pauses of about that length are, relative to the typical
+    /// length between 10 and 90 minutes. Lower is a clearer break.
+    pub depth: f64,
+    /// Pauses between 5 minutes and 6 hours the estimate was made from.
+    pub pauses: usize,
+}
+
+/// One listen, for an example.
+#[derive(Serialize, ToSchema)]
+pub struct GapListen {
+    pub title: String,
+    pub artist: String,
+    /// Unix seconds.
+    pub at: i64,
+}
+
+/// A session the previewed gap would treat differently.
+#[derive(Serialize, ToSchema)]
+pub struct GapChange {
+    /// `split`: one of today's sessions would break in two here. `join`: two of
+    /// today's sessions would become one.
+    pub kind: &'static str,
+    /// The pause, in seconds.
+    pub pause_seconds: i64,
+    /// The last listen before the pause and the first after it.
+    pub before: GapListen,
+    pub after: GapListen,
+    /// Today's session (for a split) or the span of both (for a join).
+    pub from: i64,
+    pub to: i64,
+    pub listens: usize,
+    /// The name of a named session this touches.
+    pub named: Option<String>,
+}
+
+/// What a session gap would make of your history, before you choose it.
+#[derive(Serialize, ToSchema)]
+pub struct GapPreview {
+    /// Your gap now.
+    pub current: GapShape,
+    /// The gap asked about.
+    pub preview: GapShape,
+    /// From your own pauses. Absent with too little history to say.
+    pub suggestion: Option<GapSuggestion>,
+    /// One plain sentence about the suggestion.
+    pub verdict: String,
+    /// The newest sessions the previewed gap would split or join, from the
+    /// last 90 days. At most eight.
+    pub changes: Vec<GapChange>,
+    /// How many splits and joins there would be in the last 90 days.
+    pub changes_recent: usize,
+    /// Named sessions in your whole history the change would touch.
+    pub named: Vec<String>,
+}
+
+/// Preview a session gap.
+///
+/// Scope: `read` *(since v0.138.0)*. Reads only. Says what the gap would make
+/// of your history — how many sessions, how long, how many breaks lie close to
+/// the line — beside your current gap, with the newest sessions it would split
+/// or join as examples, and where your own pauses suggest the gap goes.
+#[utoipa::path(
+    get,
+    path = "/api/v1/sessions/gap-preview",
+    tag = "Sessions",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(GapPreviewQuery),
+    responses(
+        (status = 200, description = "OK.", body = GapPreview),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+    )
+)]
+async fn gap_preview(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Query(q): Query<GapPreviewQuery>,
+) -> impl IntoResponse {
+    use crate::sittings::{MAX_GAP_SECS, MIN_GAP_SECS};
+    let current = match state.db.session_gap(user.user_id).await {
+        Ok(g) => g,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    let gap = match super::bounded(
+        "gap_seconds",
+        q.gap_seconds,
+        current.clamp(MIN_GAP_SECS, MAX_GAP_SECS),
+        MIN_GAP_SECS..=MAX_GAP_SECS,
+    ) {
+        Ok(g) => g,
+        Err(e) => return super::bad_input(e),
+    };
+    let rows = match state.db.session_preview_rows(user.user_id).await {
+        Ok(r) => r,
+        Err(e) => return super::read_failed("your listens", &e).into_response(),
+    };
+    let named = match state.db.named_session_titles(user.user_id).await {
+        Ok(n) => n,
+        Err(e) => return super::read_failed("your sessions", &e).into_response(),
+    };
+    let now = now_secs();
+    match tokio::task::spawn_blocking(move || preview(&rows, &named, current, gap, now)).await {
+        Ok(p) => (StatusCode::OK, Json(p)).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// The preview's arithmetic, off the async workers.
+fn preview(
+    rows: &[(crate::sittings::Listen, String, String)],
+    named: &HashMap<i64, String>,
+    current: i64,
+    gap: i64,
+    now: i64,
+) -> GapPreview {
+    use crate::sittings as s;
+    let listens: Vec<s::Listen> = rows.iter().map(|r| r.0.clone()).collect();
+    let edges = s::edges(&listens);
+    let shape_of = |g: i64| {
+        let sh = s::shape(&listens, &edges, g);
+        GapShape {
+            gap_seconds: g,
+            sessions: sh.sittings,
+            median_listens: sh.median_listens,
+            longest_listens: sh.longest_listens,
+            fragile_breaks: sh.fragile,
+        }
+    };
+    let suggestion = s::suggest(&edges);
+    let minutes = |g: i64| g / 60;
+    let verdict = match &suggestion {
+        None => {
+            "Not enough listening yet to say where your sessions break. 30 minutes is a sensible \
+                 start."
+                .to_string()
+        }
+        Some(sg) if sg.clear => format!(
+            "Your history has a clear break around {} minutes: pauses that long are rare for you \
+             ({:.0}% of the usual), so a gap there separates your sessions cleanly.",
+            minutes(sg.gap),
+            sg.depth * 100.0
         ),
+        Some(sg) => format!(
+            "Your history has no clear break: pauses from about 15 minutes to an hour are all \
+             about as common, so any gap in that range fits about as well. The shallowest point \
+             is {} minutes ({:.0}% of the usual) — 30 minutes is as good a choice as any.",
+            minutes(sg.gap),
+            sg.depth * 100.0
+        ),
+    };
+
+    // Which of today's sessions each listen is in, and each session's span.
+    let mut group_of = vec![0usize; listens.len()];
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    if !listens.is_empty() {
+        let mut start = 0usize;
+        for e in &edges {
+            if s::edge_opens(e, current) {
+                spans.push((start, e.index - 1));
+                start = e.index;
+            }
+        }
+        spans.push((start, listens.len() - 1));
+        for (g, &(a, b)) in spans.iter().enumerate() {
+            for slot in &mut group_of[a..=b] {
+                *slot = g;
+            }
+        }
+    }
+    let name_of = |i: usize| listens[i].session_id.and_then(|sid| named.get(&sid).cloned());
+    let listen = |i: usize| GapListen {
+        title: rows[i].1.clone(),
+        artist: rows[i].2.clone(),
+        at: listens[i].ts,
+    };
+
+    let recent_from = now - 90 * 86_400;
+    let mut changes = Vec::new();
+    let mut changes_recent = 0usize;
+    let mut touched_names: Vec<String> = Vec::new();
+    for e in edges.iter().rev() {
+        let (was, will) = (s::edge_opens(e, current), s::edge_opens(e, gap));
+        if was == will {
+            continue;
+        }
+        let i = e.index;
+        let (from_g, to_g) =
+            if will { (group_of[i], group_of[i]) } else { (group_of[i - 1], group_of[i]) };
+        let (a, b) = (spans[from_g].0, spans[to_g].1);
+        let names: Vec<String> =
+            [name_of(spans[from_g].0), name_of(spans[to_g].0)].into_iter().flatten().collect();
+        for n in &names {
+            if !touched_names.contains(n) {
+                touched_names.push(n.clone());
+            }
+        }
+        if listens[i].ts < recent_from {
+            continue;
+        }
+        changes_recent += 1;
+        if changes.len() < 8 {
+            changes.push(GapChange {
+                kind: if will { "split" } else { "join" },
+                pause_seconds: e.silence,
+                before: listen(i - 1),
+                after: listen(i),
+                from: listens[a].ts,
+                to: listens[b].end(),
+                listens: b + 1 - a,
+                named: names.first().cloned(),
+            });
+        }
+    }
+
+    GapPreview {
+        current: shape_of(current),
+        preview: shape_of(gap),
+        suggestion: suggestion.map(|sg| GapSuggestion {
+            gap_seconds: sg.gap,
+            clear: sg.clear,
+            depth: sg.depth,
+            pauses: sg.silences,
+        }),
+        verdict,
+        changes,
+        changes_recent,
+        named: touched_names,
     }
 }
 
@@ -646,7 +926,8 @@ async fn rebuild_status(
     merge,
     split,
     rebuild,
-    rebuild_status
+    rebuild_status,
+    gap_preview
 ))]
 pub struct Api;
 
@@ -658,6 +939,7 @@ pub fn create_sessions_router() -> Router<Arc<AppState>> {
         .route("/api/v1/sessions/rebuild", post(rebuild))
         // A literal segment deeper than "/:id", so matchit tells them apart.
         .route("/api/v1/sessions/rebuild/:job_id", get(rebuild_status))
+        .route("/api/v1/sessions/gap-preview", get(gap_preview))
         .route("/api/v1/sessions", get(list_sessions))
         .route("/api/v1/sessions/:id", get(get_session).patch(update_session))
         .route("/api/v1/sessions/:id/split", post(split))

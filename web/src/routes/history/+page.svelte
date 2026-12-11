@@ -251,8 +251,6 @@
 				bits.push(
 					`${r.already_forwarded} had already gone to Last.fm or ListenBrainz, and neither can be edited — their copy keeps the old time`
 				);
-			if (r.grouping_stale)
-				bits.push('sessions no longer match the gap they were grouped by — rebuild when you want them regrouped');
 			timeNotice = bits.join('. ') + '.';
 			// A full reload rather than patching the rows in place: moving a
 			// listen can reorder the list and change which day it falls under,

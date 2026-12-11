@@ -1045,8 +1045,8 @@ impl Database {
     ///   happily hold two rows a second apart that `fuzzy_exists` would have
     ///   collapsed on the way in. Dedup runs at ingest and never again, so a
     ///   duplicate created here is one nothing will ever reconcile.
-    /// * **Sessions are recomputed**, but only their aggregates — see
-    ///   [`TimeEdit::grouping_stale`].
+    /// * **Sessions regroup.** The listens' old and new hours are settled before
+    ///   this returns, so a listen moved out of its sitting lands in the right one.
     /// * **Already-forwarded rows are counted and reported**, not refused.
     ///
     /// One transaction, because a half-applied shift leaves an ordering that
@@ -1131,31 +1131,15 @@ impl Database {
         }
         tx.commit().await?;
 
-        for sid in &sessions {
-            self.recompute_session(*sid).await?;
-            if self.session_has_a_gap(*sid).await? {
-                edit.grouping_stale = true;
-            }
-        }
+        // The triggers marked the hours each listen left and arrived in; the
+        // settler regroups both (#102). Settled here rather than left to the
+        // background, so the History page reloads onto the new grouping.
         edit.sessions_touched = sessions.len() as i64;
+        let mut stamps: Vec<i64> = rows.iter().map(|r| r.1).collect();
+        stamps.extend(rows.iter().map(|r| r.1 + offset));
+        self.settle_session_hours(user_id, &stamps).await?;
         Ok(edit)
     }
-    /// Whether a session now holds a gap wider than the one it was grouped by.
-    ///
-    /// Cheap and exact: one ordered read of the session's own listens, which
-    /// `idx_scrobbles_session` makes a seek. It answers only "does the stored
-    /// grouping still describe this run" — never what the new grouping would
-    /// be, which is `rebuild_sessions`' job and the user's decision.
-    async fn session_has_a_gap(&self, session_id: i64) -> Result<bool, sqlx::Error> {
-        let times: Vec<i64> = sqlx::query_scalar(&crate::sql!(
-            "SELECT timestamp FROM scrobbles WHERE session_id = ? ORDER BY timestamp"
-        ))
-        .bind(session_id)
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(times.windows(2).any(|w| w[1] - w[0] > SESSION_GAP_SECS))
-    }
-
     /// Every distinct track of a user's history, most played first, each
     /// carrying one of its own listens' media-server references.
     ///

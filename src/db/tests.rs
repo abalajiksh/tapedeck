@@ -3183,15 +3183,16 @@ async fn a_rebuild_groups_by_the_gap_and_keeps_the_aggregates_honest() {
     assert_eq!(db.list_sessions(uid, 50, 0).await.unwrap().len(), 2);
 }
 
-/// A rebuild lets other writes in while it runs, and no listen is without a
-/// session at any point in it (#87).
+/// A regroup lets other writes in while it runs, and no listen is without a
+/// session at any point in it (#87). Since #102 the settler does the writing,
+/// in transactions of about `SETTLE_BATCH` listens.
 #[tokio::test]
 async fn a_rebuild_is_written_in_batches_that_are_each_a_whole_history() {
     let db = testdb().await;
     let uid = db.create_user("hana", None, "x", "user").await.unwrap();
 
     // Three batches of sittings, two listens each, 100 minutes apart.
-    let sittings = SESSION_REBUILD_BATCH as u64 * 2 + 50;
+    let sittings = super::sessions::SETTLE_BATCH as u64 * 2 + 50;
     for n in 0..sittings {
         for i in 0..2 {
             let mut p = play(&format!("t{n}-{i}"), "A", 1_000_000 + n * 6_000 + i * 200);
@@ -3312,8 +3313,8 @@ async fn sessions_merge_and_split_and_keep_their_aggregates_honest() {
     let db = testdb().await;
     let uid = db.create_user("hana", None, "x", "user").await.unwrap();
 
-    // Two sittings an hour apart: the gap heuristic makes them separate.
-    let mut ids = Vec::new();
+    // Two sittings an hour apart: the gap makes them separate. Saving is all
+    // it takes — the triggers mark the hours and the settler groups them.
     for (i, ts) in [1_000, 1_200, 1_400, 10_000, 10_200].iter().enumerate() {
         db.save_scrobble(
             uid,
@@ -3329,29 +3330,13 @@ async fn sessions_merge_and_split_and_keep_their_aggregates_honest() {
         )
         .await
         .unwrap();
-        let sid = db
-            .assign_session(uid, *ts as i64, 180, None, None, None, "active", 1800, None)
-            .await
-            .unwrap();
-        ids.push(sid);
     }
-    // Point the listens at the sessions the assigner chose.
-    let rows = db.get_all_scrobbles(uid).await.unwrap();
-    for (row, sid) in rows.iter().rev().zip(ids.iter()) {
-        sqlx::query("UPDATE scrobbles SET session_id = ? WHERE id = ?")
-            .bind(sid)
-            .bind(row.id)
-            .execute(&db.pool)
-            .await
-            .unwrap();
-    }
-    for sid in &ids {
-        db.recompute_session(*sid).await.unwrap();
-    }
+    db.settle_sessions_now(uid).await.unwrap();
 
     let sessions = db.list_sessions(uid, 50, 0).await.unwrap();
     assert_eq!(sessions.len(), 2, "the hour gap should make two sittings");
     let (first, second) = (sessions[1].id, sessions[0].id);
+    let first_uuid = sessions[1].uuid.clone();
     assert_eq!(sessions[1].track_count + sessions[0].track_count, 5);
 
     // Merge: the earlier session survives and absorbs everything.
@@ -3360,25 +3345,308 @@ async fn sessions_merge_and_split_and_keep_their_aggregates_honest() {
     let merged = db.list_sessions(uid, 50, 0).await.unwrap();
     assert_eq!(merged.len(), 1);
     assert_eq!(merged[0].track_count, 5, "aggregates rebuilt from the listens");
+    assert_eq!(merged[0].uuid, first_uuid, "the earliest uuid is the one kept");
 
-    // Split it back at the fourth listen.
+    // Split it back at the fourth listen: the same listens as before the merge.
     let listens = db.session_scrobbles(uid, target).await.unwrap();
     assert_eq!(listens.len(), 5);
     let new_id = db.split_session(uid, target, listens[3].id).await.unwrap().unwrap();
     let after = db.list_sessions(uid, 50, 0).await.unwrap();
     assert_eq!(after.len(), 2);
-    assert_eq!(db.session_scrobbles(uid, target).await.unwrap().len(), 3);
+    let head: Vec<i64> =
+        db.session_scrobbles(uid, target).await.unwrap().iter().map(|s| s.id).collect();
+    assert_eq!(head, listens[..3].iter().map(|s| s.id).collect::<Vec<_>>());
     assert_eq!(db.session_scrobbles(uid, new_id).await.unwrap().len(), 2);
+    assert_eq!(after[1].uuid, first_uuid, "the opening half keeps the uuid");
 
     // Splitting at the first listen is a no-op, not an empty session.
     let head = db.session_scrobbles(uid, target).await.unwrap()[0].id;
     assert!(db.split_session(uid, target, head).await.unwrap().is_none());
     assert_eq!(db.list_sessions(uid, 50, 0).await.unwrap().len(), 2);
 
-    // Another user's session is untouchable.
+    // Another user's session is untouchable, and naming one foreign id among
+    // the caller's own moves nothing.
     let other = db.create_user("ivan", None, "x", "user").await.unwrap();
     assert!(db.merge_sessions(other, &[target, new_id]).await.unwrap().is_none());
-    assert_eq!(db.list_sessions(uid, 50, 0).await.unwrap().len(), 2);
+    assert!(db.split_session(other, target, listens[1].id).await.unwrap().is_none());
+    listen(&db, other, None, "x", "B", 50_000).await;
+    db.settle_sessions_now(other).await.unwrap();
+    let foreign = db.list_sessions(other, 50, 0).await.unwrap()[0].id;
+    assert!(db.merge_sessions(uid, &[target, foreign]).await.unwrap().is_none());
+    let mine = db.list_sessions(uid, 50, 0).await.unwrap();
+    assert_eq!(mine.len(), 2);
+    assert_eq!(mine.iter().map(|s| s.track_count).sum::<i64>(), 5);
+
+    // Hand edits outlive a change of gap. A gap of a day would fold
+    // everything into one sitting; the split still stands.
+    db.rebuild_sessions(uid, 86_400).await.unwrap();
+    assert_eq!(db.list_sessions(uid, 50, 0).await.unwrap().len(), 2, "the cut survives");
+}
+
+/// Every count a session carries equals the listens in it, after every edit,
+/// and a session emptied by an edit is gone rather than left at zero.
+#[tokio::test]
+async fn session_counts_match_their_listens_after_every_edit() {
+    let db = testdb().await;
+    let uid = db.create_user("ola", None, "x", "user").await.unwrap();
+    for (i, ts) in [1_000u64, 1_300, 1_600, 9_000, 9_300, 20_000].iter().enumerate() {
+        listen(&db, uid, None, &format!("t{i}"), "A", *ts).await;
+    }
+    async fn honest(db: &Database, uid: i64) {
+        db.settle_sessions_now(uid).await.unwrap();
+        let rows: Vec<(i64, i64, i64)> = sqlx::query_as(
+            "SELECT s.id, s.track_count,
+                    (SELECT COUNT(*) FROM scrobbles c WHERE c.session_id = s.id AND c.skipped = FALSE)
+               FROM sessions s WHERE s.user_id = ?",
+        )
+        .bind(uid)
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+        for (id, stored, real) in rows {
+            assert_eq!(stored, real, "session {id} says {stored}, holds {real}");
+            assert!(real > 0, "session {id} was emptied and left behind");
+        }
+        let loose: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND session_id IS NULL",
+        )
+        .bind(uid)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(loose, 0);
+    }
+    honest(&db, uid).await;
+    let s = db.list_sessions(uid, 50, 0).await.unwrap();
+    assert_eq!(s.len(), 3);
+    db.merge_sessions(uid, &[s[2].id, s[0].id]).await.unwrap().unwrap();
+    honest(&db, uid).await;
+    assert_eq!(db.list_sessions(uid, 50, 0).await.unwrap().len(), 1, "the one between folds in");
+    let only = db.list_sessions(uid, 50, 0).await.unwrap()[0].id;
+    let l = db.session_scrobbles(uid, only).await.unwrap();
+    db.split_session(uid, only, l[5].id).await.unwrap().unwrap();
+    honest(&db, uid).await;
+    // Deleting the listen that was split off empties its session.
+    db.delete_scrobble(uid, l[5].id).await.unwrap();
+    honest(&db, uid).await;
+    assert_eq!(db.list_sessions(uid, 50, 0).await.unwrap().len(), 1);
+    // A listen turned into a skip leaves its session.
+    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE id = ?")
+        .bind(l[0].id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    honest(&db, uid).await;
+}
+
+/// The late listen of #102: a listen from three hours ago that arrives after
+/// one from a minute ago joins nothing new. It lands in the stretch it was
+/// played in.
+#[tokio::test]
+async fn a_late_listen_lands_where_it_was_played_not_in_the_newest_session() {
+    let db = testdb().await;
+    let uid = db.create_user("pia", None, "x", "user").await.unwrap();
+    let now = 1_760_020_000u64;
+    listen(&db, uid, None, "older", "A", now - 3 * 3600 - 1200).await;
+    listen(&db, uid, None, "now-1", "A", now - 400).await;
+    listen(&db, uid, None, "now", "A", now - 60).await;
+    db.settle_sessions_now(uid).await.unwrap();
+    let newest = db.list_sessions(uid, 50, 0).await.unwrap().remove(0);
+    assert_eq!(newest.track_count, 2);
+
+    // Played three hours ago, sent now.
+    listen(&db, uid, None, "offline", "A", now - 3 * 3600).await;
+    db.settle_sessions_now(uid).await.unwrap();
+    let after = db.list_sessions(uid, 50, 0).await.unwrap();
+    let still = after.iter().find(|s| s.id == newest.id).unwrap();
+    assert_eq!(still.track_count, 2, "the newest session did not take it");
+    assert_eq!(still.started_at, newest.started_at);
+    // It joins the listen twenty minutes before it, inside the gap.
+    let older = after.iter().find(|s| s.started_at == (now - 3 * 3600 - 1200) as i64).unwrap();
+    assert_eq!(older.track_count, 2);
+}
+
+/// A regroup by another gap keeps the name and notes of every sitting that
+/// still opens on the same listen.
+#[tokio::test]
+async fn a_changed_gap_keeps_names_and_notes() {
+    let db = testdb().await;
+    let uid = db.create_user("rui", None, "x", "user").await.unwrap();
+    // Sittings 20 and 50 minutes apart.
+    for (i, ts) in [1_000u64, 1_200, 1_200 + 180 + 1_200, 4_000 + 3_000, 7_300].iter().enumerate() {
+        listen(&db, uid, None, &format!("t{i}"), "A", *ts).await;
+    }
+    db.rebuild_sessions(uid, 600).await.unwrap();
+    let s = db.list_sessions(uid, 50, 0).await.unwrap();
+    assert_eq!(s.len(), 3);
+    let opening = s[2].id;
+    db.set_session_title(uid, opening, Some("Morning")).await.unwrap();
+    db.set_session_notes(uid, s[0].id, Some("late one")).await.unwrap();
+
+    // 30 minutes folds the first two together; the elder keeps its name.
+    db.rebuild_sessions(uid, 1800).await.unwrap();
+    let s = db.list_sessions(uid, 50, 0).await.unwrap();
+    assert_eq!(s.len(), 2);
+    assert_eq!(s[1].id, opening);
+    assert_eq!(s[1].title.as_deref(), Some("Morning"));
+    assert_eq!(s[0].notes.as_deref(), Some("late one"));
+
+    // Back to 10 minutes: the same three, and still named.
+    db.rebuild_sessions(uid, 600).await.unwrap();
+    let s = db.list_sessions(uid, 50, 0).await.unwrap();
+    assert_eq!(s.len(), 3);
+    assert_eq!(s[2].title.as_deref(), Some("Morning"));
+}
+
+/// Two named sittings never swallow each other when a gap or a late listen
+/// would join them. A merge by hand still does.
+#[tokio::test]
+async fn named_sittings_stay_apart_unless_merged_by_hand() {
+    let db = testdb().await;
+    let uid = db.create_user("sia", None, "x", "user").await.unwrap();
+    for (i, ts) in [1_000u64, 1_200, 5_000, 5_200].iter().enumerate() {
+        listen(&db, uid, None, &format!("t{i}"), "A", *ts).await;
+    }
+    db.settle_sessions_now(uid).await.unwrap();
+    let s = db.list_sessions(uid, 50, 0).await.unwrap();
+    assert_eq!(s.len(), 2);
+    db.set_session_title(uid, s[1].id, Some("One")).await.unwrap();
+    db.set_session_title(uid, s[0].id, Some("Two")).await.unwrap();
+
+    // A late listen fills the silence between them.
+    listen(&db, uid, None, "bridge", "A", 3_000).await;
+    db.settle_sessions_now(uid).await.unwrap();
+    let s = db.list_sessions(uid, 50, 0).await.unwrap();
+    assert_eq!(s.len(), 2, "kept sittings stay apart");
+    assert_eq!(s[1].title.as_deref(), Some("One"));
+    assert_eq!(s[1].track_count, 3, "the bridge joins the elder");
+
+    let target = db.merge_sessions(uid, &[s[0].id, s[1].id]).await.unwrap().unwrap();
+    let s = db.list_sessions(uid, 50, 0).await.unwrap();
+    assert_eq!(s.len(), 1);
+    assert_eq!(s[0].id, target);
+    assert_eq!(s[0].title.as_deref(), Some("One"));
+}
+
+/// Every write path marks what it changed: the triggers see inserts, deletes,
+/// and updates of time, length, skip and device, from any code that makes
+/// them — a write path added later included.
+#[tokio::test]
+async fn every_listen_write_marks_its_hour() {
+    let db = testdb().await;
+    let uid = db.create_user("tia", None, "x", "user").await.unwrap();
+    async fn marks(db: &Database) -> Vec<(i64, i64)> {
+        sqlx::query_as("SELECT hour, seq FROM session_dirty ORDER BY hour")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap()
+    }
+    sqlx::query("DELETE FROM session_dirty").execute(&db.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO scrobbles (user_id, title, artist, timestamp, source_id, source_name)
+         VALUES (?, 't', 'a', 7200, 's1', 'raw')",
+    )
+    .bind(uid)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(marks(&db).await, vec![(2, 1)]);
+    sqlx::query("UPDATE scrobbles SET timestamp = 11000 WHERE source_id = 's1'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(marks(&db).await, vec![(2, 2), (3, 1)], "the hour it left and the hour it reached");
+    sqlx::query("UPDATE scrobbles SET duration = 99 WHERE source_id = 's1'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE source_id = 's1'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(marks(&db).await, vec![(2, 2), (3, 5)]);
+    // What grouping does not read does not mark.
+    sqlx::query("UPDATE scrobbles SET title = 'u', session_id = NULL WHERE source_id = 's1'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(marks(&db).await, vec![(2, 2), (3, 5)]);
+    sqlx::query("DELETE FROM scrobbles WHERE source_id = 's1'").execute(&db.pool).await.unwrap();
+    assert_eq!(marks(&db).await, vec![(2, 2), (3, 6)]);
+    db.settle_sessions_now(uid).await.unwrap();
+    assert!(marks(&db).await.is_empty());
+}
+
+/// The settler deletes a mark only if nothing touched its hour while it
+/// worked: the compare-and-delete that is the whole concurrency argument.
+#[tokio::test]
+async fn a_mark_touched_during_a_settle_survives_it() {
+    let db = testdb().await;
+    let uid = db.create_user("uma", None, "x", "user").await.unwrap();
+    listen(&db, uid, None, "a", "A", 7_200).await;
+    // Simulate a write landing between the settler's read of the marks and
+    // its delete: bump the counter after planning, before writing.
+    let marks: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT hour, seq FROM session_dirty").fetch_all(&db.pool).await.unwrap();
+    sqlx::query("UPDATE session_dirty SET seq = seq + 1").execute(&db.pool).await.unwrap();
+    for (hour, seq) in &marks {
+        let gone =
+            sqlx::query("DELETE FROM session_dirty WHERE user_id = ? AND hour = ? AND seq = ?")
+                .bind(uid)
+                .bind(hour)
+                .bind(seq)
+                .execute(&db.pool)
+                .await
+                .unwrap()
+                .rows_affected();
+        assert_eq!(gone, 0);
+    }
+    assert_eq!(db.unsettled_session_hours(uid).await.unwrap(), 1);
+    db.settle_sessions_now(uid).await.unwrap();
+    assert_eq!(db.unsettled_session_hours(uid).await.unwrap(), 0);
+    assert_eq!(db.linked_listens(uid).await.unwrap(), 1);
+}
+
+/// A change of device between two listens opens a sitting when both name it;
+/// an unknown device is no evidence either way.
+#[tokio::test]
+async fn a_device_change_opens_a_sitting() {
+    let db = testdb().await;
+    let uid = db.create_user("vic", None, "x", "user").await.unwrap();
+    for (i, (ts, dev)) in
+        [(1_000u64, Some(1i64)), (1_300, Some(1)), (1_600, Some(2)), (1_900, None)]
+            .iter()
+            .enumerate()
+    {
+        listen(&db, uid, None, &format!("t{i}"), "A", *ts).await;
+        sqlx::query("UPDATE scrobbles SET device_id = NULL WHERE title = ?")
+            .bind(format!("t{i}"))
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        if let Some(d) = dev {
+            // Devices need rows; a bare id is enough for grouping.
+            sqlx::query(
+                "INSERT OR IGNORE INTO devices (id, user_id, machine_id, first_seen, last_seen)
+                 VALUES (?, ?, ?, 0, 0)",
+            )
+            .bind(d)
+            .bind(uid)
+            .bind(format!("d{d}"))
+            .execute(&db.pool)
+            .await
+            .unwrap();
+            sqlx::query("UPDATE scrobbles SET device_id = ? WHERE title = ?")
+                .bind(d)
+                .bind(format!("t{i}"))
+                .execute(&db.pool)
+                .await
+                .unwrap();
+        }
+    }
+    db.settle_sessions_now(uid).await.unwrap();
+    let s = db.list_sessions(uid, 50, 0).await.unwrap();
+    assert_eq!(s.iter().map(|s| s.track_count).collect::<Vec<_>>(), vec![2, 2]);
 }
 
 /// Per-edit review hands the operator a choice, so the preview has to show
@@ -3994,6 +4262,20 @@ async fn delete_user_cascades_their_data() {
     assert!(db.list_connections(uid).await.unwrap().is_empty());
 }
 
+/// A session row that names the token that opened it, as sessions from before
+/// v0.138.0 do.
+async fn session_opened_by(db: &Database, uid: i64, tid: i64) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO sessions (user_id, started_at, ended_at, track_count, token_id, uuid)
+         VALUES (?, 1760000100, 1760000280, 1, ?, 'u') RETURNING id",
+    )
+    .bind(uid)
+    .bind(tid)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap()
+}
+
 /// A token that has submitted a listen owns a session row, and revoking it
 /// still works: the secret stops authenticating and the session — the user's
 /// listening history — is kept, just no longer attributed to the token.
@@ -4007,10 +4289,7 @@ async fn a_token_that_has_submitted_can_still_be_revoked() {
     let uid = db.create_user("gus", None, "x", "user").await.unwrap();
     let secret = db.create_token(uid, "t", "submit", None, false).await.unwrap();
     let tid = db.validate_token(&secret).await.unwrap().expect("valid").token_id;
-    let sid = db
-        .assign_session(uid, 1_760_000_100, 180, None, None, None, "active", 1800, Some(tid))
-        .await
-        .unwrap();
+    let sid = session_opened_by(&db, uid, tid).await;
 
     assert!(db.delete_token(uid, tid).await.expect("revoke a used token"));
     assert!(db.validate_token(&secret).await.unwrap().is_none(), "the secret is dead");
@@ -4030,10 +4309,7 @@ async fn revoking_is_scoped_to_the_caller() {
     let b = db.create_user("ida", None, "x", "user").await.unwrap();
     let secret = db.create_token(b, "t", "submit", None, false).await.unwrap();
     let tid = db.validate_token(&secret).await.unwrap().expect("valid").token_id;
-    let sid = db
-        .assign_session(b, 1_760_000_100, 180, None, None, None, "active", 1800, Some(tid))
-        .await
-        .unwrap();
+    let sid = session_opened_by(&db, b, tid).await;
 
     assert!(!db.delete_token(a, tid).await.unwrap());
     assert!(db.validate_token(&secret).await.unwrap().is_some());
@@ -4053,9 +4329,7 @@ async fn delete_user_with_a_used_token() {
     let uid = db.create_user("jo", None, "x", "user").await.unwrap();
     let secret = db.create_token(uid, "t", "submit", None, false).await.unwrap();
     let tid = db.validate_token(&secret).await.unwrap().expect("valid").token_id;
-    db.assign_session(uid, 1_760_000_100, 180, None, None, None, "active", 1800, Some(tid))
-        .await
-        .unwrap();
+    session_opened_by(&db, uid, tid).await;
 
     assert!(db.delete_user(uid).await.expect("delete a user whose token was used"));
     assert!(db.validate_token(&secret).await.unwrap().is_none());
@@ -10273,20 +10547,16 @@ async fn a_time_edit_never_creates_a_duplicate_nothing_will_reconcile() {
     assert_eq!(edit.moved, 1);
 }
 
-/// Moving a listen out of its session reports that the *grouping* is stale
-/// rather than silently regrouping.
-///
-/// Sessions are stored rather than computed, which is what lets a manual merge
-/// survive — and `sessions.uuid` is what a handed-over sitting points at, so
-/// regrouping on a metadata edit would move an identity somebody else holds.
+/// Moving a listen out of its session regroups its own stretch before the
+/// answer, and the sitting keeps its identity on the listen it opens with.
 #[tokio::test]
-async fn a_time_edit_reports_a_stale_grouping_rather_than_regrouping() {
+async fn a_time_edit_regroups_and_keeps_the_identity() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
     for (i, ts) in [1_760_000_000u64, 1_760_000_300, 1_760_000_600].iter().enumerate() {
         listen(&db, uid, None, &format!("T{i}"), "Massive Attack", *ts).await;
     }
-    db.rebuild_sessions(uid, crate::db::SESSION_GAP_SECS).await.unwrap();
+    db.settle_sessions_now(uid).await.unwrap();
 
     let ids: Vec<i64> =
         sqlx::query_scalar("SELECT id FROM scrobbles WHERE user_id = ? ORDER BY timestamp")
@@ -10294,30 +10564,23 @@ async fn a_time_edit_reports_a_stale_grouping_rather_than_regrouping() {
             .fetch_all(&db.pool)
             .await
             .unwrap();
-    let before: Option<String> = sqlx::query_scalar("SELECT uuid FROM sessions WHERE user_id = ?")
-        .bind(uid)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let before = db.list_sessions(uid, 50, 0).await.unwrap();
+    assert_eq!(before.len(), 1);
 
     // Nudging one listen a minute leaves the run contiguous.
     let edit = db.shift_listen_times(uid, &[ids[2]], 60).await.unwrap();
     assert_eq!(edit.sessions_touched, 1);
     assert!(!edit.grouping_stale);
+    assert_eq!(db.list_sessions(uid, 50, 0).await.unwrap().len(), 1);
 
-    // Throwing it a day forward does not.
+    // Throwing it a day forward gives it a sitting of its own, already.
     let edit = db.shift_listen_times(uid, &[ids[2]], 86_400).await.unwrap();
-    assert!(
-        edit.grouping_stale,
-        "the stored grouping no longer describes this run, and only a rebuild the \
-         user asks for may change it"
-    );
-    let after: Option<String> = sqlx::query_scalar("SELECT uuid FROM sessions WHERE user_id = ?")
-        .bind(uid)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
-    assert_eq!(before, after, "nothing regrouped, so no identity moved under anybody");
+    assert!(!edit.grouping_stale, "nothing is left stale any more");
+    let after = db.list_sessions(uid, 50, 0).await.unwrap();
+    assert_eq!(after.len(), 2);
+    let kept = after.iter().find(|s| s.id == before[0].id).expect("the opening sitting stays");
+    assert_eq!(kept.uuid, before[0].uuid);
+    assert_eq!(kept.track_count, 2);
 }
 
 /// A sitting can be named and written about afterwards, and the people with no
