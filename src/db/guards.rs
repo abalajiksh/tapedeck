@@ -166,12 +166,9 @@ const EXEMPT: &[(&str, &str)] = &[
     ("sparse_columns", "reads the blanks of a listen already matched by identity, to merge into"),
     ("get_all_scrobbles", "the backup: it must carry everything, skips included"),
     (
-        "rejudge_spotify_skip",
-        "decides whether one merged Spotify row is a skip, by id: it has to see the row either way (#107)",
-    ),
-    (
-        "lacks_duration",
-        "reads whether one row, by id, has a length yet; a skip or not, it is the same question",
+        "spotify_held",
+        "reads one held Spotify row by id, to settle a second copy of its play onto it: \
+                                a skip or not, it is the same row (#107)",
     ),
     (
         "export_page",
