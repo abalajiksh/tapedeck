@@ -7890,7 +7890,7 @@ async fn the_language_queue_reads_the_history_twice_and_answers_the_same() {
     // Flattened to the shape the old statement returned, so the comparison
     // is about the answer rather than about the struct that now carries it.
     let mut new: Vec<(String, String, Option<String>, Option<i64>, i64)> = db
-        .tracks_wanting_language(50)
+        .tracks_wanting_language(50, 0)
         .await
         .unwrap()
         .into_iter()

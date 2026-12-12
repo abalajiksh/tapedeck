@@ -7,6 +7,23 @@ use utoipa::ToSchema;
 
 /// A ListenBrainz-shaped submission.
 #[derive(Debug, Deserialize, ToSchema)]
+#[schema(example = json!({
+    "listen_type": "single",
+    "payload": [{
+        "listened_at": 1_765_520_716,
+        "track_metadata": {
+            "artist_name": "Nina Simone",
+            "track_name": "Feeling Good",
+            "release_name": "I Put a Spell on You",
+            "additional_info": {
+                "submission_client": "Tapedeck Android",
+                "submission_client_version": "1.4.0",
+                "duration_ms": 173_000,
+                "track_number": 7
+            }
+        }
+    }]
+}))]
 pub struct SubmitListensRequest {
     pub listen_type: ListenType,
     /// At least one listen and at most 1000; exactly one for `playing_now`.

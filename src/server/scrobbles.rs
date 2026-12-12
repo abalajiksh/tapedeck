@@ -2470,9 +2470,9 @@ pub struct FetchLyricsRequest {
 
 // POST /api/v1/lyrics/fetch — look for this track's words now.
 //
-// The backfill runs at eight tracks a minute, most-played first, which is the
-// right pace for a queue nobody is watching and no use at all for the track a
-// person is looking at — that one may be hours down the queue. This is the
+// The backfill asks about a few tracks every few minutes, newest first, which
+// is the right pace for a queue nobody is watching and too slow for the track
+// a person is looking at right now. This is the
 // button for it, and it goes through `enrich::lyrics_now`, so it resolves the
 // track exactly the way the backfill would have: their own library first, then
 // LRCLIB, with cues winning.
@@ -2495,9 +2495,9 @@ pub struct FetchLyricsRequest {
 /// writes an instance-wide cache, which is not something a scrobble client
 /// holding `read` has any business doing.
 ///
-/// The backfill runs at a few tracks a minute, most-played first, which is
-/// the right pace for a queue nobody is watching and no use for the track
-/// somebody is looking at. This is the button behind that, and it resolves
+/// The backfill asks about a few tracks every few minutes, newest first,
+/// which is the right pace for a queue nobody is watching and too slow for
+/// the track somebody is looking at. This is the button behind that, and it resolves
 /// the track exactly as the backfill would: the user's own library first,
 /// then LRCLIB, with cues winning.
 ///

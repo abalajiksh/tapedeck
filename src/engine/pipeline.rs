@@ -176,6 +176,12 @@ pub struct ScrobbleEngine {
     next_backfill_at: i64,
     /// Which pass the next round starts from. See [`Self::run_backfills`].
     backfill_cursor: usize,
+    /// Where the lyrics pass resumes in its backlog. See
+    /// [`crate::enrich::backfill_lyrics`]. In memory only: after a restart the
+    /// backlog starts from the top, and answered tracks cost no request.
+    lyrics_backlog: i64,
+    /// When each backfill pass last said at WARN that it is slow.
+    slow_pass_warned_at: [i64; BACKFILL_PASS_NAMES.len()],
     /// Next wall-clock second the per-user scrobble thresholds are re-read.
     next_threshold_refresh_at: i64,
     /// ListenBrainz endpoint (self-hosted instances override the default).
@@ -422,13 +428,6 @@ fn default_interval_secs(kind: &str) -> i64 {
 /// cost.
 const BACKFILL_INTERVAL_SECS: i64 = 60;
 
-/// Where the next backfill round begins, given how many passes this one got
-/// through.
-///
-/// Pure and separate for the reason `resume_point` and `consume_sessions` are:
-/// it decides whether a pass ever runs at all, and a rule like that must be
-/// testable without an engine. A wrong modulo here does not fail — it starves
-/// one pass forever, silently, and the symptom is artwork that never resolves.
 /// Whether the operator has switched the lyrics backfill off.
 ///
 /// Anything other than `0`, `false` or empty counts as on, because a flag set
@@ -440,6 +439,63 @@ fn lyrics_backfill_disabled() -> bool {
     }
 }
 
+/// The backfill passes, in the order [`ScrobbleEngine::run_backfills`]
+/// numbers them, so a log line can say which one it means.
+const BACKFILL_PASS_NAMES: [&str; 10] = [
+    "language",
+    "release year",
+    "recording MBID",
+    "genre",
+    "ISRC",
+    "lyrics",
+    "artwork",
+    "credit",
+    "classification",
+    "artist image",
+];
+
+/// How often one slow pass may say so at WARN. Between those it says it at
+/// DEBUG: a slow upstream would otherwise fill the log once a minute.
+const SLOW_PASS_WARN_SECS: i64 = 3600;
+
+/// What a lyrics pass did. A summary at DEBUG every pass, and a WARN for the
+/// one thing an operator would want to know without turning DEBUG on: LRCLIB
+/// could not be reached at all.
+fn log_lyrics_pass(p: &crate::enrich::LyricsPass) {
+    if p.unreachable > 0 {
+        warn!(
+            "🎤 LRCLIB could not be reached for {} of {} lookups this pass",
+            p.unreachable, p.asked
+        );
+    }
+    debug!(
+        "🎤 lyrics pass: {} considered, {} already answered, {} asked, {} languages set{}{}",
+        p.considered,
+        p.answered,
+        p.asked,
+        p.languages,
+        if p.backlog_from > 0 {
+            format!(", backlog from {}", p.backlog_from)
+        } else {
+            String::new()
+        },
+        if p.rate_limited { ", stopped by a rate limit" } else { "" },
+    );
+}
+
+/// Where the next backfill round begins, given how many passes this one
+/// finished.
+///
+/// Pure and separate for the reason `resume_point` and `consume_sessions` are:
+/// it decides whether a pass ever runs at all, and a rule like that must be
+/// testable without an engine. A wrong modulo here does not fail — it starves
+/// one pass forever, silently, and the symptom is artwork that never resolves.
+///
+/// `ran` counts *finished* passes. A pass the round's deadline cut off is not
+/// one: it leads the next round, with the whole budget to itself. Counting it
+/// let a pass that always ran second, behind a slow one, be cut off every time
+/// it came round and never finish — which is how the lyrics pass could go
+/// quiet for hours with nothing in the log (#150).
 fn advance_backfill_cursor(cursor: usize, ran: usize, passes: usize) -> usize {
     if passes == 0 {
         return 0;
@@ -491,6 +547,8 @@ impl ScrobbleEngine {
             poll_interval: Duration::from_secs(5),
             next_backfill_at: 0,
             backfill_cursor: 0,
+            lyrics_backlog: 0,
+            slow_pass_warned_at: [0; BACKFILL_PASS_NAMES.len()],
             // Zero so the first tick reads them, rather than every source
             // running a minute on the default before the owner's setting lands.
             next_threshold_refresh_at: 0,
@@ -1675,7 +1733,7 @@ impl ScrobbleEngine {
 
         // Named so a skipped round can say what it skipped. The order is the
         // one they were written in; `backfill_cursor` decides where it starts.
-        const PASSES: usize = 10;
+        const PASSES: usize = BACKFILL_PASS_NAMES.len();
         let mut ran = 0usize;
 
         for step in 0..PASSES {
@@ -1683,7 +1741,6 @@ impl ScrobbleEngine {
                 break;
             }
             let which = (self.backfill_cursor + step) % PASSES;
-            ran += 1;
 
             // **Around each pass, not only between them.** A deadline checked
             // between passes bounds how many *start*, not how long one takes —
@@ -1761,7 +1818,17 @@ impl ScrobbleEngine {
                                 "🎤 lyrics backfill disabled by TAPEDECK_DISABLE_LYRICS_BACKFILL"
                             );
                         } else if let Some(lyrics) = self.lyrics.clone() {
-                            crate::enrich::backfill_lyrics(&self.db, &lyrics, 8).await;
+                            let backlog = &mut self.lyrics_backlog;
+                            match crate::enrich::backfill_lyrics(&self.db, &lyrics, 8, backlog)
+                                .await
+                            {
+                                Ok(pass) => log_lyrics_pass(&pass),
+                                // Never "nothing to do": that reading hid #147
+                                // for a release, and this pass for longer (#150).
+                                Err(e) => {
+                                    warn!("🎤 lyrics backfill could not read its queue: {e}")
+                                }
+                            }
                         }
                     }
 
@@ -1813,8 +1880,32 @@ impl ScrobbleEngine {
             // awaits, never a licence to leave a slow query in one. If a pass
             // is timing out here, fix the pass.
             if tokio::time::timeout(left, pass).await.is_err() {
+                let name = BACKFILL_PASS_NAMES[which];
+                let secs = self.backfill_budget().as_secs();
+                if step == 0 {
+                    // It had the round to itself and still did not finish, so
+                    // it is the pass that is slow, not the ones before it.
+                    // Step past it so it cannot hold every round, and say so.
+                    ran += 1;
+                    let now = now_secs();
+                    if now - self.slow_pass_warned_at[which] >= SLOW_PASS_WARN_SECS {
+                        self.slow_pass_warned_at[which] = now;
+                        warn!(
+                            "⏱️ The {name} backfill did not finish within a whole {secs}s round \
+                             on its own — its upstream or its query is slow"
+                        );
+                    } else {
+                        debug!("The {name} backfill did not finish within a whole {secs}s round");
+                    }
+                } else {
+                    debug!(
+                        "The {name} backfill was cut off by the {secs}s round — it leads the \
+                         next one"
+                    );
+                }
                 break;
             }
+            ran += 1;
         }
 
         self.backfill_cursor = advance_backfill_cursor(self.backfill_cursor, ran, PASSES);

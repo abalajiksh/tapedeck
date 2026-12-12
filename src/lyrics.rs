@@ -347,6 +347,30 @@ impl LyricsClient {
         Ok(c)
     }
 
+    /// A client aimed at a stub LRCLIB, for tests that walk the backfill.
+    #[cfg(test)]
+    pub(crate) async fn for_test(pool: Pool<Db>, base: &str) -> Result<Self, sqlx::Error> {
+        let c = LyricsClient {
+            // The real client's timeout, so a stub that stops answering fails
+            // the test instead of hanging it.
+            http: reqwest::Client::builder()
+                .timeout(TIMEOUT)
+                .build()
+                .expect("a reqwest client with a timeout builds"),
+            pool,
+            base: base.to_string(),
+            last_request: tokio::sync::Mutex::new(None),
+        };
+        c.init().await?;
+        Ok(c)
+    }
+
+    /// Record a miss without asking anyone, as a lookup that found nothing would.
+    #[cfg(test)]
+    pub(crate) async fn remember_miss(&self, artist: &str, title: &str) {
+        self.remember(artist, title, None).await;
+    }
+
     async fn init(&self) -> Result<(), sqlx::Error> {
         crate::db::run_ddl(
             &self.pool,

@@ -39,6 +39,8 @@
 
 use std::sync::OnceLock;
 
+mod examples;
+
 use axum::{
     http::{header, StatusCode},
     response::IntoResponse,
@@ -483,6 +485,8 @@ fn build() -> (OpenApi, Vec<String>) {
     overlapping_unions(&mut doc);
     at_least_one_field(&mut doc);
     input_errors(&mut doc);
+    // Last, so it sees every schema and parameter the passes above settled.
+    examples::fill(&mut doc);
     (doc, collisions)
 }
 
@@ -641,6 +645,7 @@ pub async fn spec() -> impl IntoResponse {
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
+    use serde_json::{json, Value};
     use utoipa::openapi::{path::Operation, HttpMethod, OpenApi};
 
     /// Axum 0.7 spells a path parameter `:id`; OpenAPI spells it `{id}`. Fold
@@ -1388,6 +1393,212 @@ mod tests {
             assert!(schema.get("oneOf").is_none(), "{name} is a oneOf again");
             assert!(schema["anyOf"].as_array().is_some_and(|a| a.len() > 1), "{name}: {schema}");
         }
+    }
+
+    /// Check a value against a schema: the parts of JSON Schema this
+    /// document uses. Returns what is wrong, with where.
+    fn violations(v: &Value, schema: &Value, root: &Value, at: &str, out: &mut Vec<String>) {
+        let Some(s) = schema.as_object() else { return };
+        if let Some(r) = s.get("$ref").and_then(Value::as_str) {
+            let target = r
+                .strip_prefix('#')
+                .and_then(|p| root.pointer(p))
+                .unwrap_or_else(|| panic!("{at}: unresolved {r}"));
+            return violations(v, target, root, at, out);
+        }
+        let fits = |branch: &Value| {
+            let mut e = Vec::new();
+            violations(v, branch, root, at, &mut e);
+            e.is_empty()
+        };
+        if let Some(bs) = s.get("oneOf").and_then(Value::as_array) {
+            let n = bs.iter().filter(|b| fits(b)).count();
+            if n != 1 {
+                out.push(format!("{at}: {v} matches {n} branches of a oneOf"));
+            }
+        }
+        if let Some(bs) = s.get("anyOf").and_then(Value::as_array) {
+            if !bs.iter().any(fits) {
+                out.push(format!("{at}: {v} matches no branch of an anyOf"));
+            }
+        }
+        for b in s.get("allOf").and_then(Value::as_array).into_iter().flatten() {
+            violations(v, b, root, at, out);
+        }
+        if let Some(values) = s.get("enum").and_then(Value::as_array) {
+            if !values.contains(v) {
+                out.push(format!("{at}: {v} is not one of {values:?}"));
+            }
+        }
+        if let Some(c) = s.get("const") {
+            if c != v {
+                out.push(format!("{at}: {v} is not {c}"));
+            }
+        }
+        let kinds: Vec<&str> = match s.get("type") {
+            Some(Value::String(t)) => vec![t.as_str()],
+            Some(Value::Array(ts)) => ts.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        };
+        let kind_ok = |k: &str| match k {
+            "string" => v.is_string(),
+            "integer" => v.is_i64() || v.is_u64(),
+            "number" => v.is_number(),
+            "boolean" => v.is_boolean(),
+            "array" => v.is_array(),
+            "object" => v.is_object(),
+            "null" => v.is_null(),
+            _ => true,
+        };
+        if !kinds.is_empty() && !kinds.iter().any(|k| kind_ok(k)) {
+            out.push(format!("{at}: {v} is not {kinds:?}"));
+            return;
+        }
+        let num = |k: &str| s.get(k).and_then(Value::as_f64);
+        if let Some(x) = v.as_f64() {
+            if num("minimum").is_some_and(|m| x < m)
+                || num("maximum").is_some_and(|m| x > m)
+                || num("exclusiveMinimum").is_some_and(|m| x <= m)
+                || num("exclusiveMaximum").is_some_and(|m| x >= m)
+            {
+                out.push(format!("{at}: {v} is out of bounds"));
+            }
+        }
+        if let Some(text) = v.as_str() {
+            let len = text.chars().count() as f64;
+            if num("minLength").is_some_and(|m| len < m)
+                || num("maxLength").is_some_and(|m| len > m)
+            {
+                out.push(format!("{at}: {v} has the wrong length"));
+            }
+            if let Some(p) = s.get("pattern").and_then(Value::as_str) {
+                let re = regex::Regex::new(p).unwrap_or_else(|e| panic!("{at}: pattern {p}: {e}"));
+                if !re.is_match(text) {
+                    out.push(format!("{at}: {v} does not match {p}"));
+                }
+            }
+        }
+        if let Some(items) = v.as_array() {
+            let n = items.len() as f64;
+            if num("minItems").is_some_and(|m| n < m) || num("maxItems").is_some_and(|m| n > m) {
+                out.push(format!("{at}: {} items is outside the bounds", items.len()));
+            }
+            if let Some(item) = s.get("items") {
+                for (i, x) in items.iter().enumerate() {
+                    violations(x, item, root, &format!("{at}[{i}]"), out);
+                }
+            }
+        }
+        if let Some(fields) = v.as_object() {
+            let props = s.get("properties").and_then(Value::as_object);
+            for req in s.get("required").and_then(Value::as_array).into_iter().flatten() {
+                let req = req.as_str().unwrap_or_default();
+                if !fields.contains_key(req) {
+                    out.push(format!("{at}: missing required `{req}`"));
+                }
+            }
+            for (k, x) in fields {
+                let here = format!("{at}.{k}");
+                match (props.and_then(|p| p.get(k)), s.get("additionalProperties")) {
+                    (Some(p), _) => violations(x, p, root, &here, out),
+                    (None, Some(Value::Bool(false))) => out.push(format!("{here}: not allowed")),
+                    (None, Some(extra)) if extra.is_object() => {
+                        violations(x, extra, root, &here, out)
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Every schema node in a subtree, with where it is.
+    fn schema_nodes<'a>(v: &'a Value, at: String, out: &mut Vec<(String, &'a Value)>) {
+        match v {
+            Value::Object(m) => {
+                out.push((at.clone(), v));
+                for (k, x) in m {
+                    // An example is data, not schema: do not read inside it.
+                    if k != "example" && k != "examples" {
+                        schema_nodes(x, format!("{at}/{k}"), out);
+                    }
+                }
+            }
+            Value::Array(xs) => {
+                for (i, x) in xs.iter().enumerate() {
+                    schema_nodes(x, format!("{at}/{i}"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The generated examples, and the hand-written ones, are all valid
+    /// values of the schema they sit on — a wrong example is worse than none,
+    /// because a client author copies it.
+    #[test]
+    fn every_example_matches_its_schema() {
+        let root = serde_json::to_value(super::document()).unwrap();
+        let mut nodes = Vec::new();
+        schema_nodes(&root, String::new(), &mut nodes);
+        let (mut checked, mut out) = (0usize, Vec::new());
+        for (at, node) in nodes {
+            // A parameter or a media type carries its example beside its
+            // schema; a schema carries it on itself.
+            let (example, schema) = match (node.get("example"), node.get("schema")) {
+                (Some(e), Some(s)) => (e, s),
+                (Some(e), None) => (e, node),
+                _ => continue,
+            };
+            // `example` is also a property name in a few schemas.
+            if at.contains("/properties") && at.ends_with("/properties") {
+                continue;
+            }
+            checked += 1;
+            violations(example, schema, &root, &at, &mut out);
+        }
+        assert!(checked > 2_000, "only {checked} examples found — the pass did not run");
+        assert!(
+            out.is_empty(),
+            "{} examples do not fit their schema:\n{}",
+            out.len(),
+            out.join("\n")
+        );
+    }
+
+    /// The checker above fails what it should, or the test using it proves
+    /// nothing.
+    #[test]
+    fn the_example_checker_refuses_wrong_values() {
+        let root = json!({});
+        let wrong = |v: Value, s: Value| {
+            let mut out = Vec::new();
+            violations(&v, &s, &root, "x", &mut out);
+            !out.is_empty()
+        };
+        assert!(wrong(json!("7"), json!({"type": "integer"})));
+        assert!(wrong(json!(11), json!({"type": "integer", "maximum": 10})));
+        assert!(wrong(json!("year"), json!({"type": "string", "pattern": "^(week|month)$"})));
+        assert!(wrong(json!({}), json!({"type": "object", "required": ["a"]})));
+        assert!(wrong(
+            json!({"b": 1}),
+            json!({"type": "object", "properties": {}, "additionalProperties": false})
+        ));
+        assert!(wrong(json!(1), json!({"oneOf": [{"type": "integer"}, {"type": "number"}]})));
+        assert!(!wrong(json!(null), json!({"oneOf": [{"type": "null"}, {"type": "string"}]})));
+    }
+
+    /// The pass reached the leaves that matter most.
+    #[test]
+    fn the_main_payloads_carry_examples() {
+        let root = serde_json::to_value(super::document()).unwrap();
+        let p = |path: &str| root.pointer(path).unwrap_or_else(|| panic!("no {path}"));
+        assert_eq!(
+            p("/components/schemas/TrackMetadata/properties/artist_name/example"),
+            &json!("Nina Simone")
+        );
+        assert!(p("/components/schemas/SubmitListensRequest/example").is_object());
+        assert!(p("/components/schemas/LoginRequest/example").is_object());
+        assert!(p("/components/schemas/Listen/properties/timestamp/example").is_i64());
     }
 
     #[test]
