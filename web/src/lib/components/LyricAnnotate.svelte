@@ -181,8 +181,8 @@
 			<p class="amsg">No words — this track is instrumental.</p>
 		{:else if !lines.length}
 			<p class="amsg">
-				Nothing held for this one yet. Lyrics are fetched a few tracks a minute,
-				most-played first — or LRCLIB may simply not have it.
+				Nothing held for this one yet. Lyrics are fetched a few tracks at a time,
+				newest listens first — or LRCLIB may simply not have it.
 			</p>
 		{:else}
 			{#each lines as l (l.n)}

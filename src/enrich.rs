@@ -68,6 +68,34 @@ pub async fn backfill_languages(
     done
 }
 
+/// What one lyrics pass did. The engine logs it, and the tests read it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct LyricsPass {
+    /// Candidates read from the queue, across both windows.
+    pub considered: usize,
+    /// Candidates the cache already had an answer for, so no request was made.
+    pub answered: usize,
+    /// LRCLIB requests made.
+    pub asked: usize,
+    /// Tracks whose language this pass wrote.
+    pub languages: usize,
+    /// Requests that never reached LRCLIB.
+    pub unreachable: usize,
+    /// LRCLIB asked us to wait, and the pass stopped there.
+    pub rate_limited: bool,
+    /// Where the backlog window started this pass. Zero when the newest
+    /// tracks used up the budget and the backlog was not read at all.
+    pub backlog_from: i64,
+}
+
+/// Whether a window ended because the pass has to stop.
+enum WindowEnd {
+    /// Read to the end, and the pass may go on.
+    Exhausted,
+    /// Stopped after this many candidates: out of budget, or asked to wait.
+    StoppedAfter(usize),
+}
+
 /// Ask LRCLIB about tracks whose language is still unresolved, and take the
 /// answer from the script of the lyric.
 ///
@@ -93,7 +121,6 @@ pub async fn backfill_languages(
 /// song, so a track played fifty times is one request. A 429 **stops the pass**
 /// — the docs say a client that ignores `Retry-After` may be banned, and that
 /// would cost every Tapedeck instance the feature rather than only this one.
-/// Fetch lyrics for the tracks whose language is still a shrug.
 ///
 /// **Two tiers, and the user's own library goes first.** They tag their own
 /// albums, so their words are the right pressing with their own corrections in
@@ -108,17 +135,76 @@ pub async fn backfill_languages(
 /// settles it outright; a plain one still asks LRCLIB, and loses only if LRCLIB
 /// has cues. A person's own correction beats both, which `remember_library`
 /// and `remember` both enforce by refusing a row holding `edited`.
+///
+/// ## Newest first, then the backlog from where it stopped (#150)
+///
+/// The queue is ordered by each track's **latest** listen, newest first, so a
+/// track somebody has just played is looked up within a pass or two instead
+/// of waiting behind the whole history. It was most-played first, which put a
+/// track played once behind tens of thousands of others, and that is the
+/// track a liner note is most often about.
+///
+/// A pass reads two windows. The first is the newest tracks. The second is
+/// the backlog, starting at `backlog`, which is where the last pass stopped.
+/// Without the second, the pass stalled: a track whose lyric is in Latin
+/// script, and one LRCLIB does not have, stay in the queue (neither gets a
+/// language), so once a window's worth of them sat at its head every pass
+/// re-read the same answered tracks and never asked about another. A window
+/// that comes back short means the end of the queue, and the backlog starts
+/// again from the top, where a miss whose 30 days are up is asked again.
+///
+/// Positions shift as listens arrive, so a resumed window may re-read a track
+/// or step over one. Re-reading costs nothing (it is answered), and a track
+/// stepped over is reached on the next lap.
+///
+/// An error reading the queue is returned rather than read as "nothing to
+/// do": that reading is what hid the Postgres failure in #147 for a release.
 pub async fn backfill_lyrics(
     db: &Database,
     lyrics: &crate::lyrics::LyricsClient,
     budget: i64,
-) -> usize {
-    // More candidates than budget, because most of the head of this queue is
-    // already cached — a miss is remembered, and re-reading it costs no request.
-    let candidates = match db.tracks_wanting_language(budget * 20).await {
-        Ok(c) => c,
-        Err(_) => return 0,
-    };
+    backlog: &mut i64,
+) -> Result<LyricsPass, sqlx::Error> {
+    // More candidates than budget, because much of a window is already
+    // answered — a miss is remembered, and re-reading it costs no request.
+    let window = budget.max(1) * 20;
+    let mut pass = LyricsPass::default();
+    let mut servers = LibraryClients::default();
+    let mut spent = 0i64;
+
+    let newest = db.tracks_wanting_language(window, 0).await?;
+    let end = lyrics_window(db, lyrics, &mut servers, newest, budget, &mut spent, &mut pass).await;
+    if matches!(end, WindowEnd::StoppedAfter(_)) || spent >= budget {
+        return Ok(pass);
+    }
+
+    // The newest window already covered the first `window` places.
+    let from = (*backlog).max(window);
+    pass.backlog_from = from;
+    let rows = db.tracks_wanting_language(window, from).await?;
+    let read = rows.len() as i64;
+    *backlog =
+        match lyrics_window(db, lyrics, &mut servers, rows, budget, &mut spent, &mut pass).await {
+            WindowEnd::StoppedAfter(n) => from + n as i64,
+            // Short: that was the end of the queue, so the next lap starts over.
+            WindowEnd::Exhausted if read < window => 0,
+            WindowEnd::Exhausted => from + read,
+        };
+    Ok(pass)
+}
+
+/// One window of the lyrics queue: answered tracks cost nothing, the rest go
+/// through [`resolve_lyrics`] while the budget lasts.
+async fn lyrics_window(
+    db: &Database,
+    lyrics: &crate::lyrics::LyricsClient,
+    servers: &mut LibraryClients,
+    candidates: Vec<crate::db::LanguageCandidate>,
+    budget: i64,
+    spent: &mut i64,
+    pass: &mut LyricsPass,
+) -> WindowEnd {
+    pass.considered += candidates.len();
 
     // Where each of them sits in the user's own servers: one bounded scan for
     // the whole batch rather than a lookup per track.
@@ -128,18 +214,19 @@ pub async fn backfill_lyrics(
         .await
         .or_warn("backfill_lyrics: library_refs_for_tracks")
         .unwrap_or_default();
-    let mut servers = LibraryClients::default();
 
-    let mut spent = 0i64;
-    let mut done = 0usize;
-    for cand in candidates {
+    for (i, cand) in candidates.into_iter().enumerate() {
         let crate::db::LanguageCandidate { key, title, artist, album, duration, .. } = cand;
 
         // Already answered — for or against — costs nothing to re-read.
         if let Some(f) = lyrics.cached(&artist, &title).await {
+            pass.answered += 1;
             if let Some(lang) = language_from(&f) {
-                if db.set_track_language(&artist, &title, &lang, "lyrics").await.is_ok() {
-                    done += 1;
+                match db.set_track_language(&artist, &title, &lang, "lyrics").await {
+                    Ok(_) => pass.languages += 1,
+                    Err(e) => {
+                        tracing::warn!("🎤 could not write the language of {artist} — {title}: {e}")
+                    }
                 }
             }
             continue;
@@ -151,37 +238,48 @@ pub async fn backfill_lyrics(
         let out = resolve_lyrics(
             db,
             lyrics,
-            &mut servers,
+            servers,
             refs.get(&key),
             &artist,
             &title,
             album.as_deref(),
             duration,
-            spent < budget,
+            *spent < budget,
         )
         .await;
+        // This candidate is finished once LRCLIB has been asked about it,
+        // whatever came back; a resumed window starts after it.
+        let done = if out.asked { i + 1 } else { i };
         if out.asked {
-            spent += 1;
+            *spent += 1;
+            pass.asked += 1;
         }
         if out.language_set {
-            done += 1;
+            pass.languages += 1;
         }
         match out.resolved {
             Resolved::RateLimited(secs) => {
                 // Stop, rather than sleep through it holding the budget open.
-                // The next tick is a minute away.
+                // The next pass is minutes away.
                 tracing::warn!(
                     "🎤 LRCLIB asked us to wait {secs}s — pausing lyrics until the next pass"
                 );
-                break;
+                pass.rate_limited = true;
+                return WindowEnd::StoppedAfter(i);
+            }
+            Resolved::Unreachable => {
+                pass.unreachable += 1;
+                if *spent >= budget {
+                    return WindowEnd::StoppedAfter(done);
+                }
             }
             // Nothing from the library and no budget left to ask LRCLIB: every
             // candidate after this one is in the same position, so stop.
-            Resolved::Nothing | Resolved::Unreachable if spent >= budget => break,
+            Resolved::Nothing if *spent >= budget => return WindowEnd::StoppedAfter(done),
             _ => {}
         }
     }
-    done
+    WindowEnd::Exhausted
 }
 
 /// What one track's lyric lookup concluded.
@@ -368,7 +466,7 @@ pub async fn lyrics_from_library_now(
 
 /// Look for one track's words **now**, LRCLIB included, because somebody asked.
 ///
-/// The backfill's pace — eight tracks a minute, most-played first — is right for
+/// The backfill's pace — eight tracks a pass, newest first — is right for
 /// a queue running on its own and wrong for the one track a person is looking
 /// at, which may be hours down it. This is the button behind that.
 ///
@@ -1007,9 +1105,157 @@ fn caa_url(release_mbid: &str, caa_id: i64) -> String {
     format!("https://coverartarchive.org/release/{release_mbid}/{caa_id}-250.jpg")
 }
 
+/// The lyrics queue walked end to end against a stub LRCLIB, shared by the
+/// SQLite test below and the Postgres one in `db::pg_live` (#150).
+#[cfg(test)]
+pub(crate) mod lyrics_queue_check {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// An LRCLIB that has nothing: every lookup is a 404, and each is counted.
+    async fn empty_lrclib() -> (String, Arc<AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let count = count.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    if sock.read(&mut buf).await.unwrap_or(0) > 0 {
+                        count.fetch_add(1, Ordering::SeqCst);
+                        let _ = sock
+                            .write_all(
+                                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            )
+                            .await;
+                    }
+                });
+            }
+        });
+        (format!("http://{addr}"), asked)
+    }
+
+    /// Newest first, and a pass that gets past the answered tracks at the head.
+    ///
+    /// Thirty tracks played once, newest last, and an old favourite played
+    /// five times before all of them. The twenty newest are already answered
+    /// with a miss, which is the stall from #150: before, every pass re-read
+    /// the same answered window and asked about nothing.
+    pub(crate) async fn walk(db: &Database, lyrics_pool: sqlx::Pool<crate::db::Db>) {
+        let uid = db.setup_admin("tester", None, "not-a-real-hash").await.unwrap();
+        let save = |title: String, ts: u64, n: usize| {
+            let play = Play::new(title, "Lyrics Queue".into(), ts, format!("lq-{n}"), "t".into());
+            async move {
+                db.save_scrobble(
+                    uid,
+                    &play,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+            }
+        };
+        for n in 0..5 {
+            save("Old Favourite".into(), 1_600_000_000 + n as u64 * 600, n).await;
+        }
+        for i in 0..30u64 {
+            save(format!("Track {i:02}"), 1_700_000_000 + i * 600, 100 + i as usize).await;
+        }
+
+        // Newest first, so the track played five times comes last.
+        let all = db.tracks_wanting_language(100, 0).await.unwrap();
+        let titles: Vec<&str> = all.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles.len(), 31, "{titles:?}");
+        assert_eq!(&titles[..3], ["Track 29", "Track 28", "Track 27"]);
+        assert_eq!(titles[30], "Old Favourite");
+        let page = db.tracks_wanting_language(2, 3).await.unwrap();
+        assert_eq!(page[0].title, "Track 26", "offset pages through the same order");
+
+        let (base, asked) = empty_lrclib().await;
+        let lyrics = crate::lyrics::LyricsClient::for_test(lyrics_pool, &base).await.unwrap();
+        for i in 10..30 {
+            lyrics.remember_miss("Lyrics Queue", &format!("Track {i:02}")).await;
+        }
+
+        // Budget 1, so a window is twenty tracks: exactly the answered ones.
+        let mut backlog = 0i64;
+        let first = backfill_lyrics(db, &lyrics, 1, &mut backlog).await.unwrap();
+        assert_eq!(first.answered, 20, "{first:?}");
+        assert_eq!(first.asked, 1, "the pass gets past the answered head: {first:?}");
+        assert_eq!(first.backlog_from, 20, "{first:?}");
+        assert_eq!(backlog, 21, "it resumes after the track it asked about");
+        assert!(lyrics.cached("Lyrics Queue", "Track 09").await.is_some(), "Track 09 was asked");
+
+        let second = backfill_lyrics(db, &lyrics, 1, &mut backlog).await.unwrap();
+        assert_eq!((second.asked, second.backlog_from, backlog), (1, 21, 22), "{second:?}");
+        assert!(lyrics.cached("Lyrics Queue", "Track 08").await.is_some(), "then Track 08");
+
+        // Nine more passes reach the old favourite at the end, and the short
+        // window sends the backlog back to the top.
+        for _ in 0..9 {
+            backfill_lyrics(db, &lyrics, 1, &mut backlog).await.unwrap();
+        }
+        assert!(lyrics.cached("Lyrics Queue", "Old Favourite").await.is_some());
+        assert_eq!(asked.load(Ordering::SeqCst), 11, "each unanswered track asked once");
+        assert_eq!(backlog, 0, "the end of the queue starts the next lap");
+
+        // Everything is answered now: a pass reads both windows and asks nothing.
+        let idle = backfill_lyrics(db, &lyrics, 1, &mut backlog).await.unwrap();
+        assert_eq!((idle.asked, idle.answered, idle.considered), (0, 31, 31), "{idle:?}");
+        assert_eq!(asked.load(Ordering::SeqCst), 11);
+
+        // A new listen goes to the head and is asked about on the next pass.
+        save("Just Played".into(), 1_800_000_000, 999).await;
+        let fresh = backfill_lyrics(db, &lyrics, 1, &mut backlog).await.unwrap();
+        assert_eq!(fresh.asked, 1, "{fresh:?}");
+        assert!(lyrics.cached("Lyrics Queue", "Just Played").await.is_some());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(feature = "postgres"))]
+    #[tokio::test]
+    async fn the_lyrics_backfill_walks_newest_first_past_answered_tracks() {
+        let path = std::env::temp_dir().join(format!("td-lyrics-queue-{}.db", std::process::id()));
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+        }
+        let db = Database::new(
+            &format!("sqlite:{}", path.display()),
+            std::sync::Arc::new(crate::crypto::SecretBox::test_key()),
+        )
+        .await
+        .unwrap();
+        // On SQLite the lyrics cache lives in its own database; a second file
+        // stands in for it.
+        let aux =
+            std::env::temp_dir().join(format!("td-lyrics-queue-cache-{}.db", std::process::id()));
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", aux.display(), suffix));
+        }
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(
+                sqlx::sqlite::SqliteConnectOptions::new().filename(&aux).create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        super::lyrics_queue_check::walk(&db, pool).await;
+    }
 
     fn answered(title: &str, artist: &str) -> Play {
         let mut p = Play::new(title.into(), artist.into(), 0, String::new(), "t".into());

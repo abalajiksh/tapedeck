@@ -1374,8 +1374,14 @@ impl Database {
         .await?;
         Ok(n)
     }
-    /// Tracks still wanting a language, most-played first, with the running
-    /// time LRCLIB should be asked to match on.
+    /// Tracks still wanting a language, newest first, with the running time
+    /// LRCLIB should be asked to match on.
+    ///
+    /// **Ordered by each track's latest listen**, so a track somebody has just
+    /// played is near the head rather than behind every track played more
+    /// often (#150). Ties break on the grouping key, so the order is the same
+    /// on every read and on both backends: Postgres returns tied rows in no
+    /// particular order, and `offset` pages through this list.
     ///
     /// **Two bounded scans folded in Rust, never a lookup per row.** This was
     /// one statement whose duration came from a correlated subquery joined on
@@ -1400,6 +1406,7 @@ impl Database {
     pub async fn tracks_wanting_language(
         &self,
         limit: i64,
+        offset: i64,
     ) -> Result<Vec<LanguageCandidate>, sqlx::Error> {
         // Pass one: the candidates. One scan, no subquery.
         let rows: Vec<(String, String, String, Option<String>, i64)> =
@@ -1413,10 +1420,11 @@ impl Database {
                FROM scrobbles
               WHERE {}
               GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
-              ORDER BY plays DESC LIMIT ?",
+              ORDER BY MAX(timestamp) DESC, k LIMIT ? OFFSET ?",
                 Self::language_queue_predicate()
             )))
             .bind(limit)
+            .bind(offset.max(0))
             .fetch_all(&self.pool)
             .await?;
         if rows.is_empty() {

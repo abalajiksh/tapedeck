@@ -2172,6 +2172,21 @@ mod tests {
         drop(db);
     }
 
+    /// The backfill itself, not only its queries: newest first, past a head
+    /// of answered tracks, and back to the top at the end (#150). The same
+    /// walk the SQLite test takes, with the lyrics cache in this database as
+    /// it is on a Postgres instance.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn the_lyrics_backfill_walks_the_queue_on_postgres() {
+        let url = fresh("lyrics_queue").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let pool = db.pool.clone();
+        crate::enrich::lyrics_queue_check::walk(&db, pool).await;
+    }
+
     /// #147: on Postgres only a track's first listen got its words. Every step
     /// the lyrics backfill takes for two listens of two tracks, in order.
     #[tokio::test]
@@ -2213,7 +2228,7 @@ mod tests {
         }
 
         let wanting =
-            db.tracks_wanting_language(160).await.unwrap_or_else(die("tracks_wanting_language"));
+            db.tracks_wanting_language(160, 0).await.unwrap_or_else(die("tracks_wanting_language"));
         let mut titles: Vec<&str> = wanting.iter().map(|c| c.title.as_str()).collect();
         titles.sort();
         assert_eq!(titles, ["Windowlicker", "Xtal"], "both tracks wait for words");
