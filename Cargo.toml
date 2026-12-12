@@ -136,6 +136,9 @@ utoipa = { version = "5.5", features = ["yaml", "preserve_order", "preserve_path
 mimalloc = { version = "0.1.52", default-features = false }
 
 [dev-dependencies]
+# Checks the OpenAPI examples against their schemas' `pattern`s. Already in
+# the tree through tracing-subscriber; this only names it for the tests.
+regex = "1"
 yaml-rust2 = "0.13.0"
 
 # Debug builds optimise the crates that draw and encode a frame, and nothing

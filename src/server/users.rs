@@ -287,6 +287,7 @@ async fn setup(
 
 // POST /api/v1/auth/login
 #[derive(Deserialize, ToSchema)]
+#[schema(example = json!({ "username": "alex", "password": "correct horse battery staple" }))]
 struct LoginRequest {
     username: String,
     password: String,
