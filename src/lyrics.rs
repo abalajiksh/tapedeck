@@ -351,7 +351,12 @@ impl LyricsClient {
     #[cfg(test)]
     pub(crate) async fn for_test(pool: Pool<Db>, base: &str) -> Result<Self, sqlx::Error> {
         let c = LyricsClient {
-            http: reqwest::Client::new(),
+            // The real client's timeout, so a stub that stops answering fails
+            // the test instead of hanging it.
+            http: reqwest::Client::builder()
+                .timeout(TIMEOUT)
+                .build()
+                .expect("a reqwest client with a timeout builds"),
             pool,
             base: base.to_string(),
             last_request: tokio::sync::Mutex::new(None),
