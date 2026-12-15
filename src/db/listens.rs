@@ -858,10 +858,40 @@ impl Database {
     /// (`VACUUM INTO`), safe to run while the server is live — including under
     /// WAL. The path must be server-controlled; single quotes are escaped since
     /// VACUUM INTO takes a string literal, not a bound parameter.
-    pub async fn backup_to(&self, path: &str) -> Result<(), sqlx::Error> {
+    /// SQLite: a `VACUUM INTO` snapshot at `path`.
+    #[cfg(not(feature = "postgres"))]
+    pub async fn backup_to(&self, path: &str) -> Result<(), BackupError> {
         let safe = path.replace('\'', "''");
-        sqlx::query(&crate::sql!(&format!("VACUUM INTO '{}'", safe))).execute(&self.pool).await?;
+        sqlx::query(&crate::sql!(&format!("VACUUM INTO '{}'", safe)))
+            .execute(&self.pool)
+            .await
+            .map_err(|e| BackupError::Failed(e.to_string()))?;
         Ok(())
+    }
+
+    /// Postgres has no `VACUUM INTO` (#152): `pg_dump -Fc` writes a custom-format
+    /// archive at `path`, restored with `pg_restore`. The connection goes to it
+    /// through libpq's `PG*` variables, so the password is never on a command
+    /// line where `ps` would show it. Without `pg_dump` on `PATH` the answer is
+    /// [`BackupError::NoPgDump`], which the endpoint turns into a 501.
+    #[cfg(feature = "postgres")]
+    pub async fn backup_to(&self, path: &str) -> Result<(), BackupError> {
+        let Some(pg_dump) = find_on_path("pg_dump") else { return Err(BackupError::NoPgDump) };
+        let mut cmd = tokio::process::Command::new(pg_dump);
+        cmd.args(["--format=custom", "--no-owner", "--file", path]);
+        for (k, v) in pg_env(&self.url).map_err(BackupError::Failed)? {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().await.map_err(|e| BackupError::Failed(format!("pg_dump: {e}")))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(BackupError::Failed(format!(
+                "pg_dump exited with {}: {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            )))
+        }
     }
     pub async fn get_recent_scrobbles(
         &self,
@@ -1232,4 +1262,89 @@ fn forwarded_info(r: &ScrobbleRecord) -> serde_json::Map<String, serde_json::Val
         }
     }
     out
+}
+
+/// Why a backup was not made.
+#[derive(Debug)]
+pub enum BackupError {
+    /// Postgres build, and no `pg_dump` on this host's `PATH`.
+    NoPgDump,
+    Failed(String),
+}
+
+impl std::fmt::Display for BackupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BackupError::NoPgDump => f.write_str("pg_dump is not installed on this host"),
+            BackupError::Failed(e) => f.write_str(e),
+        }
+    }
+}
+
+/// The first executable called `name` on `PATH`.
+#[cfg(feature = "postgres")]
+fn find_on_path(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+/// A `postgres://` URL as libpq's environment variables. Percent-escapes in
+/// the user and password are decoded, as libpq would decode them in a URI.
+#[cfg(feature = "postgres")]
+pub(crate) fn pg_env(url: &str) -> Result<Vec<(&'static str, String)>, String> {
+    let u = reqwest::Url::parse(url).map_err(|e| format!("database URL: {e}"))?;
+    let dec =
+        |s: &str| urlencoding::decode(s).map(|c| c.into_owned()).unwrap_or_else(|_| s.to_string());
+    let mut env = Vec::new();
+    if let Some(h) = u.host_str() {
+        env.push(("PGHOST", h.trim_matches(['[', ']']).to_string()));
+    }
+    if let Some(p) = u.port() {
+        env.push(("PGPORT", p.to_string()));
+    }
+    if !u.username().is_empty() {
+        env.push(("PGUSER", dec(u.username())));
+    }
+    if let Some(p) = u.password() {
+        env.push(("PGPASSWORD", dec(p)));
+    }
+    let db = u.path().trim_start_matches('/');
+    if !db.is_empty() {
+        env.push(("PGDATABASE", dec(db)));
+    }
+    for (k, v) in u.query_pairs() {
+        match k.as_ref() {
+            "sslmode" => env.push(("PGSSLMODE", v.into_owned())),
+            "host" => env.push(("PGHOST", v.into_owned())),
+            "port" => env.push(("PGPORT", v.into_owned())),
+            "user" => env.push(("PGUSER", v.into_owned())),
+            "password" => env.push(("PGPASSWORD", v.into_owned())),
+            "dbname" => env.push(("PGDATABASE", v.into_owned())),
+            "options" => env.push(("PGOPTIONS", v.into_owned())),
+            _ => {}
+        }
+    }
+    Ok(env)
+}
+
+#[cfg(all(test, feature = "postgres"))]
+mod pg_env_tests {
+    /// #152: the URL reaches pg_dump as libpq variables, decoded, with the
+    /// password in the environment and never in an argument.
+    #[test]
+    fn a_postgres_url_becomes_libpq_variables() {
+        let env = super::pg_env(
+            "postgres://td%40home:p%3Ass%2Fw@db.lan:5433/tapedeck?sslmode=require&options=-c%20search_path%3Dx",
+        )
+        .unwrap();
+        let get = |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("PGHOST"), Some("db.lan"));
+        assert_eq!(get("PGPORT"), Some("5433"));
+        assert_eq!(get("PGUSER"), Some("td@home"));
+        assert_eq!(get("PGPASSWORD"), Some("p:ss/w"));
+        assert_eq!(get("PGDATABASE"), Some("tapedeck"));
+        assert_eq!(get("PGSSLMODE"), Some("require"));
+        assert_eq!(get("PGOPTIONS"), Some("-c search_path=x"));
+        assert!(super::pg_env("not a url").is_err());
+    }
 }

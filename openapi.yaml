@@ -3623,8 +3623,11 @@ paths:
       - Import & export
       summary: Download a database snapshot.
       description: |-
-        **Session-only, admin role.** A `VACUUM INTO` snapshot of the whole
-        database — every user's listens, and the encrypted credentials.
+        **Session-only, admin role.** A snapshot of the whole database — every
+        user's listens, and the encrypted credentials. On SQLite, the database
+        file itself (`VACUUM INTO`). On Postgres, a `pg_dump` custom-format
+        archive for `pg_restore`; a host without `pg_dump` answers 501, and the
+        listens can still be taken with `GET /api/v1/export?format=json` or `csv`.
 
         The encryption key deliberately lives **outside** the database, so it
         does not ride along in this file. That is what the encryption protects
@@ -3633,15 +3636,24 @@ paths:
       operationId: backup
       responses:
         '200':
-          description: The SQLite file, as the attachment `tapedeck-backup.db`.
+          description: 'SQLite: the database file, as the attachment `tapedeck-backup.db`. Postgres: a `pg_dump` custom-format archive, as `tapedeck-backup.dump`.'
           content:
             application/x-sqlite3:
+              schema:
+                $ref: '#/components/schemas/Bytes'
+            application/octet-stream:
               schema:
                 $ref: '#/components/schemas/Bytes'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '501':
+          description: Postgres build without `pg_dump` on this host. The listens can still be exported as JSON or CSV.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/reports:
     get:
       tags:

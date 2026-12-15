@@ -70,6 +70,28 @@ mod tests {
         scoped_url(&base, &schema)
     }
 
+    /// #152: the backup endpoint's Postgres path. `pg_dump` must be on PATH
+    /// (brew's postgresql@16 keeps it in its own bin); the archive is a real
+    /// custom-format dump, which starts with the bytes `PGDMP`.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL, a reachable server and pg_dump on PATH"]
+    async fn the_backup_is_a_pg_dump_archive() {
+        let url = fresh("backup").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let path =
+            std::env::temp_dir().join(format!("tapedeck-pg-backup-{}.dump", std::process::id()));
+        db.backup_to(path.to_str().unwrap()).await.unwrap_or_else(|e| panic!("backup_to: {e}"));
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            bytes.starts_with(b"PGDMP"),
+            "not a custom-format archive: {:?}",
+            &bytes[..bytes.len().min(16)]
+        );
+    }
+
     /// The schema existing is not the application working. This is the first
     /// thing that actually reads and writes.
     ///

@@ -3291,10 +3291,14 @@ class TapedeckAPI {
 		return res.blob();
 	}
 
-	async backupBlob(): Promise<Blob> {
+	/** The whole database: a SQLite file, or a `pg_dump` archive on Postgres.
+	 * `filename` is the server's, so each backend's file keeps its extension. */
+	async backupBlob(): Promise<{ blob: Blob; filename: string }> {
 		const res = await fetch(`${BASE}/api/v1/backup`, { credentials: 'same-origin' });
 		if (!res.ok) throw await ApiError.from(res);
-		return res.blob();
+		const cd = res.headers.get('content-disposition') ?? '';
+		const filename = /filename="([^"]+)"/.exec(cd)?.[1] ?? 'tapedeck-backup.db';
+		return { blob: await res.blob(), filename };
 	}
 
 	// ── Per-user scrobble connections ──

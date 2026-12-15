@@ -1166,6 +1166,10 @@ pub struct Database {
     secrets: Arc<SecretBox>,
     /// The session settler's nudge and lock (`db::sessions`).
     settle: sessions::SettleState,
+    /// The URL the pool was opened with. Read only by the Postgres backup,
+    /// which hands it to `pg_dump` through libpq's environment, never argv.
+    #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
+    url: String,
 }
 
 /// What moving a listen in time actually did, and what it could not do.
@@ -1802,7 +1806,7 @@ impl Database {
     pub async fn new(database_url: &str, secrets: Arc<SecretBox>) -> Result<Self, sqlx::Error> {
         check_database_url(database_url)?;
         let pool = Self::connect(database_url).await?;
-        let db = Self { pool, secrets, settle: Default::default() };
+        let db = Self { pool, secrets, settle: Default::default(), url: database_url.to_string() };
         // The current shape, then walking an existing database up to it, then
         // the indexes over whatever those two produced. `indexes()` is last
         // because it names columns `migrate()` may only just have added — see
@@ -3973,6 +3977,7 @@ pub(crate) mod guards;
 mod import;
 mod library;
 mod listens;
+pub use listens::BackupError;
 mod migrate;
 pub(crate) mod migrations;
 mod notes;

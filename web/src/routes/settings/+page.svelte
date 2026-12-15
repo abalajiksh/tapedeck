@@ -1865,18 +1865,23 @@
 		} catch (e) { exportMsg = 'Notes export failed'; }
 	}
 
+	let backupErr = '';
 	async function doBackup() {
+		backupErr = '';
 		try {
-			const blob = await api.backupBlob();
+			const { blob, filename } = await api.backupBlob();
 			const url = URL.createObjectURL(blob);
 			const a = document.createElement('a');
 			a.href = url;
-			a.download = 'tapedeck-backup.db';
+			a.download = filename;
 			a.click();
 			URL.revokeObjectURL(url);
 			exportMsg = 'Backup downloaded';
 			setTimeout(() => (exportMsg = ''), 3000);
-		} catch (e) { exportMsg = 'Backup failed (admin only)'; }
+		} catch (e) {
+			// The server's own words: a 501 says pg_dump is missing and points at the export.
+			backupErr = e instanceof ApiError && e.reason ? e.reason : 'Backup failed (admin only)';
+		}
 	}
 
 	async function doClear() {
@@ -3478,6 +3483,9 @@
 				</div>
 				{#if exportMsg}
 					<div style="margin-top:14px;display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--td-good-fg);background:var(--td-good-bg);padding:7px 14px;border-radius:999px;">✓ {exportMsg}</div>
+				{/if}
+				{#if backupErr}
+					<div role="alert" style="margin-top:14px;font-size:13px;color:var(--td-bad-fg);background:var(--td-bad-bg);padding:9px 14px;border-radius:12px;max-width:62ch;">{backupErr}</div>
 				{/if}
 			<p style="font-size:12px;color:var(--td-muted-2);margin:14px 0 0;">
 					The DB backup contains every user's listens and their encrypted credentials — treat it
