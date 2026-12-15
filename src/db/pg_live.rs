@@ -2432,6 +2432,9 @@ mod tests {
         db.save_scrobble(uid, &play, None, None, None, None, None, None, None, Default::default())
             .await
             .unwrap_or_else(die("save_scrobble"));
+        // The Operations heartbeats' queue count, on this dialect: one listen,
+        // no recording ID, artwork never looked up.
+        assert_eq!(db.enrichment_queues().await.unwrap_or_else(die("enrichment_queues")), (1, 1));
 
         let release: serde_json::Value =
             serde_json::from_str(include_str!("../fixtures/mb_release_victorious_bh.json"))

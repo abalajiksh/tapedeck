@@ -1017,6 +1017,29 @@ impl LyricsClient {
         album: Option<&str>,
         duration: Option<i64>,
     ) -> Result<Found, LyricsError> {
+        use crate::heartbeat::{self, Worker};
+        let out = self.fetch_uncounted(artist, title, album, duration).await;
+        match &out {
+            Ok(Found::Missing) => heartbeat::miss(Worker::Lyrics),
+            Ok(_) => heartbeat::hit(Worker::Lyrics),
+            Err(LyricsError::RateLimited(s)) => heartbeat::rate_limited(
+                Worker::Lyrics,
+                format!("LRCLIB asked us to wait {s}s"),
+                Some(*s),
+            ),
+            Err(e) => heartbeat::error(Worker::Lyrics, e.to_string()),
+        }
+        out
+    }
+
+    /// [`Self::fetch`] without the Operations heartbeat.
+    async fn fetch_uncounted(
+        &self,
+        artist: &str,
+        title: &str,
+        album: Option<&str>,
+        duration: Option<i64>,
+    ) -> Result<Found, LyricsError> {
         let mut url = format!(
             "{}/api/get?artist_name={}&track_name={}",
             self.base,

@@ -8755,11 +8755,32 @@ paths:
         example: warn
       - name: q
         in: query
-        description: Substring filter, applied after the level.
+        description: |-
+          Filter, applied after the level: a case-insensitive substring, or a
+          regular expression with `regex=true`.
         required: false
         schema:
           type: string
           example: simone
+      - name: regex
+        in: query
+        description: |-
+          Read `q` as a regular expression (Rust `regex` syntax, case-insensitive).
+          A pattern that does not compile is a 400.
+        required: false
+        schema:
+          type: boolean
+          example: true
+      - name: target
+        in: query
+        description: |-
+          Comma-separated targets, as `targets` lists them. A target matches
+          itself and everything under it: `tapedeck::db` includes
+          `tapedeck::db::sessions`.
+        required: false
+        schema:
+          type: string
+        example: tapedeck::lyrics,tapedeck::musicbrainz
       - name: file
         in: query
         description: |-
@@ -21657,6 +21678,109 @@ components:
             other screen, so this is the only thing that tells them apart. Always
             present; its absence means a binary older than 0.109.0.
           example: true
+    Heartbeat:
+      type: object
+      description: One worker, as the Operations page shows it. Times are Unix seconds.
+      required:
+      - worker
+      - label
+      - last_tick_ms
+      - ticks
+      - hits_hour
+      - misses_hour
+      - rate_limited
+      properties:
+        worker:
+          type: string
+          description: '`lyrics`, `musicbrainz` or `artwork`.'
+          example: lyrics
+        label:
+          type: string
+          example: Living room
+        last_tick:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When its pass last ran. Null until the first one this process.
+          example: 1
+        last_tick_ms:
+          type: integer
+          format: int64
+          example: 245000
+          minimum: 0
+        ticks:
+          type: integer
+          format: int64
+          description: Passes since the process started.
+          example: 12
+          minimum: 0
+        queue:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            What is waiting, as last counted (at most five minutes old). Lyrics:
+            tracks whose language is unresolved. MusicBrainz: listens without a
+            recording ID. Cover art: listens whose artwork was never looked up.
+          example: 1
+        queue_counted_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 1765520716
+        hits_hour:
+          type: integer
+          format: int32
+          description: Answers in the last hour that had what was asked for…
+          example: 1
+          minimum: 0
+        misses_hour:
+          type: integer
+          format: int32
+          description: …and answers that had nothing.
+          example: 1
+          minimum: 0
+        last_error:
+          type:
+          - string
+          - 'null'
+          example: Connection refused
+        last_error_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 1765520716
+        rate_limited:
+          type: boolean
+          description: The service asked us to slow down and the wait is not over.
+          example: true
+        rate_limited_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 1765520716
+        rate_limited_until:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 1765520716
+        rate_limit_note:
+          type:
+          - string
+          - 'null'
+          example: Rate limit note
+        off:
+          type:
+          - string
+          - 'null'
+          description: Why the worker is not running, when it is switched off.
+          example: Off
     IdsSet:
       type: object
       description: What a hand fix wrote.
@@ -23997,6 +24121,7 @@ components:
       - shown
       - truncated
       - lines
+      - targets
       properties:
         file:
           type: string
@@ -24030,6 +24155,28 @@ components:
           description: Oldest first.
           example:
           - Line
+        targets:
+          type: array
+          items:
+            $ref: '#/components/schemas/LogTarget'
+          description: |-
+            Every target in the file at this level, busiest first, with how many
+            lines each wrote: the chips the log view filters by. Counted before
+            `q` and `target`, so choosing one does not hide the others.
+    LogTarget:
+      type: object
+      description: One logging target (`tapedeck::lyrics`) and its line count.
+      required:
+      - target
+      - lines
+      properties:
+        target:
+          type: string
+          example: Target
+        lines:
+          type: integer
+          example: 12
+          minimum: 0
     LoginRequest:
       type: object
       required:
@@ -26539,6 +26686,7 @@ components:
       - sources
       - logs_enabled
       - artwork_lookups
+      - heartbeats
       properties:
         version:
           type: string
@@ -26565,6 +26713,14 @@ components:
           example: true
         artwork_lookups:
           $ref: '#/components/schemas/ArtworkLookups'
+        heartbeats:
+          type: array
+          items:
+            $ref: '#/components/schemas/Heartbeat'
+          description: |-
+            Lyrics, MusicBrainz enrichment and cover art: each worker's last pass,
+            what is waiting, the last hour's answers, the last error, and whether
+            its service asked us to slow down. Since the process started.
     OverrideBody:
       type: object
       required:

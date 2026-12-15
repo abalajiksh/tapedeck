@@ -999,6 +999,10 @@ pub async fn backfill_artwork(
                     Ok(_) => {}
                     Err(e) => {
                         deezer_failed = true;
+                        crate::heartbeat::error(
+                            crate::heartbeat::Worker::Artwork,
+                            format!("{}: {e}", p.name()),
+                        );
                         tracing::debug!("{} lookup failed for {}: {}", p.name(), row.artist, e);
                     }
                 }
@@ -1010,6 +1014,7 @@ pub async fn backfill_artwork(
                     let _ = db.upsert_artist(&row.artist, Some(portrait), None).await;
                 }
                 if let Some(url) = found.image_url {
+                    crate::heartbeat::hit(crate::heartbeat::Worker::Artwork);
                     let memo = ArtworkLookup { url: Some(url.clone()), ..Default::default() };
                     let _ = db.remember_artwork(ak, rk, &memo).await;
                     if db.set_scrobble_artwork(id, &url, None, None).await.is_ok() {
@@ -1038,6 +1043,7 @@ pub async fn backfill_artwork(
                 if let (Some(cid), Some(mbid)) =
                     (meta.caa_id.filter(|c| *c > 0), meta.caa_release_mbid.as_deref())
                 {
+                    crate::heartbeat::hit(crate::heartbeat::Worker::Artwork);
                     let url = caa_url(mbid, cid);
                     let memo = ArtworkLookup {
                         url: Some(url.clone()),
@@ -1049,11 +1055,15 @@ pub async fn backfill_artwork(
                     if db.set_scrobble_artwork(id, &url, Some(cid), Some(mbid)).await.is_ok() {
                         done += 1;
                     }
-                } else if settle_none(db, id, ak, rk, deezer_failed, now).await {
-                    done += 1;
+                } else {
+                    crate::heartbeat::miss(crate::heartbeat::Worker::Artwork);
+                    if settle_none(db, id, ak, rk, deezer_failed, now).await {
+                        done += 1;
+                    }
                 }
             }
             Err(e) if crate::musicbrainz::is_no_results(&e) => {
+                crate::heartbeat::miss(crate::heartbeat::Worker::Artwork);
                 if settle_none(db, id, ak, rk, deezer_failed, now).await {
                     done += 1;
                 }

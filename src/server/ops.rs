@@ -47,6 +47,10 @@ pub struct OpsHealth {
     /// File logging is on, so `/admin/logs` has something to show.
     pub logs_enabled: bool,
     pub artwork_lookups: ArtworkLookups,
+    /// Lyrics, MusicBrainz enrichment and cover art: each worker's last pass,
+    /// what is waiting, the last hour's answers, the last error, and whether
+    /// its service asked us to slow down. Since the process started.
+    pub heartbeats: Vec<crate::heartbeat::Heartbeat>,
 }
 
 /// Whether covers and portraits are looked up from Deezer, MusicBrainz's
@@ -131,6 +135,17 @@ pub struct LogTail {
     pub truncated: bool,
     /// Oldest first.
     pub lines: Vec<String>,
+    /// Every target in the file at this level, busiest first, with how many
+    /// lines each wrote: the chips the log view filters by. Counted before
+    /// `q` and `target`, so choosing one does not hide the others.
+    pub targets: Vec<LogTarget>,
+}
+
+/// One logging target (`tapedeck::lyrics`) and its line count.
+#[derive(Serialize, ToSchema)]
+pub struct LogTarget {
+    pub target: String,
+    pub lines: usize,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -308,6 +323,31 @@ async fn ops(State(state): State<Arc<AppState>>, user: AuthUser) -> Response {
         Err(e) => return err(500, format!("Could not read sources: {e}")),
     };
 
+    // The queue counts are COUNT(*)s, so they are taken off the request path
+    // and at most every five minutes: this page is polled every five seconds,
+    // and it is the page somebody opens because the instance is struggling.
+    if crate::heartbeat::queues_stale() {
+        let db = state.db.clone();
+        tokio::spawn(async move { crate::heartbeat::recount(&db).await });
+    }
+    let artwork_lookups = artwork_lookups_view(&state).await;
+    let mut heartbeats = crate::heartbeat::snapshot();
+    for h in &mut heartbeats {
+        h.off = match h.worker {
+            "lyrics" if state.lyrics.is_none() => {
+                Some("The lyrics cache could not be opened".to_string())
+            }
+            "lyrics" if crate::engine::lyrics_backfill_disabled() => {
+                Some("Switched off by TAPEDECK_DISABLE_LYRICS_BACKFILL".to_string())
+            }
+            "musicbrainz" | "artwork" if crate::replica::is_replica() => {
+                Some("A replica never asks; the instance it copies does".to_string())
+            }
+            "artwork" if !artwork_lookups.enabled => Some("Artwork lookups are off".to_string()),
+            _ => None,
+        };
+    }
+
     (
         StatusCode::OK,
         Json(OpsHealth {
@@ -325,8 +365,9 @@ async fn ops(State(state): State<Arc<AppState>>, user: AuthUser) -> Response {
             },
             sinks,
             sources,
-            artwork_lookups: artwork_lookups_view(&state).await,
+            artwork_lookups,
             logs_enabled: !state.log_dir.is_empty(),
+            heartbeats,
         }),
     )
         .into_response()
@@ -394,8 +435,17 @@ pub struct TailQuery {
     /// `error` | `warn` | `info` | `debug`, meaning "this and worse".
     #[param(example = "warn")]
     level: Option<String>,
-    /// Substring filter, applied after the level.
+    /// Filter, applied after the level: a case-insensitive substring, or a
+    /// regular expression with `regex=true`.
     q: Option<String>,
+    /// Read `q` as a regular expression (Rust `regex` syntax, case-insensitive).
+    /// A pattern that does not compile is a 400.
+    regex: Option<bool>,
+    /// Comma-separated targets, as `targets` lists them. A target matches
+    /// itself and everything under it: `tapedeck::db` includes
+    /// `tapedeck::db::sessions`.
+    #[param(example = "tapedeck::lyrics,tapedeck::musicbrainz")]
+    target: Option<String>,
     /// One of the names from `/admin/logs/files`; anything else is a 404.
     /// Defaults to the one being written.
     file: Option<String>,
@@ -415,6 +465,25 @@ fn rank(line: &str) -> u8 {
     } else {
         0
     }
+}
+
+/// The target of a line the file layer wrote:
+/// `<time>  INFO ThreadId(04) tapedeck::server::ingest: src/…: message`.
+/// None for a continuation line or anything else not in that shape.
+fn target_of(line: &str) -> Option<&str> {
+    let mut words = line.split_whitespace();
+    words.next()?; // time
+    let level = words.next()?;
+    if !matches!(level, "ERROR" | "WARN" | "INFO" | "DEBUG" | "TRACE") {
+        return None;
+    }
+    let mut next = words.next()?;
+    if next.starts_with("ThreadId(") {
+        next = words.next()?;
+    }
+    let t = next.strip_suffix(':')?;
+    (!t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':'))
+        .then_some(t)
 }
 
 fn floor_for(level: Option<&str>) -> u8 {
@@ -494,14 +563,51 @@ async fn log_tail(
         Err(e) => return super::bad_input(e),
     };
     let floor = floor_for(q.level.as_deref());
-    let needle = q.q.as_deref().map(|s| s.to_lowercase()).filter(|s| !s.is_empty());
+    let text = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let pattern = match (text, q.regex.unwrap_or(false)) {
+        (Some(p), true) => {
+            match regex::RegexBuilder::new(p).case_insensitive(true).size_limit(1 << 20).build() {
+                Ok(r) => Some(r),
+                Err(e) => return err(400, format!("That pattern does not compile: {e}")),
+            }
+        }
+        _ => None,
+    };
+    let needle = if pattern.is_none() { text.map(str::to_lowercase) } else { None };
+    let wanted: Vec<&str> = q
+        .target
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .collect();
 
+    let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     let mut matched = 0usize;
     let mut kept: std::collections::VecDeque<&str> =
         std::collections::VecDeque::with_capacity(want);
     for line in body.lines() {
         if rank(line) < floor {
             continue;
+        }
+        let target = target_of(line);
+        if let Some(t) = target {
+            *counts.entry(t).or_default() += 1;
+        }
+        if !wanted.is_empty()
+            && !target.is_some_and(|t| {
+                wanted
+                    .iter()
+                    .any(|w| t == *w || t.strip_prefix(w).is_some_and(|r| r.starts_with("::")))
+            })
+        {
+            continue;
+        }
+        if let Some(r) = &pattern {
+            if !r.is_match(line) {
+                continue;
+            }
         }
         if let Some(n) = &needle {
             if !line.to_lowercase().contains(n) {
@@ -527,6 +633,14 @@ async fn log_tail(
             shown: kept.len(),
             truncated: matched > kept.len(),
             lines: kept.into_iter().map(str::to_string).collect(),
+            targets: {
+                let mut t: Vec<LogTarget> = counts
+                    .into_iter()
+                    .map(|(target, lines)| LogTarget { target: target.to_string(), lines })
+                    .collect();
+                t.sort_by(|a, b| b.lines.cmp(&a.lines).then_with(|| a.target.cmp(&b.target)));
+                t
+            },
         }),
     )
         .into_response()
@@ -662,6 +776,19 @@ mod tests {
         assert!(rank(i) < floor_for(Some("warn")));
         // And no filter keeps everything, including untagged continuation lines.
         assert!(rank("    at some::frame") >= floor_for(None));
+    }
+
+    /// The chips come from the file layer's own line shape, copied from a
+    /// real log; anything else (a continuation, a panic's frames) has none.
+    #[test]
+    fn a_line_names_its_target_and_a_continuation_does_not() {
+        let real = "2026-12-15T20:46:06.369278Z  INFO ThreadId(11) tapedeck::db::sessions: \
+                    src/db/sessions.rs:1036: 🧵 Session settler running";
+        assert_eq!(target_of(real), Some("tapedeck::db::sessions"));
+        let err = "2026-12-15T20:46:06Z ERROR ThreadId(04) tower_http::trace::on_failure: x";
+        assert_eq!(target_of(err), Some("tower_http::trace::on_failure"));
+        assert_eq!(target_of("    at some::frame"), None);
+        assert_eq!(target_of("2026-12-15T20:46:06Z  INFO ThreadId(01) no target here"), None);
     }
 
     /// The exit code has to be non-zero or the restart button is an off switch:

@@ -15207,6 +15207,34 @@ async fn tombstones_are_not_artwork_and_are_requeued_once() {
     assert_eq!(db.artwork_coverage(uid).await.unwrap(), (3, 1, 0));
 }
 
+/// The Operations heartbeats' queue counts: listens with no recording ID, and
+/// listens whose artwork was never looked up — a tombstone is looked up, and
+/// a skip is never counted (v0.139.0).
+#[tokio::test]
+async fn the_enrichment_queues_count_what_is_waiting_and_never_a_skip() {
+    let (db, uid, _) = art_setup().await;
+    for (i, t) in ["a", "b", "c", "d"].iter().enumerate() {
+        listen_on(&db, uid, t, "R", 1_700_000_000 + i as u64).await;
+    }
+    sqlx::query("UPDATE scrobbles SET artwork_url = '' WHERE title = 'a'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE scrobbles SET artwork_url = 'https://x/b.jpg', \
+         mbid_recording = '11111111-1111-4111-8111-111111111111' WHERE title = 'b'",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE title = 'd'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    // a: no ID, tombstoned. b: both. c: neither. d: a skip.
+    assert_eq!(db.enrichment_queues().await.unwrap(), (2, 1));
+}
+
 /// A portrait miss waits; the artists below it get their turn (#106).
 #[tokio::test]
 async fn a_portrait_miss_waits_and_lets_the_next_artist_through() {

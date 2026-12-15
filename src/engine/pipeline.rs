@@ -432,7 +432,7 @@ const BACKFILL_INTERVAL_SECS: i64 = 60;
 ///
 /// Anything other than `0`, `false` or empty counts as on, because a flag set
 /// to stop an outage should not need its spelling checked.
-fn lyrics_backfill_disabled() -> bool {
+pub(crate) fn lyrics_backfill_disabled() -> bool {
     match std::env::var("TAPEDECK_DISABLE_LYRICS_BACKFILL") {
         Ok(v) => !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "no"),
         Err(_) => false,
@@ -1879,7 +1879,20 @@ impl ScrobbleEngine {
             // The rule: this is a backstop for a pass that is slow *between*
             // awaits, never a licence to leave a slow query in one. If a pass
             // is timing out here, fix the pass.
-            if tokio::time::timeout(left, pass).await.is_err() {
+            // Which Operations heartbeat this pass beats. Portraits and
+            // classification are left out: neither is one of the three cards.
+            let beat = match which {
+                0..=4 | 7 => Some(crate::heartbeat::Worker::MusicBrainz),
+                5 => Some(crate::heartbeat::Worker::Lyrics),
+                6 => Some(crate::heartbeat::Worker::Artwork),
+                _ => None,
+            };
+            let started = Instant::now();
+            let finished = tokio::time::timeout(left, pass).await;
+            if let Some(w) = beat {
+                crate::heartbeat::tick(w, started.elapsed());
+            }
+            if finished.is_err() {
                 let name = BACKFILL_PASS_NAMES[which];
                 let secs = self.backfill_budget().as_secs();
                 if step == 0 {

@@ -269,9 +269,35 @@ impl MusicBrainzClient {
 
         self.rate_limiter.acquire().await;
 
+        // Cover Art Archive requests are the cover-art worker's; everything
+        // else here is MusicBrainz enrichment.
+        let worker = if service == "MusicBrainz" {
+            crate::heartbeat::Worker::MusicBrainz
+        } else {
+            crate::heartbeat::Worker::Artwork
+        };
         match self.http_client.get(url).header("User-Agent", &self.config.user_agent).send().await {
             Ok(resp) => {
                 crate::sinks::health().record_ok(service);
+                let status = resp.status();
+                // MusicBrainz answers a client over its rate with 503, and
+                // says nothing about how long; 429 is what anything else says.
+                if status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+                    || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+                {
+                    let wait = resp
+                        .headers()
+                        .get(reqwest::header::RETRY_AFTER)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.trim().parse::<u64>().ok());
+                    crate::heartbeat::rate_limited(
+                        worker,
+                        format!("{service} answered {}", status.as_u16()),
+                        wait,
+                    );
+                } else if status.is_server_error() {
+                    crate::heartbeat::error(worker, format!("{service} answered {status}"));
+                }
                 Ok(resp)
             }
             Err(e) => {
@@ -282,6 +308,7 @@ impl MusicBrainzClient {
                 // Two days of logs said nothing that could tell them apart.
                 let detail = crate::logging::error_chain(&e);
                 crate::sinks::health().record_failure(service, &detail);
+                crate::heartbeat::error(worker, format!("{service}: {detail}"));
                 Err(anyhow!("{}", detail))
             }
         }
@@ -650,6 +677,11 @@ impl MusicBrainzClient {
             }
         }
 
+        if matches!(verdict, Verdict::Accept(..)) {
+            crate::heartbeat::hit(crate::heartbeat::Worker::MusicBrainz);
+        } else {
+            crate::heartbeat::miss(crate::heartbeat::Worker::MusicBrainz);
+        }
         match verdict {
             Verdict::Accept(i, s) => {
                 let (recording, _, _, tier) = &seen[i];

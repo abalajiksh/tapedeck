@@ -819,6 +819,10 @@
 	let logTail: LogTail | null = null;
 	let logLevel = 'info';
 	let logQuery = '';
+	/** Read the filter as a regular expression. */
+	let logRegex = false;
+	/** Targets chosen from the chips; none means every target. */
+	let logTargets: string[] = [];
 	let logFile = '';
 	let logLines = 300;
 	let logBusy = false;
@@ -860,6 +864,8 @@
 				lines: logLines,
 				level: logLevel,
 				q: logQuery || undefined,
+				regex: logRegex,
+				targets: logTargets,
 				file: logFile || undefined
 			});
 			if (!logFile) logFile = logTail.file;
@@ -880,6 +886,24 @@
 		}
 	} else if (opsTimer) {
 		opsTimer = life.stop(opsTimer);
+	}
+
+	function toggleTarget(t: string) {
+		logTargets = logTargets.includes(t) ? logTargets.filter((x) => x !== t) : [...logTargets, t];
+		loadLog();
+	}
+	/** `tapedeck::db::sessions` reads as `db::sessions`; other crates keep their name. */
+	const shortTarget = (t: string) => t.replace(/^tapedeck::/, '');
+
+	/** One word for a worker's state, and the pill colour that goes with it. */
+	function beatState(h: import('#lib/api.js').Heartbeat, now: number): [string, '' | 'good' | 'warn' | 'bad'] {
+		if (h.off) return ['Off', ''];
+		// MusicBrainz says Retry-After: 1, so "still waiting" is a second
+		// long; a 503 in the last two minutes is still worth the colour.
+		if (h.rate_limited || (h.rate_limited_at && now - h.rate_limited_at < 120)) return ['Slowed down', 'warn'];
+		if (h.last_error_at && now - h.last_error_at < 900 && h.hits_hour === 0) return ['Failing', 'bad'];
+		if (h.last_tick == null) return ['Not run yet', ''];
+		return ['Running', 'good'];
 	}
 
 	async function doRestart() {
@@ -4272,6 +4296,47 @@
 					{/if}
 				</div>
 
+				<!-- The three enrichment workers (v0.139.0). Each is a pass inside the
+				     engine's backfill round; until now the log was the only way to
+				     tell whether one was getting anywhere. -->
+				{#if ops?.heartbeats?.length}
+					<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
+						<h3 class="h-display" style="font-size:19px;margin:0 0 4px;">Enrichment</h3>
+						<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;">
+							The workers that fill in what a listen arrived without. Each runs a short pass
+							every round; <em>found</em> and <em>nothing</em> count what the service answered in
+							the last hour, and <em>waiting</em> is recounted every five minutes.
+						</p>
+						<div class="beats">
+							{#each ops.heartbeats as h (h.worker)}
+								{@const st = beatState(h, nowSec)}
+								<div class="beat">
+									<div class="beathead">
+										<span class="opsname">{h.label}</span>
+										<span class="opspill" class:good={st[1] === 'good'} class:warn={st[1] === 'warn'} class:bad={st[1] === 'bad'}>{st[0]}</span>
+									</div>
+									{#if h.off}
+										<div class="opssub">{h.off}</div>
+									{/if}
+									<dl class="beatfacts">
+										<div><dt>Last pass</dt><dd>{h.last_tick == null ? '—' : ago(h.last_tick, nowSec)}</dd>{#if h.last_tick != null}<dd class="opssub">took {dur(h.last_tick_ms)}</dd>{/if}</div>
+										<div><dt>Waiting</dt><dd>{h.queue == null ? 'counting…' : h.queue.toLocaleString()}</dd></div>
+										<div><dt>Last hour</dt><dd>{h.hits_hour.toLocaleString()} found</dd><dd class="opssub">{h.misses_hour.toLocaleString()} nothing</dd></div>
+									</dl>
+									{#if h.rate_limit_note && h.rate_limited_at && (h.rate_limited || nowSec - h.rate_limited_at < 3600)}
+										<div class="opssub">
+											Asked to slow down {ago(h.rate_limited_at, nowSec)}: {h.rate_limit_note}{#if h.rate_limited && h.rate_limited_until} · waiting until {new Date(h.rate_limited_until * 1000).toLocaleTimeString()}{/if}
+										</div>
+									{/if}
+									{#if h.last_error}
+										<div class="opserr" title={h.last_error}>{ago(h.last_error_at, nowSec)}: {h.last_error}</div>
+									{/if}
+								</div>
+							{/each}
+						</div>
+					</div>
+				{/if}
+
 				<!-- Artwork lookups (#106): the switch on every request for a picture.
 				     A large library asked Deezer and MusicBrainz more than its owner
 				     was comfortable with, and stopping the server was the only off. -->
@@ -4420,11 +4485,17 @@
 							{/if}
 							<input
 								class="input"
-								placeholder="Filter…"
+								placeholder={logRegex ? 'Pattern, e.g. lrclib|deezer' : 'Filter…'}
 								bind:value={logQuery}
 								on:keydown={(e) => e.key === 'Enter' && loadLog()}
 								style="flex:1;min-width:140px;"
+								aria-label="Filter the log"
+								spellcheck="false"
 							/>
+							<label class="logre" title="Read the filter as a regular expression">
+								<input type="checkbox" bind:checked={logRegex} on:change={() => logQuery && loadLog()} />
+								Regex
+							</label>
 							<button class="btn btn-secondary" on:click={loadLog} disabled={logBusy}>
 								{logBusy ? '…' : 'Refresh'}
 							</button>
@@ -4432,6 +4503,19 @@
 								Download
 							</a>
 						</div>
+						{#if logTail?.targets?.length}
+							<div class="logchips" role="group" aria-label="Targets">
+								{#each logTail.targets.slice(0, 16) as t (t.target)}
+									<button class="logchip" class:on={logTargets.includes(t.target)} aria-pressed={logTargets.includes(t.target)}
+										title={t.target} on:click={() => toggleTarget(t.target)}>
+										{shortTarget(t.target)} <span>{t.lines.toLocaleString()}</span>
+									</button>
+								{/each}
+								{#if logTargets.length}
+									<button class="logchip clear" on:click={() => { logTargets = []; loadLog(); }}>Every target</button>
+								{/if}
+							</div>
+						{/if}
 						{#if logTail}
 							<div class="logview">
 								{#each logTail.lines as line}
@@ -4863,6 +4947,24 @@
 		color: var(--td-accent);
 	}
 
+	.beats { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+	.beat { background: var(--td-sidebar); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+	.beathead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+	.beatfacts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0; }
+	.beatfacts dt { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--td-muted-3); }
+	.beatfacts dd { margin: 2px 0 0; font-size: 14px; font-weight: 600; }
+	.beatfacts dd.opssub { font-weight: 400; margin-top: 0; }
+	.beat .opserr { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+	.logre { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--td-muted); white-space: nowrap; }
+	.logchips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+	.logchip {
+		border: 1px solid var(--td-border); background: transparent; color: var(--td-muted);
+		border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; font-family: inherit;
+	}
+	.logchip span { color: var(--td-muted-3); margin-left: 4px; }
+	.logchip.on { background: var(--td-accent); color: var(--td-on-accent); border-color: transparent; }
+	.logchip.on span { color: inherit; opacity: .8; }
+	.logchip.clear { border-style: dashed; }
 	.logbar {
 		display: flex;
 		gap: 10px;

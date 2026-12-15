@@ -302,10 +302,33 @@ export interface ArtworkLookups {
 	off_by_environment: boolean;
 }
 
+/** One enrichment worker on the Operations page (v0.139.0). Times are Unix seconds. */
+export interface Heartbeat {
+	worker: 'lyrics' | 'musicbrainz' | 'artwork';
+	label: string;
+	last_tick: number | null;
+	last_tick_ms: number;
+	ticks: number;
+	/** What is waiting, counted at most five minutes ago. */
+	queue: number | null;
+	queue_counted_at: number | null;
+	hits_hour: number;
+	misses_hour: number;
+	last_error: string | null;
+	last_error_at: number | null;
+	rate_limited: boolean;
+	rate_limited_at: number | null;
+	rate_limited_until: number | null;
+	rate_limit_note: string | null;
+	/** Why it is not running, when it is switched off. */
+	off: string | null;
+}
+
 export interface OpsStatus {
 	version: string;
 	uptime_secs: number;
 	logs_enabled: boolean;
+	heartbeats: Heartbeat[];
 	/** Covers and portraits looked up from Deezer, MusicBrainz and media servers (#106). */
 	artwork_lookups: ArtworkLookups;
 	tick: {
@@ -336,6 +359,8 @@ export interface LogTail {
 	shown: number;
 	truncated: boolean;
 	lines: string[];
+	/** Every target at this level, busiest first: the chips. */
+	targets: { target: string; lines: number }[];
 }
 
 export interface EveryNoiseStatus {
@@ -4575,12 +4600,18 @@ class TapedeckAPI {
 		lines?: number;
 		level?: string;
 		q?: string;
+		/** Read `q` as a regular expression. */
+		regex?: boolean;
+		/** Targets to keep; each includes everything under it. */
+		targets?: string[];
 		file?: string;
 	} = {}): Promise<LogTail> {
 		const p = new URLSearchParams();
 		if (opts.lines) p.set('lines', String(opts.lines));
 		if (opts.level) p.set('level', opts.level);
 		if (opts.q) p.set('q', opts.q);
+		if (opts.q && opts.regex) p.set('regex', 'true');
+		if (opts.targets?.length) p.set('target', opts.targets.join(','));
 		if (opts.file) p.set('file', opts.file);
 		const qs = p.toString();
 		return this.get(`/admin/logs${qs ? `?${qs}` : ''}`);
