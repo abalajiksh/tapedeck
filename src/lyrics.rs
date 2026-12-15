@@ -1804,12 +1804,17 @@ mod tests {
     /// v0.139.0 matcher): the same title by someone else is not taken.
     #[tokio::test]
     async fn a_decorated_title_is_found_loosely_and_only_when_it_fits() {
-        use axum::{extract::Query, routing::get, Json, Router};
+        use axum::{extract::Query, http::Uri, response::IntoResponse, Json, Router};
         use std::collections::HashMap;
-        async fn get_exact() -> axum::http::StatusCode {
-            axum::http::StatusCode::NOT_FOUND
-        }
-        async fn search(Query(q): Query<HashMap<String, String>>) -> Json<serde_json::Value> {
+        // One fallback handler rather than routes: the OpenAPI drift check
+        // reads `.route(` textually and would take these for Tapedeck's own.
+        async fn lrclib(
+            uri: Uri,
+            Query(q): Query<HashMap<String, String>>,
+        ) -> axum::response::Response {
+            if uri.path() == "/api/get" {
+                return axum::http::StatusCode::NOT_FOUND.into_response();
+            }
             let artist = q.get("artist_name").cloned().unwrap_or_default();
             let title = q.get("track_name").cloned().unwrap_or_default();
             if title == "Here Comes the Sun" && artist == "The Beatles" {
@@ -1820,14 +1825,16 @@ mod tests {
                     {"id": 12, "trackName": "Here Comes the Sun", "artistName": "The Beatles",
                      "albumName": "Abbey Road", "duration": 185, "instrumental": false,
                      "plainLyrics": "little darling", "syncedLyrics": null}
-                ]));
+                ]))
+                .into_response();
             }
             Json(serde_json::json!([
                 {"id": 21, "trackName": title, "artistName": "Somebody Else", "duration": 200,
                  "instrumental": false, "plainLyrics": "not theirs", "syncedLyrics": null}
             ]))
+            .into_response()
         }
-        let app = Router::new().route("/api/get", get(get_exact)).route("/api/search", get(search));
+        let app = Router::new().fallback(lrclib);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
