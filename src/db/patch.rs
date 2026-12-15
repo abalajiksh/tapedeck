@@ -3568,7 +3568,7 @@ impl Database {
             o.equipment_id.is_none() && o.name.is_none() && (o.position as usize) < base.len()
         }) {
             return Err(sqlx::Error::Protocol(
-                "that setup removes a step, which cannot become the chain: every other setup's \
+                "that option removes a step, which cannot become the chain: every other option's \
                  positions would shift"
                     .into(),
             ));
@@ -3576,7 +3576,7 @@ impl Database {
 
         let new_base = crate::models::resolve_variant(&base, &promoted.overrides);
         if new_base.is_empty() {
-            return Err(sqlx::Error::Protocol("that setup has no steps".into()));
+            return Err(sqlx::Error::Protocol("that option has no steps".into()));
         }
 
         // Resolved *before* anything is written, against the base as it stands.

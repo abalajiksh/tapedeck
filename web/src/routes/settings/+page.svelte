@@ -3291,7 +3291,7 @@
 						<button class="btn btn-primary" on:click={createToken} disabled={creating || !newTokenName.trim()}>{creating ? '…' : 'Create'}</button>
 					</div>
 					<p style="font-size:12px;color:var(--td-muted-2);margin:10px 0 0;">
-						One token per app is the idea: give it a chain here and every listen it submits is attributed to that setup, with nothing to configure in the app itself.
+						One token per app is the idea: give it a chain here and every listen it submits is attributed to that chain, with nothing to configure in the app itself.
 						A listen that carries its own chain, or arrives through a mapped output, still wins.
 						<br>
 						<strong>Allow reading</strong> additionally lets the app list your chains, devices, gear and what's playing — so it can offer a chain picker instead of asking you to type a name. It can still only read your own data, and can't change anything.

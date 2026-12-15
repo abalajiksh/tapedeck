@@ -1051,7 +1051,7 @@ pub struct UpdateScrobble {
     pub mbid_release: Option<String>,
     /// **Not `chain_id`.** The chain to attribute this listen to.
     pub signal_chain_id: Option<i64>,
-    /// Which setup of that chain was fitted. Only accepted alongside
+    /// Which option of that chain was fitted. Only accepted alongside
     /// `signal_chain_id`, and must belong to that chain.
     // Written whenever `signal_chain_id` is — see `Database::update_scrobble`.
     pub chain_variant_id: Option<i64>,
@@ -1114,7 +1114,7 @@ async fn update_scrobble(
         };
         match state.db.variant_fits_chain(user.user_id, variant, chain).await {
             Ok(true) => {}
-            Ok(false) => return bad_request("That setup belongs to a different chain"),
+            Ok(false) => return bad_request("That option belongs to a different chain"),
             Err(e) => return server_error(e.to_string()),
         }
     }
@@ -1578,7 +1578,7 @@ pub struct BulkChain {
     #[serde(default, deserialize_with = "deserialize_some")]
     #[schema(value_type = Option<i64>, required = true)]
     pub signal_chain_id: Option<Option<i64>>,
-    /// Which setup of that chain was fitted. Absent means none — and it is
+    /// Which option of that chain was fitted. Absent means none — and it is
     /// **written either way**, never left alone: a listen moved from chain A to
     /// chain B must not keep a variant belonging to A.
     #[serde(default)]
@@ -1691,7 +1691,7 @@ async fn bulk_set_chain(
         };
         match state.db.variant_fits_chain(user.user_id, variant, chain).await {
             Ok(true) => {}
-            Ok(false) => return bad_request("That setup belongs to a different chain"),
+            Ok(false) => return bad_request("That option belongs to a different chain"),
             Err(e) => return server_error(e.to_string()),
         }
     }

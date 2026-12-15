@@ -6522,7 +6522,7 @@ paths:
     post:
       tags:
       - Chains
-      summary: Make this setup the chain, and the chain a setup.
+      summary: Make this option the chain, and the chain an option.
       description: |-
         For the common case where the variant is the one you actually use — the
         other cartridge is in the headshell most of the time, so it should be
@@ -6538,16 +6538,16 @@ paths:
         silently, with hours landing on a box that was never fitted. So every
         variant is resolved to an absolute list of steps first and re-expressed
         against the new base afterwards. Listens follow: those on the chain move
-        to the new setup that restores it, and those on the promoted setup move
+        to the new option that restores it, and those on the promoted option move
         to the chain.
 
-        `name` is what to call the setup the chain is demoted to — the old base
+        `name` is what to call the option the chain is demoted to — the old base
         has no name of its own, because it *was* the chain. Defaults to
-        "Previous setup".
+        "Previous wiring".
 
-        **Refuses a setup that removes a step** (400): removal shifts every
-        later position, so promoting one would change what every other setup's
-        overrides point at. Nothing in the UI creates such a setup.
+        **Refuses an option that removes a step** (400): removal shifts every
+        later position, so promoting one would change what every other option's
+        overrides point at. Nothing in the UI creates such an option.
       operationId: promote_variant
       parameters:
       - name: id
@@ -6566,13 +6566,13 @@ paths:
         required: true
       responses:
         '200':
-          description: The promoted setup, and the id of the one the chain became.
+          description: The promoted option, and the id of the one the chain became.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Promoted'
         '400':
-          description: That setup removes a step, or has none.
+          description: That option removes a step, or has none.
           content:
             application/json:
               schema:
@@ -6580,7 +6580,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          description: No such setup.
+          description: No such option.
           content:
             application/json:
               schema:
@@ -6895,12 +6895,12 @@ paths:
     put:
       tags:
       - Chains
-      summary: Bind an output device name to a chain, and to a setup of it.
+      summary: Bind an output device name to a chain, and to an option of it.
       description: |-
         Session-only. Rung 2 of the chain ladder, and the only rung that also
-        names a setup: listens through this output are saved with
-        `chain_variant_id`, so their hours land on the gear that setup fits.
-        Sending a chain always rewrites the setup.
+        names an option: listens through this output are saved with
+        `chain_variant_id`, so their hours land on the gear that option fits.
+        Sending a chain always rewrites the option.
       operationId: set_binding
       requestBody:
         content:
@@ -6916,7 +6916,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Ok'
         '400':
-          description: '`chain_id` absent, or a setup sent without its chain.'
+          description: '`chain_id` absent, or an option (`variant_id`) sent without its chain.'
           content:
             application/json:
               schema:
@@ -6924,7 +6924,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          description: The chain or gear named is not yours, or the setup is not one of that chain's.
+          description: The chain or gear named is not yours, or the option is not one of that chain's.
           content:
             application/json:
               schema:
@@ -6968,7 +6968,7 @@ paths:
         first which box a device or token is (`same_box`, `which_box`), then where
         unfiled plays should have gone (`where`), most plays first. Then chains
         that differ at one box and could be one chain with an option (`merge`),
-        and named setups that change no gear (`moods`). Questions put off with
+        and named options that change no gear (`moods`). Questions put off with
         "not now" are left out for 30 days.
       operationId: chain_inbox
       responses:
@@ -7010,7 +7010,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          description: The chain is not yours, or the setup is not one of that chain's.
+          description: The chain is not yours, or the option is not one of that chain's.
           content:
             application/json:
               schema:
@@ -7431,12 +7431,12 @@ paths:
     post:
       tags:
       - Chains
-      summary: Turn named setups that change no gear into session titles.
+      summary: Turn named options that change no gear into session titles.
       description: |-
         Session-only. Each one's name becomes the title of the sittings its plays
-        are in, where a sitting has no title yet, and the setup is removed. The
+        are in, where a sitting has no title yet, and the option is removed. The
         plays keep their chain; the gear was the same, so no hour moves. Ids that
-        are not such a setup of yours are ignored.
+        are not such an option of yours are ignored.
       operationId: retire_moods
       requestBody:
         content:
@@ -16687,7 +16687,7 @@ components:
           - integer
           - 'null'
           format: int64
-          description: A setup of that chain; only remembered on an output rule.
+          description: An option of that chain; only remembered on an output rule.
           example: 7
         backfill:
           type: boolean
@@ -17438,7 +17438,7 @@ components:
           - 'null'
           format: int64
           description: |-
-            Which setup of that chain was fitted. Absent means none — and it is
+            Which option of that chain was fitted. Absent means none — and it is
             **written either way**, never left alone: a listen moved from chain A to
             chain B must not keep a variant belonging to A.
           example: 7
@@ -19636,9 +19636,9 @@ components:
           - 'null'
           format: int64
           description: |-
-            The setup (variant) of that chain the listen would be saved with. Set
+            The option (variant) of that chain the listen would be saved with. Set
             only when `chain_source` is `device_output` or `output_binding` and that
-            output was mapped to a setup.
+            output was mapped to an option.
           example: 7
         chain_name:
           type:
@@ -28553,12 +28553,12 @@ components:
           - string
           - 'null'
           description: |-
-            What to call the setup the chain is being demoted to. The old base has
+            What to call the option the chain is being demoted to. The old base has
             no name of its own — it *was* the chain — so one has to be supplied.
           example: 'Desk: DAC into headphone amp'
     Promoted:
       type: object
-      description: A setup promoted to be the chain.
+      description: An option promoted to be the chain.
       required:
       - promoted
       - old_base_variant_id
@@ -28566,7 +28566,7 @@ components:
         promoted:
           type: integer
           format: int64
-          description: The setup that is now the chain.
+          description: The option that is now the chain.
           example: 1
         old_base_variant_id:
           type: integer
@@ -30339,7 +30339,7 @@ components:
             type: integer
             format: int64
             example: 7
-          description: The setups to retire, from the `moods` question.
+          description: The options to retire, from the `moods` question.
           example:
           - 7
     RetriedLookup:
@@ -31823,7 +31823,7 @@ components:
           - 'null'
           format: int64
           description: |-
-            Which setup (variant) of that chain this output carries. Absent or
+            Which option (variant) of that chain this output carries. Absent or
             `null` is the chain as wired. Must be a variant of `chain_id`.
           example: 7
         equipment_id:
@@ -36608,7 +36608,7 @@ components:
           - 'null'
           format: int64
           description: |-
-            Which setup of that chain was fitted. Only accepted alongside
+            Which option of that chain was fitted. Only accepted alongside
             `signal_chain_id`, and must belong to that chain.
           example: 7
         listening_context:

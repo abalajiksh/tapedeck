@@ -221,11 +221,11 @@
 		</div>
 	{:else if q.kind === 'moods'}
 		{@const n = (q.setups ?? []).length}
-		<h3>{n === 1 ? 'One setup changes' : `${n} setups change`} no gear</h3>
+		<h3>{n === 1 ? 'One named option changes' : `${n} named options change`} no gear</h3>
 		<p class="muted">
 			{n === 1 ? 'It is' : 'They are'} a mood rather than a box, so {n === 1 ? 'it' : 'they'} can’t be a pick at a
 			slot. Each name becomes the title of the listening sessions it was used in, where a session has no title yet,
-			and the setup goes. No hours move.
+			and the option goes. No hours move.
 		</p>
 		<div class="ticks">
 			{#each q.setups ?? [] as st (st.id)}

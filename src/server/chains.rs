@@ -97,10 +97,10 @@ pub struct Duplicates {
     pub duplicates: Vec<FoldSuggestion>,
 }
 
-/// A setup promoted to be the chain.
+/// An option promoted to be the chain.
 #[derive(Serialize, ToSchema)]
 pub struct Promoted {
-    /// The setup that is now the chain.
+    /// The option that is now the chain.
     pub promoted: i64,
     /// The variant the old chain became.
     pub old_base_variant_id: i64,
@@ -135,7 +135,7 @@ pub struct UpdateVariantRequest {
 /// Flat rather than nested under each chain: the page needs them keyed by
 #[derive(Deserialize, ToSchema)]
 struct PromoteVariant {
-    /// What to call the setup the chain is being demoted to. The old base has
+    /// What to call the option the chain is being demoted to. The old base has
     /// no name of its own — it *was* the chain — so one has to be supplied.
     name: Option<String>,
 }
@@ -147,7 +147,7 @@ struct PromoteVariant {
 // identical afterwards and so is every piece of gear's hours; the work is in
 // re-expressing the *other* variants, whose overrides are relative to a base
 // that is about to move under them. See `Database::promote_variant`.
-/// Make this setup the chain, and the chain a setup.
+/// Make this option the chain, and the chain an option.
 ///
 /// For the common case where the variant is the one you actually use — the
 /// other cartridge is in the headshell most of the time, so it should be
@@ -163,16 +163,16 @@ struct PromoteVariant {
 /// silently, with hours landing on a box that was never fitted. So every
 /// variant is resolved to an absolute list of steps first and re-expressed
 /// against the new base afterwards. Listens follow: those on the chain move
-/// to the new setup that restores it, and those on the promoted setup move
+/// to the new option that restores it, and those on the promoted option move
 /// to the chain.
 ///
-/// `name` is what to call the setup the chain is demoted to — the old base
+/// `name` is what to call the option the chain is demoted to — the old base
 /// has no name of its own, because it *was* the chain. Defaults to
-/// "Previous setup".
+/// "Previous wiring".
 ///
-/// **Refuses a setup that removes a step** (400): removal shifts every
-/// later position, so promoting one would change what every other setup's
-/// overrides point at. Nothing in the UI creates such a setup.
+/// **Refuses an option that removes a step** (400): removal shifts every
+/// later position, so promoting one would change what every other option's
+/// overrides point at. Nothing in the UI creates such an option.
 #[utoipa::path(
     post,
     path = "/api/v1/chains/variants/{id}/promote",
@@ -181,10 +181,10 @@ struct PromoteVariant {
     params(("id" = i64, Path, description = "The variant to promote.")),
     request_body = PromoteVariant,
     responses(
-        (status = 200, description = "The promoted setup, and the id of the one the chain became.", body = Promoted),
-        (status = 400, description = "That setup removes a step, or has none.", body = ErrorResponse),
+        (status = 200, description = "The promoted option, and the id of the one the chain became.", body = Promoted),
+        (status = 400, description = "That option removes a step, or has none.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
-        (status = 404, description = "No such setup.", body = ErrorResponse),
+        (status = 404, description = "No such option.", body = ErrorResponse),
     )
 )]
 async fn promote_variant(
@@ -198,7 +198,7 @@ async fn promote_variant(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("Previous setup")
+        .unwrap_or("Previous wiring")
         .to_string();
 
     match state.db.promote_variant(user.user_id, id, &name).await {
@@ -208,7 +208,7 @@ async fn promote_variant(
         }
         Err(sqlx::Error::RowNotFound) => (
             StatusCode::NOT_FOUND,
-            Json(ErrorResponse { code: 404, error: "No such setup".into() }),
+            Json(ErrorResponse { code: 404, error: "No such option".into() }),
         )
             .into_response(),
         // The one refusal worth its own message: a variant that *removes* a
@@ -1186,7 +1186,7 @@ pub struct SetBindingRequest {
     #[serde(default, deserialize_with = "deserialize_some")]
     #[schema(value_type = Option<i64>, required = true)]
     pub chain_id: Option<Option<i64>>,
-    /// Which setup (variant) of that chain this output carries. Absent or
+    /// Which option (variant) of that chain this output carries. Absent or
     /// `null` is the chain as wired. Must be a variant of `chain_id`.
     // A plain `Option` on purpose, unlike `chain_id`: the variant is always
     // rewritten along with the chain — a variant left over from the previous
@@ -1201,12 +1201,12 @@ pub struct SetBindingRequest {
     pub equipment_id: Option<i64>,
 }
 
-/// Bind an output device name to a chain, and to a setup of it.
+/// Bind an output device name to a chain, and to an option of it.
 ///
 /// Session-only. Rung 2 of the chain ladder, and the only rung that also
-/// names a setup: listens through this output are saved with
-/// `chain_variant_id`, so their hours land on the gear that setup fits.
-/// Sending a chain always rewrites the setup.
+/// names an option: listens through this output are saved with
+/// `chain_variant_id`, so their hours land on the gear that option fits.
+/// Sending a chain always rewrites the option.
 #[utoipa::path(
     put,
     path = "/api/v1/bindings",
@@ -1214,9 +1214,9 @@ pub struct SetBindingRequest {
     request_body = SetBindingRequest,
     responses(
         (status = 200, description = "Saved. `status` is `ok`.", body = OkResponse),
-        (status = 400, description = "`chain_id` absent, or a setup sent without its chain.", body = ErrorResponse),
+        (status = 400, description = "`chain_id` absent, or an option (`variant_id`) sent without its chain.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
-        (status = 404, description = "The chain or gear named is not yours, or the setup is not one of that chain's.", body = ErrorResponse),
+        (status = 404, description = "The chain or gear named is not yours, or the option is not one of that chain's.", body = ErrorResponse),
     )
 )]
 async fn set_binding(
@@ -1243,13 +1243,13 @@ async fn set_binding(
     // than quietly dropped, since it is a request that cannot be what was meant.
     if let Some(vid) = body.chain_variant_id {
         let Some(cid) = chain_id else {
-            return bad("A setup needs its chain — send chain_id too");
+            return bad("An option needs its chain — send chain_id too");
         };
         match state.db.variant_fits_chain(user.user_id, vid, cid).await {
             Ok(true) => {}
             // A 404, not a 400: the request is well formed, and that setup
             // does not exist *for that chain* (#139).
-            Ok(false) => return not_found("That setup isn't one of that chain's"),
+            Ok(false) => return not_found("That option isn't one of that chain's"),
             Err(e) => return internal(e),
         }
     }
@@ -1604,16 +1604,16 @@ async fn merge_chain(
 
 #[derive(Deserialize, ToSchema)]
 pub struct RetireMoodsRequest {
-    /// The setups to retire, from the `moods` question.
+    /// The options to retire, from the `moods` question.
     pub variant_ids: Vec<i64>,
 }
 
-/// Turn named setups that change no gear into session titles.
+/// Turn named options that change no gear into session titles.
 ///
 /// Session-only. Each one's name becomes the title of the sittings its plays
-/// are in, where a sitting has no title yet, and the setup is removed. The
+/// are in, where a sitting has no title yet, and the option is removed. The
 /// plays keep their chain; the gear was the same, so no hour moves. Ids that
-/// are not such a setup of yours are ignored.
+/// are not such an option of yours are ignored.
 #[utoipa::path(
     post,
     path = "/api/v1/chains/inbox/moods",
@@ -1664,7 +1664,7 @@ pub struct AnswerWhereRequest {
     pub since: i64,
     /// Where they should have gone. One of your chains.
     pub chain_id: i64,
-    /// A setup of that chain; only remembered on an output rule.
+    /// An option of that chain; only remembered on an output rule.
     #[serde(default)]
     pub chain_variant_id: Option<i64>,
     /// Also file the counted plays. **Required**, because it changes history.
@@ -1698,7 +1698,7 @@ pub struct DismissRequest {
 /// first which box a device or token is (`same_box`, `which_box`), then where
 /// unfiled plays should have gone (`where`), most plays first. Then chains
 /// that differ at one box and could be one chain with an option (`merge`),
-/// and named setups that change no gear (`moods`). Questions put off with
+/// and named options that change no gear (`moods`). Questions put off with
 /// "not now" are left out for 30 days.
 #[utoipa::path(
     get,
@@ -1746,7 +1746,7 @@ async fn chain_inbox(State(state): State<Arc<AppState>>, user: AuthUser) -> impl
         (status = 200, description = "The rule written and the plays filed.", body = WhereAnswered),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
-        (status = 404, description = "The chain is not yours, or the setup is not one of that chain's.", body = ErrorResponse),
+        (status = 404, description = "The chain is not yours, or the option is not one of that chain's.", body = ErrorResponse),
     )
 )]
 async fn answer_inbox_where(
@@ -1767,7 +1767,7 @@ async fn answer_inbox_where(
             Ok(true) => {}
             // A 404, not a 400: the request is well formed, and that setup
             // does not exist *for that chain* (#139).
-            Ok(false) => return not_found("That setup isn't one of that chain's"),
+            Ok(false) => return not_found("That option isn't one of that chain's"),
             Err(e) => return internal(e),
         }
     }
