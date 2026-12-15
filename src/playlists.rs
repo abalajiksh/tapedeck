@@ -129,6 +129,12 @@ pub fn without_qualifier(title: &str) -> &str {
     }
 }
 
+/// A title without any trailing bracket and without the edition decoration
+/// `crate::matcher` knows ("- Remastered 2011", "feat. X").
+fn stem(title: &str) -> String {
+    crate::matcher::strip_decorations(without_qualifier(title)).0
+}
+
 /// How well a candidate answers the request. Higher is better; `None` means it
 /// is not the same track at all.
 ///
@@ -176,6 +182,11 @@ fn score(want: &PlaylistTrack, c: &Candidate) -> Option<u32> {
         // Same song, one side carrying "(Remastered)" or "(Live)". Worth taking
         // when nothing exact turned up, and worth losing to an exact hit.
         60
+    } else if norm(&stem(&want.title)) == norm(&stem(&c.title)) {
+        // The matcher's decoration (v0.139.0): a dash suffix ("- Remastered
+        // 2011", "- 2013 Remaster") or a "feat." in the title, which
+        // `without_qualifier` only reads in brackets. A step weaker again.
+        55
     } else {
         return None;
     };
@@ -301,7 +312,7 @@ pub fn search_query(want: &PlaylistTrack) -> String {
     // half least likely to be spelled the same at both ends. `score` still sees
     // the full credit and prefers an exact match on it.
     let artist = crate::db::split_featured(&want.artist).unwrap_or_else(|| want.artist.clone());
-    format!("{} {}", without_qualifier(&want.title), artist).trim().to_string()
+    format!("{} {}", stem(&want.title), artist).trim().to_string()
 }
 
 // ── The three targets ──
@@ -446,6 +457,24 @@ mod tests {
         );
         // A qualifier on the title goes as well, which is the existing rule.
         assert_eq!(search_query(&want("Xtal (Remastered 2008)", "Aphex Twin")), "Xtal Aphex Twin");
+        // And a dash suffix (v0.139.0), which a library's own title rarely has.
+        assert_eq!(
+            search_query(&want("Here Comes the Sun - Remastered 2009", "The Beatles")),
+            "Here Comes the Sun The Beatles"
+        );
+    }
+
+    /// A dash-suffixed remaster in the history finds the library's plain
+    /// title, below an exact hit and only for the same artist.
+    #[test]
+    fn a_dash_suffixed_title_finds_the_plain_one() {
+        let w = want("Here Comes the Sun - Remastered 2009", "The Beatles");
+        let plain = cand("1", "Here Comes the Sun", "The Beatles", None);
+        let cover = cand("2", "Here Comes the Sun", "Nina Simone", None);
+        assert_eq!(pick(&w, &[cover.clone(), plain.clone()]).as_deref(), Some("1"));
+        assert_eq!(pick(&w, &[cover]), None);
+        let exact = cand("3", "Here Comes the Sun - Remastered 2009", "The Beatles", None);
+        assert_eq!(pick(&w, &[plain, exact]).as_deref(), Some("3"), "exact still wins");
     }
 
     #[test]

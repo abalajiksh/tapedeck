@@ -1036,6 +1036,9 @@ impl LyricsClient {
             self.http.get(&url).send().await.map_err(|e| LyricsError::Network(e.to_string()))?;
 
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            if let Some(found) = self.fetch_loosely(artist, title, album, duration).await? {
+                return Ok(found);
+            }
             self.remember(artist, title, None).await;
             return Ok(Found::Missing);
         }
@@ -1067,6 +1070,62 @@ impl LyricsClient {
         };
         self.remember(artist, title, Some((&found, body.id))).await;
         Ok(found)
+    }
+
+    /// After `/api/get` found nothing for the names as sent: one search with
+    /// the edition decoration off and the primary artist alone ("Song -
+    /// Remastered 2011" by "A feat. B" → "Song" by "A"), every record scored
+    /// by `crate::matcher` against the listen, length included. Only a
+    /// confident record is used, and remembered under the names as sent; a
+    /// close one is not — that is what *Other versions* is for. One request
+    /// at most, and none when the names have nothing to loosen.
+    async fn fetch_loosely(
+        &self,
+        artist: &str,
+        title: &str,
+        album: Option<&str>,
+        duration: Option<i64>,
+    ) -> Result<Option<Found>, LyricsError> {
+        use crate::matcher::{decide, plan, score, Candidate, Verdict, Wanted};
+        let wanted = Wanted {
+            title: title.to_string(),
+            artist: artist.to_string(),
+            album: album.map(str::to_string),
+            duration_secs: duration,
+        };
+        let Some(q) = plan(&wanted).into_iter().find(|q| q.tier > 0 && q.artist.is_some()) else {
+            return Ok(None);
+        };
+        let records = self.search(q.artist.as_deref().unwrap_or(artist), &q.title).await?;
+        let scored: Vec<(usize, f64)> = records
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let c = Candidate {
+                    title: r.track_name.clone().unwrap_or_default(),
+                    artists: crate::matcher::credited(r.artist_name.as_deref().unwrap_or("")),
+                    album: r.album_name.clone(),
+                    duration_secs: r.duration.map(|d| d.round() as i64),
+                };
+                (i, score(&wanted, &c).0)
+            })
+            .collect();
+        let Verdict::Accept(i, s) = decide(scored) else { return Ok(None) };
+        let body = &records[i];
+        tracing::debug!(
+            "📝 Lyrics: \"{artist} – {title}\" found as \"{} – {}\" ({s:.2})",
+            body.artist_name.as_deref().unwrap_or("?"),
+            body.track_name.as_deref().unwrap_or("?")
+        );
+        let language = language_of(body.plain_lyrics.as_deref(), body.synced_lyrics.as_deref())
+            .map(str::to_string);
+        let found = Found::Lyrics {
+            plain: body.plain_lyrics.clone(),
+            synced: body.synced_lyrics.clone(),
+            language,
+        };
+        self.remember(artist, title, Some((&found, body.id))).await;
+        Ok(Some(found))
     }
 
     /// One LRCLIB record, by its id.
@@ -1738,6 +1797,64 @@ mod tests {
         // Nothing found is nobody to credit, not "LRCLIB said nothing".
         c.remember("Nobody", "Nothing", None).await;
         assert_eq!(c.source_of("Nobody", "Nothing").await, None);
+    }
+
+    /// A decorated title LRCLIB does not know as sent is found by its plain
+    /// title and primary artist, and only when the record fits (the
+    /// v0.139.0 matcher): the same title by someone else is not taken.
+    #[tokio::test]
+    async fn a_decorated_title_is_found_loosely_and_only_when_it_fits() {
+        use axum::{extract::Query, routing::get, Json, Router};
+        use std::collections::HashMap;
+        async fn get_exact() -> axum::http::StatusCode {
+            axum::http::StatusCode::NOT_FOUND
+        }
+        async fn search(Query(q): Query<HashMap<String, String>>) -> Json<serde_json::Value> {
+            let artist = q.get("artist_name").cloned().unwrap_or_default();
+            let title = q.get("track_name").cloned().unwrap_or_default();
+            if title == "Here Comes the Sun" && artist == "The Beatles" {
+                return Json(serde_json::json!([
+                    {"id": 11, "trackName": "Here Comes the Sun", "artistName": "Richie Havens",
+                     "albumName": "Alarm Clock", "duration": 240, "instrumental": false,
+                     "plainLyrics": "a cover", "syncedLyrics": null},
+                    {"id": 12, "trackName": "Here Comes the Sun", "artistName": "The Beatles",
+                     "albumName": "Abbey Road", "duration": 185, "instrumental": false,
+                     "plainLyrics": "little darling", "syncedLyrics": null}
+                ]));
+            }
+            Json(serde_json::json!([
+                {"id": 21, "trackName": title, "artistName": "Somebody Else", "duration": 200,
+                 "instrumental": false, "plainLyrics": "not theirs", "syncedLyrics": null}
+            ]))
+        }
+        let app = Router::new().route("/api/get", get(get_exact)).route("/api/search", get(search));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let c = LyricsClient::for_test(testpool().await, &base).await.unwrap();
+
+        let found = c
+            .fetch(
+                "The Beatles",
+                "Here Comes the Sun - Remastered 2009",
+                Some("Abbey Road"),
+                Some(186),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            found,
+            Found::Lyrics { plain: Some("little darling".into()), synced: None, language: None }
+        );
+        assert_eq!(
+            c.source_of("The Beatles", "Here Comes the Sun - Remastered 2009").await.as_deref(),
+            Some("LRCLIB")
+        );
+
+        let other = c.fetch("Nobody Known", "Song (Deluxe Version)", None, None).await.unwrap();
+        assert_eq!(other, Found::Missing, "another artist's words are never taken");
+        let plain = c.fetch("Nobody Known", "Song", None, None).await.unwrap();
+        assert_eq!(plain, Found::Missing, "nothing to loosen: no second request");
     }
 
     /// **Two callers do not get to fire at the same instant.**
