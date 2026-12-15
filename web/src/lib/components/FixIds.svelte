@@ -1,0 +1,173 @@
+<script lang="ts">
+	// Fix IDs (#163): put the right MusicBrainz release on one album's listens.
+	// Paste an MBID or a musicbrainz.org link, or Look up and pick one; the
+	// preview says, title by title, what each listen would get; Apply writes
+	// it to your listens only; Undo puts every one back exactly.
+	import { createEventDispatcher } from 'svelte';
+	import { api, type AlbumIdsPreview, type MatchCandidate } from '#lib/api.js';
+	import { ApiError } from '#lib/errors.js';
+
+	/** The album as the Sanitiser lists it. */
+	export let artist: string;
+	export let album: string;
+
+	const dispatch = createEventDispatcher<{ applied: { batch: string; set: number } }>();
+
+	let release = '';
+	let candidates: MatchCandidate[] | null = null;
+	let looking = false;
+	let preview: AlbumIdsPreview | null = null;
+	let previewing = false;
+	let applying = false;
+	let done: { batch: string; set: number; left: number } | null = null;
+	let undone = '';
+	let error = '';
+
+	const say = (e: unknown) => (e instanceof ApiError && e.reason ? e.reason : String(e));
+	const pct = (n: number) => `${Math.round(n * 100)}%`;
+
+	async function lookUp() {
+		looking = true;
+		error = '';
+		try {
+			candidates = (await api.releaseCandidates(artist, album)).candidates;
+		} catch (e) {
+			error = say(e);
+		}
+		looking = false;
+	}
+	function pick(c: MatchCandidate) {
+		release = c.mbid;
+		showPreview();
+	}
+	async function showPreview() {
+		if (!release.trim()) return;
+		previewing = true;
+		error = '';
+		preview = null;
+		done = null;
+		try {
+			preview = await api.previewAlbumIds(artist, album, release.trim());
+		} catch (e) {
+			error = say(e);
+		}
+		previewing = false;
+	}
+	async function apply() {
+		if (!preview) return;
+		applying = true;
+		error = '';
+		try {
+			done = await api.setAlbumIds(artist, album, preview.release.mbid);
+			dispatch('applied', { batch: done.batch, set: done.set });
+		} catch (e) {
+			error = say(e);
+		}
+		applying = false;
+	}
+	async function undo() {
+		if (!done) return;
+		try {
+			const r = await api.undoMbidEdit(done.batch);
+			undone = `Put ${r.restored} listen${r.restored === 1 ? '' : 's'} back` +
+				(r.changed_since ? `; ${r.changed_since} changed since and were left alone` : '') + '.';
+			done = null;
+			preview = null;
+		} catch (e) {
+			error = say(e);
+		}
+	}
+</script>
+
+<div class="fix">
+	<div class="line">
+		<input class="input" style="flex:1;min-width:16rem;" bind:value={release}
+			placeholder="Release MBID or musicbrainz.org/release/… link"
+			aria-label={`MusicBrainz release for ${album}`}
+			on:keydown={(e) => e.key === 'Enter' && showPreview()}>
+		<button class="btn btn-secondary" on:click={showPreview} disabled={!release.trim() || previewing}>
+			{previewing ? 'Reading…' : 'Preview'}
+		</button>
+		<button class="btn btn-ghost" on:click={lookUp} disabled={looking}>{looking ? 'Looking…' : 'Look up'}</button>
+	</div>
+
+	{#if candidates}
+		{#if candidates.length}
+			<ul class="cands" aria-label="Releases on MusicBrainz">
+				{#each candidates as c (c.mbid)}
+					<li>
+						<button class="cand" class:on={release === c.mbid} on:click={() => pick(c)}>
+							<span class="t">{c.title}</span>
+							<span class="s">
+								{c.artist}{#if c.date} · {c.date}{/if}{#if c.country} · {c.country}{/if}{#if c.format} · {c.format}{/if}{#if c.track_count} · {c.track_count} tracks{/if}
+							</span>
+							<span class="score" title="How well its title and credit fit">{pct(c.score)}{#if c.why.length} · {c.why.join(' · ')}{/if}</span>
+						</button>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="note">MusicBrainz has nothing close. Add it there (Harmony imports from a Qobuz, Bandcamp or Spotify link), then look again.</p>
+		{/if}
+	{/if}
+
+	{#if preview}
+		<div class="preview">
+			<div class="head">
+				<a href={`https://musicbrainz.org/release/${preview.release.mbid}`} target="_blank" rel="noopener noreferrer">
+					{preview.release.title}
+				</a>
+				<span class="s">{preview.release.artist} · {preview.release.tracks} tracks</span>
+			</div>
+			<ul class="plan">
+				{#each preview.tracks as t (t.title)}
+					<li class:miss={!t.recording}>
+						<span class="t">{t.title}</span>
+						<span class="s">
+							{t.plays} play{t.plays === 1 ? '' : 's'} ·
+							{#if !t.recording}not on this release, left as it is
+							{:else if t.current_recording === t.recording}already right
+							{:else if t.current_recording}gets another recording
+							{:else}gets its recording{/if}
+						</span>
+					</li>
+				{/each}
+			</ul>
+			{#if done}
+				<p class="ok">
+					Set on {done.set} listen{done.set === 1 ? '' : 's'}{#if done.left}, {done.left} left as they were{/if}.
+					Credits follow on the next pass.
+					<button class="btn btn-ghost" on:click={undo}>Undo</button>
+				</p>
+			{:else}
+				<button class="btn btn-primary" on:click={apply} disabled={applying || !preview.would_set}>
+					{applying ? 'Writing…' : `Apply to ${preview.would_set} listen${preview.would_set === 1 ? '' : 's'}`}
+				</button>
+			{/if}
+		</div>
+	{/if}
+	{#if undone}<p class="ok">{undone}</p>{/if}
+	{#if error}<p class="bad" role="alert">{error}</p>{/if}
+</div>
+
+<style>
+	.fix { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; }
+	.line { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+	.cands, .plan { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+	.cand {
+		width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px;
+		padding: 8px 10px; border-radius: 10px; border: 1px solid var(--td-border, transparent);
+		background: var(--td-sidebar); color: inherit; cursor: pointer;
+	}
+	.cand.on { outline: 2px solid var(--td-accent, currentColor); }
+	.t { font-size: 13.5px; font-weight: 600; }
+	.s, .score { font-size: 12px; color: var(--td-muted); }
+	.score { color: var(--td-muted-2); }
+	.preview { padding: 10px 12px; border-radius: 12px; background: var(--td-sidebar); display: flex; flex-direction: column; gap: 8px; }
+	.head { display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; font-weight: 600; }
+	.plan li { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+	.plan li.miss .t { color: var(--td-muted); font-weight: 400; }
+	.note { font-size: 12.5px; color: var(--td-muted); margin: 0; }
+	.ok { font-size: 13px; color: var(--td-good-fg); margin: 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+	.bad { font-size: 13px; color: var(--td-bad-fg); background: var(--td-bad-bg); padding: 8px 10px; border-radius: 10px; margin: 0; }
+</style>

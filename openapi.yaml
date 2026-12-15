@@ -2741,6 +2741,31 @@ paths:
         stage was coarser than the first once made every case-only variant
         invisible.
       operationId: sanitize_preview
+      parameters:
+      - name: limit
+        in: query
+        description: Entries per group, 1–500. The Sanitiser asks for 25.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          example: 50
+      - name: group
+        in: query
+        description: |-
+          Page one group only: `mixed_albums`, `featured_artists`,
+          `artist_variants`, `split_attributions` or `joined_credits`.
+        required: false
+        schema:
+          type: string
+          example: Group
+      - name: after
+        in: query
+        description: A group's `next` from the previous page.
+        required: false
+        schema:
+          type: string
+          example: After
       responses:
         '200':
           description: The proposed changes, each individually selectable.
@@ -2748,6 +2773,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SanitisePreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
     post:
@@ -2802,6 +2829,22 @@ paths:
         (`POST /api/v1/sanitize/musicbrainz-misses/retry`) lets its listens be
         credited like any other.
       operationId: musicbrainz_misses
+      parameters:
+      - name: limit
+        in: query
+        description: Albums per page, 1–500. The Sanitiser asks for 25.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          example: 50
+      - name: after
+        in: query
+        description: The `next` of the previous page.
+        required: false
+        schema:
+          type: string
+          example: After
       responses:
         '200':
           description: Missed albums, most played first.
@@ -2809,6 +2852,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MusicBrainzMisses'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /api/v1/sanitize/musicbrainz-misses/retry:
@@ -21280,6 +21325,26 @@ components:
       - sound
       - habit
       example: sound
+    GroupPage:
+      type: object
+      required:
+      - group
+      - total
+      properties:
+        group:
+          type: string
+          example: Group
+        total:
+          type: integer
+          description: Entries in the whole group.
+          example: 128
+          minimum: 0
+        next:
+          type:
+          - string
+          - 'null'
+          description: Pass as `after` (with `group`) for the next page; absent on the last.
+          example: Next
     Habit:
       type: object
       description: |-
@@ -25442,6 +25507,19 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MusicBrainzMiss'
+        total:
+          type:
+          - integer
+          - 'null'
+          description: Missed albums in all; only when `limit` was given.
+          example: 128
+          minimum: 0
+        next:
+          type:
+          - string
+          - 'null'
+          description: Pass as `after` for the next page; absent on the last.
+          example: Next
     MyGenre:
       type: object
       required:
@@ -30637,6 +30715,16 @@ components:
           type: integer
           format: int64
           example: 1765524316
+    SanitisePages:
+      type: object
+      description: Where each group stands, when the preview was paged.
+      required:
+      - groups
+      properties:
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/GroupPage'
     SanitisePreview:
       type: object
       description: What the sanitiser would change. Nothing has been changed.
@@ -30676,6 +30764,11 @@ components:
           description: |-
             Several artists stored as one string. `names` empty means no safe split
             was found, and the row needs one by hand.
+        pages:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SanitisePages'
+            description: Totals and next cursors per group; only when `limit` was given.
     Sanitised:
       type: object
       description: |-

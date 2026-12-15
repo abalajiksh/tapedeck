@@ -2766,6 +2766,76 @@ export interface PlaylistPushResult {
 
 /** Spotify plays held twice — once from the Spotify export, once from a
  *  ListenBrainz archive that had relayed the same export. Nothing changed. */
+/** A MusicBrainz candidate the matcher offers for a review or a Look up. */
+export interface MatchCandidate {
+	/** A release's MBID (album) or a recording's (track). */
+	mbid: string;
+	title: string;
+	artist: string;
+	album?: string;
+	release_mbid?: string;
+	date?: string;
+	country?: string;
+	format?: string;
+	track_count?: number;
+	length_secs?: number;
+	/** 0–1. */
+	score: number;
+	why: string[];
+}
+
+export interface MatchReview {
+	id: number;
+	kind: 'release' | 'recording';
+	artist: string;
+	album?: string;
+	title?: string;
+	plays: number;
+	candidates: MatchCandidate[];
+}
+
+export interface TrackPlan {
+	title: string;
+	plays: number;
+	recording?: string;
+	current_recording?: string;
+	current_release?: string;
+}
+
+export interface AlbumIdsPreview {
+	release: { mbid: string; title: string; artist: string; tracks: number; release_group?: string };
+	tracks: TrackPlan[];
+	would_set: number;
+	would_leave: number;
+}
+
+export interface IdsSet {
+	batch: string;
+	set: number;
+	left: number;
+}
+
+export interface MbidEditBatch {
+	batch: string;
+	label: string;
+	listens: number;
+	created_at: number;
+	undone_at?: number;
+}
+
+/** One group's place when the Sanitiser preview is paged. */
+export interface GroupPage {
+	group: SanitiseGroup;
+	total: number;
+	next?: string;
+}
+export type SanitiseGroup =
+	| 'mixed_albums'
+	| 'featured_artists'
+	| 'artist_variants'
+	| 'split_attributions'
+	| 'joined_credits';
+
 export interface MusicBrainzMiss {
 	artist: string;
 	album: string;
@@ -2823,6 +2893,8 @@ export interface SanitizePreview {
 	 *  `names` is the proposed split, primary first; empty means no safe split
 	 *  was found and the row needs one by hand. */
 	joined_credits: JoinedCredit[];
+	/** Only when the preview was asked for with `limit`. */
+	pages?: { groups: GroupPage[] };
 }
 
 export interface JoinedCredit {
@@ -3903,7 +3975,17 @@ class TapedeckAPI {
 
 	// ── Devices & Equipment ──
 	// ── Metadata sanitiser ──
-	async sanitizePreview(): Promise<SanitizePreview> { return this.get('/api/v1/sanitize'); }
+	/** `limit` pages every group; `group` + `after` fetch one group's next page. */
+	async sanitizePreview(paging?: { limit: number; group?: SanitiseGroup; after?: string }): Promise<SanitizePreview> {
+		const q = new URLSearchParams();
+		if (paging) {
+			q.set('limit', String(paging.limit));
+			if (paging.group) q.set('group', paging.group);
+			if (paging.after) q.set('after', paging.after);
+		}
+		const qs = q.toString();
+		return this.get(`/api/v1/sanitize${qs ? `?${qs}` : ''}`);
+	}
 	/** Booleans mean "everything in this category"; the `*_edits` lists name
 	 *  individual changes and take precedence over their boolean. */
 	async sanitizeApply(opts: {
@@ -3920,9 +4002,41 @@ class TapedeckAPI {
 		return this.post('/api/v1/sanitize', opts);
 	}
 
-	/** Albums the album-first lookup found nowhere on MusicBrainz. */
-	async musicbrainzMisses(): Promise<{ albums: MusicBrainzMiss[] }> {
-		return this.get('/api/v1/sanitize/musicbrainz-misses');
+	/** Albums the album-first lookup found nowhere on MusicBrainz, a page at a time. */
+	async musicbrainzMisses(limit = 25, after?: string): Promise<{ albums: MusicBrainzMiss[]; total?: number; next?: string }> {
+		const q = new URLSearchParams({ limit: String(limit) });
+		if (after) q.set('after', after);
+		return this.get(`/api/v1/sanitize/musicbrainz-misses?${q}`);
+	}
+
+	// ── Matching by hand (v0.139.0): reviews, Fix IDs, undo ──
+	async matchReviews(after?: number, limit = 25): Promise<{ reviews: MatchReview[]; next_after?: number }> {
+		const q = new URLSearchParams({ limit: String(limit) });
+		if (after) q.set('after', String(after));
+		return this.get(`/api/v1/sanitize/match-reviews?${q}`);
+	}
+	async acceptMatchReview(id: number, mbid: string): Promise<IdsSet> {
+		return this.post(`/api/v1/sanitize/match-reviews/${id}/accept`, { mbid });
+	}
+	async dismissMatchReview(id: number): Promise<{ listens: number }> {
+		return this.post(`/api/v1/sanitize/match-reviews/${id}/dismiss`);
+	}
+	async releaseCandidates(artist: string, album: string): Promise<{ candidates: MatchCandidate[] }> {
+		const q = new URLSearchParams({ artist, album });
+		return this.get(`/api/v1/sanitize/release-candidates?${q}`);
+	}
+	/** `release` is an MBID or a musicbrainz.org release link. */
+	async previewAlbumIds(artist: string, album: string, release: string): Promise<AlbumIdsPreview> {
+		return this.post('/api/v1/sanitize/album-ids/preview', { artist, album, release });
+	}
+	async setAlbumIds(artist: string, album: string, release: string): Promise<IdsSet> {
+		return this.post('/api/v1/sanitize/album-ids', { artist, album, release });
+	}
+	async mbidEdits(): Promise<{ batches: MbidEditBatch[] }> {
+		return this.get('/api/v1/mbid-edits');
+	}
+	async undoMbidEdit(batch: string): Promise<{ restored: number; changed_since: number }> {
+		return this.post(`/api/v1/mbid-edits/${encodeURIComponent(batch)}/undo`);
 	}
 	/** Queue a missed album for another lookup, once it is on MusicBrainz. */
 	async retryMusicbrainzMiss(artist: string, album: string): Promise<{ requeued: number }> {

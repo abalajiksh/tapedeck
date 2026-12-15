@@ -26,6 +26,9 @@
 	} from '#lib/api.js';
 	import SourcesPanel from '#lib/components/SourcesPanel.svelte';
 	import ImportPanel from '#lib/components/ImportPanel.svelte';
+	import MatchFixes from '#lib/components/MatchFixes.svelte';
+	import FixIds from '#lib/components/FixIds.svelte';
+	import GroupPager from '#lib/components/GroupPager.svelte';
 
 	const uiVersion = __UI_VERSION__;
 	let backendVersion = '…';
@@ -328,24 +331,6 @@
 	let removingDupes = false;
 	let dupesMsg = '';
 
-	// Albums MusicBrainz does not have — a record bought on Qobuz that nobody
-	// has added yet. Listed so it can be added there and looked up again; a
-	// miss is otherwise never asked about twice.
-	let mbMisses: import('#lib/api.js').MusicBrainzMiss[] = [];
-	let mbRetried: Record<string, boolean> = {};
-	const missKey = (m: { artist: string; album: string }) => `${m.artist}\u0000${m.album}`;
-	const mbSearchUrl = (m: { artist: string; album: string }) =>
-		`https://musicbrainz.org/search?type=release&method=indexed&query=${encodeURIComponent(`release:"${m.album}" AND artist:"${m.artist}"`)}`;
-	async function loadMbMisses() {
-		try { mbMisses = (await api.musicbrainzMisses()).albums; } catch { mbMisses = []; }
-	}
-	async function retryMbMiss(m: { artist: string; album: string }) {
-		try {
-			await api.retryMusicbrainzMiss(m.artist, m.album);
-			mbRetried = { ...mbRetried, [missKey(m)]: true };
-		} catch { /* the row stays as it was */ }
-	}
-
 	async function loadSpotifyDupes() {
 		try { spotifyDupes = await api.spotifyDuplicates(); } catch { spotifyDupes = null; }
 	}
@@ -525,9 +510,47 @@
 		pullingLoves = false;
 	}
 
+	// 25 per group, read from the server a page at a time (v0.139.0): a long
+	// history's preview was hundreds of rows in one scroll. Each group keeps
+	// the `after` its earlier pages were read with, so Previous goes back.
+	const SAN_PAGE = 25;
+	type Group = import('#lib/api.js').SanitiseGroup;
+	let sanTrail: Partial<Record<Group, (string | undefined)[]>> = {};
+	let sanAt: Partial<Record<Group, string | undefined>> = {};
+	let sanFixing: Record<string, boolean> = {};
+	$: sanPage = (g: Group) => sanitize?.pages?.groups.find((p) => p.group === g);
+	$: sanFrom = (g: Group) => (sanAt[g] ? Number(sanAt[g]) : 0);
+	async function sanGo(g: Group, after: string | undefined, back = false) {
+		if (!sanitize) return;
+		try {
+			const page = await api.sanitizePreview({ limit: SAN_PAGE, group: g, after });
+			const trail = sanTrail[g] ?? [];
+			sanTrail = { ...sanTrail, [g]: back ? trail.slice(0, -1) : [...trail, sanAt[g]] };
+			sanAt = { ...sanAt, [g]: after };
+			sanitize = {
+				...sanitize,
+				[g]: page[g],
+				pages: {
+					groups: (sanitize.pages?.groups ?? []).map((p) =>
+						p.group === g ? (page.pages?.groups.find((x) => x.group === g) ?? p) : p
+					)
+				}
+			};
+			if (g === 'mixed_albums') for (const a of sanitize.mixed_albums) {
+				if (a.winner && !albumChoice[albumKey(a)]) albumChoice[albumKey(a)] = a.winner;
+			}
+			if (g === 'joined_credits') for (const j of sanitize.joined_credits) {
+				if (!j.names.length && !handSplit[joinedKey(j)]) handSplit[joinedKey(j)] = guessSplit(handSubject(j));
+			}
+			selectAll(true);
+		} catch { /* the page stays as it was */ }
+	}
+
 	async function loadSanitize() {
 		try {
-			sanitize = await api.sanitizePreview();
+			sanitize = await api.sanitizePreview({ limit: SAN_PAGE });
+			sanTrail = {};
+			sanAt = {};
 			// Default each album to the plurality; the operator overrules it per row.
 			albumChoice = {};
 			for (const a of sanitize.mixed_albums) {
@@ -1737,7 +1760,6 @@
 		loadLyricStatus();
 		loadSanitize();
 		loadSpotifyDupes();
-		loadMbMisses();
 		loadDiscogs();
 		loadAmai();
 		loadEveryNoise();
@@ -3632,38 +3654,7 @@
 					</div>
 				</div>
 			</div>
-			{#if mbMisses.length}
-				<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
-					<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Not on MusicBrainz</h3>
-					<p style="font-size:13px;color:var(--td-muted);margin:0 0 6px;max-width:64ch;">
-						Albums Tapedeck looked for and MusicBrainz doesn't have — often a record sold
-						on Qobuz or Bandcamp that nobody has added yet. Until it's there, its listens
-						keep the credits your sources sent.
-					</p>
-					<p style="font-size:12.5px;color:var(--td-muted-3);margin:0;max-width:64ch;">
-						Anyone can add a release to MusicBrainz; Harmony imports one from a Qobuz,
-						Bandcamp or Spotify link. Once it's there, <em>Look again</em> asks on the
-						next pass.
-					</p>
-					{#each mbMisses as m (missKey(m))}
-						<div class="row">
-							<div class="row-main">
-								<div class="row-title">{m.album}</div>
-								<div class="row-sub">{m.artist} · {m.plays.toLocaleString()} {m.plays === 1 ? 'play' : 'plays'}</div>
-							</div>
-							<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:13px;">
-								<a href={mbSearchUrl(m)} target="_blank" rel="noopener noreferrer">Search MusicBrainz ↗</a>
-								<a href="https://harmony.pulsewidth.org.uk/" target="_blank" rel="noopener noreferrer">Add with Harmony ↗</a>
-								{#if mbRetried[missKey(m)]}
-									<span style="color:var(--td-good-fg);">Queued ✓</span>
-								{:else}
-									<button class="btn btn-secondary" on:click={() => retryMbMiss(m)}>Look again</button>
-								{/if}
-							</div>
-						</div>
-					{/each}
-				</div>
-			{/if}
+			<MatchFixes />
 			{#if spotifyDupes?.copies || dupesMsg}
 				<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
 					<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Spotify plays counted twice</h3>
@@ -3723,9 +3714,9 @@
 					{@const total = sanitize.mixed_albums.length + sanitize.featured_artists.length + sanitize.artist_variants.length + sanitize.split_attributions.reduce((n, sp) => n + sp.folding.length, 0) + sanitize.joined_credits.filter((j) => j.names.length).length}
 					{#if total || sanitize.joined_credits.length}
 						<div class="san-bar">
-							<span style="font-weight:600;font-size:14px;">{pickedCount} of {total} selected</span>
+							<span style="font-weight:600;font-size:14px;">{pickedCount} of {total} on these pages selected</span>
 							<span style="flex:1;"></span>
-							<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => selectAll(true)}>Select all</button>
+							<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => selectAll(true)}>Select all on these pages</button>
 							<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => selectAll(false)}>None</button>
 						</div>
 
@@ -3760,10 +3751,22 @@
 											{#if chosen}
 												<a class="san-link" href={`https://musicbrainz.org/release/${chosen}`} target="_blank" rel="noopener">check →</a>
 											{/if}
+											<button class="btn btn-ghost" style="font-size:12.5px;" aria-expanded={!!sanFixing[key]}
+												on:click|preventDefault={() => (sanFixing = { ...sanFixing, [key]: !sanFixing[key] })}>
+												Fix IDs
+											</button>
 										</span>
 									</span>
 								</label>
+								{#if sanFixing[key]}
+									<div style="padding:0 12px 12px 40px;">
+										<FixIds artist={a.artist} album={a.album} on:applied={loadSanitize} />
+									</div>
+								{/if}
 							{/each}
+							<GroupPager page={sanPage('mixed_albums')} from={sanFrom('mixed_albums')} shown={sanitize.mixed_albums.length}
+								canBack={!!sanTrail['mixed_albums']?.length}
+								on:next={(e) => sanGo('mixed_albums', e.detail)} on:prev={() => sanGo('mixed_albums', sanTrail['mixed_albums']?.at(-1), true)} />
 						{/if}
 
 						{#if sanitize.featured_artists.length}
@@ -3778,6 +3781,9 @@
 									</span>
 								</label>
 							{/each}
+							<GroupPager page={sanPage('featured_artists')} from={sanFrom('featured_artists')} shown={sanitize.featured_artists.length}
+								canBack={!!sanTrail['featured_artists']?.length}
+								on:next={(e) => sanGo('featured_artists', e.detail)} on:prev={() => sanGo('featured_artists', sanTrail['featured_artists']?.at(-1), true)} />
 						{/if}
 
 						{#if sanitize.artist_variants.length}
@@ -3810,6 +3816,9 @@
 									</label>
 								{/each}
 							{/each}
+							<GroupPager page={sanPage('artist_variants')} from={sanFrom('artist_variants')} shown={sanitize.artist_variants.length}
+								canBack={!!sanTrail['artist_variants']?.length}
+								on:next={(e) => sanGo('artist_variants', e.detail)} on:prev={() => sanGo('artist_variants', sanTrail['artist_variants']?.at(-1), true)} />
 						{/if}
 
 						{#if sanitize.split_attributions.length}
@@ -3841,6 +3850,9 @@
 									</label>
 								{/each}
 							{/each}
+							<GroupPager page={sanPage('split_attributions')} from={sanFrom('split_attributions')} shown={sanitize.split_attributions.length}
+								canBack={!!sanTrail['split_attributions']?.length}
+								on:next={(e) => sanGo('split_attributions', e.detail)} on:prev={() => sanGo('split_attributions', sanTrail['split_attributions']?.at(-1), true)} />
 						{/if}
 
 						{#if sanitize.joined_credits.some((j) => j.names.length)}
@@ -3909,9 +3921,12 @@
 							</details>
 						{/if}
 
+						<GroupPager page={sanPage('joined_credits')} from={sanFrom('joined_credits')} shown={sanitize.joined_credits.length}
+								canBack={!!sanTrail['joined_credits']?.length}
+								on:next={(e) => sanGo('joined_credits', e.detail)} on:prev={() => sanGo('joined_credits', sanTrail['joined_credits']?.at(-1), true)} />
 						<button class="btn btn-primary" style="margin-top:16px;" on:click={runSanitize}
 							disabled={sanitizing || !pickedCount}>
-							{sanitizing ? 'Sanitising…' : `Apply ${pickedCount} change${pickedCount === 1 ? '' : 's'}`}
+							{sanitizing ? 'Sanitising…' : `Apply ${pickedCount} change${pickedCount === 1 ? '' : 's'} on these pages`}
 						</button>
 					{:else}
 						<p style="font-size:14px;color:var(--td-muted);margin:0;">Nothing to fix — every album agrees with itself.</p>

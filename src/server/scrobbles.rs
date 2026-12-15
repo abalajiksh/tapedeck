@@ -422,12 +422,31 @@ pub async fn search(
     get,
     path = "/api/v1/sanitize",
     tag = "Maintenance",
+    params(SanitisePaging),
     responses(
         (status = 200, description = "The proposed changes, each individually selectable.", body = SanitisePreview),
+        (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
     )
 )]
-async fn sanitize_preview(State(state): State<Arc<AppState>>, user: AuthUser) -> impl IntoResponse {
+async fn sanitize_preview(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Query(paging): Query<SanitisePaging>,
+) -> impl IntoResponse {
+    let limit = match paging.limit {
+        None => None,
+        Some(n) if (1..=500).contains(&n) => Some(n as usize),
+        Some(_) => return bad_request("limit must be between 1 and 500"),
+    };
+    if paging.group.as_deref().is_some_and(|g| !SANITISE_GROUPS.contains(&g)) {
+        return bad_request(&format!("group must be one of {}", SANITISE_GROUPS.join(", ")));
+    }
+    let after: usize = match paging.after.as_deref().map(str::parse) {
+        None => 0,
+        Some(Ok(n)) => n,
+        Some(Err(_)) => return bad_request("after must be a next cursor from a previous page"),
+    };
     // Every pass is the answer here: an empty list reads as "nothing to fix",
     // which is exactly what a failed read must not say.
     let failed =
@@ -457,17 +476,86 @@ async fn sanitize_preview(State(state): State<Arc<AppState>>, user: AuthUser) ->
         Ok(v) => v,
         Err(e) => return failed(e),
     };
+    let mut pages = SanitisePages::default();
+    let mut cut = |name: &'static str, len: usize| -> std::ops::Range<usize> {
+        let mine = paging.group.as_deref().is_none_or(|g| g == name);
+        let from = if paging.group.as_deref() == Some(name) { after.min(len) } else { 0 };
+        let to = match (limit, mine) {
+            (_, false) => from,
+            (None, true) => len,
+            (Some(n), true) => (from + n).min(len),
+        };
+        let next = (mine && to < len).then(|| to.to_string());
+        pages.groups.push(GroupPage { group: name, total: len, next });
+        from..to
+    };
+    fn take<T>(mut v: Vec<T>, r: std::ops::Range<usize>) -> Vec<T> {
+        v.truncate(r.end);
+        v.drain(..r.start);
+        v
+    }
+    let r = cut("mixed_albums", albums.len());
+    let mixed_albums = take(albums, r);
+    let r = cut("featured_artists", artists.len());
+    let featured_artists = take(artists, r);
+    let r = cut("artist_variants", variants.len());
+    let artist_variants = take(variants, r);
+    let r = cut("split_attributions", splits.len());
+    let split_attributions = take(splits, r);
+    let r = cut("joined_credits", joined.len());
+    let joined_credits = take(joined, r);
     (
         StatusCode::OK,
         Json(SanitisePreview {
-            mixed_albums: albums,
-            featured_artists: artists,
-            artist_variants: variants,
-            split_attributions: splits,
-            joined_credits: joined,
+            mixed_albums,
+            featured_artists,
+            artist_variants,
+            split_attributions,
+            joined_credits,
+            pages: limit.map(|_| pages),
         }),
     )
         .into_response()
+}
+
+/// The preview's groups, by the names its fields have.
+const SANITISE_GROUPS: &[&str] = &[
+    "mixed_albums",
+    "featured_artists",
+    "artist_variants",
+    "split_attributions",
+    "joined_credits",
+];
+
+/// Paging for the preview (v0.139.0). Without `limit` every group comes
+/// whole, as before. With it, each group's first `limit` entries; with
+/// `group` too, only that group, from `after`.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SanitisePaging {
+    /// Entries per group, 1–500. The Sanitiser asks for 25.
+    pub limit: Option<i64>,
+    /// Page one group only: `mixed_albums`, `featured_artists`,
+    /// `artist_variants`, `split_attributions` or `joined_credits`.
+    pub group: Option<String>,
+    /// A group's `next` from the previous page.
+    pub after: Option<String>,
+}
+
+/// Where each group stands, when the preview was paged.
+#[derive(Debug, Default, Serialize, ToSchema)]
+pub struct SanitisePages {
+    pub groups: Vec<GroupPage>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct GroupPage {
+    pub group: &'static str,
+    /// Entries in the whole group.
+    pub total: usize,
+    /// Pass as `after` (with `group`) for the next page; absent on the last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
 
 /// What the sanitiser would change. Nothing has been changed.
@@ -485,6 +573,9 @@ pub struct SanitisePreview {
     /// Several artists stored as one string. `names` empty means no safe split
     /// was found, and the row needs one by hand.
     pub joined_credits: Vec<crate::db::JoinedCredit>,
+    /// Totals and next cursors per group; only when `limit` was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pages: Option<SanitisePages>,
 }
 
 /// One album to unify, and onto which release.
@@ -3973,6 +4064,22 @@ pub struct MusicBrainzMiss {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MusicBrainzMisses {
     pub albums: Vec<MusicBrainzMiss>,
+    /// Missed albums in all; only when `limit` was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<usize>,
+    /// Pass as `after` for the next page; absent on the last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+/// Paging for the missed albums (v0.139.0); without `limit`, all of them.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct MissesPaging {
+    /// Albums per page, 1–500. The Sanitiser asks for 25.
+    pub limit: Option<i64>,
+    /// The `next` of the previous page.
+    pub after: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -4001,28 +4108,49 @@ pub struct RetriedLookup {
     get,
     path = "/api/v1/sanitize/musicbrainz-misses",
     tag = "Maintenance",
+    params(MissesPaging),
     responses(
         (status = 200, description = "Missed albums, most played first.", body = MusicBrainzMisses),
+        (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
     )
 )]
 async fn musicbrainz_misses(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
+    Query(paging): Query<MissesPaging>,
 ) -> impl IntoResponse {
+    let limit = match paging.limit {
+        None => None,
+        Some(n) if (1..=500).contains(&n) => Some(n as usize),
+        Some(_) => return bad_request("limit must be between 1 and 500"),
+    };
+    let after: usize = match paging.after.as_deref().map(str::parse) {
+        None => 0,
+        Some(Ok(n)) => n,
+        Some(Err(_)) => return bad_request("after must be a next cursor from a previous page"),
+    };
     match state.db.musicbrainz_misses(user.user_id).await {
-        Ok(rows) => Json(MusicBrainzMisses {
-            albums: rows
-                .into_iter()
-                .map(|(artist, album, plays, last_played)| MusicBrainzMiss {
-                    artist,
-                    album,
-                    plays,
-                    last_played,
-                })
-                .collect(),
-        })
-        .into_response(),
+        Ok(rows) => {
+            let total = rows.len();
+            let from = after.min(total);
+            let to = limit.map_or(total, |n| (from + n).min(total));
+            Json(MusicBrainzMisses {
+                albums: rows[from..to]
+                    .iter()
+                    .cloned()
+                    .map(|(artist, album, plays, last_played)| MusicBrainzMiss {
+                        artist,
+                        album,
+                        plays,
+                        last_played,
+                    })
+                    .collect(),
+                total: limit.map(|_| total),
+                next: (limit.is_some() && to < total).then(|| to.to_string()),
+            })
+            .into_response()
+        }
         Err(e) => server_error(e.to_string()),
     }
 }
