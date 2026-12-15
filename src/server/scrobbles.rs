@@ -946,15 +946,17 @@ pub struct UpdateScrobble {
     /// titles differently (case, accents, a version suffix or a featuring
     /// credit aside) is a 409 naming that song, unless `confirm_mismatch` is
     /// set. An id Tapedeck cannot look up (no cache, no mirror, no MusicBrainz
-    /// contact) is taken as sent. Must be a MusicBrainz id: anything else is a
-    /// 400.
+    /// contact) is taken as sent. A MusicBrainz id, or a musicbrainz.org
+    /// recording link (the id is kept); anything else, a link to another kind
+    /// of thing included, is a 400.
     pub mbid_recording: Option<String>,
     /// `true` keeps an `mbid_recording` that names another song: the answer to
     /// this endpoint's 409, once a person has looked. Absent means `false`.
     #[serde(default)]
     pub confirm_mismatch: bool,
     /// Fixing this also clears the resolved artwork, so the cover is re-fetched
-    /// for the release you actually meant.
+    /// for the release you actually meant. A MusicBrainz id or a
+    /// musicbrainz.org release link, as `mbid_recording`.
     pub mbid_release: Option<String>,
     /// **Not `chain_id`.** The chain to attribute this listen to.
     pub signal_chain_id: Option<i64>,
@@ -991,8 +993,21 @@ async fn update_scrobble(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
     Path(id): Path<i64>,
-    JsonObject(body): JsonObject<UpdateScrobble>,
+    JsonObject(mut body): JsonObject<UpdateScrobble>,
 ) -> impl IntoResponse {
+    // A pasted musicbrainz.org link is the id it names (#163); a link to
+    // another kind of thing is refused rather than its UUID taken.
+    for (field, kind, value) in [
+        ("mbid_recording", "recording", &mut body.mbid_recording),
+        ("mbid_release", "release", &mut body.mbid_release),
+    ] {
+        if let Some(sent) = value.as_deref().filter(|v| !v.trim().is_empty()) {
+            match crate::matcher::mbid_from_input(sent, kind) {
+                Ok(id) => *value = Some(id),
+                Err(why) => return bad_request(&format!("{field}: {why}")),
+            }
+        }
+    }
     // The chain has to be the caller's own. Unchecked, a listen could be filed
     // under another household member's chain — their gear hours and their
     // Reel — which is the Strix finding of v0.120.0 and the same hole

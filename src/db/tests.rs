@@ -15276,3 +15276,177 @@ async fn a_sitting_across_an_hour_line_settles_once() {
     let s = db.list_sessions(uid, 50, 0).await.unwrap();
     assert_eq!(s.iter().map(|s| s.track_count).collect::<Vec<_>>(), vec![1, 3]);
 }
+
+/// Fix IDs (#163) end to end on the captured Victorious release: the chosen
+/// release goes on this user's listens of the album and nobody else's, the
+/// credit pass then re-credits them from it, and one undo puts every column
+/// and artist row back exactly as it was before — the credits included.
+#[tokio::test]
+async fn fix_ids_writes_the_release_and_one_undo_puts_everything_back() {
+    use crate::musicbrainz::{parse_recording_credits, parse_release_tracks};
+    let db = testdb().await;
+    let uid = db.create_user("fix", None, "x", "user").await.unwrap();
+    let other = db.create_user("other", None, "x", "user").await.unwrap();
+    let album = "Victorious: Music from the Hit TV Show";
+    let mut give = play("Give It Up - Remastered 2012", "Victorious Cast", 10_000);
+    give.album = Some(album.into());
+    give.mbid_recording = Some("00000000-0000-0000-0000-000000000001".into());
+    let mut stray = play("A Song Not On It", "Victorious Cast", 20_000);
+    stray.album = Some(album.into());
+    for (u, p) in [(uid, &give), (uid, &stray), (other, &give)] {
+        db.save_scrobble(u, p, None, None, None, None, None, None, None, ListenDisposition::LIVE)
+            .await
+            .unwrap();
+    }
+    let state = |db: &Database, user: i64| {
+        let pool = db.pool.clone();
+        async move {
+            let rows: Vec<(
+                String,
+                String,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+            )> = sqlx::query_as(
+                "SELECT title, artist, artist_credit, credit_source, mbid_recording, mbid_release
+                       FROM scrobbles WHERE user_id = ? ORDER BY timestamp",
+            )
+            .bind(user)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            let artists: Vec<(i64, String, i64)> = sqlx::query_as(
+                "SELECT a.scrobble_id, a.name, a.position FROM scrobble_artists a
+                   JOIN scrobbles s ON s.id = a.scrobble_id WHERE s.user_id = ?
+                  ORDER BY a.scrobble_id, a.position",
+            )
+            .bind(user)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            (rows, artists)
+        }
+    };
+    let before = state(&db, uid).await;
+    let others_before = state(&db, other).await;
+
+    let release: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/mb_release_victorious_bh.json")).unwrap();
+    let release = parse_release_tracks(&release);
+    let give_rec = release.tracks[6].recording.clone();
+
+    // The preview names what would happen, title by title, and writes nothing.
+    let plan = db.plan_album_ids(uid, "Victorious Cast", album, &release).await.unwrap();
+    let on = plan.iter().find(|t| t.title.starts_with("Give It Up")).unwrap();
+    assert_eq!(on.recording.as_deref(), Some(give_rec.as_str()), "the remaster suffix aside");
+    assert!(plan.iter().find(|t| t.title == "A Song Not On It").unwrap().recording.is_none());
+    assert_eq!(state(&db, uid).await, before);
+
+    let (batch, set, left) = db
+        .set_album_ids(uid, "Victorious Cast", album, &release, "Fix IDs: test", false)
+        .await
+        .unwrap();
+    assert_eq!((set, left), (1, 1));
+    let after = state(&db, uid).await;
+    assert_eq!(after.0[0].4.as_deref(), Some(give_rec.as_str()), "a wrong recording is replaced");
+    assert_eq!(after.0[0].5.as_deref(), Some(release.id.as_str()));
+    assert_eq!(after.0[0].3.as_deref(), Some("album-matched"));
+    assert_eq!(after.0[1], before.0[1], "a title not on the release is left alone");
+    assert_eq!(state(&db, other).await, others_before, "never another user's listens");
+
+    // The credit pass reads the new IDs and re-credits the listen.
+    let give_credits: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/mb_recording_victorious_give_it_up.json"))
+            .unwrap();
+    db.apply_recording_credits(&give_rec, &parse_recording_credits(&give_credits)).await.unwrap();
+    assert_eq!(state(&db, uid).await.0[0].1, "Liz Gillies");
+
+    // One undo: all of it, credits and artist rows included.
+    assert!(db.undo_mbid_batch(other, &batch).await.unwrap().is_none(), "not theirs to undo");
+    let undone = db.undo_mbid_batch(uid, &batch).await.unwrap().unwrap();
+    assert_eq!((undone.restored, undone.changed_since), (1, 0));
+    assert_eq!(state(&db, uid).await, before);
+    assert!(db.undo_mbid_batch(uid, &batch).await.unwrap().is_none(), "once");
+    let batches = db.mbid_edit_batches(uid, 10).await.unwrap();
+    assert_eq!(batches.len(), 1);
+    assert!(batches[0].undone_at.is_some());
+}
+
+/// A close-but-unsure album waits for a person: its listens are parked, it is
+/// listed for the users whose listens wait on it, and accepting writes only
+/// theirs; "none of these" sends another user's to "Not on MusicBrainz".
+#[tokio::test]
+async fn an_unsure_album_waits_for_review_and_each_user_decides_their_own() {
+    use crate::db::reviews::ReviewCandidate;
+    use crate::musicbrainz::parse_release_tracks;
+    let db = testdb().await;
+    let a = db.create_user("a", None, "x", "user").await.unwrap();
+    let b = db.create_user("b", None, "x", "user").await.unwrap();
+    let album = "Victorious (Deluxe Edition)";
+    let mut give = play("Give It Up", "Victorious Cast", 10_000);
+    give.album = Some(album.into());
+    for u in [a, b] {
+        db.save_scrobble(
+            u,
+            &give,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            ListenDisposition::LIVE,
+        )
+        .await
+        .unwrap();
+    }
+    let release: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/mb_release_victorious_bh.json")).unwrap();
+    let release = parse_release_tracks(&release);
+    let candidate = ReviewCandidate {
+        mbid: release.id.clone(),
+        title: "Victorious: Music from the Hit TV Show".into(),
+        artist: "Victorious Cast".into(),
+        album: None,
+        release_mbid: None,
+        date: Some("2012".into()),
+        country: Some("XE".into()),
+        format: Some("CD".into()),
+        track_count: Some(13),
+        length_secs: None,
+        score: 0.7,
+        why: vec!["title differs".into()],
+    };
+    let id = db
+        .upsert_match_review("release", "Victorious Cast", Some(album), None, &[candidate.clone()])
+        .await
+        .unwrap();
+    assert_eq!(db.mark_album_review("Victorious Cast", album).await.unwrap(), 2);
+    assert!(db.albums_needing_lookup(10).await.unwrap().is_empty(), "parked, not asked again");
+    assert!(db.musicbrainz_misses(a).await.unwrap().is_empty(), "a review is not a miss");
+
+    let listed = db.match_reviews(a, 0, 25).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].id, listed[0].plays), (id, 1));
+    assert_eq!(listed[0].candidates, vec![candidate]);
+    assert_eq!(
+        db.upsert_match_review("release", "victorious cast ", Some(album), None, &[])
+            .await
+            .unwrap(),
+        id,
+        "one review per album, whatever the spelling's case"
+    );
+
+    let (_, set, _) =
+        db.set_album_ids(a, "Victorious Cast", album, &release, "Review", true).await.unwrap();
+    assert_eq!(set, 1);
+    assert!(db.match_reviews(a, 0, 25).await.unwrap().is_empty(), "decided");
+    assert_eq!(db.match_reviews(b, 0, 25).await.unwrap().len(), 1, "b still decides theirs");
+
+    let review = db.match_review(id).await.unwrap().unwrap();
+    assert_eq!(db.dismiss_match_review(b, &review).await.unwrap(), 1);
+    assert!(db.match_reviews(b, 0, 25).await.unwrap().is_empty());
+    assert_eq!(db.musicbrainz_misses(b).await.unwrap().len(), 1, "b's album is a miss now");
+}

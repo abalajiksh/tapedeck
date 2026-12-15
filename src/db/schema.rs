@@ -2459,6 +2459,64 @@ impl Database {
         )
         .await?;
 
+        // v0.139.0: matches too uncertain to apply (`crate::matcher`). The
+        // backfill asks MusicBrainz for everyone at once, so a review is keyed
+        // by the names, not by a user; each user sees the ones their own
+        // listens are waiting on, and what they decide is written to their
+        // listens only. `candidates` is JSON, best first. A release review's
+        // listens carry `credit_source = 'album-review'` so the lookup does
+        // not ask again; a recording review's listens just stay blank.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS match_reviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL CHECK (kind IN ('release', 'recording')),
+                artist_key TEXT NOT NULL,
+                album_key TEXT NOT NULL DEFAULT '',
+                title_key TEXT NOT NULL DEFAULT '',
+                artist TEXT NOT NULL,
+                album TEXT,
+                title TEXT,
+                candidates TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                UNIQUE (kind, artist_key, album_key, title_key)
+            )",
+        )
+        .await?;
+        // A recording review someone said "none of these" to: hidden from
+        // them only; their listens keep what their sources sent.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS match_review_dismissals (
+                review_id INTEGER NOT NULL REFERENCES match_reviews(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (review_id, user_id)
+            )",
+        )
+        .await?;
+
+        // v0.139.0: every MBID a person set by hand (Fix IDs, a pasted link,
+        // an accepted review). `before` is the listen's whole identity and
+        // credit state as it was (`db::mbid_edits::Snapshot`, JSON, its
+        // `scrobble_artists` rows included), so undoing a batch also undoes
+        // the credits a later pass filed from those IDs. `after` holds the
+        // IDs this edit set: a listen changed again since is left alone.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS mbid_edits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                batch TEXT NOT NULL,
+                scrobble_id INTEGER NOT NULL REFERENCES scrobbles(id) ON DELETE CASCADE,
+                label TEXT NOT NULL,
+                before TEXT NOT NULL,
+                after TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                undone_at INTEGER
+            )",
+        )
+        .await?;
+        self.ddl("CREATE INDEX IF NOT EXISTS idx_mbid_edits_batch ON mbid_edits(user_id, batch)")
+            .await?;
+
         Ok(())
     }
 }

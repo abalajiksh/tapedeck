@@ -3977,6 +3977,8 @@ pub(crate) mod guards;
 mod import;
 mod library;
 mod listens;
+pub(crate) mod mbid_edits;
+pub(crate) mod reviews;
 pub use listens::BackupError;
 mod migrate;
 pub(crate) mod migrations;

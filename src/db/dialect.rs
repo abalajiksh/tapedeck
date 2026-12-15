@@ -914,6 +914,11 @@ mod tests {
             // Standard SQL, identical in both. The notes CHECK sums its targets
             // with CASE because Postgres will not add booleans.
             "CASE",
+            // `REFERENCES … ON DELETE CASCADE` (v0.139.0: mbid_edits, match
+            // reviews, session stats): the same clause in both, and SQLite
+            // honours it because the pool turns foreign_keys on.
+            "DELETE",
+            "CASCADE",
             "WHEN",
             "THEN",
             "ELSE",

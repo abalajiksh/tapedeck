@@ -2405,4 +2405,101 @@ mod tests {
             .unwrap_or_else(die("apply_rating_loves"));
         drop(db);
     }
+    /// Fix IDs and the review queue on Postgres (v0.139.0): `ON CONFLICT …
+    /// RETURNING`, the review join, the undo's full restore, and the
+    /// `ON DELETE CASCADE` that clears a deleted listen's journal.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn fix_ids_reviews_and_undo_work_on_postgres() {
+        use crate::db::reviews::ReviewCandidate;
+        let url = fresh("fixids").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let album = "Victorious: Music from the Hit TV Show";
+        let mut play = crate::models::Play::new(
+            "Give It Up".into(),
+            "Victorious Cast".into(),
+            1_700_000_000,
+            "pg-fix-1".into(),
+            "test".into(),
+        );
+        play.album = Some(album.into());
+        db.save_scrobble(uid, &play, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap_or_else(die("save_scrobble"));
+
+        let release: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/mb_release_victorious_bh.json"))
+                .unwrap();
+        let release = crate::musicbrainz::parse_release_tracks(&release);
+        let candidate = ReviewCandidate {
+            mbid: release.id.clone(),
+            title: album.into(),
+            artist: "Victorious Cast".into(),
+            album: None,
+            release_mbid: None,
+            date: None,
+            country: None,
+            format: None,
+            track_count: Some(13),
+            length_secs: None,
+            score: 0.7,
+            why: vec![],
+        };
+        let id = db
+            .upsert_match_review(
+                "release",
+                "Victorious Cast",
+                Some(album),
+                None,
+                &[candidate.clone()],
+            )
+            .await
+            .unwrap_or_else(die("upsert_match_review"));
+        let again = db
+            .upsert_match_review("release", "Victorious Cast", Some(album), None, &[candidate])
+            .await
+            .unwrap_or_else(die("upsert_match_review again"));
+        assert_eq!(id, again);
+        assert_eq!(
+            db.mark_album_review("Victorious Cast", album).await.unwrap_or_else(die("mark")),
+            1
+        );
+        let listed = db.match_reviews(uid, 0, 25).await.unwrap_or_else(die("match_reviews"));
+        assert_eq!(listed.len(), 1);
+
+        let (batch, set, _) = db
+            .set_album_ids(uid, "Victorious Cast", album, &release, "Review", true)
+            .await
+            .unwrap_or_else(die("set_album_ids"));
+        assert_eq!(set, 1);
+        assert_eq!(db.mbid_edit_batches(uid, 10).await.unwrap_or_else(die("batches")).len(), 1);
+        let undone = db.undo_mbid_batch(uid, &batch).await.unwrap_or_else(die("undo")).unwrap();
+        assert_eq!(undone.restored, 1);
+        let (source,): (Option<String>,) =
+            sqlx::query_as("SELECT credit_source FROM scrobbles WHERE user_id = $1")
+                .bind(uid)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap_or_else(die("read back"));
+        assert_eq!(source.as_deref(), Some("album-review"), "back on the review");
+
+        let (sid,): (i64,) = sqlx::query_as("SELECT id FROM scrobbles WHERE user_id = $1")
+            .bind(uid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap_or_else(die("id"));
+        db.delete_scrobble(uid, sid).await.unwrap_or_else(die("delete_scrobble"));
+        let (left,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM mbid_edits")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap_or_else(die("count"));
+        assert_eq!(left, 0, "a deleted listen's journal goes with it");
+        drop(db);
+    }
 }

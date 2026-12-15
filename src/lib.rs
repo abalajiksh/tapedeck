@@ -24,6 +24,7 @@ mod json_num;
 mod language;
 mod logging;
 mod lyrics;
+mod matcher;
 mod mcp;
 mod metadata;
 mod models;

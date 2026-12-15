@@ -14,6 +14,7 @@ pub mod insights;
 mod lb_api;
 pub mod library;
 mod loves_pull;
+mod matching;
 pub mod mcp;
 mod metrics;
 pub mod models;
@@ -211,6 +212,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         amai::Api::openapi(),
         crate_shelf::Api::openapi(),
         ops::Api::openapi(),
+        matching::Api::openapi(),
         sources::Api::openapi(),
         connections::Api::openapi(),
         import::Api::openapi(),
@@ -255,6 +257,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(ratings::create_ratings_router())
         .merge(metrics::create_metrics_router())
         .merge(ops::create_ops_router())
+        .merge(matching::create_matching_router())
         .merge(sessions::create_sessions_router())
         .merge(physical::create_physical_router())
         .merge(radio::create_radio_router())

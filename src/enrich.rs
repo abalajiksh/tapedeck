@@ -1360,9 +1360,7 @@ pub async fn backfill_credits(
     }
 
     // Album-first: listens with no recording MBID at all, found through the
-    // release that carries the name the source sent. A search, then up to
-    // three exact-score editions of that title, keeping the one whose
-    // tracklist matches most of the listens; the next pass credits them.
+    // release that carries the name the source sent. See `album_first`.
     for (artist, album) in db
         .albums_needing_lookup(batch.min(3))
         .await
@@ -1372,55 +1370,7 @@ pub async fn backfill_credits(
         if budget < 2 {
             break;
         }
-        budget -= 1;
-        let wanted = crate::db::normalise_artist(crate::db::strip_featuring(&album));
-        let Ok(hits) = mb.search_releases(crate::db::strip_featuring(&album), &artist).await else {
-            continue;
-        };
-        let titles = db
-            .album_lookup_titles(&artist, &album)
-            .await
-            .or_warn("backfill_credits: album_lookup_titles")
-            .unwrap_or_default();
-        let editions: Vec<_> = hits
-            .into_iter()
-            .filter(|h| {
-                h.score >= 100
-                    && crate::db::normalise_artist(crate::db::strip_featuring(&h.title)) == wanted
-            })
-            .take(3)
-            .collect();
-        let mut best: Option<(usize, crate::musicbrainz::ReleaseTracks)> = None;
-        let mut asked_all = true;
-        for hit in &editions {
-            if budget <= 0 {
-                asked_all = false;
-                break;
-            }
-            budget -= 1;
-            let Ok(release) = mb.fetch_release_tracks(&hit.id).await else {
-                asked_all = false;
-                continue;
-            };
-            let n = crate::db::tracks_matched(&titles, &release);
-            let whole = n == titles.len();
-            if n > best.as_ref().map_or(0, |b| b.0) {
-                best = Some((n, release));
-            }
-            if whole {
-                break;
-            }
-        }
-        // A miss is only recorded once every candidate was actually asked:
-        // a failed request or a spent budget leaves the album queued.
-        if best.is_some() || asked_all {
-            let found = best.map(|b| b.1);
-            if let Ok((matched, _)) = db.apply_album_lookup(&artist, &album, found.as_ref()).await {
-                if matched > 0 {
-                    debug!("💿 Found {matched} listens of \"{album}\" through its release");
-                }
-            }
-        }
+        album_first(db, mb, &artist, &album, &mut budget).await;
     }
 
     // Cheap — one grouped read of the credits table — but not free, so not
@@ -1470,4 +1420,175 @@ pub async fn backfill_credits(
         let _ = mb.fetch_artist(&mbid).await;
     }
     credited
+}
+
+/// What the album-first lookup found for one album.
+#[derive(Debug)]
+enum AlbumOutcome {
+    /// An edition whose tracklist holds the listens: write it.
+    Found(crate::musicbrainz::ReleaseTracks),
+    /// Close, not sure: a person chooses (`match_reviews`).
+    Review(Vec<crate::db::reviews::ReviewCandidate>),
+    /// Every candidate was asked and none fits.
+    Miss,
+    /// A request failed or the budget ran out: ask again next pass.
+    Later,
+}
+
+/// Look one album up by its release, the way a person would.
+///
+/// 1. As sent: a search, then up to three exact-score editions with the same
+///    title, keeping the one whose tracklist holds most of the listens.
+/// 2. If no edition has that exact title, again with the edition decoration
+///    off ("I (Original Motion Picture Soundtrack)" → "I") and the primary
+///    artist alone. An edition differing from the sent name only by
+///    decoration counts as the same title; one that holds at least half the
+///    listens is written.
+/// 3. Anything closer than [`crate::matcher::SHOW`] that did not get there —
+///    a near title, an edition holding too few of the titles — is a review,
+///    never applied on its own. Nothing close is a miss, as before.
+async fn album_first(
+    db: &crate::db::Database,
+    mb: &crate::musicbrainz::MusicBrainzClient,
+    artist: &str,
+    album: &str,
+    budget: &mut i64,
+) {
+    use crate::matcher::{credited, name_similarity, strip_decorations, SHOW};
+    let titles = db
+        .album_lookup_titles(artist, album)
+        .await
+        .or_warn("backfill_credits: album_lookup_titles")
+        .unwrap_or_default();
+    let sent = crate::db::strip_featuring(album);
+    let wanted = crate::db::normalise_artist(sent);
+
+    let mut searches: Vec<(String, String)> = vec![(sent.to_string(), artist.to_string())];
+    let core = strip_decorations(sent).0;
+    let primary = credited(artist).into_iter().next().unwrap_or_else(|| artist.to_string());
+    if crate::matcher::key(&core) != crate::matcher::key(sent) || primary != artist {
+        searches.push((core, primary));
+    }
+
+    let mut outcome = AlbumOutcome::Miss;
+    let mut near: Vec<(crate::musicbrainz::ReleaseHit, f64, usize)> = Vec::new();
+    'searches: for (pass, (q_album, q_artist)) in searches.iter().enumerate() {
+        if *budget <= 0 {
+            outcome = AlbumOutcome::Later;
+            break;
+        }
+        *budget -= 1;
+        let Ok(hits) = mb.search_releases(q_album, q_artist).await else {
+            outcome = AlbumOutcome::Later;
+            break;
+        };
+        let mut editions = Vec::new();
+        for h in hits {
+            let exact = crate::db::normalise_artist(crate::db::strip_featuring(&h.title)) == wanted;
+            let sim = if exact { 1.0 } else { name_similarity(sent, &h.title) };
+            if (pass == 0 && exact && h.score >= 100) || (pass > 0 && sim >= 0.97) {
+                editions.push(h);
+            } else if sim >= SHOW && near.iter().all(|(n, _, _)| n.id != h.id) {
+                near.push((h, sim, 0));
+            }
+        }
+        let mut best: Option<(
+            usize,
+            crate::musicbrainz::ReleaseTracks,
+            crate::musicbrainz::ReleaseHit,
+        )> = None;
+        for hit in editions.into_iter().take(3) {
+            if *budget <= 0 {
+                outcome = AlbumOutcome::Later;
+                break 'searches;
+            }
+            *budget -= 1;
+            let Ok(release) = mb.fetch_release_tracks(&hit.id).await else {
+                outcome = AlbumOutcome::Later;
+                break 'searches;
+            };
+            let n = crate::db::tracks_matched(&titles, &release);
+            let whole = n == titles.len();
+            if n > best.as_ref().map_or(0, |b| b.0) {
+                best = Some((n, release, hit.clone()));
+            } else if n > 0 {
+                near.push((hit.clone(), 0.97, n));
+            }
+            if whole {
+                break;
+            }
+        }
+        if let Some((n, release, hit)) = best {
+            // As sent, any match is written (the rule since v0.110); with
+            // the decoration off, at least half the titles must be on it.
+            if pass == 0 || n * 2 >= titles.len() {
+                outcome = AlbumOutcome::Found(release);
+                break;
+            }
+            near.push((hit, 0.97, n));
+        }
+    }
+
+    if matches!(outcome, AlbumOutcome::Miss) && !near.is_empty() {
+        near.sort_by(|a, b| {
+            b.2.cmp(&a.2).then(b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+        });
+        let candidates = near
+            .into_iter()
+            .take(8)
+            .map(|(h, sim, n)| {
+                let mut why = Vec::new();
+                if sim < 0.97 {
+                    why.push(format!("title differs ({})", h.title));
+                }
+                if !titles.is_empty() {
+                    why.push(format!("{n} of {} titles on its tracklist", titles.len()));
+                }
+                let held = if titles.is_empty() { 0.0 } else { n as f64 / titles.len() as f64 };
+                crate::db::reviews::ReviewCandidate {
+                    mbid: h.id,
+                    title: h.title,
+                    artist: h.artist,
+                    album: None,
+                    release_mbid: None,
+                    date: h.date,
+                    country: h.country,
+                    format: h.format,
+                    track_count: h.track_count,
+                    length_secs: None,
+                    score: (0.6 * sim + 0.4 * held).min(crate::matcher::ACCEPT - 0.01),
+                    why,
+                }
+            })
+            .collect();
+        outcome = AlbumOutcome::Review(candidates);
+    }
+
+    match outcome {
+        AlbumOutcome::Found(found) => {
+            if let Ok((matched, _)) = db.apply_album_lookup(artist, album, Some(&found)).await {
+                if matched > 0 {
+                    debug!("💿 Found {matched} listens of \"{album}\" through its release");
+                }
+            }
+        }
+        AlbumOutcome::Review(candidates) => {
+            if db
+                .upsert_match_review("release", artist, Some(album), None, &candidates)
+                .await
+                .or_warn("album_first: upsert_match_review")
+                .is_some()
+            {
+                let n = db.mark_album_review(artist, album).await.unwrap_or(0);
+                debug!(
+                    "💿 \"{album}\": {} close editions, {n} listens wait for a review",
+                    candidates.len()
+                );
+            }
+        }
+        AlbumOutcome::Miss => {
+            let _ = db.apply_album_lookup(artist, album, None).await;
+        }
+        AlbumOutcome::Later => {}
+    }
 }

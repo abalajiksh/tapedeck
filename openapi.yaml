@@ -8875,6 +8875,293 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/sanitize/match-reviews:
+    get:
+      tags:
+      - Maintenance
+      summary: Matches waiting for you.
+      description: |-
+        MusicBrainz answers the lookup was not sure enough to apply: an album
+        whose closest edition holds too few of your titles, a track whose closest
+        recording has another length or a slightly different title. Nothing here
+        has touched a listen. Oldest first, a page at a time.
+      operationId: list_reviews
+      parameters:
+      - name: after
+        in: query
+        description: The `next_after` of the previous page; absent for the first.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          example: 1765520716
+      - name: limit
+        in: query
+        description: Reviews per page, 1–100. Default 25.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          example: 50
+      responses:
+        '200':
+          description: A page of reviews.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchReviews'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/sanitize/match-reviews/{id}/accept:
+    post:
+      tags:
+      - Maintenance
+      summary: Use a candidate.
+      description: |-
+        Writes the chosen release or recording onto your listens waiting on this
+        review, and nobody else's; their credits follow on the next pass. Undoable.
+      operationId: accept_review
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Accept'
+        required: true
+      responses:
+        '200':
+          description: Written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdsSet'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '502':
+          description: MusicBrainz could not be asked for the release's tracklist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/sanitize/match-reviews/{id}/dismiss:
+    post:
+      tags:
+      - Maintenance
+      summary: None of these.
+      description: |-
+        An album goes to "Not on MusicBrainz", where it can be added and looked up
+        again; a track's review is hidden from you. Your listens keep what your
+        sources sent.
+      operationId: dismiss_review
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      responses:
+        '200':
+          description: Dismissed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dismissed'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/sanitize/release-candidates:
+    get:
+      tags:
+      - Maintenance
+      summary: Look up an album's releases.
+      description: |-
+        Searches MusicBrainz for the album as named and, when that finds no
+        release of that title, again without edition decoration ("(Deluxe
+        Version)", "(Original Soundtrack)"). Each candidate carries what tells
+        editions apart — date, country, format, track count — and a score for how
+        well its title and credit fit. Nothing is written.
+      operationId: release_candidates
+      parameters:
+      - name: artist
+        in: query
+        description: The album's artist as the Sanitiser lists it.
+        required: true
+        schema:
+          type: string
+          example: Nina Simone
+      - name: album
+        in: query
+        required: true
+        schema:
+          type: string
+          example: I Put a Spell on You
+      responses:
+        '200':
+          description: Candidates, best first; may be empty.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseCandidates'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          description: MusicBrainz could not be asked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/sanitize/album-ids/preview:
+    post:
+      tags:
+      - Maintenance
+      summary: Preview Fix IDs.
+      description: |-
+        Reads the release's tracklist and shows, title by title, which of your
+        listens of this album would get which recording. Writes nothing.
+      operationId: preview_album_ids
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlbumIds'
+        required: true
+      responses:
+        '200':
+          description: What would change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlbumIdsPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '502':
+          description: MusicBrainz could not be asked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/sanitize/album-ids:
+    post:
+      tags:
+      - Maintenance
+      summary: Fix IDs.
+      description: |-
+        Puts the release on your listens of this album: each listen whose title is
+        on its tracklist gets the release, its release group and the recording,
+        replacing what it had; credits and the album artist follow on the next
+        pass. Titles not on the release are left alone. Preview first with
+        `/api/v1/sanitize/album-ids/preview`; undo with the returned batch.
+      operationId: set_album_ids
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlbumIds'
+        required: true
+      responses:
+        '200':
+          description: Written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdsSet'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '502':
+          description: MusicBrainz could not be asked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/mbid-edits:
+    get:
+      tags:
+      - Maintenance
+      summary: Recent ID fixes.
+      description: |-
+        Every Fix IDs, pasted release and accepted review, newest first, with how
+        many listens each touched. The last 50.
+      operationId: list_batches
+      responses:
+        '200':
+          description: Batches, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EditBatches'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/mbid-edits/{batch}/undo:
+    post:
+      tags:
+      - Maintenance
+      summary: Undo an ID fix.
+      description: |-
+        Puts every listen of the batch back exactly as it was — IDs, credits,
+        album artist and artist rows, including what a credit pass filed from the
+        new IDs since. A listen whose IDs changed again after the fix is left
+        alone and counted in `changed_since`.
+      operationId: undo_batch
+      parameters:
+      - name: batch
+        in: path
+        required: true
+        schema:
+          type: string
+          example: Batch
+      responses:
+        '200':
+          description: Undone.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Undone'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such batch of yours, or it was already undone.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/sources/test:
     post:
       tags:
@@ -15141,6 +15428,18 @@ paths:
       - sessionCookie: []
 components:
   schemas:
+    Accept:
+      type: object
+      required:
+      - mbid
+      properties:
+        mbid:
+          type: string
+          description: |-
+            The release (an album review) or recording (a track review) to use:
+            one of the candidates' `mbid`, or any MusicBrainz id or musicbrainz.org
+            link of that kind.
+          example: https://musicbrainz.org/release/79457e73-1ea6-4dc4-bdf5-3a0f2bcd6f1e
     AdditionalInfo:
       type: object
       description: |-
@@ -15582,6 +15881,54 @@ components:
         mbid_release:
           type: string
           example: 2c7d5e1f-0a4b-4c8e-9f3d-6b1a8e2c7d50
+    AlbumIds:
+      type: object
+      required:
+      - artist
+      - album
+      - release
+      properties:
+        artist:
+          type: string
+          description: The album's artist as the Sanitiser lists it (its filed-under artist).
+          example: Nina Simone
+        album:
+          type: string
+          example: I Put a Spell on You
+        release:
+          type: string
+          description: |-
+            The release: a MusicBrainz id, or a musicbrainz.org release link. A
+            link to a recording, release group or artist is refused.
+          example: https://musicbrainz.org/release/79457e73-1ea6-4dc4-bdf5-3a0f2bcd6f1e
+    AlbumIdsPreview:
+      type: object
+      description: What Fix IDs would do. Nothing has changed yet.
+      required:
+      - release
+      - tracks
+      - would_set
+      - would_leave
+      properties:
+        release:
+          $ref: '#/components/schemas/ReleaseSummary'
+        tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/TrackPlan'
+          description: |-
+            Each title of the album, most played first, with the recording it
+            would get (absent: not on this release, left alone).
+        would_set:
+          type: integer
+          format: int64
+          description: Listens that would get IDs.
+          example: 1
+        would_leave:
+          type: integer
+          format: int64
+          description: Listens left as they are.
+          example: 1
     AlbumPage:
       type: object
       description: 'An album page: your listening of one record.'
@@ -19031,6 +19378,20 @@ components:
           type: string
           description: The question's `key`.
           example: nina simone|feeling good
+    Dismissed:
+      type: object
+      description: What "none of these" did.
+      required:
+      - listens
+      properties:
+        listens:
+          type: integer
+          format: int64
+          description: |-
+            Album listens moved to "Not on MusicBrainz"; 0 for a track, which is
+            only hidden from you.
+          example: 128
+          minimum: 0
     Dossier:
       type: object
       required:
@@ -19596,6 +19957,46 @@ components:
           type: string
           description: What did not come across, and why.
           example: Played this one on the new amp — warmer than I remembered.
+    EditBatch:
+      type: object
+      description: One batch of edits, for the "recent ID fixes" list.
+      required:
+      - batch
+      - label
+      - listens
+      - created_at
+      properties:
+        batch:
+          type: string
+          example: Batch
+        label:
+          type: string
+          description: 'What was done, as the person saw it ("Fix IDs: Planet Pit").'
+          example: Living room
+        listens:
+          type: integer
+          format: int64
+          example: 128
+        created_at:
+          type: integer
+          format: int64
+          example: 1765520716
+        undone_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When it was undone; absent while it stands.
+          example: 1765520716
+    EditBatches:
+      type: object
+      required:
+      - batches
+      properties:
+        batches:
+          type: array
+          items:
+            $ref: '#/components/schemas/EditBatch'
     EditedListen:
       anyOf:
       - $ref: '#/components/schemas/Listen'
@@ -21191,6 +21592,30 @@ components:
             other screen, so this is the only thing that tells them apart. Always
             present; its absence means a binary older than 0.109.0.
           example: true
+    IdsSet:
+      type: object
+      description: What a hand fix wrote.
+      required:
+      - batch
+      - set
+      - left
+      properties:
+        batch:
+          type: string
+          description: Undo it with `POST /api/v1/mbid-edits/{batch}/undo`.
+          example: Batch
+        set:
+          type: integer
+          format: int64
+          description: Listens that got the IDs.
+          example: 1
+          minimum: 0
+        left:
+          type: integer
+          format: int64
+          description: Listens whose title is not on the chosen release, left as they were.
+          example: 1
+          minimum: 0
     ImagesFetched:
       type: object
       required:
@@ -24032,6 +24457,63 @@ components:
             maxItems: 4
             minItems: 4
           description: '`[name, x, y, colour]` per genre — positional to keep ~6,300 rows small.'
+    MatchReview:
+      type: object
+      description: A match waiting for this user.
+      required:
+      - id
+      - kind
+      - artist
+      - plays
+      - candidates
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        kind:
+          type: string
+          description: '`release` (an album) or `recording` (a track).'
+          example: album
+        artist:
+          type: string
+          example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        title:
+          type:
+          - string
+          - 'null'
+          example: Feeling Good
+        plays:
+          type: integer
+          format: int64
+          description: Your listens waiting on it.
+          example: 128
+        candidates:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewCandidate'
+    MatchReviews:
+      type: object
+      description: One page of the matches waiting for you.
+      required:
+      - reviews
+      properties:
+        reviews:
+          type: array
+          items:
+            $ref: '#/components/schemas/MatchReview'
+        next_after:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Pass as `after` for the next page; absent on the last.
+          example: 1765520716
     MatchSet:
       type: object
       required:
@@ -29582,6 +30064,43 @@ components:
           type: integer
           format: int64
           example: 128
+    ReleaseCandidates:
+      type: object
+      description: Releases MusicBrainz offers for an album, best first.
+      required:
+      - candidates
+      properties:
+        candidates:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewCandidate'
+    ReleaseSummary:
+      type: object
+      description: The release as MusicBrainz names it.
+      required:
+      - mbid
+      - title
+      - artist
+      - tracks
+      properties:
+        mbid:
+          type: string
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        tracks:
+          type: integer
+          example: 128
+          minimum: 0
+        release_group:
+          type:
+          - string
+          - 'null'
+          example: Release group
     RemovePlexDuplicates:
       type: object
       description: 'What to remove: the preview''s count, said back.'
@@ -29770,6 +30289,76 @@ components:
           type: string
           example: I Put a Spell on You
           pattern: \S
+    ReviewCandidate:
+      type: object
+      description: A candidate a review offers, as the backfill saw it.
+      required:
+      - mbid
+      - title
+      - artist
+      - score
+      properties:
+        mbid:
+          type: string
+          description: The release's MBID (a release review) or the recording's.
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        release_mbid:
+          type:
+          - string
+          - 'null'
+          description: 'For a recording: the release it was found on.'
+          example: 2c7d5e1f-0a4b-4c8e-9f3d-6b1a8e2c7d50
+        date:
+          type:
+          - string
+          - 'null'
+          example: 2026-12-12
+        country:
+          type:
+          - string
+          - 'null'
+          example: DE
+        format:
+          type:
+          - string
+          - 'null'
+          example: FLAC
+        track_count:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 128
+        length_secs:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 245
+        score:
+          type: number
+          format: double
+          description: The matcher's score, 0–1.
+          example: 0.87
+        why:
+          type: array
+          items:
+            type: string
+            example: Nothing new since the last run.
+          description: Why it is not certain ("on another release", "title differs (…)").
+          example:
+          - Nothing new since the last run.
     Revision:
       type: object
       required:
@@ -35415,6 +36004,39 @@ components:
             Skipped rather than heard. Stored, but excluded from every count and
             never forwarded.
           example: false
+    TrackPlan:
+      type: object
+      description: One title of an album as Fix IDs would leave it.
+      required:
+      - title
+      - plays
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        recording:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The recording on the chosen release it matched; absent = not on it,
+            and left as it is.
+          example: Feeling Good
+        current_recording:
+          type:
+          - string
+          - 'null'
+          description: The recording MBID it carries now, if any.
+          example: Current recording
+        current_release:
+          type:
+          - string
+          - 'null'
+          example: Current release
     TrackRef:
       type: object
       required:
@@ -35688,6 +36310,25 @@ components:
           - string
           - 'null'
           example: https://example.org/
+    Undone:
+      type: object
+      description: What undoing a batch did.
+      required:
+      - restored
+      - changed_since
+      properties:
+        restored:
+          type: integer
+          format: int64
+          description: Listens put back as they were.
+          example: 1
+          minimum: 0
+        changed_since:
+          type: integer
+          format: int64
+          description: Listens whose IDs changed again after this edit, left as they are.
+          example: 1765520716
+          minimum: 0
     Unpatched:
       type: object
       required:
@@ -35842,8 +36483,9 @@ components:
             titles differently (case, accents, a version suffix or a featuring
             credit aside) is a 409 naming that song, unless `confirm_mismatch` is
             set. An id Tapedeck cannot look up (no cache, no mirror, no MusicBrainz
-            contact) is taken as sent. Must be a MusicBrainz id: anything else is a
-            400.
+            contact) is taken as sent. A MusicBrainz id, or a musicbrainz.org
+            recording link (the id is kept); anything else, a link to another kind
+            of thing included, is a 400.
           example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
         confirm_mismatch:
           type: boolean
@@ -35857,7 +36499,8 @@ components:
           - 'null'
           description: |-
             Fixing this also clears the resolved artwork, so the cover is re-fetched
-            for the release you actually meant.
+            for the release you actually meant. A MusicBrainz id or a
+            musicbrainz.org release link, as `mbid_recording`.
           example: 2c7d5e1f-0a4b-4c8e-9f3d-6b1a8e2c7d50
         signal_chain_id:
           type:
