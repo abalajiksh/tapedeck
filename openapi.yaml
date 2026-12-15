@@ -200,7 +200,7 @@ paths:
         required: true
       responses:
         '200':
-          description: Applied. `current_level` echoes the request, upper-cased.
+          description: 'Applied. `current_level` is the filter now in force: a bare level upper-cased, a directive as the filter prints it.'
           content:
             application/json:
               schema:
@@ -23480,11 +23480,11 @@ components:
         level:
           type: string
           description: |-
-            One level for everything: `trace`, `debug`, `info`, `warn` or `error`,
-            in any case. Per-target directives are not taken here; they belong in
-            `RUST_LOG` at startup.
-          example: debug
-          pattern: ^(trace|debug|info|warn|error)$
+            A level for everything (`trace`, `debug`, `info`, `warn` or `error`,
+            in any case) or an `EnvFilter` directive with per-target levels, such
+            as `tapedeck::lyrics=debug,info`. A directive that does not parse is a
+            400 carrying the parser's message.
+          example: tapedeck::lyrics=debug,info
     LogTail:
       type: object
       description: The newest matching lines of one log file.

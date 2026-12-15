@@ -1186,10 +1186,11 @@ async fn revoke_token(
 
 #[derive(Deserialize, ToSchema)]
 struct LogLevelRequest {
-    /// One level for everything: `trace`, `debug`, `info`, `warn` or `error`,
-    /// in any case. Per-target directives are not taken here; they belong in
-    /// `RUST_LOG` at startup.
-    #[schema(pattern = "^(trace|debug|info|warn|error)$", example = "debug")]
+    /// A level for everything (`trace`, `debug`, `info`, `warn` or `error`,
+    /// in any case) or an `EnvFilter` directive with per-target levels, such
+    /// as `tapedeck::lyrics=debug,info`. A directive that does not parse is a
+    /// 400 carrying the parser's message.
+    #[schema(example = "tapedeck::lyrics=debug,info")]
     level: String,
 }
 
@@ -1229,7 +1230,7 @@ async fn get_log_level(State(state): State<Arc<AppState>>, user: AuthUser) -> im
     tag = "Ops",
     request_body = LogLevelRequest,
     responses(
-        (status = 200, description = "Applied. `current_level` echoes the request, upper-cased.",
+        (status = 200, description = "Applied. `current_level` is the filter now in force: a bare level upper-cased, a directive as the filter prints it.",
             body = LogLevel),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
@@ -1245,8 +1246,12 @@ async fn set_log_level(
         return forbidden("set the log level");
     }
     match state.log_handle.set_level(&body.level) {
-        Ok(_) => (StatusCode::OK, Json(LogLevel { current_level: body.level.to_uppercase() }))
-            .into_response(),
+        Ok(_) => {
+            let now = state.log_handle.get_level();
+            let current_level =
+                if now.contains('=') || now.contains(',') { now } else { now.to_uppercase() };
+            (StatusCode::OK, Json(LogLevel { current_level })).into_response()
+        }
         Err(e) => {
             (StatusCode::BAD_REQUEST, Json(ErrorResponse { code: 400, error: e })).into_response()
         }
