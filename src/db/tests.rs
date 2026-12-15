@@ -15638,3 +15638,162 @@ async fn a_deck_retag_files_the_listen_when_it_lands_and_only_that_one() {
     assert_eq!(last.len(), 1);
     assert_eq!(last[0].4, 1_700_000_000);
 }
+
+/// #155: History narrows by service, player, client and free text; the
+/// facets list what there is; "assign all N matching" files exactly the
+/// matching listens — never a skip, never another person's.
+#[tokio::test]
+async fn history_filters_facets_and_assign_all_matching() {
+    use crate::db::HistoryFilter;
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let other = db.create_user("other", None, "y", "user").await.unwrap();
+    for (i, (title, artist, svc, name, player, client)) in [
+        (
+            "Glasswing",
+            "Ilse Varga",
+            Some("spotify.com"),
+            Some("Spotify"),
+            Some("Pano"),
+            Some("Pano Scrobbler"),
+        ),
+        (
+            "Lumen",
+            "Ilse Varga",
+            Some("spotify.com"),
+            None,
+            Some("Poweramp"),
+            Some("Pano Scrobbler"),
+        ),
+        ("Fieldwork", "The Ostrander Trio", None, None, Some("Pano"), Some("Navidrome")),
+        (
+            "Skipped One",
+            "Ilse Varga",
+            Some("spotify.com"),
+            Some("Spotify"),
+            Some("Pano"),
+            Some("Pano Scrobbler"),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ts = 1_760_000_000 + i as u64 * 600;
+        db.save_scrobble(
+            uid,
+            &play(title, artist, ts),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE scrobbles SET music_service = ?, music_service_name = ?, media_player = ?, submission_client = ?
+              WHERE timestamp = ?",
+        )
+        .bind(svc)
+        .bind(name)
+        .bind(player)
+        .bind(client)
+        .bind(ts as i64)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE title = 'Skipped One'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.save_scrobble(
+        other,
+        &play("Glasswing", "Ilse Varga", 1_760_009_000),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+
+    let count = |f: HistoryFilter| {
+        let db = &db;
+        async move { db.history_count(uid, &f).await.unwrap() }
+    };
+    // The name the client sent, else the domain.
+    assert_eq!(
+        count(HistoryFilter { music_service: Some("Spotify".into()), ..Default::default() }).await,
+        1
+    );
+    assert_eq!(
+        count(HistoryFilter { music_service: Some("spotify.com".into()), ..Default::default() })
+            .await,
+        1
+    );
+    assert_eq!(
+        count(HistoryFilter { media_player: Some("Pano".into()), ..Default::default() }).await,
+        2
+    );
+    assert_eq!(
+        count(HistoryFilter { submission_client: Some("Navidrome".into()), ..Default::default() })
+            .await,
+        1
+    );
+    // Free text over title, release and credits; blank means no filter.
+    assert_eq!(count(HistoryFilter { q: Some("ostrander".into()), ..Default::default() }).await, 1);
+    assert_eq!(count(HistoryFilter { q: Some("  ".into()), ..Default::default() }).await, 3);
+    let page = db
+        .history_page(uid, &HistoryFilter { q: Some("varga".into()), ..Default::default() }, 25, 0)
+        .await
+        .unwrap();
+    assert_eq!(page.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Lumen", "Glasswing"]);
+
+    let facets = db.history_facets(uid).await.unwrap();
+    assert!(facets.contains(&("media_player".into(), "Pano".into(), 2)), "{facets:?}");
+    assert!(facets.contains(&("music_service".into(), "Spotify".into(), 1)));
+    assert!(
+        facets.contains(&("submission_client".into(), "Pano Scrobbler".into(), 2)),
+        "the skip is not counted"
+    );
+
+    let chain = SignalChain {
+        id: None,
+        user_id: uid,
+        name: "Phone".into(),
+        description: None,
+        components: vec![],
+        listening_context: ListeningContext::Active,
+        icon: None,
+        is_active: true,
+        shared: false,
+        total_hours: 0.0,
+        created_at: 0,
+    };
+    let cid = db.create_chain(&chain).await.unwrap();
+    let f = HistoryFilter { media_player: Some("Pano".into()), ..Default::default() };
+    assert_eq!(db.history_set_chain(uid, &f, Some(cid), None).await.unwrap(), 2);
+    let filed: Vec<(String, Option<i64>)> =
+        sqlx::query_as("SELECT title, chain_id FROM scrobbles ORDER BY id")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        filed,
+        [
+            ("Glasswing".into(), Some(cid)),
+            ("Lumen".into(), None),
+            ("Fieldwork".into(), Some(cid)),
+            ("Skipped One".into(), None),
+            ("Glasswing".into(), None),
+        ]
+    );
+}

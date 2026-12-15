@@ -480,6 +480,10 @@ pub struct TrackAggregate {
     /// under its composer — and is what opens the album; null on an album page.
     #[sqlx(default)]
     pub artist: Option<String>,
+    /// A link to the track on the service it was played through, as a
+    /// client reported it (`origin_url`). One of them, when listens disagree.
+    #[sqlx(default)]
+    pub origin_url: Option<String>,
     pub format_type: Option<String>,
     pub codec: Option<String>,
     #[sqlx(try_from = "crate::db::dialect::Int32")]
@@ -3981,7 +3985,8 @@ mod library;
 mod listens;
 pub(crate) mod mbid_edits;
 pub(crate) mod reviews;
-pub use listens::BackupError;
+pub use listens::{BackupError, HistoryFilter};
+pub use notes::ChartSource;
 mod migrate;
 pub(crate) mod migrations;
 mod notes;

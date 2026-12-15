@@ -106,7 +106,7 @@ impl Database {
         // Postgres, v0.132.2). The `WHERE` pins the user and album artist to
         // the binds already, so the rows are the same.
         sqlx::query_as(&crate::sql!(
-            "SELECT t.title, t.plays, t.duration, t.track_number, NULL AS album, t.artist_credit,
+            "SELECT t.title, t.plays, t.duration, t.track_number, NULL AS album, t.artist_credit, t.origin_url,
                     (SELECT s2.format_type FROM scrobbles s2 WHERE s2.user_id = ?1
                        AND LOWER(TRIM(s2.title)) = t.title_key
                        AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = ?2
@@ -137,7 +137,8 @@ impl Database {
                        AND s2.skipped = FALSE ORDER BY s2.timestamp DESC LIMIT 1) AS is_lossless
              FROM (SELECT LOWER(TRIM(title)) AS title_key, MAX(title) AS title,
                           COUNT(*) AS plays, MAX(duration) AS duration,
-                          MIN(track_number) AS track_number, MAX(artist_credit) AS artist_credit
+                          MIN(track_number) AS track_number, MAX(artist_credit) AS artist_credit,
+                          MAX(origin_url) AS origin_url
                      FROM scrobbles
                     WHERE user_id = ?1 AND skipped = FALSE
                       AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = ?2
@@ -334,6 +335,7 @@ impl Database {
                     MAX(album) AS album,
                     MAX(artist_credit) AS artist_credit,
                     MAX(COALESCE(album_filed_under, artist)) AS artist,
+                    MAX(origin_url) AS origin_url,
                     MAX(format_type) AS format_type,
                     MAX(codec) AS codec,
                     MAX(bit_depth) AS bit_depth,

@@ -1442,6 +1442,36 @@ paths:
         schema:
           type: boolean
           example: true
+      - name: music_service
+        in: query
+        description: |-
+          The streaming service, as the facet list names it: the name the
+          client sent, else its domain. Exact.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: The player the client reported. Exact.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: submission_client
+        in: query
+        description: The program that submitted the listen. Exact.
+        required: false
+        schema:
+          type: string
+          example: Tapedeck Android
+      - name: q
+        in: query
+        description: Anywhere in the title, the release or anyone credited, as a substring.
+        required: false
+        schema:
+          type: string
+          example: simone
       responses:
         '200':
           description: OK.
@@ -1488,6 +1518,75 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/v1/scrobbles/facets:
+    get:
+      tags:
+      - Listens
+      summary: The services, players and clients your listens came through.
+      description: |-
+        Scope: `read`. Each list is most listens first; pass a value back as the
+        same-named filter on `GET /api/v1/scrobbles`.
+      operationId: history_facets
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryFacets'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+  /api/v1/scrobbles/bulk-chain-matching:
+    post:
+      tags:
+      - Listens
+      summary: File every listen matching a History filter under one chain.
+      description: |-
+        Session-only, like `bulk-chain`. Send the filter you are looking at and
+        the total it showed as `expect`: if the filter matches a different number
+        now (a listen arrived, or the filter is not what you think), nothing is
+        changed and the answer is a **409** with the current count. An empty
+        filter is the whole history and is allowed, with the same check.
+      operationId: bulk_set_chain_matching
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkChainMatching'
+        required: true
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkUpdated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: The chain is not yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The filter matches a different number of listens now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
   /api/v1/scrobbles/{id}:
     delete:
       tags:
@@ -5466,6 +5565,36 @@ paths:
         schema:
           type: string
           example: plays
+      - name: from
+        in: query
+        description: Unix seconds, inclusive. With either of these, `range` is ignored.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          example: 1765520716
+      - name: to
+        in: query
+        description: Unix seconds, exclusive.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          example: 1765524316
+      - name: music_service
+        in: query
+        description: Only listens through this service, as `/api/v1/scrobbles/facets` names it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens on this player.
+        required: false
+        schema:
+          type: string
+          example: Example Player
       responses:
         '200':
           description: OK.
@@ -17672,6 +17801,40 @@ components:
             **written either way**, never left alone: a listen moved from chain A to
             chain B must not keep a variant belonging to A.
           example: 7
+    BulkChainMatching:
+      type: object
+      description: The body of `POST /api/v1/scrobbles/bulk-chain-matching`.
+      required:
+      - expect
+      - signal_chain_id
+      properties:
+        filter:
+          $ref: '#/components/schemas/HistoryFilterBody'
+          description: |-
+            The same filters `GET /api/v1/scrobbles` takes, by the same names.
+            Paging is not a filter and is refused here.
+        expect:
+          type: integer
+          format: int64
+          description: |-
+            How many listens the filter matched when you looked. If it matches a
+            different number now, nothing changes and the answer is a 409.
+          example: 1
+        signal_chain_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The chain, or an explicit `null` to clear. **Required.**
+          example: 7
+        chain_variant_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: An option of that chain.
+          example: 7
+      additionalProperties: false
     BulkCompany:
       type: object
       description: The body of `POST /api/v1/scrobbles/bulk-company`.
@@ -20702,6 +20865,20 @@ components:
         source:
           type: string
           example: navidrome
+    FacetValue:
+      type: object
+      required:
+      - value
+      - listens
+      properties:
+        value:
+          type: string
+          example: Value
+        listens:
+          type: integer
+          format: int64
+          description: Listens with this value, skips not counted.
+          example: 128
     FeaturedArtist:
       type: object
       description: |-
@@ -22172,6 +22349,82 @@ components:
           - 'null'
           description: Why the worker is not running, when it is switched off.
           example: Off
+    HistoryFacets:
+      type: object
+      description: What History can be narrowed to by source.
+      required:
+      - music_service
+      - media_player
+      - submission_client
+      properties:
+        music_service:
+          type: array
+          items:
+            $ref: '#/components/schemas/FacetValue'
+        media_player:
+          type: array
+          items:
+            $ref: '#/components/schemas/FacetValue'
+        submission_client:
+          type: array
+          items:
+            $ref: '#/components/schemas/FacetValue'
+    HistoryFilterBody:
+      type: object
+      properties:
+        artist:
+          type:
+          - string
+          - 'null'
+          example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        track:
+          type:
+          - string
+          - 'null'
+          example: Feeling Good
+        after:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 1765520716
+        before:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 1765520716
+        social:
+          type:
+          - boolean
+          - 'null'
+          example: true
+        music_service:
+          type:
+          - string
+          - 'null'
+          example: spotify.com
+        media_player:
+          type:
+          - string
+          - 'null'
+          example: Example Player
+        submission_client:
+          type:
+          - string
+          - 'null'
+          example: Tapedeck Android
+        q:
+          type:
+          - string
+          - 'null'
+          example: simone
+      additionalProperties: false
     IdsSet:
       type: object
       description: What a hand fix wrote.
@@ -36580,6 +36833,14 @@ components:
             top-tracks, where it can be someone else — a soloist's concerto filed
             under its composer — and is what opens the album; null on an album page.
           example: Nina Simone
+        origin_url:
+          type:
+          - string
+          - 'null'
+          description: |-
+            A link to the track on the service it was played through, as a
+            client reported it (`origin_url`). One of them, when listens disagree.
+          example: origin_url
         format_type:
           type:
           - string

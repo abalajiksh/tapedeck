@@ -144,7 +144,7 @@ any question involving a number.",
             title: "Search listens",
             description:
                 "Individual listens, newest first, optionally filtered by artist, album, track \
-or a time window. Returns the rows plus how many matched in total, so a capped result is \
+a time window, the service, player or submitting client, or free text. Returns the rows plus how many matched in total, so a capped result is \
 visibly a slice. Skips are excluded, as everywhere. `social` narrows to listening the \
 person marked as heard in company (or away from it) — note an unmarked listen means \
 nobody recorded who was there, never that they were definitely alone, so do not report \
@@ -165,6 +165,16 @@ a share of solitary listening from it.",
 Omit for everything.",
                         ),
                     ),
+                    (
+                        "q",
+                        str_arg("Anywhere in the title, release or anyone credited (substring)"),
+                    ),
+                    (
+                        "music_service",
+                        str_arg("The streaming service, exactly as a listen names it (e.g. Spotify)"),
+                    ),
+                    ("media_player", str_arg("The player the client reported, exactly")),
+                    ("submission_client", str_arg("The program that submitted the listen, exactly")),
                     ("limit", int_arg("Rows to return, 1-200 (default 50)")),
                     ("offset", int_arg("Rows to skip, for paging")),
                 ],
@@ -209,6 +219,10 @@ application does, so two spellings of one artist do not become two entries.",
                     ("range", enum_arg("Time window (default all)", RANGE_VALUES)),
                     ("limit", int_arg("Rows, 1-100 (default 25)")),
                     ("metric", enum_arg("Rank by plays or hours", &["plays", "hours"])),
+                    ("from", int_arg("Unix seconds, inclusive; with `to`, replaces `range`")),
+                    ("to", int_arg("Unix seconds, exclusive")),
+                    ("music_service", str_arg("Only listens through this service, exactly (e.g. Spotify)")),
+                    ("media_player", str_arg("Only listens on this player, exactly")),
                 ],
                 &[],
             ),
@@ -946,6 +960,10 @@ pub async fn call(
                 after: arg_i64(args, "after"),
                 before: arg_i64(args, "before"),
                 social: arg_bool(args, "social"),
+                music_service: arg_str(args, "music_service"),
+                media_player: arg_str(args, "media_player"),
+                submission_client: arg_str(args, "submission_client"),
+                q: arg_str(args, "q"),
             };
             handler_json(
                 crate::server::scrobbles::list_scrobbles(st(), read(), Query(q))
@@ -974,6 +992,10 @@ pub async fn call(
                 range: arg_str(args, "range"),
                 limit: Some(arg_i64(args, "limit").unwrap_or(25).clamp(1, 100)),
                 metric: arg_str(args, "metric"),
+                from: arg_i64(args, "from"),
+                to: arg_i64(args, "to"),
+                music_service: arg_str(args, "music_service"),
+                media_player: arg_str(args, "media_player"),
             };
             handler_json(
                 crate::server::library::charts(st(), read(), Query(q)).await.into_response(),

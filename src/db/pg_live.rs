@@ -2334,6 +2334,105 @@ mod tests {
         drop(db);
     }
 
+    /// #155 and #153 on Postgres: the history filter with every field bound
+    /// (each parameter sits beside an IS NULL), the facets' UNION, the
+    /// filter-driven chain update, a deck re-tag and delete-last's listing.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn history_filters_and_deck_retags_work_on_postgres() {
+        let url = fresh("history_filters").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let now = Database::now_secs();
+        for (i, title) in ["Glasswing", "Lumen"].into_iter().enumerate() {
+            let play = crate::models::Play::new(
+                title.into(),
+                "Ilse Varga".into(),
+                (now - 100 + i as i64 * 10) as u64,
+                format!("pg-hf-{i}"),
+                "test".into(),
+            );
+            db.save_scrobble(
+                uid,
+                &play,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap_or_else(die("save_scrobble"));
+        }
+        sqlx::query(&crate::sql!(
+            "UPDATE scrobbles SET music_service_name = 'Spotify', media_player = 'Pano', submission_client = 'Pano Scrobbler' WHERE title = 'Glasswing'"
+        ))
+        .execute(&db.pool)
+        .await
+        .unwrap_or_else(die("tag"));
+        let f = crate::db::HistoryFilter {
+            artist: Some("varga".into()),
+            album: None,
+            track: Some("glass".into()),
+            after: Some(now - 1000),
+            before: Some(now + 1000),
+            social: Some(false),
+            music_service: Some("Spotify".into()),
+            media_player: Some("Pano".into()),
+            submission_client: Some("Pano Scrobbler".into()),
+            q: Some("ilse".into()),
+        };
+        assert_eq!(db.history_count(uid, &f).await.unwrap_or_else(die("history_count")), 1);
+        assert_eq!(
+            db.history_page(uid, &f, 25, 0).await.unwrap_or_else(die("history_page")).len(),
+            1
+        );
+        let facets = db.history_facets(uid).await.unwrap_or_else(die("history_facets"));
+        assert!(facets.contains(&("media_player".into(), "Pano".into(), 1)), "{facets:?}");
+
+        let chain = crate::models::SignalChain {
+            id: None,
+            user_id: uid,
+            name: "Phone".into(),
+            description: None,
+            components: vec![],
+            listening_context: crate::models::ListeningContext::Active,
+            icon: None,
+            is_active: true,
+            shared: false,
+            total_hours: 0.0,
+            created_at: 0,
+        };
+        let cid = db.create_chain(&chain).await.unwrap_or_else(die("create_chain"));
+        assert_eq!(
+            db.history_set_chain(uid, &f, Some(cid), None)
+                .await
+                .unwrap_or_else(die("history_set_chain")),
+            1
+        );
+
+        let r = crate::db::deck::DeckRetag {
+            artist: "Ilse Varga",
+            title: "Lumen",
+            chain_id: cid,
+            chain_variant_id: None,
+            since: now - 200,
+            expires_at: now + 600,
+        };
+        assert_eq!(db.set_deck_retag(uid, &r).await.unwrap_or_else(die("set_deck_retag")), 1);
+        assert_eq!(db.apply_deck_retags().await.unwrap_or_else(die("apply_deck_retags")), 0);
+        let last = db.latest_listens(uid, 1).await.unwrap_or_else(die("latest_listens"));
+        assert_eq!(last[0].1, "Lumen");
+    }
+
     /// The same bare `title, artist` under `GROUP BY LOWER(TRIM(…))` that hid
     /// every lyric on Postgres (#147), in the recording-MBID backfill and
     /// every rediscovery shelf: each must run, and name the track it found.

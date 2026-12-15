@@ -42,6 +42,32 @@ pub struct ScrobblesQuery {
     /// nobody marked is *unmarked*, not proven solitary, and quietly excluding
     /// unmarked listening from a history page would hide most of it.
     pub social: Option<bool>,
+    /// The streaming service, as the facet list names it: the name the
+    /// client sent, else its domain. Exact.
+    pub music_service: Option<String>,
+    /// The player the client reported. Exact.
+    pub media_player: Option<String>,
+    /// The program that submitted the listen. Exact.
+    pub submission_client: Option<String>,
+    /// Anywhere in the title, the release or anyone credited, as a substring.
+    pub q: Option<String>,
+}
+
+impl ScrobblesQuery {
+    fn filter(&self) -> crate::db::HistoryFilter {
+        crate::db::HistoryFilter {
+            artist: self.artist.clone(),
+            album: self.album.clone(),
+            track: self.track.clone(),
+            after: self.after,
+            before: self.before,
+            social: self.social,
+            music_service: self.music_service.clone(),
+            media_player: self.media_player.clone(),
+            submission_client: self.submission_client.clone(),
+            q: self.q.clone(),
+        }
+    }
 }
 
 /// A page of the history, newest first.
@@ -84,28 +110,9 @@ pub async fn list_scrobbles(
         (Err(e), _) | (_, Err(e)) => return super::bad_input(e),
     };
 
-    let (artist, album, track) =
-        (params.artist.as_deref(), params.album.as_deref(), params.track.as_deref());
-    let page = state.db.get_recent_scrobbles(
-        user.user_id,
-        limit,
-        offset,
-        artist,
-        album,
-        track,
-        params.after,
-        params.before,
-        params.social,
-    );
-    let total = state.db.count_scrobbles(
-        user.user_id,
-        artist,
-        album,
-        track,
-        params.after,
-        params.before,
-        params.social,
-    );
+    let f = params.filter();
+    let page = state.db.history_page(user.user_id, &f, limit, offset);
+    let total = state.db.history_count(user.user_id, &f);
     match tokio::try_join!(page, total) {
         Ok((scrobbles, total)) => {
             let count = scrobbles.len();
@@ -1701,6 +1708,175 @@ async fn bulk_set_chain(
         .bulk_set_scrobble_chain(user.user_id, &body.ids, chain_id, body.chain_variant_id)
         .await
     {
+        Ok(n) => (StatusCode::OK, Json(BulkUpdated { updated: n })).into_response(),
+        Err(e) => server_error(e.to_string()),
+    }
+}
+
+/// What History can be narrowed to by source.
+#[derive(Serialize, ToSchema)]
+pub struct HistoryFacets {
+    pub music_service: Vec<FacetValue>,
+    pub media_player: Vec<FacetValue>,
+    pub submission_client: Vec<FacetValue>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct FacetValue {
+    pub value: String,
+    /// Listens with this value, skips not counted.
+    pub listens: i64,
+}
+
+/// The services, players and clients your listens came through.
+///
+/// Scope: `read`. Each list is most listens first; pass a value back as the
+/// same-named filter on `GET /api/v1/scrobbles`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/scrobbles/facets",
+    tag = "Listens",
+    security(("sessionCookie" = []), ("apiToken" = ["read"])),
+    responses(
+        (status = 200, description = "OK.", body = HistoryFacets),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+    )
+)]
+async fn history_facets(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+) -> impl IntoResponse {
+    match state.db.history_facets(user.user_id).await {
+        Ok(rows) => {
+            let mut out = HistoryFacets {
+                music_service: vec![],
+                media_player: vec![],
+                submission_client: vec![],
+            };
+            for (field, value, listens) in rows {
+                let list = match field.as_str() {
+                    "music_service" => &mut out.music_service,
+                    "media_player" => &mut out.media_player,
+                    _ => &mut out.submission_client,
+                };
+                list.push(FacetValue { value, listens });
+            }
+            Json(out).into_response()
+        }
+        Err(e) => server_error(e.to_string()),
+    }
+}
+
+/// The body of `POST /api/v1/scrobbles/bulk-chain-matching`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BulkChainMatching {
+    /// The same filters `GET /api/v1/scrobbles` takes, by the same names.
+    /// Paging is not a filter and is refused here.
+    #[serde(default)]
+    pub filter: HistoryFilterBody,
+    /// How many listens the filter matched when you looked. If it matches a
+    /// different number now, nothing changes and the answer is a 409.
+    pub expect: i64,
+    /// The chain, or an explicit `null` to clear. **Required.**
+    #[serde(default, deserialize_with = "deserialize_some")]
+    #[schema(value_type = Option<i64>, required = true)]
+    pub signal_chain_id: Option<Option<i64>>,
+    /// An option of that chain.
+    pub chain_variant_id: Option<i64>,
+}
+
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryFilterBody {
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub track: Option<String>,
+    pub after: Option<i64>,
+    pub before: Option<i64>,
+    pub social: Option<bool>,
+    pub music_service: Option<String>,
+    pub media_player: Option<String>,
+    pub submission_client: Option<String>,
+    pub q: Option<String>,
+}
+
+// POST /api/v1/scrobbles/bulk-chain-matching — "assign all N matching" (#155).
+/// File every listen matching a History filter under one chain.
+///
+/// Session-only, like `bulk-chain`. Send the filter you are looking at and
+/// the total it showed as `expect`: if the filter matches a different number
+/// now (a listen arrived, or the filter is not what you think), nothing is
+/// changed and the answer is a **409** with the current count. An empty
+/// filter is the whole history and is allowed, with the same check.
+#[utoipa::path(
+    post,
+    path = "/api/v1/scrobbles/bulk-chain-matching",
+    tag = "Listens",
+    request_body = BulkChainMatching,
+    responses(
+        (status = 200, description = "Updated.", body = BulkUpdated),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 404, description = "The chain is not yours.", body = ErrorResponse),
+        (status = 409, description = "The filter matches a different number of listens now.", body = ErrorResponse),
+    )
+)]
+async fn bulk_set_chain_matching(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    JsonObject(body): JsonObject<BulkChainMatching>,
+) -> impl IntoResponse {
+    let Some(chain_id) = body.signal_chain_id else {
+        return bad_request(
+            "signal_chain_id is required — send a chain id, or an explicit null to clear the chain",
+        );
+    };
+    if let Some(refused) = refuse_foreign_chain(&state, user.user_id, chain_id).await {
+        return refused;
+    }
+    if let Some(variant) = body.chain_variant_id {
+        let Some(chain) = chain_id else {
+            return bad_request("chain_variant_id needs a signal_chain_id to belong to");
+        };
+        match state.db.variant_fits_chain(user.user_id, variant, chain).await {
+            Ok(true) => {}
+            Ok(false) => return bad_request("That option belongs to a different chain"),
+            Err(e) => return server_error(e.to_string()),
+        }
+    }
+    let b = body.filter;
+    let f = crate::db::HistoryFilter {
+        artist: b.artist,
+        album: b.album,
+        track: b.track,
+        after: b.after,
+        before: b.before,
+        social: b.social,
+        music_service: b.music_service,
+        media_player: b.media_player,
+        submission_client: b.submission_client,
+        q: b.q,
+    };
+    match state.db.history_count(user.user_id, &f).await {
+        Ok(n) if n == body.expect => {}
+        Ok(n) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(ErrorResponse {
+                    code: 409,
+                    error: format!(
+                        "The filter matches {n} listens now, not {}. Nothing was changed.",
+                        body.expect
+                    ),
+                }),
+            )
+                .into_response()
+        }
+        Err(e) => return server_error(e.to_string()),
+    }
+    match state.db.history_set_chain(user.user_id, &f, chain_id, body.chain_variant_id).await {
         Ok(n) => (StatusCode::OK, Json(BulkUpdated { updated: n })).into_response(),
         Err(e) => server_error(e.to_string()),
     }
@@ -4193,6 +4369,8 @@ fn server_error(msg: String) -> axum::response::Response {
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
     list_scrobbles,
+    history_facets,
+    bulk_set_chain_matching,
     clear_scrobbles,
     update_scrobble,
     delete_scrobble,
@@ -4234,6 +4412,11 @@ pub fn create_scrobbles_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/scrobbles", get(list_scrobbles).delete(clear_scrobbles))
         .route("/api/v1/scrobbles/bulk-chain", axum::routing::post(bulk_set_chain))
+        .route(
+            "/api/v1/scrobbles/bulk-chain-matching",
+            axum::routing::post(bulk_set_chain_matching),
+        )
+        .route("/api/v1/scrobbles/facets", get(history_facets))
         .route("/api/v1/scrobbles/bulk-company", axum::routing::post(bulk_set_company))
         .route("/api/v1/scrobbles/bulk-time", axum::routing::post(bulk_set_time))
         .route("/api/v1/scrobbles/:id", patch(update_scrobble).delete(delete_scrobble))

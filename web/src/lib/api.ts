@@ -302,6 +302,29 @@ export interface ArtworkLookups {
 	off_by_environment: boolean;
 }
 
+/** The source and free-text filters History adds (#155). */
+export interface HistorySourceFilter {
+	music_service?: string;
+	media_player?: string;
+	submission_client?: string;
+	/** Anywhere in the title, release or anyone credited. */
+	q?: string;
+}
+export interface HistoryFilter extends HistorySourceFilter {
+	artist?: string;
+	album?: string;
+	track?: string;
+	after?: number;
+	before?: number;
+	social?: boolean;
+}
+export interface FacetValue { value: string; listens: number }
+export interface HistoryFacets {
+	music_service: FacetValue[];
+	media_player: FacetValue[];
+	submission_client: FacetValue[];
+}
+
 export interface DeleteLastAnswer {
 	status: 'preview' | 'deleted';
 	listens?: { id: number; title: string; artist: string; album: string | null; timestamp: number }[];
@@ -2002,6 +2025,8 @@ export interface TrackAggregate {
 	artist_credit?: string | null;
 	/** Artist top-tracks only: who the track is filed under, which opens its album. */
 	artist?: string | null;
+	/** The track on the service it was played through, as a client reported it. */
+	origin_url?: string | null;
 	format_type: string | null;
 	codec: string | null;
 	bit_depth: number | null;
@@ -3187,8 +3212,12 @@ class TapedeckAPI {
 		/** true for listening marked as heard in company, false for the rest.
 		 *  Omit for everything — an unmarked listen is unmarked, not solitary. */
 		social?: boolean;
-	}): Promise<{ scrobbles: Scrobble[]; count: number; total: number }> {
+	} & HistorySourceFilter): Promise<{ scrobbles: Scrobble[]; count: number; total: number }> {
 		const query = new URLSearchParams();
+		for (const k of ['music_service', 'media_player', 'submission_client', 'q'] as const) {
+			const v = params?.[k]?.trim();
+			if (v) query.set(k, v);
+		}
 		if (params?.limit) query.set('limit', String(params.limit));
 		if (params?.offset) query.set('offset', String(params.offset));
 		if (params?.artist) query.set('artist', params.artist);
@@ -4765,8 +4794,20 @@ class TapedeckAPI {
 	}
 
 	// ── Charts ──
-	async getChart(kind: ChartKind, range: ChartRange, limit = 100, metric: 'plays' | 'hours' = 'plays'): Promise<{ kind: ChartKind; range: string; rows: ChartRow[]; split_out: number }> {
-		return this.get(`/api/v1/charts?kind=${kind}&range=${range}&limit=${limit}&metric=${metric}`);
+	async getChart(
+		kind: ChartKind,
+		range: ChartRange,
+		limit = 100,
+		metric: 'plays' | 'hours' = 'plays',
+		/** From/to (Unix seconds) replace `range`; service and player narrow it (#155). */
+		scope: { from?: number; to?: number; music_service?: string; media_player?: string } = {}
+	): Promise<{ kind: ChartKind; range: string; rows: ChartRow[]; split_out: number }> {
+		const q = new URLSearchParams({ kind, range, limit: String(limit), metric });
+		if (scope.from !== undefined) q.set('from', String(scope.from));
+		if (scope.to !== undefined) q.set('to', String(scope.to));
+		if (scope.music_service) q.set('music_service', scope.music_service);
+		if (scope.media_player) q.set('media_player', scope.media_player);
+		return this.get(`/api/v1/charts?${q}`);
 	}
 
 	// ── Classical, Scores & Ambient, the seasonal lenses ──
@@ -4969,6 +5010,20 @@ class TapedeckAPI {
 	async deleteBinding(id: number): Promise<void> { return this.delNoBody(`/api/v1/bindings/${id}`); }
 
 	// ── Bulk chain reassignment (History) ──
+	/** The services, players and clients your listens came through (#155). */
+	async historyFacets(): Promise<HistoryFacets> {
+		return this.get('/api/v1/scrobbles/facets');
+	}
+	/** File every listen matching a History filter under one chain. `expect`
+	 *  is the total you were shown; a different count now is a 409. */
+	async bulkSetChainMatching(
+		filter: HistoryFilter,
+		expect: number,
+		signal_chain_id: number | null,
+		chain_variant_id: number | null = null
+	): Promise<{ updated: number }> {
+		return this.post('/api/v1/scrobbles/bulk-chain-matching', { filter, expect, signal_chain_id, chain_variant_id });
+	}
 	async bulkSetChain(
 		ids: number[],
 		signal_chain_id: number | null,

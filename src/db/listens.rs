@@ -14,7 +14,74 @@ const HISTORY_WHERE: &str = "WHERE user_id = ? AND skipped = FALSE
                AND (? IS NULL OR LOWER(title) LIKE '%' || LOWER(?) || '%')
                AND (? IS NULL OR timestamp >= ?)
                AND (? IS NULL OR timestamp <= ?)
-               AND (? IS NULL OR (company IS NOT NULL) = ?)";
+               AND (? IS NULL OR (company IS NOT NULL) = ?)
+               AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
+               AND (? IS NULL OR media_player = ?)
+               AND (? IS NULL OR submission_client = ?)
+               AND (? IS NULL OR LOWER(title || ' ' || COALESCE(album, '') || ' ' || artist || ' '
+                        || COALESCE(artist_credit, '') || ' ' || COALESCE(artist_display, ''))
+                      LIKE '%' || LOWER(?) || '%')";
+
+/// What History is narrowed to (#155). Every field is optional; the same
+/// filter drives the page, its total and "assign all N matching to a
+/// chain", so the three can never disagree. Text fields match as substrings,
+/// case-insensitively; the three source fields match exactly, as the facet
+/// list gives them.
+#[derive(Debug, Default, Clone)]
+pub struct HistoryFilter {
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub track: Option<String>,
+    pub after: Option<i64>,
+    pub before: Option<i64>,
+    pub social: Option<bool>,
+    /// The service's name as the client sent it (`music_service_name`),
+    /// else its domain (`music_service`).
+    pub music_service: Option<String>,
+    pub media_player: Option<String>,
+    pub submission_client: Option<String>,
+    /// Anywhere in the title, release or anyone credited.
+    pub q: Option<String>,
+}
+
+/// Bind a [`HistoryFilter`] after the user id, each value twice, in
+/// `HISTORY_WHERE`'s order.
+macro_rules! bind_history {
+    ($q:expr, $user:expr, $f:expr) => {{
+        let f: &HistoryFilter = $f;
+        let blank = |v: &Option<String>| {
+            v.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+        };
+        let (artist, album, track) = (blank(&f.artist), blank(&f.album), blank(&f.track));
+        let (svc, player, client, q) = (
+            blank(&f.music_service),
+            blank(&f.media_player),
+            blank(&f.submission_client),
+            blank(&f.q),
+        );
+        $q.bind($user)
+            .bind(artist.clone())
+            .bind(artist)
+            .bind(album.clone())
+            .bind(album)
+            .bind(track.clone())
+            .bind(track)
+            .bind(f.after)
+            .bind(f.after)
+            .bind(f.before)
+            .bind(f.before)
+            .bind(f.social)
+            .bind(f.social)
+            .bind(svc.clone())
+            .bind(svc)
+            .bind(player.clone())
+            .bind(player)
+            .bind(client.clone())
+            .bind(client)
+            .bind(q.clone())
+            .bind(q)
+    }};
+}
 
 impl Database {
     /// Should this listen be kept from forwarding because the track is short?
@@ -905,31 +972,48 @@ impl Database {
         before: Option<i64>,
         social: Option<bool>,
     ) -> Result<Vec<ScrobbleRecord>, sqlx::Error> {
-        sqlx::query_as::<_, ScrobbleRecord>(&crate::sql!(&format!(
+        let f = HistoryFilter {
+            artist: artist_filter.map(str::to_owned),
+            album: album_filter.map(str::to_owned),
+            track: track_filter.map(str::to_owned),
+            after,
+            before,
+            social,
+            ..Default::default()
+        };
+        self.history_page(user_id, &f, limit, offset).await
+    }
+
+    /// A page of History under `f`, newest first.
+    pub async fn history_page(
+        &self,
+        user_id: i64,
+        f: &HistoryFilter,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<ScrobbleRecord>, sqlx::Error> {
+        let sql = format!(
             "SELECT * FROM scrobbles {}
              ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?",
             HISTORY_WHERE
-        )))
-        .bind(user_id)
-        .bind(artist_filter)
-        .bind(artist_filter)
-        .bind(album_filter)
-        .bind(album_filter)
-        .bind(track_filter)
-        .bind(track_filter)
-        .bind(after)
-        .bind(after)
-        .bind(before)
-        .bind(before)
-        .bind(social)
-        .bind(social)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(&self.pool)
-        .await
+        );
+        let stmt = crate::sql!(&sql);
+        bind_history!(sqlx::query_as::<_, ScrobbleRecord>(&stmt), user_id, f)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&self.pool)
+            .await
     }
-    /// How many listens [`Self::get_recent_scrobbles`] would page through with
-    /// the same filters — the History page's total and its jump-to-date.
+
+    /// How many listens [`Self::history_page`] would page through with the
+    /// same filter — the History page's total and its jump-to-date.
+    pub async fn history_count(&self, user_id: i64, f: &HistoryFilter) -> Result<i64, sqlx::Error> {
+        let sql = format!("SELECT COUNT(*) FROM scrobbles {}", HISTORY_WHERE);
+        let stmt = crate::sql!(&sql);
+        bind_history!(sqlx::query_scalar(&stmt), user_id, f).fetch_one(&self.pool).await
+    }
+
+    /// [`Self::history_count`] with the old positional filters.
     #[allow(clippy::too_many_arguments)]
     pub async fn count_scrobbles(
         &self,
@@ -941,26 +1025,70 @@ impl Database {
         before: Option<i64>,
         social: Option<bool>,
     ) -> Result<i64, sqlx::Error> {
-        sqlx::query_scalar(&crate::sql!(&format!(
-            "SELECT COUNT(*) FROM scrobbles {}",
+        let f = HistoryFilter {
+            artist: artist_filter.map(str::to_owned),
+            album: album_filter.map(str::to_owned),
+            track: track_filter.map(str::to_owned),
+            after,
+            before,
+            social,
+            ..Default::default()
+        };
+        self.history_count(user_id, &f).await
+    }
+
+    /// File every listen matching `f` under one chain (or none), in one
+    /// statement — "assign all N matching" on History (#155). Returns how
+    /// many changed.
+    pub async fn history_set_chain(
+        &self,
+        user_id: i64,
+        f: &HistoryFilter,
+        chain_id: Option<i64>,
+        variant_id: Option<i64>,
+    ) -> Result<u64, sqlx::Error> {
+        // The filter runs as a subquery over the same rows, so its binds
+        // come after the chain's and the outer user id.
+        let sql = format!(
+            "UPDATE scrobbles SET chain_id = ?, chain_variant_id = ?
+              WHERE user_id = ? AND id IN (SELECT id FROM scrobbles {})",
             HISTORY_WHERE
-        )))
+        );
+        let stmt = crate::sql!(&sql);
+        let q = sqlx::query(&stmt).bind(chain_id).bind(variant_id).bind(user_id);
+        Ok(bind_history!(q, user_id, f).execute(&self.pool).await?.rows_affected())
+    }
+
+    /// The values History can be narrowed to by source, with how many
+    /// listens each has, most first: `(field, value, listens)` where field
+    /// is `music_service`, `media_player` or `submission_client`.
+    pub async fn history_facets(
+        &self,
+        user_id: i64,
+    ) -> Result<Vec<(String, String, i64)>, sqlx::Error> {
+        sqlx::query_as(&crate::sql!(
+            "SELECT field, value, n FROM (
+                SELECT 'music_service' AS field, COALESCE(music_service_name, music_service) AS value, COUNT(*) AS n
+                  FROM scrobbles WHERE user_id = ? AND skipped = FALSE
+                   AND COALESCE(music_service_name, music_service) IS NOT NULL
+                 GROUP BY COALESCE(music_service_name, music_service)
+                UNION ALL
+                SELECT 'media_player', media_player, COUNT(*)
+                  FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND media_player IS NOT NULL
+                 GROUP BY media_player
+                UNION ALL
+                SELECT 'submission_client', submission_client, COUNT(*)
+                  FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND submission_client IS NOT NULL
+                 GROUP BY submission_client
+             ) f ORDER BY field, n DESC, value"
+        ))
         .bind(user_id)
-        .bind(artist_filter)
-        .bind(artist_filter)
-        .bind(album_filter)
-        .bind(album_filter)
-        .bind(track_filter)
-        .bind(track_filter)
-        .bind(after)
-        .bind(after)
-        .bind(before)
-        .bind(before)
-        .bind(social)
-        .bind(social)
-        .fetch_one(&self.pool)
+        .bind(user_id)
+        .bind(user_id)
+        .fetch_all(&self.pool)
         .await
     }
+
     /// Search a user's own listening history by name.
     ///
     /// Deliberately over `scrobbles` rather than `entities`: entities only exist

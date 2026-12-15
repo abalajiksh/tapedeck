@@ -6,6 +6,15 @@
 
 use super::*;
 
+/// Where the listens a chart counts came from (#155). Both optional; each
+/// matches exactly, as History's facet list names it.
+#[derive(Debug, Default, Clone)]
+pub struct ChartSource {
+    /// The service's name as the client sent it, else its domain.
+    pub music_service: Option<String>,
+    pub media_player: Option<String>,
+}
+
 impl Database {
     /// Identity of an entity: kind + artist + name, all case- and
     /// padding-insensitive. Two spellings of one record should be one row, and
@@ -1088,11 +1097,26 @@ impl Database {
         exclude: i64,
         require: i64,
     ) -> Result<Vec<ChartRow>, sqlx::Error> {
-        // Same reasoning as `get_ranged_stats`: the chart is cut to `limit`
-        // rows, so ranking by the chosen metric has to happen in SQL. It also
-        // has to agree with Statistics — "See more" hands off from there
-        // carrying its metric, and landing on a differently-ranked list would
-        // be the exact inconsistency that handoff exists to remove.
+        let src = ChartSource::default();
+        self.chart_scoped(user_id, kind, after, before, limit, by_hours, exclude, require, &src)
+            .await
+    }
+
+    /// [`Self::chart_filtered`], narrowed to one service and/or player
+    /// (#155: Top Charts by where you listened).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn chart_scoped(
+        &self,
+        user_id: i64,
+        kind: &str,
+        after: Option<i64>,
+        before: Option<i64>,
+        limit: i64,
+        by_hours: bool,
+        exclude: i64,
+        require: i64,
+        src: &ChartSource,
+    ) -> Result<Vec<ChartRow>, sqlx::Error> {
         let order = if by_hours { "seconds DESC, plays DESC" } else { "plays DESC" };
         // Each branch then breaks ties on its group key. Without it Postgres
         // returned tied rows in a different order for `LIMIT 4` than for the
@@ -1113,6 +1137,8 @@ impl Database {
                  WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                    AND (? IS NULL OR timestamp < ?)
                    AND (facets & ?) = 0 AND (? = 0 OR (facets & ?) != 0)
+                   AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
+                   AND (? IS NULL OR media_player = ?)
                    AND album IS NOT NULL AND TRIM(album) != ''
                  GROUP BY LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist)))
                  ORDER BY {order}, LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist))) LIMIT ?"
@@ -1129,6 +1155,8 @@ impl Database {
                  WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                    AND (? IS NULL OR timestamp < ?)
                    AND (facets & ?) = 0 AND (? = 0 OR (facets & ?) != 0)
+                   AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
+                   AND (? IS NULL OR media_player = ?)
                  GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
                  ORDER BY {order}, LOWER(TRIM(title)), LOWER(TRIM(artist)) LIMIT ?"
                 )
@@ -1150,6 +1178,8 @@ impl Database {
                    AND (? IS NULL OR s.timestamp >= ?)
                    AND (? IS NULL OR s.timestamp < ?)
                    AND (s.facets & ?) = 0 AND (? = 0 OR (s.facets & ?) != 0)
+                   AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
+                   AND (? IS NULL OR s.media_player = ?)
                  GROUP BY sa.artist_key
                  ORDER BY {order}, sa.artist_key LIMIT ?"
                 )
@@ -1164,6 +1194,10 @@ impl Database {
             .bind(exclude)
             .bind(require)
             .bind(require)
+            .bind(src.music_service.as_deref())
+            .bind(src.music_service.as_deref())
+            .bind(src.media_player.as_deref())
+            .bind(src.media_player.as_deref())
             .bind(limit)
             .fetch_all(&self.pool)
             .await?;

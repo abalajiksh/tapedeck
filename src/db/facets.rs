@@ -846,17 +846,40 @@ impl Database {
         after: Option<i64>,
         exclude: i64,
     ) -> Result<i64, sqlx::Error> {
+        self.split_out_scoped(user_id, after, None, exclude, &super::notes::ChartSource::default())
+            .await
+    }
+
+    /// [`Self::split_out`] over the same window and source as a scoped chart,
+    /// so the note under Top Charts counts the listens it actually left out.
+    pub async fn split_out_scoped(
+        &self,
+        user_id: i64,
+        after: Option<i64>,
+        before: Option<i64>,
+        exclude: i64,
+        src: &super::notes::ChartSource,
+    ) -> Result<i64, sqlx::Error> {
         if exclude == 0 {
             return Ok(0);
         }
         sqlx::query_scalar(&crate::sql!(
             "SELECT COUNT(*) FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
+                AND (? IS NULL OR timestamp < ?)
+                AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
+                AND (? IS NULL OR media_player = ?)
                 AND (facets & ?) != 0"
         ))
         .bind(user_id)
         .bind(after)
         .bind(after)
+        .bind(before)
+        .bind(before)
+        .bind(src.music_service.as_deref())
+        .bind(src.music_service.as_deref())
+        .bind(src.media_player.as_deref())
+        .bind(src.media_player.as_deref())
         .bind(exclude)
         .fetch_one(&self.pool)
         .await
