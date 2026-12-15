@@ -1013,7 +1013,8 @@ impl Database {
         bind_history!(sqlx::query_scalar(&stmt), user_id, f).fetch_one(&self.pool).await
     }
 
-    /// [`Self::history_count`] with the old positional filters.
+    /// [`Self::history_count`] with the old positional filters, for tests.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn count_scrobbles(
         &self,

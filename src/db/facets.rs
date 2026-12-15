@@ -826,7 +826,9 @@ impl Database {
         Ok([row.0, row.1, row.2, row.3, row.4, row.5])
     }
 
-    /// Top Charts' chart with this listener's splits taken out.
+    /// Top Charts' chart with this listener's splits taken out. The handler
+    /// calls [`Self::chart_scoped`]; tests keep this shorter form.
+    #[cfg(test)]
     pub async fn top_chart(
         &self,
         user_id: i64,
@@ -840,6 +842,7 @@ impl Database {
     }
 
     /// How many listens in a window a split took out of Top Charts.
+    #[cfg(test)]
     pub async fn split_out(
         &self,
         user_id: i64,

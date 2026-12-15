@@ -318,6 +318,14 @@ export interface HistoryFilter extends HistorySourceFilter {
 	before?: number;
 	social?: boolean;
 }
+export interface ChainRule {
+	id: number;
+	field: 'media_player' | 'music_service';
+	value: string;
+	chain_id: number;
+	chain_name: string;
+	created_at: number;
+}
 export interface FacetValue { value: string; listens: number }
 export interface HistoryFacets {
 	music_service: FacetValue[];
@@ -5010,6 +5018,12 @@ class TapedeckAPI {
 	async deleteBinding(id: number): Promise<void> { return this.delNoBody(`/api/v1/bindings/${id}`); }
 
 	// ── Bulk chain reassignment (History) ──
+	/** Chain rules (#155): a player or service files new listens under a chain. */
+	async chainRules(): Promise<{ rules: ChainRule[] }> { return this.get('/api/v1/chains/rules'); }
+	async putChainRule(field: 'media_player' | 'music_service', value: string, chain_id: number): Promise<{ id: number }> {
+		return this.post('/api/v1/chains/rules', { field, value, chain_id });
+	}
+	async deleteChainRule(id: number): Promise<void> { await this.del(`/api/v1/chains/rules/${id}`); }
 	/** The services, players and clients your listens came through (#155). */
 	async historyFacets(): Promise<HistoryFacets> {
 		return this.get('/api/v1/scrobbles/facets');

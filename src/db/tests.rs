@@ -15797,3 +15797,53 @@ async fn history_filters_facets_and_assign_all_matching() {
         ]
     );
 }
+
+/// #155 (c): a player's rule beats a service's; a service rule matches the
+/// name sent or the domain, case-insensitively; a rule moves when set again
+/// and goes with its chain.
+#[tokio::test]
+async fn chain_rules_pick_the_player_first_then_the_service() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let mk = |name: &str| SignalChain {
+        id: None,
+        user_id: uid,
+        name: name.into(),
+        description: None,
+        components: vec![],
+        listening_context: ListeningContext::Active,
+        icon: None,
+        is_active: true,
+        shared: false,
+        total_hours: 0.0,
+        created_at: 0,
+    };
+    let phone = db.create_chain(&mk("Phone")).await.unwrap();
+    let desk = db.create_chain(&mk("Desk")).await.unwrap();
+    db.put_chain_rule(uid, "music_service", "YouTube Music", phone).await.unwrap();
+    db.put_chain_rule(uid, "media_player", "Poweramp", desk).await.unwrap();
+
+    let by = |p: Option<&'static str>, n: Option<&'static str>, d: Option<&'static str>| {
+        let db = &db;
+        async move { db.chain_by_rule(uid, p, n, d).await.unwrap() }
+    };
+    assert_eq!(
+        by(Some("poweramp"), Some("YouTube Music"), None).await,
+        Some((desk, "media_player"))
+    );
+    assert_eq!(by(Some("Pano"), Some("youtube music"), None).await, Some((phone, "music_service")));
+    assert_eq!(
+        by(None, None, Some("YouTube Music")).await,
+        Some((phone, "music_service")),
+        "domain tried too"
+    );
+    assert_eq!(by(Some(" "), None, None).await, None);
+
+    // Set again: one rule, moved.
+    db.put_chain_rule(uid, "music_service", "YouTube Music", desk).await.unwrap();
+    assert_eq!(db.chain_rules(uid).await.unwrap().len(), 2);
+    assert_eq!(by(None, Some("YouTube Music"), None).await, Some((desk, "music_service")));
+    // The chain goes, its rules go.
+    db.delete_chain(uid, desk).await.unwrap();
+    assert!(db.chain_rules(uid).await.unwrap().is_empty());
+}

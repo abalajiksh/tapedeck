@@ -1322,8 +1322,127 @@ async fn delete_binding(
     }
 }
 
+// ── Chain rules (#155) ──
+
+/// Every chain rule of yours.
+#[derive(Serialize, ToSchema)]
+pub struct ChainRules {
+    pub rules: Vec<crate::db::chain_rules::ChainRule>,
+}
+
+/// A new rule, or a new chain for an existing one.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PutChainRule {
+    /// `music_service` or `media_player`.
+    pub field: String,
+    /// The player or service as listens name it (History's facets list
+    /// them). Matched case-insensitively; a service matches the name the
+    /// client sent or its domain. At most 200 characters.
+    pub value: String,
+    /// One of your chains.
+    pub chain_id: i64,
+}
+
+/// Your chain rules.
+///
+/// Session-only. A rule files new listens from a player, or through a
+/// service, under one of your chains: a rung of the chain ladder below the
+/// output bindings and above the submitting token's default chain, with a
+/// player's rule beating a service's. It changes no listen already saved;
+/// History's filters and "assign all matching" do that.
+#[utoipa::path(
+    get,
+    path = "/api/v1/chains/rules",
+    tag = "Chains",
+    responses(
+        (status = 200, description = "OK.", body = ChainRules),
+        (status = 401, response = Unauthorized),
+    )
+)]
+async fn list_chain_rules(State(state): State<Arc<AppState>>, user: AuthUser) -> impl IntoResponse {
+    match state.db.chain_rules(user.user_id).await {
+        Ok(rules) => Json(ChainRules { rules }).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// Add a chain rule, or point an existing one at another chain.
+///
+/// Session-only. One rule per player or service: sending the same field and
+/// value again moves it to the new chain.
+#[utoipa::path(
+    post,
+    path = "/api/v1/chains/rules",
+    tag = "Chains",
+    request_body = PutChainRule,
+    responses(
+        (status = 200, description = "Saved; the rule's id.", body = IdResponse),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 404, description = "The chain is not yours.", body = ErrorResponse),
+    )
+)]
+async fn put_chain_rule(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    JsonObject(body): JsonObject<PutChainRule>,
+) -> impl IntoResponse {
+    if !matches!(body.field.as_str(), "music_service" | "media_player") {
+        return bad("field must be music_service or media_player");
+    }
+    let value = body.value.trim();
+    if value.is_empty() || value.chars().count() > 200 {
+        return bad("value must be 1 to 200 characters");
+    }
+    match state.db.get_chain(user.user_id, body.chain_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return not_found("No such chain"),
+        Err(e) => return internal(e),
+    }
+    match state.db.put_chain_rule(user.user_id, &body.field, value, body.chain_id).await {
+        Ok(id) => Json(IdResponse { id }).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// Remove a chain rule.
+///
+/// Session-only. Listens it already filed keep their chain.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/chains/rules/{id}",
+    tag = "Chains",
+    params(("id" = i64, Path)),
+    responses(
+        (status = 204, description = "Removed."),
+        (status = 401, response = Unauthorized),
+        (status = 404, response = NotFound),
+    )
+)]
+async fn delete_chain_rule(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    match state.db.delete_chain_rule(user.user_id, id).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => not_found("No such rule"),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = ChainRuleId)]
+pub struct IdResponse {
+    pub id: i64,
+}
+
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
+    list_chain_rules,
+    put_chain_rule,
+    delete_chain_rule,
     create_chain,
     list_chains,
     get_chain,
@@ -2118,6 +2237,8 @@ pub fn create_gear_router() -> Router<Arc<AppState>> {
         .route("/api/v1/chains/:id", get(get_chain).patch(update_chain).delete(delete_chain))
         // Before "/:id" would be wrong here — "variants" is a distinct literal
         // segment under /chains, not a chain id, and matchit prefers literals.
+        .route("/api/v1/chains/rules", get(list_chain_rules).post(put_chain_rule))
+        .route("/api/v1/chains/rules/:id", axum::routing::delete(delete_chain_rule))
         .route("/api/v1/chains/variants", get(list_variants).post(create_variant))
         .route(
             "/api/v1/chains/variants/:id",

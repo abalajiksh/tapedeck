@@ -2542,6 +2542,22 @@ impl Database {
         )
         .await?;
 
+        // #155: a rung of the chain ladder keyed by where a listen came
+        // from. A player or a service names one of the person's chains; the
+        // chain is the preset, so there is no second attribution system.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS chain_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                field TEXT NOT NULL CHECK (field IN ('music_service', 'media_player')),
+                value TEXT NOT NULL,
+                chain_id INTEGER NOT NULL REFERENCES signal_chains(id) ON DELETE CASCADE,
+                created_at INTEGER NOT NULL,
+                UNIQUE (user_id, field, value)
+            )",
+        )
+        .await?;
+
         // #153: a chain picked for the track on the deck, waiting for its
         // listen to land. One per person (the deck holds one track); the
         // engine applies it to that listen and drops it, or drops it once

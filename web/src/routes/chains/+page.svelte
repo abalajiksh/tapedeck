@@ -2,6 +2,7 @@
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.js';
+	import ChainRules from '#lib/components/ChainRules.svelte';
 	import type { DeviceBinding, InboxQuestion, Room, SignalChain, Equipment, ChainComponent, ChainInput, EquipmentInput, Binding, Device, ChainVariant, FoldSuggestion, WhatsOn } from '#lib/api.js';
 	import { formatHours, timeAgo, toDateInput, fromDateInput, ownedFor, formatDateTime } from '#lib/utils.js';
 	import ChainIcon, { CHAIN_ICONS, CHAIN_ICON_LABELS } from '#lib/components/ChainIcon.svelte';
@@ -909,6 +910,8 @@
 				<button class="btn btn-ghost" on:click={newGear}>Add your first</button>
 			</div>
 	{/if}
+
+	<ChainRules {chains} />
 
 {/if}
 

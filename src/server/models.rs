@@ -772,14 +772,14 @@ pub struct DryRunListen {
     pub chain_name: Option<String>,
     /// **Which rung of the ladder won:** `explicit`, `device_output` (an
     /// output of the box this device or token is tied to), `output_binding`
-    /// (an output by name, from anything), `token_default`, `device_default`
-    /// or `none`. The single most useful
+    /// (an output by name, from anything), `source_rule` (a chain rule for
+    /// the player or service), `token_default`, `device_default` or `none`. The single most useful
     /// field here: a chain arriving from the wrong rung looks identical to one
     /// arriving from the right one, so without this a misconfiguration is
     /// invisible until someone reads their history months later.
     #[schema(
         value_type = String,
-        pattern = "^(explicit|device_output|output_binding|token_default|device_default|none)$"
+        pattern = "^(explicit|device_output|output_binding|source_rule|token_default|device_default|none)$"
     )]
     pub chain_source: &'static str,
     pub device_id: Option<i64>,

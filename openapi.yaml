@@ -6321,6 +6321,86 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/chains/rules:
+    get:
+      tags:
+      - Chains
+      summary: Your chain rules.
+      description: |-
+        Session-only. A rule files new listens from a player, or through a
+        service, under one of your chains: a rung of the chain ladder below the
+        output bindings and above the submitting token's default chain, with a
+        player's rule beating a service's. It changes no listen already saved;
+        History's filters and "assign all matching" do that.
+      operationId: list_chain_rules
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChainRules'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Chains
+      summary: Add a chain rule, or point an existing one at another chain.
+      description: |-
+        Session-only. One rule per player or service: sending the same field and
+        value again moves it to the new chain.
+      operationId: put_chain_rule
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutChainRule'
+        required: true
+      responses:
+        '200':
+          description: Saved; the rule's id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChainRuleId'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: The chain is not yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/chains/rules/{id}:
+    delete:
+      tags:
+      - Chains
+      summary: Remove a chain rule.
+      description: Session-only. Listens it already filed keep their chain.
+      operationId: delete_chain_rule
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      responses:
+        '204':
+          description: Removed.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/chains:
     get:
       tags:
@@ -18161,6 +18241,58 @@ components:
             The chain Shared Spool plays land on instead, when one was named the
             old way (`PUT /api/v1/profile/spool-chain`).
           example: 7
+    ChainRule:
+      type: object
+      description: One rule, as the settings list shows it.
+      required:
+      - id
+      - field
+      - value
+      - chain_id
+      - chain_name
+      - created_at
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        field:
+          type: string
+          description: '`music_service` or `media_player`.'
+          example: music_service
+        value:
+          type: string
+          example: Value
+        chain_id:
+          type: integer
+          format: int64
+          example: 3
+        chain_name:
+          type: string
+          example: 'Desk: DAC into headphone amp'
+        created_at:
+          type: integer
+          format: int64
+          example: 1765520716
+    ChainRuleId:
+      type: object
+      required:
+      - id
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+    ChainRules:
+      type: object
+      description: Every chain rule of yours.
+      required:
+      - rules
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChainRule'
     ChainShareSwitch:
       type: object
       required:
@@ -20225,13 +20357,13 @@ components:
           description: |-
             **Which rung of the ladder won:** `explicit`, `device_output` (an
             output of the box this device or token is tied to), `output_binding`
-            (an output by name, from anything), `token_default`, `device_default`
-            or `none`. The single most useful
+            (an output by name, from anything), `source_rule` (a chain rule for
+            the player or service), `token_default`, `device_default` or `none`. The single most useful
             field here: a chain arriving from the wrong rung looks identical to one
             arriving from the right one, so without this a misconfiguration is
             invisible until someone reads their history months later.
           example: explicit
-          pattern: ^(explicit|device_output|output_binding|token_default|device_default|none)$
+          pattern: ^(explicit|device_output|output_binding|source_rule|token_default|device_default|none)$
         device_id:
           type:
           - integer
@@ -29699,6 +29831,31 @@ components:
           description: |-
             Enabled, writable sources, and TIDAL when it is connected. Empty is a
             normal answer.
+    PutChainRule:
+      type: object
+      description: A new rule, or a new chain for an existing one.
+      required:
+      - field
+      - value
+      - chain_id
+      properties:
+        field:
+          type: string
+          description: '`music_service` or `media_player`.'
+          example: music_service
+        value:
+          type: string
+          description: |-
+            The player or service as listens name it (History's facets list
+            them). Matched case-insensitively; a service matches the name the
+            client sent or its domain. At most 200 characters.
+          example: Value
+        chain_id:
+          type: integer
+          format: int64
+          description: One of your chains.
+          example: 3
+      additionalProperties: false
     RadioPreset:
       type: object
       description: A station the listener saved, where it sits on their dial.

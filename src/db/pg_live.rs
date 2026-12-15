@@ -2431,6 +2431,24 @@ mod tests {
         assert_eq!(db.apply_deck_retags().await.unwrap_or_else(die("apply_deck_retags")), 0);
         let last = db.latest_listens(uid, 1).await.unwrap_or_else(die("latest_listens"));
         assert_eq!(last[0].1, "Lumen");
+
+        // Chain rules (#155 c): the upsert returns the same id when moved.
+        let a = db
+            .put_chain_rule(uid, "media_player", "Pano", cid)
+            .await
+            .unwrap_or_else(die("put_chain_rule"));
+        let b = db
+            .put_chain_rule(uid, "media_player", "Pano", cid)
+            .await
+            .unwrap_or_else(die("put_chain_rule again"));
+        assert_eq!(a, b);
+        assert_eq!(
+            db.chain_by_rule(uid, Some("pano"), None, None)
+                .await
+                .unwrap_or_else(die("chain_by_rule")),
+            Some((cid, "media_player"))
+        );
+        assert_eq!(db.chain_rules(uid).await.unwrap_or_else(die("chain_rules")).len(), 1);
     }
 
     /// The same bare `title, artist` under `GROUP BY LOWER(TRIM(…))` that hid

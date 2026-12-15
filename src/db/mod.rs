@@ -3974,6 +3974,7 @@ pub use facets::{
     ClassicalStatRow, DatedArtist, FacetListen, FacetOverride, InsightFilter, InsightRow,
     PerformerStatRow, RoleCoverage, TimelineRow,
 };
+pub(crate) mod chain_rules;
 pub(crate) mod deck;
 pub mod dialect;
 pub(crate) mod feedback;
