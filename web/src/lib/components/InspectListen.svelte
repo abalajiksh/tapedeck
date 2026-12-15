@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { api, type Scrobble, type ListenAnnotations } from '#lib/api.js';
+	import { mbidFromInput } from '#lib/mbid.js';
 	import { ApiError } from '#lib/errors.js';
 	import { groupListen, highlightJson } from '#lib/listen-shape.js';
 	import { serviceLink, serviceName } from '#lib/service.js';
@@ -98,10 +99,11 @@
 		editing = true;
 	}
 
-	/** MusicBrainz ids are UUIDs; anything else is a paste gone wrong. */
-	const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-	$: recValid = !editRec.trim() || UUID.test(editRec.trim());
-	$: relValid = !editRel.trim() || UUID.test(editRel.trim());
+	// A bare id or a musicbrainz.org link of the right kind (#163).
+	$: rec = mbidFromInput(editRec, 'recording');
+	$: rel = mbidFromInput(editRel, 'release');
+	$: recValid = !rec.error;
+	$: relValid = !rel.error;
 
 	async function saveMbids(confirmMismatch = false) {
 		if (!recValid || !relValid) return;
@@ -109,8 +111,8 @@
 		saveMsg = '';
 		mismatch = '';
 		const patch: Record<string, string | boolean> = {};
-		if (editRec.trim() && editRec.trim() !== scrobble.mbid_recording) patch.mbid_recording = editRec.trim();
-		if (editRel.trim() && editRel.trim() !== scrobble.mbid_release) patch.mbid_release = editRel.trim();
+		if (rec.mbid && rec.mbid !== scrobble.mbid_recording) patch.mbid_recording = rec.mbid;
+		if (rel.mbid && rel.mbid !== scrobble.mbid_release) patch.mbid_release = rel.mbid;
 		if (!Object.keys(patch).length) {
 			editing = false;
 			saving = false;
@@ -209,14 +211,14 @@
 						<div class="field">
 							<label for="mbrec">Recording</label>
 							<input id="mbrec" class="input" bind:value={editRec} spellcheck="false"
-								placeholder="00000000-0000-0000-0000-000000000000">
-							{#if !recValid}<div class="warn">That isn't a MusicBrainz id.</div>{/if}
+								placeholder="MBID or musicbrainz.org link">
+							{#if rec.error}<div class="warn">{rec.error[0].toUpperCase() + rec.error.slice(1)}.</div>{/if}
 						</div>
 						<div class="field">
 							<label for="mbrel">Release</label>
 							<input id="mbrel" class="input" bind:value={editRel} spellcheck="false"
-								placeholder="00000000-0000-0000-0000-000000000000">
-							{#if !relValid}<div class="warn">That isn't a MusicBrainz id.</div>{/if}
+								placeholder="MBID or musicbrainz.org link">
+							{#if rel.error}<div class="warn">{rel.error[0].toUpperCase() + rel.error.slice(1)}.</div>{/if}
 						</div>
 						<p style="margin:0;font-size:11.5px;color:var(--td-muted-3);">
 							Changing the release clears this listen's cached cover so the right one is fetched.
