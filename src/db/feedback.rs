@@ -165,7 +165,8 @@ impl Database {
     pub async fn reconcile_feedback(&self) -> Result<Vec<(i64, i64)>, sqlx::Error> {
         let now = Self::now_secs();
         let due = now - 3_600;
-        let rows: Vec<(i64, i64, i64, Option<String>, Option<i64>)> = sqlx::query_as(&crate::sql!(
+        type Row = (i64, i64, i64, Option<String>, Option<i64>);
+        let rows: Vec<Row> = sqlx::query_as(&crate::sql!(
             "SELECT id, user_id, score, recording_mbid, entity_id FROM recording_feedback
               WHERE ((entity_id IS NULL AND recording_mbid IS NOT NULL)
                      OR (entity_id IS NOT NULL AND recording_mbid IS NULL))

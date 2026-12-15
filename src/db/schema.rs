@@ -2542,6 +2542,23 @@ impl Database {
         )
         .await?;
 
+        // #153: a chain picked for the track on the deck, waiting for its
+        // listen to land. One per person (the deck holds one track); the
+        // engine applies it to that listen and drops it, or drops it once
+        // the track is long over.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS deck_retags (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                artist TEXT NOT NULL,
+                title TEXT NOT NULL,
+                chain_id INTEGER NOT NULL REFERENCES signal_chains(id) ON DELETE CASCADE,
+                chain_variant_id INTEGER,
+                since INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL
+            )",
+        )
+        .await?;
+
         Ok(())
     }
 }

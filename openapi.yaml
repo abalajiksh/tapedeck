@@ -8941,6 +8941,106 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/now-playing/chain:
+    post:
+      tags:
+      - Listens
+      summary: File the track on the deck under another chain.
+      description: |-
+        Scope: `write`. The deck shows the new chain at once and keeps it for the
+        rest of the track. The listen is usually saved later, when the track ends
+        or counts; it is filed under this chain when it lands (within a minute),
+        and the choice is dropped unused once the track is long over. Chain hours
+        follow, since they are derived from listens. **409** when nothing is
+        playing; **404** for a chain that is not yours.
+      operationId: retag_deck
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeckChain'
+        required: true
+      responses:
+        '200':
+          description: Re-tagged.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeckRetagged'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No such chain of yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Nothing is playing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - apiToken:
+        - write
+      - sessionCookie: []
+  /api/v1/scrobbles/delete-last:
+    post:
+      tags:
+      - Listens
+      summary: Delete your most recent listens, after seeing exactly which.
+      description: |-
+        Scope: `write`. **Two calls.** Without `confirm` nothing is deleted: the
+        answer lists the `count` most recent listens (skips are not listens and
+        are left alone) with a `confirm` token. Send the same `count` with that
+        token within ten minutes to delete exactly those listens, and nothing
+        that arrived since. A token works once; asking again replaces it.
+
+        Deleting a listen also deletes notes written on that listen. It cannot be
+        undone, and it is not sent on to Last.fm or ListenBrainz.
+      operationId: delete_last
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteLast'
+        required: true
+      responses:
+        '200':
+          description: A preview, or what was deleted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteLastAnswer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: The token is wrong, used, expired or for another count. Nothing was deleted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - apiToken:
+        - write
+      - sessionCookie: []
   /1/feedback/recording-feedback:
     post:
       tags:
@@ -19064,6 +19164,25 @@ components:
           format: int64
           description: Every listen that day — the population `plays` is a share of.
           example: 1
+    DeckChain:
+      type: object
+      description: The chain to file the playing track under.
+      required:
+      - signal_chain_id
+      properties:
+        signal_chain_id:
+          type: integer
+          format: int64
+          description: One of your chains.
+          example: 7
+        chain_variant_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: An option of that chain, when it has them.
+          example: 7
+      additionalProperties: false
     DeckFeedback:
       type: object
       description: The deck's feedback, as it stands.
@@ -19111,6 +19230,28 @@ components:
           type: boolean
           description: A different track from the last report.
           example: true
+    DeckRetagged:
+      type: object
+      required:
+      - chain_id
+      - chain_name
+      - applied
+      properties:
+        chain_id:
+          type: integer
+          format: int64
+          example: 3
+        chain_name:
+          type: string
+          example: 'Desk: DAC into headphone amp'
+        applied:
+          type: integer
+          format: int64
+          description: |-
+            Listens already saved for this track that changed chain now. The
+            rest happen when the listen lands.
+          example: 1
+          minimum: 0
     DeckScore:
       type: object
       description: A score for what is playing.
@@ -19212,6 +19353,71 @@ components:
             state, because federation is opt-in, and the page says so rather than
             printing endpoints that would 404.
           example: https://deck.example/users/alex
+    DeleteLast:
+      type: object
+      required:
+      - count
+      properties:
+        count:
+          type: integer
+          format: int64
+          description: How many of your most recent listens, 1 to 200.
+          example: 128
+          maximum: 200
+          minimum: 1
+        confirm:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The token the first call returned. Absent: nothing is deleted, and
+            the answer lists what would be.
+          example: Confirm
+      additionalProperties: false
+    DeleteLastAnswer:
+      type: object
+      description: What a first call answers, or what a second call did.
+      required:
+      - status
+      - note
+      properties:
+        status:
+          type: string
+          description: '`preview` (nothing deleted) or `deleted`.'
+          example: ok
+        listens:
+          type:
+          - array
+          - 'null'
+          items:
+            $ref: '#/components/schemas/DoomedListen'
+          description: 'Preview: every listen that would be deleted, newest first.'
+        confirm:
+          type:
+          - string
+          - 'null'
+          description: 'Preview: send this back as `confirm` to delete exactly those.'
+          example: Confirm
+        expires_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: 'Preview: when `confirm` stops working, Unix seconds.'
+          example: 1765520716
+        deleted:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            Deleted: how many went. Fewer than listed means some were already
+            gone.
+          example: 128
+          minimum: 0
+        note:
+          type: string
+          example: Played this one on the new amp — warmer than I remembered.
     Device:
       type: object
       description: A player that has submitted listens — rung 4 of the chain ladder.
@@ -19614,6 +19820,35 @@ components:
             only hidden from you.
           example: 128
           minimum: 0
+    DoomedListen:
+      type: object
+      description: One listen that would go.
+      required:
+      - id
+      - title
+      - artist
+      - timestamp
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        timestamp:
+          type: integer
+          format: int64
+          description: Unix seconds.
+          example: 1765520716
     Dossier:
       type: object
       required:

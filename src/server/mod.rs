@@ -5,6 +5,8 @@ pub mod auth;
 pub mod chains;
 mod connections;
 pub mod crate_shelf;
+mod deck;
+mod delete_last;
 pub mod everynoise;
 mod export;
 mod feedback;
@@ -213,6 +215,8 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         amai::Api::openapi(),
         crate_shelf::Api::openapi(),
         ops::Api::openapi(),
+        deck::Api::openapi(),
+        delete_last::Api::openapi(),
         feedback::Api::openapi(),
         matching::Api::openapi(),
         sources::Api::openapi(),
@@ -259,6 +263,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(ratings::create_ratings_router())
         .merge(metrics::create_metrics_router())
         .merge(ops::create_ops_router())
+        .merge(deck::create_deck_router())
+        .merge(delete_last::create_delete_last_router())
         .merge(feedback::create_feedback_router())
         .merge(matching::create_matching_router())
         .merge(sessions::create_sessions_router())

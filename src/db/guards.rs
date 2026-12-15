@@ -60,6 +60,11 @@ const EXEMPT: &[(&str, &str)] = &[
          can be undone; counts nothing",
     ),
     (
+        "apply_deck_retags_for",
+        "finds the listen of the track on the deck to re-tag its chain, a \
+         skip included (it was played through that chain too); counts nothing",
+    ),
+    (
         "recording_entity_for_mbid",
         "names the recording a feedback MBID points at; a skip names it as \
          well as a listen, and nothing is counted",

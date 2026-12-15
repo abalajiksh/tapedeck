@@ -6,6 +6,7 @@
 	import ScrobbleRow from '#lib/components/ScrobbleRow.svelte';
 	import { deck, watchNowPlaying } from '#lib/nowplaying.js';
 	import { formatDuration, qualityLabel, tierTagClass, mediumLabel } from '#lib/utils.js';
+	import DeckActions from '#lib/components/DeckActions.svelte';
 	import { loadLoves, lovedKeys, isLovedNamed, toggleLoveByName } from '#lib/loves.js';
 	import { openAlbum } from '#lib/entities.js';
 	import { creditedNames } from '#lib/credits.js';
@@ -286,6 +287,7 @@
 					     because it follows the playhead: against the fallback row
 					     — the most recent listen, which finished some time ago —
 					     there is no line to be on. -->
+					<DeckActions artist={live.artist} title={live.title} chainName={live.chain_name ?? null} />
 					<LyricStrip
 						artist={live.artist}
 						title={live.title}

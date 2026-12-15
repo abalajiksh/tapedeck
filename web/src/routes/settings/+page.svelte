@@ -26,6 +26,7 @@
 	} from '#lib/api.js';
 	import SourcesPanel from '#lib/components/SourcesPanel.svelte';
 	import ImportPanel from '#lib/components/ImportPanel.svelte';
+	import DeleteLast from '#lib/components/DeleteLast.svelte';
 	import MatchFixes from '#lib/components/MatchFixes.svelte';
 	import FixIds from '#lib/components/FixIds.svelte';
 	import GroupPager from '#lib/components/GroupPager.svelte';
@@ -3533,6 +3534,9 @@
 				{#if backupErr}
 					<div role="alert" style="margin-top:14px;font-size:13px;color:var(--td-bad-fg);background:var(--td-bad-bg);padding:9px 14px;border-radius:12px;max-width:62ch;">{backupErr}</div>
 				{/if}
+				<div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--td-border);">
+					<DeleteLast on:deleted={(e) => (listenCount = Math.max(0, listenCount - e.detail))} />
+				</div>
 			<p style="font-size:12px;color:var(--td-muted-2);margin:14px 0 0;">
 					The DB backup contains every user's listens and their encrypted credentials — treat it
 					like a password file. The encryption key is kept outside the database and is

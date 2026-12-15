@@ -15549,3 +15549,92 @@ async fn recording_feedback_loves_hates_clears_and_reconciles() {
         Some("11111111-1111-4111-8111-111111111111")
     );
 }
+
+async fn retag_save(db: &Database, uid: i64, title: &str, ts: u64) {
+    db.save_scrobble(
+        uid,
+        &play(title, "Ilse Varga", ts),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+}
+
+async fn retag_chain_of(db: &Database, ts: i64) -> Option<i64> {
+    sqlx::query_scalar("SELECT chain_id FROM scrobbles WHERE timestamp = ?")
+        .bind(ts)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+}
+
+/// #153: a chain picked for the deck's track files its listen once it lands
+/// (and at once if it already has), never an earlier play of the same
+/// track, and an unused one is dropped after it expires. "Delete my last N"
+/// offers listens, never skips.
+#[tokio::test]
+async fn a_deck_retag_files_the_listen_when_it_lands_and_only_that_one() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let chain = SignalChain {
+        id: None,
+        user_id: uid,
+        name: "Hi-fi".into(),
+        description: None,
+        components: vec![],
+        listening_context: ListeningContext::Active,
+        icon: None,
+        is_active: true,
+        shared: false,
+        total_hours: 0.0,
+        created_at: 0,
+    };
+    let cid = db.create_chain(&chain).await.unwrap();
+    let now = Database::now_secs();
+    let at = (now - 30) as u64; // the deck's listen, landing in its window
+    retag_save(&db, uid, "Glasswing", 1_700_000_000).await; // an earlier play
+
+    let r = crate::db::deck::DeckRetag {
+        artist: "Ilse Varga",
+        title: "glasswing",
+        chain_id: cid,
+        chain_variant_id: None,
+        since: now - 120,
+        expires_at: now + 600,
+    };
+    assert_eq!(db.set_deck_retag(uid, &r).await.unwrap(), 0, "nothing has landed yet");
+    retag_save(&db, uid, "Glasswing", at).await;
+    assert_eq!(db.apply_deck_retags().await.unwrap(), 1);
+    assert_eq!(retag_chain_of(&db, at as i64).await, Some(cid));
+    assert_eq!(retag_chain_of(&db, 1_700_000_000).await, None, "the earlier play is not this one");
+    let left: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM deck_retags").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(left, 0, "applied, then dropped");
+
+    // An unused one waits, then goes once its window is past.
+    db.set_deck_retag(uid, &crate::db::deck::DeckRetag { title: "Lumen", ..r }).await.unwrap();
+    let left: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM deck_retags").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(left, 1, "still waiting for its listen");
+    sqlx::query("UPDATE deck_retags SET expires_at = 1").execute(&db.pool).await.unwrap();
+    db.apply_deck_retags().await.unwrap();
+    let left: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM deck_retags").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(left, 0);
+
+    // Delete-last offers listens, newest first, and never a skip.
+    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE timestamp > 1700000000")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let last = db.latest_listens(uid, 5).await.unwrap();
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].4, 1_700_000_000);
+}

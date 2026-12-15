@@ -1944,6 +1944,10 @@ impl ScrobbleEngine {
             }
             Err(e) => warn!("💬 could not reconcile recording feedback: {e}"),
         }
+        // A chain picked for the deck's track, once its listen lands (#153).
+        if let Err(e) = self.db.apply_deck_retags().await {
+            warn!("🔗 could not apply a deck re-tag: {e}");
+        }
 
         if ran < PASSES {
             debug!(

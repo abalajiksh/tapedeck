@@ -302,6 +302,15 @@ export interface ArtworkLookups {
 	off_by_environment: boolean;
 }
 
+export interface DeleteLastAnswer {
+	status: 'preview' | 'deleted';
+	listens?: { id: number; title: string; artist: string; album: string | null; timestamp: number }[];
+	confirm?: string;
+	expires_at?: number;
+	deleted?: number;
+	note: string;
+}
+
 export interface DeckFeedback {
 	playing: boolean;
 	score: -1 | 0 | 1;
@@ -1566,6 +1575,8 @@ export interface Equipment {
 export interface NowPlayingTrack {
 	title: string;
 	artist: string;
+	/** The chain, where somebody chose it (a submission's, a pressing's, or a re-tag from the deck). */
+	chain_name?: string | null;
 	/** Everyone credited, `"; "`-joined and primary first; see `creditedNames`. */
 	artist_credit?: string | null;
 	album: string | null;
@@ -3120,6 +3131,14 @@ class TapedeckAPI {
 	/** What you said about the track on the deck: 1 loved, -1 hated, 0 neither (#153). */
 	async deckFeedback(): Promise<DeckFeedback> {
 		return this.get('/api/v1/now-playing/feedback');
+	}
+	/** File the track on the deck under another chain; its listen follows when it lands. */
+	async retagDeck(signal_chain_id: number, chain_variant_id: number | null = null): Promise<{ chain_id: number; chain_name: string; applied: number }> {
+		return this.post('/api/v1/now-playing/chain', { signal_chain_id, chain_variant_id });
+	}
+	/** Without `confirm`: what would go, and a token. With it: deletes exactly those. */
+	async deleteLast(count: number, confirm?: string): Promise<DeleteLastAnswer> {
+		return this.post('/api/v1/scrobbles/delete-last', confirm ? { count, confirm } : { count });
 	}
 	/** 1 love, 0 clear, -1 hate. A hate is stored and does nothing else. */
 	async setDeckFeedback(score: -1 | 0 | 1): Promise<DeckFeedback> {
