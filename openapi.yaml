@@ -28522,6 +28522,7 @@ components:
       - key
       - name
       - role
+      - roles
       - composers
       - pieces
       - plays
@@ -28534,7 +28535,16 @@ components:
           example: Desk setup
         role:
           type: string
+          description: Every role they played in, most-played first, joined with " · ".
           example: member
+        roles:
+          type: array
+          items:
+            type: string
+            example: member
+          description: The same roles as a list.
+          example:
+          - member
         composers:
           type: integer
           format: int64

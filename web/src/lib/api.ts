@@ -2314,7 +2314,7 @@ export interface ClassicalStats {
 	women: { seconds: number; known: number; composers: Share[] };
 	composer_countries: Share[];
 	performer_countries: Share[];
-	range: { key: string; name: string; role: string; composers: number; pieces: number; plays: number }[];
+	range: { key: string; name: string; role: string; roles: string[]; composers: number; pieces: number; plays: number }[];
 }
 
 export interface ClassicalTimeline {
