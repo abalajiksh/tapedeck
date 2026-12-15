@@ -3971,6 +3971,7 @@ pub use facets::{
     PerformerStatRow, RoleCoverage, TimelineRow,
 };
 pub mod dialect;
+pub(crate) mod feedback;
 mod gear;
 #[cfg(test)]
 pub(crate) mod guards;

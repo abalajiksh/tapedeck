@@ -2517,6 +2517,31 @@ impl Database {
         self.ddl("CREATE INDEX IF NOT EXISTS idx_mbid_edits_batch ON mbid_edits(user_id, batch)")
             .await?;
 
+        // #153: recording feedback that is not a love. A love lives in
+        // `loves`; this holds a hate (score -1, stored and nothing else), and
+        // feedback that names a recording Tapedeck cannot yet tie to an
+        // entity — a ListenBrainz client's MBID for a track never listened to
+        // here, or an MSID, which Tapedeck has no equivalent of. The settler
+        // pass in `reconcile_feedback` ties them up as listens get enriched.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS recording_feedback (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                score INTEGER NOT NULL CHECK (score IN (-1, 1)),
+                recording_mbid TEXT,
+                recording_msid TEXT,
+                entity_id INTEGER REFERENCES entities(id) ON DELETE SET NULL,
+                source TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                checked_at INTEGER
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE INDEX IF NOT EXISTS idx_recording_feedback_user ON recording_feedback(user_id, entity_id)",
+        )
+        .await?;
+
         Ok(())
     }
 }

@@ -2408,6 +2408,50 @@ mod tests {
     /// Fix IDs and the review queue on Postgres (v0.139.0): `ON CONFLICT …
     /// RETURNING`, the review join, the undo's full restore, and the
     /// `ON DELETE CASCADE` that clears a deleted listen's journal.
+    /// #153 on Postgres: the hate lookup decodes `SELECT 1` as INT4, the
+    /// `ON DELETE SET NULL` table is created, and a pending MBID attaches.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn recording_feedback_works_on_postgres() {
+        let url = fresh("feedback").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let mbid = "68dfb551-6462-4f77-a2cb-71271f4733d2";
+        let a = db
+            .apply_feedback(uid, None, Some(mbid), None, 1, "listenbrainz")
+            .await
+            .unwrap_or_else(die("apply_feedback pending"));
+        assert!(a.pending);
+        let mut play = crate::models::Play::new(
+            "La Grenade".into(),
+            "Clara Luciani".into(),
+            1_700_000_000,
+            "pg-fb-1".into(),
+            "test".into(),
+        );
+        play.mbid_recording = Some(mbid.into());
+        db.save_scrobble(uid, &play, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap_or_else(die("save_scrobble"));
+        let placed = db.reconcile_feedback().await.unwrap_or_else(die("reconcile_feedback"));
+        assert_eq!(placed.len(), 1);
+        let entity = placed[0].1;
+        assert_eq!(db.feedback_score(uid, entity).await.unwrap_or_else(die("score")), 1);
+        db.apply_feedback(uid, Some(entity), None, None, -1, "now-playing")
+            .await
+            .unwrap_or_else(die("apply_feedback hate"));
+        assert_eq!(db.feedback_score(uid, entity).await.unwrap_or_else(die("score")), -1);
+        db.apply_feedback(uid, Some(entity), None, None, 0, "now-playing")
+            .await
+            .unwrap_or_else(die("apply_feedback clear"));
+        assert_eq!(db.feedback_score(uid, entity).await.unwrap_or_else(die("score")), 0);
+    }
+
     #[tokio::test]
     #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
     async fn fix_ids_reviews_and_undo_work_on_postgres() {

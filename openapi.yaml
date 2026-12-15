@@ -8941,6 +8941,115 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+  /1/feedback/recording-feedback:
+    post:
+      tags:
+      - ListenBrainz
+      summary: Love, hate or clear a recording, ListenBrainz-style.
+      description: |-
+        Scope: `write` — a `submit` token is not enough, since this changes what
+        is stored about you rather than adding a listen.
+
+        `score` 1 is a **love**, the same love a heart sets: it shows in Loved and
+        is mirrored to Last.fm and ListenBrainz. -1 is a **hate**, which is stored
+        and does nothing else. 0 clears either.
+
+        Give `recording_mbid`, `recording_msid` or both. A recording no listen of
+        yours carries yet is kept and attached once one does. An MSID alone never
+        attaches: Tapedeck has no equivalent.
+      operationId: recording_feedback
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordingFeedback'
+        required: true
+      responses:
+        '200':
+          description: Stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - apiToken:
+        - write
+      - sessionCookie: []
+  /api/v1/now-playing/feedback:
+    get:
+      tags:
+      - Listens
+      summary: What you have said about the track on the deck.
+      description: 'Scope: `read`. Reading creates nothing.'
+      operationId: deck_feedback
+      responses:
+        '200':
+          description: 'OK — `playing: false` when the deck is empty.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeckFeedback'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+    post:
+      tags:
+      - Listens
+      summary: Love, hate or clear the track on the deck.
+      description: |-
+        Scope: `write`. The same love a heart sets, mirrored outward the same
+        way; a hate is stored and does nothing else. The deck knows names, not
+        MusicBrainz ids: the feedback is tied to the recording's MBID once the
+        listen is enriched. **409** when nothing is playing.
+      operationId: set_deck_feedback
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeckScore'
+        required: true
+      responses:
+        '200':
+          description: Stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeckFeedback'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Nothing is playing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - apiToken:
+        - write
+      - sessionCookie: []
   /api/v1/sanitize/match-reviews:
     get:
       tags:
@@ -18955,6 +19064,39 @@ components:
           format: int64
           description: Every listen that day — the population `plays` is a share of.
           example: 1
+    DeckFeedback:
+      type: object
+      description: The deck's feedback, as it stands.
+      required:
+      - playing
+      - score
+      properties:
+        playing:
+          type: boolean
+          description: Something is playing.
+          example: true
+        score:
+          type: integer
+          format: int32
+          description: 1 loved, -1 hated, 0 neither. 0 when nothing is playing.
+          example: 87
+        entity_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The recording, once anything has been said about it.
+          example: 7
+        title:
+          type:
+          - string
+          - 'null'
+          example: Feeling Good
+        artist:
+          type:
+          - string
+          - 'null'
+          example: Nina Simone
     DeckReported:
       type: object
       required:
@@ -18969,6 +19111,20 @@ components:
           type: boolean
           description: A different track from the last report.
           example: true
+    DeckScore:
+      type: object
+      description: A score for what is playing.
+      required:
+      - score
+      properties:
+        score:
+          type: integer
+          format: int64
+          description: 1 love, 0 clear, -1 hate.
+          example: 1
+          maximum: 1
+          minimum: -1
+      additionalProperties: false
     DeckState:
       type: object
       required:
@@ -29944,6 +30100,34 @@ components:
           - 'null'
           format: int64
           example: 1765520716
+    RecordingFeedback:
+      type: object
+      description: ListenBrainz's recording feedback.
+      required:
+      - score
+      properties:
+        recording_mbid:
+          type:
+          - string
+          - 'null'
+          description: The recording, by MusicBrainz id.
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        recording_msid:
+          type:
+          - string
+          - 'null'
+          description: |-
+            ListenBrainz's own id for a submitted recording. Accepted and stored,
+            but Tapedeck has no MSIDs, so feedback by MSID alone never attaches to
+            anything here.
+          example: Recording msid
+        score:
+          type: integer
+          format: int64
+          description: 1 love, 0 clear, -1 hate.
+          example: 1
+          maximum: 1
+          minimum: -1
     RedirectUri:
       type: string
       examples:

@@ -1566,6 +1566,15 @@ impl Database {
             .bind(Self::now_secs())
             .execute(&self.pool)
             .await?;
+            // A love takes back a hate (#153), whichever door it came through:
+            // one standing answer per recording.
+            sqlx::query(&crate::sql!(
+                "DELETE FROM recording_feedback WHERE user_id = ? AND entity_id = ? AND score = -1"
+            ))
+            .bind(user_id)
+            .bind(entity_id)
+            .execute(&self.pool)
+            .await?;
         } else {
             sqlx::query(&crate::sql!("DELETE FROM loves WHERE user_id = ? AND entity_id = ?"))
                 .bind(user_id)

@@ -302,6 +302,14 @@ export interface ArtworkLookups {
 	off_by_environment: boolean;
 }
 
+export interface DeckFeedback {
+	playing: boolean;
+	score: -1 | 0 | 1;
+	entity_id: number | null;
+	title: string | null;
+	artist: string | null;
+}
+
 /** One enrichment worker on the Operations page (v0.139.0). Times are Unix seconds. */
 export interface Heartbeat {
 	worker: 'lyrics' | 'musicbrainz' | 'artwork';
@@ -3107,6 +3115,15 @@ class TapedeckAPI {
 	// ── Now playing ──
 	async getNowPlaying(): Promise<NowPlayingState> {
 		return this.get('/api/v1/now-playing');
+	}
+
+	/** What you said about the track on the deck: 1 loved, -1 hated, 0 neither (#153). */
+	async deckFeedback(): Promise<DeckFeedback> {
+		return this.get('/api/v1/now-playing/feedback');
+	}
+	/** 1 love, 0 clear, -1 hate. A hate is stored and does nothing else. */
+	async setDeckFeedback(score: -1 | 0 | 1): Promise<DeckFeedback> {
+		return this.post('/api/v1/now-playing/feedback', { score });
 	}
 
 	// ── Sources (per user) ──

@@ -1923,6 +1923,28 @@ impl ScrobbleEngine {
 
         self.backfill_cursor = advance_backfill_cursor(self.backfill_cursor, ran, PASSES);
 
+        // Feedback a ListenBrainz client or the deck gave before the recording
+        // could be named (#153). Bounded inside: 25 rows, each hourly at most.
+        match self.db.reconcile_feedback().await {
+            Ok(loved) => {
+                for (uid, entity) in loved {
+                    let Ok(Some(e)) = self.db.get_entity(entity).await else { continue };
+                    let sinks = crate::sinks::sinks_for_user(&self.db, uid, &self.listenbrainz_url)
+                        .await
+                        .unwrap_or_default();
+                    crate::sinks::submit_love(
+                        &sinks,
+                        &e.artist_name,
+                        &e.name,
+                        e.mbid.as_deref(),
+                        true,
+                    )
+                    .await;
+                }
+            }
+            Err(e) => warn!("💬 could not reconcile recording feedback: {e}"),
+        }
+
         if ran < PASSES {
             debug!(
                 "Backfills used their {}s budget after {} of {} passes — the rest run next round",

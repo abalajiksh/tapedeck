@@ -919,6 +919,8 @@ mod tests {
             // honours it because the pool turns foreign_keys on.
             "DELETE",
             "CASCADE",
+            // `ON DELETE SET NULL` (recording feedback, #153), the same in both.
+            "SET",
             "WHEN",
             "THEN",
             "ELSE",

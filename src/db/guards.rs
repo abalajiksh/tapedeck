@@ -60,6 +60,16 @@ const EXEMPT: &[(&str, &str)] = &[
          can be undone; counts nothing",
     ),
     (
+        "recording_entity_for_mbid",
+        "names the recording a feedback MBID points at; a skip names it as \
+         well as a listen, and nothing is counted",
+    ),
+    (
+        "recording_mbid_of_entity",
+        "reads the recording MBID a listen of an entity carries, skips \
+         included; nothing is counted",
+    ),
+    (
         "set_track_ids",
         "an accepted review writes the recording onto every listen of the \
          track, skips included; counts nothing",

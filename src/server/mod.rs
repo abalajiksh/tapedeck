@@ -7,6 +7,7 @@ mod connections;
 pub mod crate_shelf;
 pub mod everynoise;
 mod export;
+mod feedback;
 pub mod forwarded;
 pub mod import;
 pub mod ingest;
@@ -212,6 +213,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         amai::Api::openapi(),
         crate_shelf::Api::openapi(),
         ops::Api::openapi(),
+        feedback::Api::openapi(),
         matching::Api::openapi(),
         sources::Api::openapi(),
         connections::Api::openapi(),
@@ -257,6 +259,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(ratings::create_ratings_router())
         .merge(metrics::create_metrics_router())
         .merge(ops::create_ops_router())
+        .merge(feedback::create_feedback_router())
         .merge(matching::create_matching_router())
         .merge(sessions::create_sessions_router())
         .merge(physical::create_physical_router())

@@ -15478,3 +15478,74 @@ async fn an_unsure_album_waits_for_review_and_each_user_decides_their_own() {
     assert!(db.match_reviews(b, 0, 25).await.unwrap().is_empty());
     assert_eq!(db.musicbrainz_misses(b).await.unwrap().len(), 1, "b's album is a miss now");
 }
+
+/// #153: a score of 1 is the love a heart sets, -1 is a stored hate that
+/// withdraws a love, 0 clears both; feedback naming a recording no listen
+/// carries yet waits, and is tied up once one does; deck feedback (names
+/// only) picks up the recording's MBID once a listen of it has one.
+#[tokio::test]
+async fn recording_feedback_loves_hates_clears_and_reconciles() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let mbid = "68dfb551-6462-4f77-a2cb-71271f4733d2";
+
+    // A recording no listen names: kept, not attached.
+    let a = db.apply_feedback(uid, None, Some(mbid), None, 1, "listenbrainz").await.unwrap();
+    assert!(a.pending && a.entity_id.is_none() && a.love_changed.is_none());
+    assert!(db.reconcile_feedback().await.unwrap().is_empty());
+
+    // A listen arrives carrying it; the next reconcile (an hour on) places the love.
+    let mut p = play("La Grenade", "Clara Luciani", 1_700_000_000);
+    p.mbid_recording = Some(mbid.into());
+    db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE recording_feedback SET checked_at = 0").execute(&db.pool).await.unwrap();
+    let placed = db.reconcile_feedback().await.unwrap();
+    assert_eq!(placed.len(), 1);
+    let entity = placed[0].1;
+    assert_eq!(db.feedback_score(uid, entity).await.unwrap(), 1);
+    assert!(db.is_loved(uid, entity).await.unwrap());
+
+    // A hate withdraws the love and is stored; saying it twice is one row.
+    let h = db.apply_feedback(uid, None, Some(mbid), None, -1, "listenbrainz").await.unwrap();
+    assert_eq!((h.entity_id, h.love_changed, h.pending), (Some(entity), Some(false), false));
+    db.apply_feedback(uid, Some(entity), None, None, -1, "now-playing").await.unwrap();
+    assert_eq!(db.feedback_score(uid, entity).await.unwrap(), -1);
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM recording_feedback")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
+
+    // A heart (the ordinary love) takes the hate back, then a hate again.
+    db.set_love(uid, entity, true).await.unwrap();
+    assert_eq!(db.feedback_score(uid, entity).await.unwrap(), 1);
+    db.apply_feedback(uid, Some(entity), None, None, -1, "now-playing").await.unwrap();
+
+    // 0 clears.
+    let c = db.apply_feedback(uid, Some(entity), None, None, 0, "now-playing").await.unwrap();
+    assert_eq!(c.love_changed, None, "nothing was loved, so nothing to withdraw");
+    assert_eq!(db.feedback_score(uid, entity).await.unwrap(), 0);
+
+    // The deck knows names only; the hate gets the MBID once a listen has one.
+    let deck = db.upsert_entity("recording", "Fell in Love", "Seven Hills", None).await.unwrap();
+    db.apply_feedback(uid, Some(deck), None, None, -1, "now-playing").await.unwrap();
+    let mut q = play("Fell in Love", "Seven Hills", 1_700_000_100);
+    q.mbid_recording = Some("11111111-1111-4111-8111-111111111111".into());
+    db.save_scrobble(uid, &q, None, None, None, None, None, None, None, Default::default())
+        .await
+        .unwrap();
+    db.reconcile_feedback().await.unwrap();
+    let got: Option<String> =
+        sqlx::query_scalar("SELECT recording_mbid FROM recording_feedback WHERE entity_id = ?")
+            .bind(deck)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(got.as_deref(), Some("11111111-1111-4111-8111-111111111111"));
+    assert_eq!(
+        db.get_entity(deck).await.unwrap().unwrap().mbid.as_deref(),
+        Some("11111111-1111-4111-8111-111111111111")
+    );
+}
