@@ -288,6 +288,54 @@ pub(crate) async fn session_stats_body(
     })
 }
 
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct OverviewQuery {
+    /// `90d`, `1y` (the default), `all`, or a report period's key: `2026`,
+    /// `2026-08`, `2026-W31`.
+    #[param(example = "1y")]
+    pub range: Option<String>,
+}
+
+/// The Sessions overview.
+///
+/// *(since v0.139.0)* Seven modules over your settled sittings, read from
+/// their stored statistics: your typical session, where the hours go (share
+/// of sittings against share of listening hours by length), when sessions
+/// happen and your recurring slots, how you listen (albums, artist dives,
+/// mixes, loops) over time, comfort against exploration, the kinds of
+/// session clustering finds, and sittings worth remembering. Drop-ins of 1–2
+/// listens are counted and kept out of every shape figure. A module without
+/// enough sittings is null, with the reason in `empty`; every takeaway
+/// sentence comes from a template. Not scoped by service or player.
+#[utoipa::path(
+    get,
+    path = "/api/v1/sessions/overview",
+    tag = "Sessions",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(OverviewQuery),
+    responses(
+        (status = 200, description = "OK.", body = crate::session_stats::overview::Overview),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+    )
+)]
+pub(crate) async fn sessions_overview(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Query(q): Query<OverviewQuery>,
+) -> impl IntoResponse {
+    let range = q.range.as_deref().unwrap_or("1y");
+    match state.db.sessions_overview(user.user_id, range).await {
+        Ok(Some(o)) => (StatusCode::OK, Json(o)).into_response(),
+        Ok(None) => err(
+            StatusCode::BAD_REQUEST,
+            "range must be 90d, 1y, all, or a period key such as 2026, 2026-08 or 2026-W31",
+        ),
+        Err(e) => super::read_failed("the sessions overview", &e).into_response(),
+    }
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct MergeRequest {
     /// Two or more session ids. The earliest survives.
@@ -1029,6 +1077,7 @@ fn preview(
     list_sessions,
     get_session,
     session_stats,
+    sessions_overview,
     update_session,
     merge,
     split,
@@ -1047,6 +1096,7 @@ pub fn create_sessions_router() -> Router<Arc<AppState>> {
         // A literal segment deeper than "/:id", so matchit tells them apart.
         .route("/api/v1/sessions/rebuild/:job_id", get(rebuild_status))
         .route("/api/v1/sessions/gap-preview", get(gap_preview))
+        .route("/api/v1/sessions/overview", get(sessions_overview))
         .route("/api/v1/sessions", get(list_sessions))
         .route("/api/v1/sessions/:id", get(get_session).patch(update_session))
         .route("/api/v1/sessions/:id/split", post(split))

@@ -19,8 +19,8 @@ use utoipa::ToSchema;
 
 use super::Database;
 use crate::session_stats::{
-    self as ss, Baseline, Computed, HeadlinePrefs, Listen, PastVec, Positions, SessionCtx,
-    SessionStats, Skip, Standing,
+    self as ss, clusters, overview, Baseline, Computed, HeadlinePrefs, Listen, PastVec, Positions,
+    SessionCtx, SessionStats, Skip, Standing,
 };
 
 /// How often the worker looks for sittings that have settled.
@@ -656,6 +656,274 @@ fn walk(
     out
 }
 
+/// Recluster when the eligible sittings grew by a tenth, or a week passed.
+const RECLUSTER_GROWTH: f64 = 0.1;
+const RECLUSTER_AFTER: i64 = 7 * 86_400;
+
+impl Database {
+    async fn user_tz(&self, user_id: i64) -> Result<chrono_tz::Tz, sqlx::Error> {
+        Ok(crate::analytics::parse_tz(
+            &self
+                .get_preferences(user_id)
+                .await?
+                .get("timezone")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default(),
+        ))
+    }
+
+    async fn stored_kinds(&self, user_id: i64) -> Result<Vec<clusters::Kind>, sqlx::Error> {
+        let rows: Vec<(i64, String, String, i64, i64)> = sqlx::query_as(&crate::sql!(
+            "SELECT cluster_id, label, centroid, first_seen, size FROM session_clusters
+              WHERE user_id = ? ORDER BY cluster_id"
+        ))
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, label, c, first_seen, size)| {
+                Some(clusters::Kind {
+                    cluster_id: id,
+                    label,
+                    centroid: decode_vec(&c)?,
+                    first_seen,
+                    size: size.max(0) as usize,
+                })
+            })
+            .collect())
+    }
+
+    /// Group this user's sittings into kinds when enough has changed since
+    /// the last run; between runs a new sitting joins the nearest kind if
+    /// it is close enough. Returns whether a full run happened.
+    pub async fn recluster_sessions(&self, user_id: i64, force: bool) -> Result<bool, sqlx::Error> {
+        type Member = (i64, i64, Option<String>, Option<String>, String, Option<i64>);
+        let rows: Vec<Member> = sqlx::query_as(&crate::sql!(
+            "SELECT session_id, started_at, feature_vec, mode, stats, cluster_id FROM session_stats
+                  WHERE user_id = ? AND n >= 8 AND stats_version = ?
+                  ORDER BY started_at, session_id"
+        ))
+        .bind(user_id)
+        .bind(ss::STATS_VERSION)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut members = Vec::with_capacity(rows.len());
+        let mut unassigned = Vec::new();
+        for (id, t, v, mode, stats, cluster) in rows {
+            let Some(vec) = v.as_deref().and_then(decode_vec) else { continue };
+            let main_language =
+                serde_json::from_str::<SessionStats>(&stats).ok().and_then(|s| s.main_language);
+            if cluster.is_none() {
+                unassigned.push(members.len());
+            }
+            members.push(clusters::Member {
+                session_id: id,
+                started_at: t,
+                vec,
+                mode,
+                main_language,
+            });
+        }
+        let last: Option<(i64, i64)> = sqlx::query_as(&crate::sql!(
+            "SELECT ran_at, sessions FROM session_cluster_runs WHERE user_id = ?"
+        ))
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let now = chrono::Utc::now().timestamp();
+        let due = force
+            || match last {
+                None => members.len() >= clusters::MIN_SESSIONS,
+                Some((ran, n)) => {
+                    members.len() as f64 >= n as f64 * (1.0 + RECLUSTER_GROWTH)
+                        || (now - ran >= RECLUSTER_AFTER && !unassigned.is_empty())
+                        || (members.len() as i64) < n
+                }
+            };
+        let previous = self.stored_kinds(user_id).await?;
+        if !due {
+            // Between runs: the nearest kind, when it is near.
+            if previous.is_empty() || unassigned.is_empty() {
+                return Ok(false);
+            }
+            let mut tx = super::begin_write(&self.pool).await?;
+            for i in unassigned {
+                let m = &members[i];
+                let best = previous
+                    .iter()
+                    .map(|k| (k.cluster_id, ss::math::cosine(&m.vec, &k.centroid)))
+                    .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                if let Some((cid, _)) = best.filter(|b| b.1 >= 0.6) {
+                    sqlx::query(&crate::sql!(
+                        "UPDATE session_stats SET cluster_id = ? WHERE session_id = ? AND user_id = ?"
+                    ))
+                    .bind(cid)
+                    .bind(m.session_id)
+                    .bind(user_id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+            tx.commit().await?;
+            return Ok(false);
+        }
+        let tz = self.user_tz(user_id).await?;
+        let run = clusters::run(&members, &previous, tz);
+        let mut tx = super::begin_write(&self.pool).await?;
+        sqlx::query(&crate::sql!("DELETE FROM session_clusters WHERE user_id = ?"))
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(&crate::sql!("UPDATE session_stats SET cluster_id = NULL WHERE user_id = ?"))
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+        let sil = run.as_ref().map(|r| r.silhouette);
+        if let Some(run) = &run {
+            for k in &run.kinds {
+                sqlx::query(&crate::sql!(
+                    "INSERT INTO session_clusters (user_id, cluster_id, label, centroid, first_seen, size)
+                     VALUES (?, ?, ?, ?, ?, ?)"
+                ))
+                .bind(user_id)
+                .bind(k.cluster_id)
+                .bind(&k.label)
+                .bind(encode_vec(&k.centroid))
+                .bind(k.first_seen)
+                .bind(k.size as i64)
+                .execute(&mut *tx)
+                .await?;
+            }
+            for (sid, cid) in &run.assign {
+                sqlx::query(&crate::sql!(
+                    "UPDATE session_stats SET cluster_id = ? WHERE session_id = ? AND user_id = ?"
+                ))
+                .bind(*cid)
+                .bind(*sid)
+                .bind(user_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+        sqlx::query(&crate::sql!(
+            "INSERT INTO session_cluster_runs (user_id, ran_at, sessions, silhouette) VALUES (?, ?, ?, ?)
+             ON CONFLICT (user_id) DO UPDATE SET ran_at = excluded.ran_at,
+                 sessions = excluded.sessions, silhouette = excluded.silhouette"
+        ))
+        .bind(user_id)
+        .bind(now)
+        .bind(members.len() as i64)
+        .bind(sil)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        match &run {
+            Some(r) => debug!(
+                "📐 User {user_id}: {} kinds of session (silhouette {:.2})",
+                r.kinds.len(),
+                r.silhouette
+            ),
+            None => debug!(
+                "📐 User {user_id}: no clear kinds of session among {} sittings",
+                members.len()
+            ),
+        }
+        Ok(true)
+    }
+
+    /// The Sessions overview for `range`: `90d`, `1y`, `all`, or a report
+    /// period's key (`2026`, `2026-08`, `2026-W31`). None for a key that
+    /// names nothing.
+    pub async fn sessions_overview(
+        &self,
+        user_id: i64,
+        range: &str,
+    ) -> Result<Option<overview::Overview>, sqlx::Error> {
+        let tz = self.user_tz(user_id).await?;
+        let now = chrono::Utc::now().timestamp();
+        let (from, to) = match range {
+            "90d" => (Some(now - 90 * 86_400), now),
+            "1y" => (Some(now - 365 * 86_400), now),
+            "all" => (None, now),
+            key => match crate::graphs::period_bounds(key, tz) {
+                Some((a, b)) => (Some(a), b.min(now)),
+                None => return Ok(None),
+            },
+        };
+        type R = (
+            i64,
+            i64,
+            i64,
+            i64,
+            Option<i64>,
+            Option<f64>,
+            Option<String>,
+            Option<f64>,
+            Option<f64>,
+            Option<f64>,
+            Option<f64>,
+            Option<i64>,
+            Option<i64>,
+            String,
+        );
+        // Every computed sitting up to the range's end: the modes' year-ago
+        // comparison and "on this day" look before the range.
+        let rows: Vec<R> = sqlx::query_as(&crate::sql!(
+            "SELECT session_id, started_at, n, wall_time_s, play_time_s, continuity, mode, eff_artist,
+                    deep_cut_index, typicality_a, first_listen_share, anchor_count, cluster_id, headlines
+               FROM session_stats WHERE user_id = ? AND stats_version = ? AND started_at < ?
+              ORDER BY started_at, session_id"
+        ))
+        .bind(user_id)
+        .bind(ss::STATS_VERSION)
+        .bind(to)
+        .fetch_all(&self.pool)
+        .await?;
+        let rows: Vec<overview::Row> = rows
+            .into_iter()
+            .map(|r| overview::Row {
+                session_id: r.0,
+                started_at: r.1,
+                n: r.2,
+                wall_time_s: r.3,
+                play_time_s: r.4,
+                continuity: r.5,
+                mode: r.6,
+                eff_artist: r.7,
+                deep_cut_index: r.8,
+                typicality_a: r.9,
+                first_listen_share: r.10,
+                anchor_count: r.11,
+                cluster_id: r.12,
+                headlines: serde_json::from_str(&r.13).unwrap_or_default(),
+            })
+            .collect();
+        let (pending,): (i64,) = sqlx::query_as(&crate::sql!(
+            "SELECT COUNT(*) FROM sessions s
+               LEFT JOIN session_stats st ON st.session_id = s.id AND st.stats_version = ?
+              WHERE s.user_id = ? AND st.session_id IS NULL AND s.started_at >= ? AND s.started_at < ?"
+        ))
+        .bind(ss::STATS_VERSION)
+        .bind(user_id)
+        .bind(from.unwrap_or(i64::MIN))
+        .bind(to)
+        .fetch_one(&self.pool)
+        .await?;
+        let kinds: Vec<overview::Cluster> = self
+            .stored_kinds(user_id)
+            .await?
+            .into_iter()
+            .map(|k| overview::Cluster {
+                cluster_id: k.cluster_id,
+                label: k.label,
+                first_seen: k.first_seen,
+            })
+            .collect();
+        Ok(Some(overview::build(&rows, &kinds, tz, range, from, to, pending.max(0) as u32)))
+    }
+}
+
 fn encode_vec(v: &[f32]) -> String {
     let bytes: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
     base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -698,6 +966,8 @@ pub fn spawn_stats_worker(
                             total += n;
                             if more && n > 0 {
                                 again.push(uid);
+                            } else if let Err(e) = db.recluster_sessions(uid, false).await {
+                                warn!("📐 Kinds of session for user {uid} failed: {e}");
                             }
                         }
                         Err(e) => warn!("📐 Session statistics for user {uid} failed: {e}"),

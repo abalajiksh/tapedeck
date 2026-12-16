@@ -16175,3 +16175,56 @@ async fn session_stats_are_computed_once_settled_and_follow_their_sitting() {
         .unwrap();
     assert_eq!(rows.0, 1, "the merged-away sitting's statistics went with it");
 }
+
+/// Item 22: three habits (morning, afternoon, late night, each with its own
+/// artists) come out as three kinds of session, the overview reads them
+/// back, and it is scoped to its owner.
+#[tokio::test]
+async fn kinds_of_session_are_found_and_the_overview_reads_them() {
+    let db = testdb().await;
+    let uid = db.create_user("ines", None, "x", "user").await.unwrap();
+    let other = db.create_user("jo", None, "x", "user").await.unwrap();
+    for d in 0..75i64 {
+        let style = d % 3;
+        let hour = [8, 14, 23][style as usize];
+        for i in 0..9i64 {
+            let artist = format!("S{style} Artist {}", (d / 3 + i) % 5);
+            let mut p =
+                play(&format!("t{d}-{i}"), &artist, (d * 86_400 + hour * 3600 + i * 240) as u64);
+            p.duration = Some(230);
+            db.save_scrobble(
+                uid,
+                &p,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                ListenDisposition::LIVE,
+            )
+            .await
+            .unwrap();
+        }
+    }
+    db.settle_sessions_now(uid).await.unwrap();
+    while db.compute_session_stats(uid, None).await.unwrap().1 {}
+    assert!(db.recluster_sessions(uid, false).await.unwrap(), "first run is due at 60 sittings");
+    let o = db.sessions_overview(uid, "all").await.unwrap().expect("overview");
+    assert_eq!(o.sessions, 75);
+    assert_eq!(o.drop_ins, 0);
+    assert!(o.typical.is_some());
+    assert_eq!(o.kinds.len(), 3, "{:?}", o.kinds.iter().map(|k| &k.label).collect::<Vec<_>>());
+    let mut labels: Vec<String> =
+        o.kinds.iter().map(|k| k.label.split(" · ").next().unwrap().to_string()).collect();
+    labels.sort();
+    assert_eq!(labels, ["Afternoon", "Late-night", "Morning"]);
+    assert_eq!(o.kinds.iter().map(|k| k.sessions).sum::<u32>(), 75);
+    // Nothing new: no second run.
+    assert!(!db.recluster_sessions(uid, false).await.unwrap());
+    assert!(db.sessions_overview(uid, "nonsense").await.unwrap().is_none());
+    let theirs = db.sessions_overview(other, "all").await.unwrap().unwrap();
+    assert_eq!(theirs.sessions, 0);
+    assert!(theirs.kinds.is_empty());
+}

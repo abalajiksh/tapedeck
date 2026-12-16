@@ -2635,6 +2635,29 @@ impl Database {
             "CREATE INDEX IF NOT EXISTS idx_session_stats_user ON session_stats(user_id, started_at)",
         )
         .await?;
+        // Kinds of sessions (item 22): the last clustering run's groups,
+        // matched run to run so an id keeps its name and first sighting.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS session_clusters (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                cluster_id INTEGER NOT NULL,
+                label TEXT NOT NULL,
+                centroid TEXT NOT NULL,
+                first_seen INTEGER NOT NULL,
+                size INTEGER NOT NULL,
+                PRIMARY KEY (user_id, cluster_id)
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS session_cluster_runs (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                ran_at INTEGER NOT NULL,
+                sessions INTEGER NOT NULL,
+                silhouette REAL
+            )",
+        )
+        .await?;
         // Fixable metadata a sitting turned up. Advisory: a flag changes
         // nothing; it points at the review queues. Resolved ones survive a
         // recompute.

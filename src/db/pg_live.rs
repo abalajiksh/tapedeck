@@ -2883,4 +2883,58 @@ mod tests {
         assert!(db.session_stats_of(uid, newer).await.unwrap_or_else(die("of")).is_none());
         drop(db);
     }
+
+    /// Item 22 on Postgres: kinds of session and the overview (the cluster
+    /// tables, the run upsert, the overview's queries).
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn kinds_of_session_work_on_postgres() {
+        let url = fresh("sessionkinds").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        for d in 0..75u64 {
+            let style = d % 3;
+            let hour = [8, 14, 23][style as usize];
+            for i in 0..9u64 {
+                let ts = d * 86_400 + hour * 3600 + i * 240;
+                let mut p = crate::models::Play::new(
+                    format!("t{d}-{i}"),
+                    format!("S{style} Artist {}", (d / 3 + i) % 5),
+                    ts,
+                    format!("pg-sk-{ts}"),
+                    "test".into(),
+                );
+                p.duration = Some(230);
+                db.save_scrobble(
+                    uid,
+                    &p,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Default::default(),
+                )
+                .await
+                .unwrap_or_else(die("save"));
+            }
+        }
+        db.settle_sessions_now(uid).await.unwrap_or_else(die("settle"));
+        while db.compute_session_stats(uid, None).await.unwrap_or_else(die("compute")).1 {}
+        assert!(db.recluster_sessions(uid, false).await.unwrap_or_else(die("recluster")));
+        assert!(!db.recluster_sessions(uid, false).await.unwrap_or_else(die("again")));
+        let o = db.sessions_overview(uid, "all").await.unwrap_or_else(die("overview")).unwrap();
+        assert_eq!(o.sessions, 75);
+        assert_eq!(o.kinds.len(), 3);
+        let y = db.sessions_overview(uid, "1970").await.unwrap_or_else(die("year")).unwrap();
+        assert_eq!(y.sessions, 75);
+        drop(db);
+    }
 }

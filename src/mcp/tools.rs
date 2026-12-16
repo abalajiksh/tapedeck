@@ -311,6 +311,28 @@ is false for a sitting that has not settled yet. The person can open it in Taped
             schema: obj(vec![("session_id", int_arg("The session's id"))], &["session_id"]),
         },
         ToolDef {
+            name: "sessions_overview",
+            title: "Sessions overview",
+            description: "How the user's listening sessions go as a whole: the typical session \
+(median length and tracks, usual start hour, sessions a week), where the listening hours go \
+by session length, when sessions happen and recurring slots, how they listen (albums, artist \
+dives, mixes, loops) over time, comfort against exploration, kinds of session found by \
+clustering, and sessions worth remembering (with ids for `session_stats`). Drop-ins of 1–2 \
+listens are counted apart and kept out of every shape figure. A module without enough \
+sessions is null with its reason in `empty`; say so rather than guess. Each `takeaways` \
+sentence is a template and safe to quote. Not scoped by service or player. The person can \
+open it in Tapedeck at `/sessions`.",
+            scope: scopes::LISTENING_READ,
+            read_only: true,
+            schema: obj(
+                vec![(
+                    "range",
+                    str_arg("90d, 1y (default), all, or a period key such as 2026, 2026-08 or 2026-W31"),
+                )],
+                &[],
+            ),
+        },
+        ToolDef {
             name: "skips",
             title: "Skipped tracks",
             description: "Tracks they started and bailed out of, newest first, with **what was \
@@ -1066,6 +1088,16 @@ pub async fn call(
             })?;
             handler_json(
                 crate::server::sessions::session_stats(st(), read(), Path(id))
+                    .await
+                    .into_response(),
+            )
+            .await?
+        }
+
+        "sessions_overview" => {
+            let q = crate::server::sessions::OverviewQuery { range: arg_str(args, "range") };
+            handler_json(
+                crate::server::sessions::sessions_overview(st(), read(), Query(q))
                     .await
                     .into_response(),
             )

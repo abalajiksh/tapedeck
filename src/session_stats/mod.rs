@@ -10,7 +10,9 @@
 //! Rules carried from `listening_profile`: every share names its population,
 //! genre statistics are artist-level, and skips explain nothing.
 
+pub mod clusters;
 pub mod math;
+pub mod overview;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -20,7 +22,7 @@ use utoipa::ToSchema;
 
 /// Bumped whenever a statistic's definition changes: every stored row with
 /// an older version is recomputed by the worker.
-pub const STATS_VERSION: i64 = 1;
+pub const STATS_VERSION: i64 = 2;
 /// Skips this close outside a sitting still belong to it.
 const SKIP_EPSILON: i64 = 120;
 /// Distribution statistics need this many listens.
@@ -466,6 +468,11 @@ pub struct SessionStats {
     /// ordering-based, null under 5 listens.
     #[schema(example = "mix")]
     pub mode: Option<String>,
+    /// The language most of its listens are in, as a name; null when none
+    /// has one. What names a kind of session on the overview.
+    #[serde(default)]
+    #[schema(example = "Tamil")]
+    pub main_language: Option<String>,
     pub shape: Shape,
     pub attention: Attention,
     pub flow: Flow,
@@ -1365,6 +1372,16 @@ pub fn compute(ctx: &SessionCtx) -> Computed {
         n: n as u32,
         joint: ls.iter().any(|l| l.joint),
         mode,
+        main_language: {
+            let mut c: HashMap<&str, usize> = HashMap::new();
+            for l in ls.iter().filter_map(|l| l.language.as_deref()) {
+                *c.entry(l).or_insert(0) += 1;
+            }
+            c.into_iter()
+                .filter(|(_, k)| *k * 2 >= n)
+                .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0)))
+                .map(|(k, _)| crate::language::iso_to_display(k))
+        },
         shape,
         attention,
         flow: Flow {

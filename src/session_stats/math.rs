@@ -4,10 +4,6 @@
 //! stable from one night to the next. Deterministic throughout: ties are
 //! broken by a stable order, never by hash order.
 
-// The clustering half (k-means, silhouette, Hungarian, the circular mean)
-// feeds the Sessions overview's kinds of sessions (item 22).
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::collections::HashMap;
 
 /// Miller–Madow corrected entropy (nats), the effective number of

@@ -3149,6 +3149,47 @@ paths:
       - apiToken:
         - read
       - sessionCookie: []
+  /api/v1/sessions/overview:
+    get:
+      tags:
+      - Sessions
+      summary: The Sessions overview.
+      description: |-
+        *(since v0.139.0)* Seven modules over your settled sittings, read from
+        their stored statistics: your typical session, where the hours go (share
+        of sittings against share of listening hours by length), when sessions
+        happen and your recurring slots, how you listen (albums, artist dives,
+        mixes, loops) over time, comfort against exploration, the kinds of
+        session clustering finds, and sittings worth remembering. Drop-ins of 1–2
+        listens are counted and kept out of every shape figure. A module without
+        enough sittings is null, with the reason in `empty`; every takeaway
+        sentence comes from a template. Not scoped by service or player.
+      operationId: sessions_overview
+      parameters:
+      - name: range
+        in: query
+        description: |-
+          `90d`, `1y` (the default), `all`, or a report period's key: `2026`,
+          `2026-08`, `2026-W31`.
+        required: false
+        schema:
+          type: string
+        example: 1y
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Overview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
   /api/v1/sessions/merge:
     post:
       tags:
@@ -18454,6 +18495,22 @@ components:
             How many of those will be relayed to your connections — which turns
             on a setting *and* on each play being recent enough.
           example: 128
+    Cell:
+      type: object
+      required:
+      - starts
+      properties:
+        starts:
+          type: integer
+          format: int32
+          example: 12
+          minimum: 0
+        median_wall_s:
+          type:
+          - number
+          - 'null'
+          format: double
+          example: 0.5
     Chain:
       type: object
       description: |-
@@ -22380,6 +22437,40 @@ components:
           description: Pauses between 5 minutes and 6 hours the estimate was made from.
           example: 12
           minimum: 0
+    Gaps:
+      type: object
+      description: Why a module is empty.
+      properties:
+        typical:
+          type:
+          - string
+          - 'null'
+          example: Typical
+        hours:
+          type:
+          - string
+          - 'null'
+          example: Hours
+        rhythm:
+          type:
+          - string
+          - 'null'
+          example: Rhythm
+        modes:
+          type:
+          - string
+          - 'null'
+          example: Modes
+        scatter:
+          type:
+          - string
+          - 'null'
+          example: Scatter
+        kinds:
+          type:
+          - string
+          - 'null'
+          example: Kinds
     GearChain:
       type: object
       required:
@@ -23260,6 +23351,72 @@ components:
           - 'null'
           example: simone
       additionalProperties: false
+    Hours:
+      type: object
+      required:
+      - bins_min
+      - sessions
+      - hours
+      - session_ids
+      - excluded_no_duration
+      - counts_only
+      properties:
+        bins_min:
+          type: array
+          items:
+            type: number
+            format: double
+            example: 0.5
+          description: |-
+            Bin edges in minutes, log-spaced from 3 min to 12 h (one more than
+            the bins).
+          example:
+          - 0.5
+        sessions:
+          type: array
+          items:
+            type: number
+            format: double
+            example: 0.5
+          description: Share of sittings per bin.
+          example:
+          - 0.5
+        hours:
+          type: array
+          items:
+            type: number
+            format: double
+            example: 0.5
+          description: Share of listening hours per bin.
+          example:
+          - 0.5
+        session_ids:
+          type: array
+          items:
+            type: array
+            items:
+              type: integer
+              format: int64
+              example: 7
+            example:
+            - 7
+          description: The sittings in each bin, longest first.
+          example:
+          - - 7
+        latest:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Latest'
+        excluded_no_duration:
+          type: integer
+          format: int32
+          description: Sittings left out because too many of their listens lack a length.
+          example: 1
+          minimum: 0
+        counts_only:
+          type: boolean
+          description: 'Under 30 sittings with lengths: counts only, no hour weighting.'
+          example: true
     Hygiene:
       type: object
       required:
@@ -24081,6 +24238,74 @@ components:
           - 'null'
           description: The record the reader is drawing, for the tracklist in the answer.
           example: I Put a Spell on You
+    Kind:
+      type: object
+      required:
+      - cluster_id
+      - label
+      - sessions
+      - hours
+      - share
+      - typical_wall_s
+      - sparkline
+      - first_seen
+      - session_ids
+      properties:
+        cluster_id:
+          type: integer
+          format: int64
+          example: 7
+        label:
+          type: string
+          example: Late-night · Tamil
+        sessions:
+          type: integer
+          format: int32
+          example: 128
+          minimum: 0
+        hours:
+          type: number
+          format: double
+          example: 12.5
+        share:
+          type: number
+          format: double
+          description: Share of the range's listening hours.
+          example: 0.42
+        typical_wall_s:
+          type: number
+          format: double
+          example: 0.5
+        sparkline:
+          type: array
+          items:
+            type: integer
+            format: int32
+            example: 1
+            minimum: 0
+          description: Sittings per month, the last 12 months, oldest first.
+          example:
+          - 1
+        exemplar_session_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The member nearest the middle of the kind.
+          example: 7
+        first_seen:
+          type: integer
+          format: int64
+          description: Unix seconds.
+          example: 1765520716
+        session_ids:
+          type: array
+          items:
+            type: integer
+            format: int64
+            example: 7
+          example:
+          - 7
     LabDim:
       type: object
       description: One axis.
@@ -24193,6 +24418,26 @@ components:
           format: int64
           description: A whole percentage of the classified listens.
           example: 42
+    Latest:
+      type: object
+      required:
+      - session_id
+      - wall_s
+      - pct
+      properties:
+        session_id:
+          type: integer
+          format: int64
+          example: 7
+        wall_s:
+          type: integer
+          format: int64
+          example: 12
+        pct:
+          type: number
+          format: double
+          description: Share of sittings shorter than it.
+          example: 42.5
     LatestImportBody:
       type: object
       required:
@@ -27142,6 +27387,75 @@ components:
           description: |-
             Every release the listens claim, most-claimed first, so the operator can
             pick a different one than the plurality.
+    ModePeriod:
+      type: object
+      required:
+      - period
+      - split
+      - hours
+      properties:
+        period:
+          type: string
+          example: 2026-Q3
+        split:
+          $ref: '#/components/schemas/ModeSplit'
+          description: Shares of that period's hours.
+        hours:
+          type: number
+          format: double
+          example: 12.5
+    ModeSplit:
+      type: object
+      required:
+      - album
+      - artist
+      - mix
+      - loop
+      properties:
+        album:
+          type: number
+          format: double
+          example: 0.5
+        artist:
+          type: number
+          format: double
+          example: 0.5
+        mix:
+          type: number
+          format: double
+          example: 0.5
+        loop:
+          type: number
+          format: double
+          example: 0.5
+    Modes:
+      type: object
+      required:
+      - current
+      - current_ids
+      - series
+      properties:
+        current:
+          $ref: '#/components/schemas/ModeSplit'
+          description: The last 90 days, by hours.
+        current_ids:
+          type: object
+          description: The sittings behind each mode in the last 90 days.
+          additionalProperties:
+            type: array
+            items:
+              type: integer
+              format: int64
+              example: 7
+            example:
+            - 7
+          propertyNames:
+            type: string
+        series:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModePeriod'
+          description: By quarter, or by month once there are 12 months of data.
     MonthShare:
       type: object
       required:
@@ -28379,6 +28693,91 @@ components:
           items:
             $ref: '#/components/schemas/OverrideState'
           description: Your corrections on that target. Empty means Tapedeck decides.
+    Overview:
+      type: object
+      description: The whole page.
+      required:
+      - range
+      - to
+      - sessions
+      - drop_ins
+      - pending
+      - kinds
+      - remember
+      - takeaways
+      - empty
+      - index
+      properties:
+        range:
+          type: string
+          description: '`90d`, `1y`, `all`, or a report period''s key.'
+          example: 1y
+        from:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix seconds; null for all time.
+          example: 1765520716
+        to:
+          type: integer
+          format: int64
+          example: 1765524316
+        sessions:
+          type: integer
+          format: int32
+          description: Sittings in the range with statistics.
+          example: 128
+          minimum: 0
+        drop_ins:
+          type: integer
+          format: int32
+          example: 12
+          minimum: 0
+        pending:
+          type: integer
+          format: int32
+          description: Sittings still waiting for statistics.
+          example: 128
+          minimum: 0
+        typical:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Typical'
+        hours:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Hours'
+        rhythm:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Rhythm'
+        modes:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Modes'
+        scatter:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Scatter'
+        kinds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Kind'
+        remember:
+          $ref: '#/components/schemas/Remember'
+        takeaways:
+          $ref: '#/components/schemas/Takeaways'
+        empty:
+          $ref: '#/components/schemas/Gaps'
+          description: Why each empty module is empty.
+        index:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionRef'
+          description: |-
+            Every sitting of 3+ listens in the range, newest first: what the ids
+            in the modules refer to.
     PairingApproved:
       type: object
       description: The token, collected.
@@ -29937,6 +30336,45 @@ components:
             Also grant `write`, so the plugin sends the lyrics in your files. A
             `write` token can edit and delete your Tapedeck data, and whoever runs
             the Navidrome server sees it. Default false.
+          example: true
+    Point:
+      type: object
+      required:
+      - session_id
+      - x
+      - y
+      - wall_s
+      - quadrant
+      - latest
+      properties:
+        session_id:
+          type: integer
+          format: int64
+          example: 7
+        x:
+          type: number
+          format: double
+          description: 'log10(1 + median prior plays): right is familiar.'
+          example: 0.25
+        y:
+          type: number
+          format: double
+          description: 'Effective number of artists: up is broad.'
+          example: 0.75
+        wall_s:
+          type: integer
+          format: int64
+          example: 12
+        mode:
+          type:
+          - string
+          - 'null'
+          example: Mode
+        quadrant:
+          type: string
+          example: Greatest hits
+        latest:
+          type: boolean
           example: true
     PollBody:
       type: object
@@ -32015,6 +32453,68 @@ components:
           - string
           - 'null'
           example: Release group
+    Remember:
+      type: object
+      required:
+      - unusual
+      - longest
+      - discoveries
+      - on_repeat
+      - on_this_day
+      properties:
+        unusual:
+          type: array
+          items:
+            $ref: '#/components/schemas/Remembered'
+        longest:
+          type: array
+          items:
+            $ref: '#/components/schemas/Remembered'
+        discoveries:
+          type: array
+          items:
+            $ref: '#/components/schemas/Remembered'
+        on_repeat:
+          type: array
+          items:
+            $ref: '#/components/schemas/Remembered'
+        on_this_day:
+          type: array
+          items:
+            $ref: '#/components/schemas/Remembered'
+    Remembered:
+      type: object
+      required:
+      - session_id
+      - started_at
+      - wall_s
+      - n
+      - headlines
+      properties:
+        session_id:
+          type: integer
+          format: int64
+          example: 7
+        started_at:
+          type: integer
+          format: int64
+          example: 1765520716
+        wall_s:
+          type: integer
+          format: int64
+          example: 12
+        n:
+          type: integer
+          format: int64
+          example: 128
+        headlines:
+          type: array
+          items:
+            type: string
+            example: Headline
+          description: Its top two headlines.
+          example:
+          - Headline
     RemovePlexDuplicates:
       type: object
       description: 'What to remove: the preview''s count, said back.'
@@ -32324,6 +32824,80 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Revision'
+    Rhythm:
+      type: object
+      required:
+      - grid
+      - session_ids
+      - rituals
+      - latest_unusual_hour
+      properties:
+        grid:
+          type: array
+          items:
+            type: array
+            items:
+              $ref: '#/components/schemas/Cell'
+          description: '7 × 24, Monday first, local hours: sittings started there.'
+        session_ids:
+          type: array
+          items:
+            type: array
+            items:
+              type: array
+              items:
+                type: integer
+                format: int64
+                example: 7
+              example:
+              - 7
+            example:
+            - - 7
+          description: Their ids, per weekday and hour.
+          example:
+          - - - 7
+        rituals:
+          type: array
+          items:
+            $ref: '#/components/schemas/Ritual'
+        latest_unusual_hour:
+          type: boolean
+          description: The latest sitting started at an hour rare for you (under 15%).
+          example: true
+    Ritual:
+      type: object
+      required:
+      - label
+      - weeks_hit
+      - weeks
+      - median_wall_s
+      - session_ids
+      properties:
+        label:
+          type: string
+          example: Weeknights 21–23
+        weeks_hit:
+          type: integer
+          format: int32
+          example: 1
+          minimum: 0
+        weeks:
+          type: integer
+          format: int32
+          example: 12
+          minimum: 0
+        median_wall_s:
+          type: number
+          format: double
+          example: 0.5
+        session_ids:
+          type: array
+          items:
+            type: integer
+            format: int64
+            example: 7
+          example:
+          - 7
     Rival:
       type: object
       description: |-
@@ -32959,6 +33533,26 @@ components:
             example: 42
           example:
           - 42
+    Scatter:
+      type: object
+      required:
+      - points
+      - x_mid
+      - y_mid
+      properties:
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/Point'
+        x_mid:
+          type: number
+          format: double
+          description: 'The splits: your own medians.'
+          example: 0.5
+        y_mid:
+          type: number
+          format: double
+          example: 0.5
     ScheduleOut:
       type: object
       description: What `GET /api/v1/radio/schedule` returns.
@@ -33567,6 +34161,31 @@ components:
           type: integer
           format: int64
           example: 30
+    SessionRef:
+      type: object
+      description: One sitting, for the lists a chart element opens.
+      required:
+      - session_id
+      - started_at
+      - wall_s
+      - n
+      properties:
+        session_id:
+          type: integer
+          format: int64
+          example: 7
+        started_at:
+          type: integer
+          format: int64
+          example: 1765520716
+        wall_s:
+          type: integer
+          format: int64
+          example: 12
+        n:
+          type: integer
+          format: int64
+          example: 128
     SessionRow:
       type: object
       description: |-
@@ -33733,6 +34352,14 @@ components:
             How the sitting was played: `loop`, `album`, `artist` or `mix`;
             ordering-based, null under 5 listens.
           example: mix
+        main_language:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The language most of its listens are in, as a name; null when none
+            has one. What names a kind of session on the overview.
+          example: Tamil
         shape:
           $ref: '#/components/schemas/Shape'
         attention:
@@ -37176,6 +37803,39 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ClassicalShare'
+    Takeaways:
+      type: object
+      properties:
+        typical:
+          type:
+          - string
+          - 'null'
+          example: Typical
+        hours:
+          type:
+          - string
+          - 'null'
+          example: Hours
+        rhythm:
+          type:
+          - string
+          - 'null'
+          example: Rhythm
+        modes:
+          type:
+          - string
+          - 'null'
+          example: Modes
+        scatter:
+          type:
+          - string
+          - 'null'
+          example: Scatter
+        kinds:
+          type:
+          - string
+          - 'null'
+          example: Kinds
     TapedeckAudio:
       type: object
       description: |-
@@ -38603,6 +39263,80 @@ components:
           - string
           - 'null'
           example: https://example.org/
+    Typical:
+      type: object
+      required:
+      - median_wall_s
+      - iqr_wall_s
+      - median_n
+      - iqr_n
+      - start_hour_r
+      - per_week
+      - sparkline
+      - drop_in_share
+      properties:
+        median_wall_s:
+          type: number
+          format: double
+          example: 0.5
+        iqr_wall_s:
+          type: array
+          items:
+            type: number
+            format: double
+            example: 0.5
+          description: 25th and 75th percentiles.
+          example:
+          - 0.5
+        median_n:
+          type: number
+          format: double
+          example: 0.5
+        iqr_n:
+          type: array
+          items:
+            type: number
+            format: double
+            example: 0.5
+          example:
+          - 0.5
+        start_hour_mean:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: Local hour, 0–24; null when there is no fixed time of day (R < 0.3).
+          example: 0.5
+        start_hour_r:
+          type: number
+          format: double
+          description: How strongly starts gather round that hour, 0–1.
+          example: 0.5
+        usual_weekday:
+          type:
+          - string
+          - 'null'
+          example: Sunday
+        per_week:
+          type: number
+          format: double
+          description: Sittings of 3+ listens a week over the last 12 weeks.
+          example: 0.5
+        sparkline:
+          type: array
+          items:
+            type: integer
+            format: int32
+            example: 1
+            minimum: 0
+          description: Sittings of 3+ listens in each of the last 52 weeks, oldest first.
+          example:
+          - 1
+        drop_in_share:
+          type: number
+          format: double
+          description: Share of all sittings that are drop-ins of 1–2 listens.
+          example: 0.42
     Undone:
       type: object
       description: What undoing a batch did.
