@@ -941,6 +941,29 @@
 		}
 	}
 
+	// The lines on screen, ready to paste into an issue: the version and the
+	// filter that found them first, so a reader knows what they are looking
+	// at, then the lines in a fence. Only what the filter shows: narrowing it
+	// is how a person picks what to share, and reads it before they do.
+	let logCopied = false;
+	async function copyLogForIssue() {
+		if (!logTail) return;
+		const filter = [
+			logLevel ? `level ${logLevel}` : 'every level',
+			logQuery ? `${logRegex ? 'pattern' : 'filter'} "${logQuery}"` : '',
+			logTargets.length ? `targets ${logTargets.join(', ')}` : '',
+			logTail.file
+		].filter(Boolean).join(' · ');
+		const text = `Tapedeck ${__UI_VERSION__} · ${filter} · last ${logTail.shown} of ${logTail.matched} matching lines\n\n\`\`\`text\n${logTail.lines.join('\n')}\n\`\`\`\n`;
+		try {
+			await navigator.clipboard.writeText(text);
+			logCopied = true;
+			setTimeout(() => (logCopied = false), 2500);
+		} catch (e) {
+			opsErr = 'Could not copy: ' + (e instanceof Error ? e.message : String(e));
+		}
+	}
+
 	// Polled only while the section is open, and stopped when it is not: this
 	// page is the one an admin opens *because* the instance is struggling, so it
 	// must not be another thing asking it for work every few seconds.
@@ -4634,6 +4657,10 @@
 							<a class="btn btn-secondary" href={api.logDownloadUrl(logFile || undefined)} download>
 								Download
 							</a>
+							<button class="btn btn-secondary" on:click={copyLogForIssue} disabled={!logTail?.lines.length}
+								title="Copy the lines shown, with the version and filter, as a block to paste into an issue">
+								{logCopied ? 'Copied' : 'Copy for an issue'}
+							</button>
 						</div>
 						{#if logTail?.targets?.length}
 							<div class="logchips" role="group" aria-label="Targets">
