@@ -823,6 +823,12 @@ impl Database {
         if own.is_some() {
             return Ok(None);
         }
+        // Folded onto another name (#154).
+        if let Some((_, canonical)) =
+            self.canonical_artist(user_id, &Database::artist_key(name)).await?
+        {
+            return Ok(Some(canonical));
+        }
         // Only on a miss, so the unindexed `LIKE` is paid rarely. The same
         // function both sides, so SQLite's ASCII-only LOWER cannot disagree.
         let rows: Vec<(String,)> = sqlx::query_as(&crate::sql!(

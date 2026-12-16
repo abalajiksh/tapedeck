@@ -2558,6 +2558,43 @@ impl Database {
         )
         .await?;
 
+        // #154: every name MusicBrainz knows an artist by, for the MBIDs
+        // worth asking about (`db::aliases`). `asked = 0` is a placeholder:
+        // an artist with one Latin-script spelling, not looked up unless a
+        // second spelling turns up.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS artist_names (
+                mbid TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                sort_name TEXT NOT NULL DEFAULT '',
+                english TEXT,
+                spellings TEXT NOT NULL DEFAULT '[]',
+                asked INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
+            )",
+        )
+        .await?;
+
+        // #154: one spelling counted under another, per person. `source`
+        // is `musicbrainz` (folded by artist MBID) or `user`; `status`
+        // `rejected` keeps a "not the same" answer, so nothing folds the
+        // pair again.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS artist_aliases (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                alias_key TEXT NOT NULL,
+                alias_name TEXT NOT NULL,
+                canonical_key TEXT NOT NULL,
+                canonical_name TEXT NOT NULL,
+                source TEXT NOT NULL CHECK (source IN ('musicbrainz', 'user')),
+                mbid TEXT,
+                status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'rejected')),
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (user_id, alias_key)
+            )",
+        )
+        .await?;
+
         // #153: a chain picked for the track on the deck, waiting for its
         // listen to land. One per person (the deck holds one track); the
         // engine applies it to that listen and drops it, or drops it once

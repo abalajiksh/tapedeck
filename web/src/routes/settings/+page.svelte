@@ -28,6 +28,7 @@
 	import ImportPanel from '#lib/components/ImportPanel.svelte';
 	import DeleteLast from '#lib/components/DeleteLast.svelte';
 	import MatchFixes from '#lib/components/MatchFixes.svelte';
+	import ArtistAliases from '#lib/components/ArtistAliases.svelte';
 	import FixIds from '#lib/components/FixIds.svelte';
 	import GroupPager from '#lib/components/GroupPager.svelte';
 
@@ -744,6 +745,9 @@
 	let weekSaved = false;
 	/** Who a classical listen is filed under when MusicBrainz names both. */
 	let creditPrimary: 'performer' | 'composer' = 'performer';
+	/** #154: which name an artist known by several is shown under. */
+	let artistNames: 'english' | 'original' = 'english';
+	let namesSaved = false;
 	/** Whether classical, and score & ambient, keep to their own tabs rather
 	 *  than Top Charts. Both on unless switched off. */
 	let splitClassical = true;
@@ -1198,6 +1202,11 @@
 			splitSaved = true;
 			setTimeout(() => (splitSaved = false), 2000);
 		} catch { /* ignore */ }
+	}
+
+	async function saveArtistNames() {
+		try { await api.putPreferences({ artist_names: artistNames }); namesSaved = true; setTimeout(() => (namesSaved = false), 2000); }
+		catch { /* ignore */ }
 	}
 
 	async function saveCreditPrimary() {
@@ -1773,6 +1782,7 @@
 				thresholdSecs = Math.min(3600, Math.max(10, Math.round(prefs.scrobble_threshold_secs)));
 			if (prefs.lyrics_indic_style === 'iso') indicStyle = 'iso';
 			if (prefs.credit_primary === 'composer') creditPrimary = 'composer';
+			if (prefs.artist_names === 'original') artistNames = 'original';
 			if (prefs.split_classical === false) splitClassical = false;
 			forwardShort = prefs.forward_short_tracks === true;
 			if (prefs.split_scores === false) splitScores = false;
@@ -3681,7 +3691,27 @@
 						</div>
 					</div>
 				</div>
+				<div class="row">
+					<div class="row-main">
+						<div class="row-title">Artists with several names show</div>
+						<div class="row-sub">
+							For an artist MusicBrainz knows by more than one name — 王羽佳 and Yuja Wang. The
+							English name is MusicBrainz's own, or else the name you played most. Changing it
+							re-files those credits in the background.
+						</div>
+					</div>
+					<div style="display:flex;gap:8px;align-items:center;">
+						{#if namesSaved}<span style="color:var(--td-good-fg);">✓</span>{/if}
+						<div style="display:flex;background:var(--td-sidebar);border-radius:999px;padding:4px;gap:2px;">
+							<button class="seg-btn" class:on={artistNames === 'english'}
+								on:click={() => { if (artistNames !== 'english') { artistNames = 'english'; saveArtistNames(); } }}>The English name</button>
+							<button class="seg-btn" class:on={artistNames === 'original'}
+								on:click={() => { if (artistNames !== 'original') { artistNames = 'original'; saveArtistNames(); } }}>The original</button>
+						</div>
+					</div>
+				</div>
 			</div>
+			<ArtistAliases />
 			<MatchFixes />
 			{#if spotifyDupes?.copies || dupesMsg}
 				<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">

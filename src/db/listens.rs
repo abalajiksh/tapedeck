@@ -413,6 +413,12 @@ impl Database {
         };
 
         for (position, (name, mbid)) in credited_artists(play).into_iter().enumerate() {
+            // A spelling folded onto another (#154) lands where it is counted.
+            let (key, name) =
+                match self.canonical_artist(user_id, &Database::artist_key(&name)).await? {
+                    Some(c) => c,
+                    None => (Database::artist_key(&name), name),
+                };
             // `OR IGNORE` rather than a check: the primary key already says one
             // row per artist per listen, and a tag crediting somebody twice is
             // a real thing rather than an error worth failing a listen over.
@@ -421,7 +427,7 @@ impl Database {
                  VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
             ))
             .bind(scrobble_id)
-            .bind(Database::artist_key(&name))
+            .bind(&key)
             .bind(&name)
             .bind(position as i64)
             .bind(mbid)

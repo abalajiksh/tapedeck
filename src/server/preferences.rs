@@ -55,6 +55,17 @@ impl utoipa::PartialSchema for Preferences {
                 .pattern(Some("^(performer|composer)$")),
             )
             .property(
+                "artist_names",
+                prop(
+                    Type::String,
+                    "Which name an artist known by several is shown under (#154): `english` \
+                     (the default — MusicBrainz's English name, else the spelling you played \
+                     most) or `original` (MusicBrainz's own name, e.g. 이문세). Changing it \
+                     re-files those credits in the background.",
+                )
+                .pattern(Some("^(english|original)$")),
+            )
+            .property(
                 "split_classical",
                 prop(
                     Type::Boolean,
@@ -290,6 +301,23 @@ async fn put_preferences(
             }
         }
     }
+    // The name an artist with several is shown under (#154): a change
+    // re-files those credits, in the background (a whole history can be
+    // many statements).
+    let mut rename = false;
+    if let Some(v) = body.get(crate::db::aliases::ARTIST_NAMES_PREF) {
+        let Some(v) = v.as_str().filter(|v| *v == "english" || *v == "original") else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse {
+                    code: 400,
+                    error: "artist_names is `english` or `original`".into(),
+                }),
+            )
+                .into_response();
+        };
+        rename = state.db.artist_name_pref(user.user_id).await != v;
+    }
     // The session gap groups the whole history: in range, and a change marks
     // every hour for the settler to regroup in the background (#102).
     let mut regroup = false;
@@ -317,6 +345,15 @@ async fn put_preferences(
     }
     match state.db.merge_preferences(user.user_id, &body).await {
         Ok(prefs) => {
+            if rename {
+                let db = state.db.clone();
+                let uid = user.user_id;
+                tokio::spawn(async move {
+                    use crate::logging::OrWarn;
+                    db.group_artist_names(Some(uid)).await.or_warn("artist_names: regroup");
+                    db.apply_artist_aliases(Some(uid)).await.or_warn("artist_names: apply");
+                });
+            }
             if regroup {
                 state
                     .db

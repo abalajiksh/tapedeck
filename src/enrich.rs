@@ -1383,15 +1383,59 @@ pub async fn backfill_credits(
         album_first(db, mb, &artist, &album, &mut budget).await;
     }
 
+    // Every name MusicBrainz knows an artist by (#154), for the artists
+    // credited under more than one spelling or named outside the Latin
+    // script. A scan of the credits table, so only while it finds work, or
+    // every ten minutes.
+    static LAST_NAMES: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    let mut named = 0usize;
+    let now = chrono::Utc::now().timestamp();
+    if budget > 0 && now - LAST_NAMES.load(std::sync::atomic::Ordering::Relaxed) > 600 {
+        let wanted = db
+            .artists_needing_names(budget as usize)
+            .await
+            .or_warn("backfill_credits: artists_needing_names")
+            .unwrap_or_default();
+        if wanted.is_empty() {
+            LAST_NAMES.store(now, std::sync::atomic::Ordering::Relaxed);
+        }
+        for mbid in wanted {
+            match mb.artist_names(&mbid, budget > 0).await {
+                Ok(f) => {
+                    if f.asked() {
+                        budget -= 1;
+                    }
+                    if let Some(n) = f.into_value() {
+                        if db.store_artist_names(&mbid, &n).await.is_ok() {
+                            named += 1;
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
     // Cheap — one grouped read of the credits table — but not free, so not
     // on every pass: only when this one changed something, or hourly.
     static LAST_UNIFY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
     let now = chrono::Utc::now().timestamp();
-    if credited > 0 || now - LAST_UNIFY.load(std::sync::atomic::Ordering::Relaxed) > 3600 {
+    if credited > 0
+        || named > 0
+        || now - LAST_UNIFY.load(std::sync::atomic::Ordering::Relaxed) > 3600
+    {
         LAST_UNIFY.store(now, std::sync::atomic::Ordering::Relaxed);
         if let Ok(n) = db.unify_artist_spellings().await {
             if n > 0 {
                 debug!("🎼 Folded {n} artist credits onto one spelling per MusicBrainz id");
+            }
+        }
+        // One artist under several names (#154), then the credits written
+        // under an alias since — a re-credit, an import, the sanitiser.
+        db.group_artist_names(None).await.or_warn("backfill_credits: group_artist_names");
+        if let Ok(n) = db.apply_artist_aliases(None).await {
+            if n > 0 {
+                debug!("🎭 Moved {n} artist credits onto the name they are counted under");
             }
         }
         // Loves and liner notes on an album follow it onto its album artist.

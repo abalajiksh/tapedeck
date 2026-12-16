@@ -2334,6 +2334,100 @@ mod tests {
         drop(db);
     }
 
+    /// #154 on Postgres: names, the automatic fold, the live landing,
+    /// confirm and undo.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn artist_aliases_work_on_postgres() {
+        const LEE: &str = "a916f0a8-6210-4e05-ada5-e80216a615f4";
+        let url = fresh("aliases").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let save = |artist: &'static str, mbid: Option<&'static str>, ts: u64| {
+            let mut p = crate::models::Play::new(
+                format!("t{ts}"),
+                artist.into(),
+                ts,
+                format!("pg-al-{ts}"),
+                "test".into(),
+            );
+            p.mbid_artist = mbid.map(|m| vec![m.to_string()]);
+            p
+        };
+        for (i, (a, m)) in [
+            ("이문세", Some(LEE)),
+            ("이문세", Some(LEE)),
+            ("Lee Moon Sae", Some(LEE)),
+            ("Moon Sae Lee", None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let p = save(a, m, 1_760_000_000 + i as u64 * 3_600);
+            db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+                .await
+                .unwrap_or_else(die("save_scrobble"));
+        }
+        assert_eq!(db.artists_needing_names(10).await.unwrap_or_else(die("needing")), [LEE]);
+        let raw = std::fs::read_to_string(format!(
+            "{}/src/fixtures/mb_artist_aliases_lee_moon_sae.json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap_or_else(|e| panic!("fixture: {e}"));
+        let names = crate::musicbrainz::parse_artist_names(
+            &serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{e}")),
+        );
+        db.store_artist_names(LEE, &names).await.unwrap_or_else(die("store_artist_names"));
+        db.group_artist_names(None).await.unwrap_or_else(die("group"));
+        assert_eq!(db.apply_artist_aliases(None).await.unwrap_or_else(die("apply")), 1);
+        assert_eq!(db.group_artist_names(None).await.unwrap_or_else(die("group again")), 0);
+        let p = save("Lee Moon Sae", Some(LEE), 1_760_100_000);
+        db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap_or_else(die("save live"));
+        let count = |key: &'static str| {
+            let db = &db;
+            async move {
+                let n: i64 = sqlx::query_scalar(&crate::sql!(
+                    "SELECT COUNT(*) FROM scrobble_artists WHERE artist_key = ?"
+                ))
+                .bind(key)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap_or_else(die("count"));
+                n
+            }
+        };
+        assert_eq!(count("이문세").await, 4);
+        let s = db.artist_alias_suggestions(uid).await.unwrap_or_else(die("suggestions"));
+        assert_eq!(s.len(), 1);
+        assert_eq!(
+            db.confirm_artist_alias(uid, "Moon Sae Lee", "이문세")
+                .await
+                .unwrap_or_else(die("confirm")),
+            Ok(1)
+        );
+        assert_eq!(db.artist_aliases(uid).await.unwrap_or_else(die("list")).len(), 2);
+        assert_eq!(
+            db.remove_artist_alias(uid, "Lee Moon Sae").await.unwrap_or_else(die("undo")),
+            Some(2)
+        );
+        db.reject_artist_alias(uid, "Somebody", "이문세").await.unwrap_or_else(die("reject"));
+        assert_eq!(count("이문세").await, 3);
+        assert_eq!(
+            db.credited_spelling(uid, "Moon Sae Lee")
+                .await
+                .unwrap_or_else(die("resolve"))
+                .as_deref(),
+            Some("이문세")
+        );
+    }
+
     /// v0.139.0's one-time requeue on Postgres: the cache deletes, the
     /// correlated UPDATE and the marker written in the same transaction.
     #[tokio::test]

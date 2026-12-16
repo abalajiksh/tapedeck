@@ -15943,3 +15943,171 @@ async fn the_old_matchers_misses_are_requeued_once() {
     db.requeue_match_misses_once(&db.pool).await;
     assert_eq!(credit("Lowland Hours").await.as_deref(), Some("album-miss"));
 }
+
+/// #154: one artist under several names. Spellings that share an artist MBID
+/// fold when MusicBrainz lists them as that artist's names — never a wrong
+/// MBID on somebody else's credit — under the name the preference picks; a
+/// spelling with no MBID is only suggested; confirm, reject and undo.
+#[tokio::test]
+async fn artist_aliases_fold_by_mbid_suggest_the_rest_and_undo() {
+    const LEE: &str = "a916f0a8-6210-4e05-ada5-e80216a615f4";
+    const YUJA: &str = "841236a2-176d-4032-a371-b2539f18ddca";
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let mut ts = 1_760_000_000u64;
+    let mut listen = |artist: &str, mbid: Option<&str>, title: &str| {
+        ts += 3_600;
+        let mut p = play(title, artist, ts);
+        p.mbid_artist = mbid.map(|m| vec![m.to_string()]);
+        p
+    };
+    let plays = [
+        listen("이문세", Some(LEE), "Gwanghwamun Yeonga"),
+        listen("이문세", Some(LEE), "Sarang-i Jina-myeon"),
+        listen("이문세", Some(LEE), "Sorinamu"),
+        listen("Lee Moon Sae", Some(LEE), "Yet Again"),
+        listen("Moon Sae Lee", None, "Old Love"),
+        listen("王羽佳", Some(YUJA), "Rach 3"),
+        listen("王羽佳", Some(YUJA), "Gaspard"),
+        // Sent under the English name with no ID: grouped with it by name,
+        // so it does not stop the rename.
+        listen("Yuja Wang", None, "Encore"),
+        // A wrong MBID on somebody else's credit folds nobody.
+        listen("Johann Sebastian Bach", Some(LEE), "Goldberg Aria"),
+    ];
+    for p in &plays {
+        db.save_scrobble(uid, p, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap();
+    }
+    let fixture = |name: &str| -> serde_json::Value {
+        let path = format!("{}/src/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    };
+    let wanted = db.artists_needing_names(10).await.unwrap();
+    assert!(wanted.contains(&LEE.to_string()) && wanted.contains(&YUJA.to_string()), "{wanted:?}");
+    db.store_artist_names(
+        LEE,
+        &crate::musicbrainz::parse_artist_names(&fixture("mb_artist_aliases_lee_moon_sae.json")),
+    )
+    .await
+    .unwrap();
+    db.store_artist_names(
+        YUJA,
+        &crate::musicbrainz::parse_artist_names(&fixture("mb_artist_aliases_yuja_wang.json")),
+    )
+    .await
+    .unwrap();
+    assert!(db.artists_needing_names(10).await.unwrap().is_empty());
+
+    db.group_artist_names(None).await.unwrap();
+    db.apply_artist_aliases(None).await.unwrap();
+    // English by default: Yuja Wang is MusicBrainz's English name; 이문세 has
+    // none, so the spelling played most.
+    assert_eq!(
+        alias_keys(&db).await,
+        [
+            ("johann sebastian bach".into(), "Johann Sebastian Bach".into(), 1),
+            ("moon sae lee".into(), "Moon Sae Lee".into(), 1),
+            ("yuja wang".into(), "Yuja Wang".into(), 3),
+            ("이문세".into(), "이문세".into(), 4),
+        ]
+    );
+    assert_eq!(db.credited_spelling(uid, "Lee Moon Sae").await.unwrap().as_deref(), Some("이문세"));
+    assert_eq!(db.credited_spelling(uid, "王羽佳").await.unwrap().as_deref(), Some("Yuja Wang"));
+    // A second pass changes nothing.
+    assert_eq!(db.group_artist_names(None).await.unwrap(), 0);
+    assert_eq!(db.apply_artist_aliases(None).await.unwrap(), 0);
+
+    // A live listen under an alias lands where it is counted.
+    let p = listen("Lee Moon Sae", Some(LEE), "Live Again");
+    db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+        .await
+        .unwrap();
+    assert!(alias_keys(&db).await.contains(&("이문세".into(), "이문세".into(), 5)));
+
+    // The spelling with no MBID is a suggestion, nothing more.
+    let s = db.artist_alias_suggestions(uid).await.unwrap();
+    assert_eq!(s.len(), 1, "{s:?}");
+    assert_eq!((s[0].alias.as_str(), s[0].canonical.as_str()), ("Moon Sae Lee", "이문세"));
+    assert_eq!(
+        db.confirm_artist_alias(uid, "Moon Sae Lee", "Lee Moon Sae").await.unwrap(),
+        Ok(1),
+        "via the alias"
+    );
+    assert!(db.artist_alias_suggestions(uid).await.unwrap().is_empty());
+    assert!(alias_keys(&db).await.contains(&("이문세".into(), "이문세".into(), 6)));
+    assert_eq!(db.group_artist_names(None).await.unwrap(), 0, "a hand alias is left alone");
+    assert_eq!(
+        db.confirm_artist_alias(uid, "Nobody", "이문세").await.unwrap(),
+        Err(crate::db::aliases::AliasRefusal::NoListens("alias"))
+    );
+    assert_eq!(
+        db.confirm_artist_alias(uid, "이문세", "이문세").await.unwrap(),
+        Err(crate::db::aliases::AliasRefusal::Same)
+    );
+
+    // Undo: what the source sent comes back, and the pair stays apart.
+    assert_eq!(db.remove_artist_alias(uid, "Moon Sae Lee").await.unwrap(), Some(1));
+    assert!(alias_keys(&db).await.contains(&("moon sae lee".into(), "Moon Sae Lee".into(), 1)));
+    assert!(db.artist_alias_suggestions(uid).await.unwrap().is_empty(), "answered");
+    assert_eq!(db.remove_artist_alias(uid, "Lee Moon Sae").await.unwrap(), Some(2));
+    db.group_artist_names(None).await.unwrap();
+    db.apply_artist_aliases(None).await.unwrap();
+    assert!(
+        alias_keys(&db).await.contains(&("lee moon sae".into(), "Lee Moon Sae".into(), 2)),
+        "not folded back"
+    );
+
+    // The original name instead: 王羽佳, and the spelling "Yuja Wang" with it
+    // (MusicBrainz-identified listens carry it now).
+    db.merge_preferences(uid, &serde_json::json!({ "artist_names": "original" })).await.unwrap();
+    db.group_artist_names(Some(uid)).await.unwrap();
+    db.apply_artist_aliases(Some(uid)).await.unwrap();
+    let k = alias_keys(&db).await;
+    assert!(
+        k.contains(&("王羽佳".into(), "王羽佳".into(), 3)) && !k.iter().any(|r| r.0 == "yuja wang"),
+        "{k:?}"
+    );
+    assert_eq!(db.credited_spelling(uid, "Yuja Wang").await.unwrap().as_deref(), Some("王羽佳"));
+
+    // Two spellings with no ID: suggestions. "Not the same" on one.
+    for (artist, title) in [("Wang Yujia", "Etude"), ("Wang, Yuja", "Toccata")] {
+        let p = listen(artist, None, title);
+        db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap();
+    }
+    let pairs = |s: Vec<crate::db::aliases::AliasSuggestion>| {
+        s.into_iter().map(|s| (s.alias, s.canonical)).collect::<Vec<_>>()
+    };
+    let s = pairs(db.artist_alias_suggestions(uid).await.unwrap());
+    assert_eq!(s.len(), 2, "{s:?}");
+    assert!(s.contains(&("Wang Yujia".into(), "王羽佳".into())));
+    db.reject_artist_alias(uid, "Wang, Yuja", "王羽佳").await.unwrap();
+    assert_eq!(
+        pairs(db.artist_alias_suggestions(uid).await.unwrap()),
+        [("Wang Yujia".to_string(), "王羽佳".to_string())]
+    );
+
+    // Answered the other way round — 王羽佳 counted as "Wang Yujia" — the
+    // person's word wins, and the automatic pass does not fight it.
+    assert_eq!(db.confirm_artist_alias(uid, "王羽佳", "Wang Yujia").await.unwrap(), Ok(3));
+    db.group_artist_names(Some(uid)).await.unwrap();
+    db.apply_artist_aliases(Some(uid)).await.unwrap();
+    assert!(
+        alias_keys(&db).await.contains(&("wang yujia".into(), "Wang Yujia".into(), 4)),
+        "{:?}",
+        alias_keys(&db).await
+    );
+    assert_eq!(db.group_artist_names(Some(uid)).await.unwrap(), 0, "settled");
+    assert_eq!(db.apply_artist_aliases(Some(uid)).await.unwrap(), 0);
+    assert_eq!(db.credited_spelling(uid, "王羽佳").await.unwrap().as_deref(), Some("Wang Yujia"));
+}
+
+async fn alias_keys(db: &Database) -> Vec<(String, String, i64)> {
+    sqlx::query_as("SELECT artist_key, MAX(name), COUNT(*) FROM scrobble_artists GROUP BY artist_key ORDER BY artist_key")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap()
+}

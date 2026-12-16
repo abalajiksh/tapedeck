@@ -318,6 +318,25 @@ export interface HistoryFilter extends HistorySourceFilter {
 	before?: number;
 	social?: boolean;
 }
+/** A spelling counted under another artist's name (#154). */
+export interface ArtistAlias {
+	alias: string;
+	canonical: string;
+	/** `musicbrainz`: folded by artist MBID. `user`: you confirmed it. */
+	source: 'musicbrainz' | 'user';
+	mbid?: string | null;
+	created_at: number;
+}
+
+export interface AliasSuggestion {
+	alias: string;
+	alias_listens: number;
+	canonical: string;
+	canonical_listens: number;
+	mbid: string;
+	because: string;
+}
+
 export interface ChainRule {
 	id: number;
 	field: 'media_player' | 'music_service';
@@ -5019,6 +5038,19 @@ class TapedeckAPI {
 
 	// ── Bulk chain reassignment (History) ──
 	/** Chain rules (#155): a player or service files new listens under a chain. */
+	/** Artist aliases and suggestions (#154). */
+	async artistAliases(): Promise<{ aliases: ArtistAlias[]; suggestions: AliasSuggestion[] }> {
+		return this.get('/api/v1/artist-aliases');
+	}
+	async confirmArtistAlias(alias: string, canonical: string): Promise<{ moved: number }> {
+		return this.post('/api/v1/artist-aliases', { alias, canonical });
+	}
+	async rejectArtistAlias(alias: string, canonical: string): Promise<void> {
+		await this.post('/api/v1/artist-aliases/reject', { alias, canonical });
+	}
+	async removeArtistAlias(alias: string): Promise<{ moved: number }> {
+		return this.del(`/api/v1/artist-aliases?${new URLSearchParams({ alias })}`);
+	}
 	async chainRules(): Promise<{ rules: ChainRule[] }> { return this.get('/api/v1/chains/rules'); }
 	async putChainRule(field: 'media_player' | 'music_service', value: string, chain_id: number): Promise<{ id: number }> {
 		return this.post('/api/v1/chains/rules', { field, value, chain_id });

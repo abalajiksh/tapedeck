@@ -9150,6 +9150,127 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/artist-aliases:
+    get:
+      tags:
+      - Maintenance
+      summary: Your artist aliases, and suggestions.
+      description: |-
+        Session-only. Spellings that share a MusicBrainz artist ID are folded
+        automatically — but only spellings MusicBrainz lists as one of that
+        artist's names. A spelling with no ID is folded only once you confirm it.
+        Which name is shown is the `artist_names` preference.
+      operationId: list_artist_aliases
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtistAliases'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Maintenance
+      summary: Count one spelling's listens under another artist.
+      description: |-
+        Session-only. Both must be artists in your history. Nothing in the
+        listens themselves changes — what each source sent is kept, which is how
+        an alias is undone. **400** for one artist given twice; **404** when
+        either has no listens.
+      operationId: confirm_artist_alias
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AliasPair'
+        required: true
+      responses:
+        '200':
+          description: Folded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AliasMoved'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: One of them has no listens.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    delete:
+      tags:
+      - Maintenance
+      summary: Undo an alias.
+      description: |-
+        Session-only. Every listen whose source sent that spelling is credited
+        under it again, and the pair is recorded as "not the same", so the
+        automatic pass does not fold it back.
+      operationId: remove_artist_alias
+      parameters:
+      - name: alias
+        in: query
+        description: The alias to undo, as listed.
+        required: true
+        schema:
+          type: string
+          example: Nina Simone
+      responses:
+        '200':
+          description: Undone.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AliasMoved'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such alias.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/artist-aliases/reject:
+    post:
+      tags:
+      - Maintenance
+      summary: Answer a suggestion "not the same artist".
+      description: |-
+        Session-only. The pair is never suggested, or folded by MusicBrainz ID,
+        again.
+      operationId: reject_artist_alias
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AliasPair'
+        required: true
+      responses:
+        '200':
+          description: Recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
   /api/v1/now-playing/chain:
     post:
       tags:
@@ -16633,6 +16754,67 @@ components:
           items:
             $ref: '#/components/schemas/PhysicalTrack'
           description: A CD is one side, a double LP four.
+    AliasMoved:
+      type: object
+      required:
+      - moved
+      properties:
+        moved:
+          type: integer
+          format: int64
+          description: Artist credits moved (or, on undo, moved back).
+          example: 128
+          minimum: 0
+    AliasPair:
+      type: object
+      description: Two spellings of one artist.
+      required:
+      - alias
+      - canonical
+      properties:
+        alias:
+          type: string
+          description: The spelling to fold away.
+          example: Nina Simone
+        canonical:
+          type: string
+          description: The artist to count its listens under.
+          example: Canonical
+      additionalProperties: false
+    AliasSuggestion:
+      type: object
+      description: |-
+        A spelling with no MusicBrainz ID that MusicBrainz lists as a name of an
+        artist you have.
+      required:
+      - alias
+      - alias_listens
+      - canonical
+      - canonical_listens
+      - mbid
+      - because
+      properties:
+        alias:
+          type: string
+          example: Nina Simone
+        alias_listens:
+          type: integer
+          format: int64
+          example: 128
+        canonical:
+          type: string
+          example: Canonical
+        canonical_listens:
+          type: integer
+          format: int64
+          example: 128
+        mbid:
+          type: string
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        because:
+          type: string
+          description: Why, in a sentence.
+          example: Nothing new since the last run.
     AmaiConfigured:
       type: object
       description: Whether the sidecar is configured now.
@@ -17206,6 +17388,54 @@ components:
         held:
           type: boolean
           example: true
+    ArtistAlias:
+      type: object
+      description: One alias, as the Sanitiser lists it.
+      required:
+      - alias
+      - canonical
+      - source
+      - created_at
+      properties:
+        alias:
+          type: string
+          description: The spelling folded away.
+          example: Nina Simone
+        canonical:
+          type: string
+          description: The name its listens are counted under.
+          example: Canonical
+        source:
+          type: string
+          description: '`musicbrainz` (folded by artist MBID) or `user` (confirmed by hand).'
+          example: navidrome
+        mbid:
+          type:
+          - string
+          - 'null'
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        created_at:
+          type: integer
+          format: int64
+          example: 1765520716
+    ArtistAliases:
+      type: object
+      required:
+      - aliases
+      - suggestions
+      properties:
+        aliases:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArtistAlias'
+          description: Spellings counted under another name.
+        suggestions:
+          type: array
+          items:
+            $ref: '#/components/schemas/AliasSuggestion'
+          description: |-
+            Spellings with no MusicBrainz ID that MusicBrainz lists as a name of
+            an artist you have. Nothing happens until you answer.
     ArtistContext:
       type: object
       required:
@@ -29146,6 +29376,11 @@ components:
           description: 'Who a classical listen is filed under when MusicBrainz names both the performers and the work''s composer: `performer` (the default) or `composer`. Only reorders who is credited; changing it re-files the MusicBrainz-credited listens in the background.'
           example: performer
           pattern: ^(performer|composer)$
+        artist_names:
+          type: string
+          description: 'Which name an artist known by several is shown under (#154): `english` (the default — MusicBrainz''s English name, else the spelling you played most) or `original` (MusicBrainz''s own name, e.g. 이문세). Changing it re-files those credits in the background.'
+          example: english
+          pattern: ^(english|original)$
         split_classical:
           type: boolean
           description: Keep classical out of Top Charts and rank it in the Classical tab instead. `true` when unset. Statistics, Dashboard and Reports always count everything.

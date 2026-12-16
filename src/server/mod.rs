@@ -1,5 +1,6 @@
 mod admin;
 pub mod amai;
+mod artist_aliases;
 pub(crate) mod artwork;
 pub mod auth;
 pub mod chains;
@@ -215,6 +216,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         amai::Api::openapi(),
         crate_shelf::Api::openapi(),
         ops::Api::openapi(),
+        artist_aliases::Api::openapi(),
         deck::Api::openapi(),
         delete_last::Api::openapi(),
         feedback::Api::openapi(),
@@ -263,6 +265,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(ratings::create_ratings_router())
         .merge(metrics::create_metrics_router())
         .merge(ops::create_ops_router())
+        .merge(artist_aliases::create_artist_aliases_router())
         .merge(deck::create_deck_router())
         .merge(delete_last::create_delete_last_router())
         .merge(feedback::create_feedback_router())

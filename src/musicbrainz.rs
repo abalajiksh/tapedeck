@@ -2135,6 +2135,93 @@ pub fn parse_work_facts(v: &serde_json::Value) -> WorkFacts {
 }
 
 /// An artist lookup (no `inc`): type, gender, country and life span.
+/// Every name MusicBrainz knows an artist by: its own, its sort name, and its
+/// aliases — 이문세's "Lee Moon Sae", 王羽佳's "Yuja Wang" (Tapedeck #154).
+///
+/// Read for two things only: whether a spelling on a listen is really this
+/// artist (an MBID on a credit is not proof — see `unify_artist_spellings`),
+/// and which of the names to show.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ArtistNames {
+    pub name: String,
+    #[serde(default)]
+    pub sort_name: String,
+    #[serde(default)]
+    pub aliases: Vec<ArtistAlias>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ArtistAlias {
+    pub name: String,
+    #[serde(default)]
+    pub locale: Option<String>,
+    #[serde(default)]
+    pub primary: bool,
+    /// `Artist name`, `Legal name`, `Search hint`…
+    #[serde(default)]
+    pub kind: Option<String>,
+}
+
+impl ArtistNames {
+    /// The English name: the alias MusicBrainz marks primary for an `en`
+    /// locale. None when it has none (이문세's aliases carry no locale) — the
+    /// caller falls back to the spelling played most.
+    pub fn english(&self) -> Option<&str> {
+        self.aliases
+            .iter()
+            .filter(|a| a.primary)
+            .find(|a| a.locale.as_deref().is_some_and(|l| l == "en" || l.starts_with("en_")))
+            .map(|a| a.name.as_str())
+            .filter(|n| !n.trim().is_empty())
+    }
+
+    /// Every spelling, the sort name turned round too ("Lee, Moon Sae" →
+    /// "Moon Sae Lee").
+    pub fn spellings(&self) -> Vec<String> {
+        let mut out = vec![self.name.clone()];
+        if !self.sort_name.trim().is_empty() {
+            out.push(self.sort_name.clone());
+            if let Some((last, first)) = self.sort_name.split_once(", ") {
+                out.push(format!("{first} {last}"));
+            }
+        }
+        out.extend(self.aliases.iter().map(|a| a.name.clone()));
+        out.retain(|n| !n.trim().is_empty());
+        out
+    }
+
+    /// Is `spelling` one of this artist's names? Spacing, case, punctuation
+    /// and diacritics aside ("Wang Yujia" is "Wáng Yǔjiā"), never a guess
+    /// beyond what MusicBrainz lists — no romaniser: "Lee Moon Sae" is not
+    /// Revised Romanisation, which would say "I Mun-se". (`db::aliases`
+    /// reads the stored spellings the same way.)
+    #[cfg(test)]
+    pub fn knows(&self, spelling: &str) -> bool {
+        self.spellings().iter().any(|n| crate::db::artist_matches(n, spelling))
+    }
+}
+
+/// An artist lookup with `inc=aliases`.
+pub fn parse_artist_names(v: &serde_json::Value) -> ArtistNames {
+    ArtistNames {
+        name: v["name"].as_str().unwrap_or("").to_string(),
+        sort_name: v["sort-name"].as_str().unwrap_or("").to_string(),
+        aliases: v["aliases"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| {
+                Some(ArtistAlias {
+                    name: a["name"].as_str()?.to_string(),
+                    locale: a["locale"].as_str().map(str::to_string),
+                    primary: a["primary"].as_bool().unwrap_or(false),
+                    kind: a["type"].as_str().map(str::to_string),
+                })
+            })
+            .collect(),
+    }
+}
+
 pub fn parse_artist_dates(v: &serde_json::Value) -> ArtistDates {
     let span = &v["life-span"];
     ArtistDates {
@@ -2333,6 +2420,27 @@ impl MusicBrainzClient {
         }
         let v = self.facts_api(&format!("artist/{mbid}?fmt=json"), parse_artist_dates).await?;
         self.facts_store("artist", mbid, &v).await;
+        Ok(Fetched::Asked(v))
+    }
+
+    /// An artist's names and aliases (#154). Cache, then mirror, then API.
+    pub async fn artist_names(&self, mbid: &str, allow_api: bool) -> Result<Fetched<ArtistNames>> {
+        if let Some(v) = self.facts_cached("names", mbid).await {
+            return Ok(Fetched::Known(v));
+        }
+        if let Some(pool) = &self.postgres_pool {
+            if let Ok(v) = mirror_artist_names(pool, mbid).await {
+                self.facts_store("names", mbid, &v).await;
+                return Ok(Fetched::Known(v));
+            }
+        }
+        if !allow_api {
+            return Ok(Fetched::Unasked);
+        }
+        let v = self
+            .facts_api(&format!("artist/{mbid}?inc=aliases&fmt=json"), parse_artist_names)
+            .await?;
+        self.facts_store("names", mbid, &v).await;
         Ok(Fetched::Asked(v))
     }
 
@@ -2703,6 +2811,37 @@ async fn mirror_artist_dates(pool: &Pool<Postgres>, mbid: &str) -> Result<Artist
     })
 }
 
+// The dump's `artist_alias` (name, locale, primary_for_locale, type). Not
+// exercised by a test here — there is no mirror in CI — so a failure falls
+// through to the API like every other mirror read.
+async fn mirror_artist_names(pool: &Pool<Postgres>, mbid: &str) -> Result<ArtistNames> {
+    let row: Option<(String, String)> = sqlx::query_as(&crate::sql!(
+        "SELECT a.name, a.sort_name FROM artist a WHERE a.gid = $1::uuid"
+    ))
+    .bind(mbid)
+    .fetch_optional(pool)
+    .await?;
+    let Some((name, sort_name)) = row else { return Ok(ArtistNames::default()) };
+    let aliases: Vec<(String, Option<String>, bool, Option<String>)> =
+        sqlx::query_as(&crate::sql!(
+            "SELECT aa.name, aa.locale, aa.primary_for_locale, t.name
+           FROM artist_alias aa JOIN artist a ON a.id = aa.artist
+           LEFT JOIN artist_alias_type t ON t.id = aa.type
+          WHERE a.gid = $1::uuid"
+        ))
+        .bind(mbid)
+        .fetch_all(pool)
+        .await?;
+    Ok(ArtistNames {
+        name,
+        sort_name,
+        aliases: aliases
+            .into_iter()
+            .map(|(name, locale, primary, kind)| ArtistAlias { name, locale, primary, kind })
+            .collect(),
+    })
+}
+
 async fn mirror_release_facts(pool: &Pool<Postgres>, mbid: &str) -> Result<ReleaseFacts> {
     #[allow(clippy::type_complexity)]
     let row: Option<(String, String, String, Option<String>, String, String, i64, i64)> =
@@ -2850,6 +2989,23 @@ mod facts_parse_tests {
         let f = parse_recording_facts(&fixture("mb_recording_hahn_mendelssohn.json"));
         let wolff = f.performers.iter().find(|p| p.name == "Hugh Wolff").unwrap();
         assert_eq!(wolff.country.as_deref(), Some("US"));
+    }
+
+    #[test]
+    fn artist_names_read_aliases_and_the_english_one() {
+        // Captured 2026-12-16 from /ws/2/artist/<mbid>?inc=aliases (#154).
+        let yuja = parse_artist_names(&fixture("mb_artist_aliases_yuja_wang.json"));
+        assert_eq!(yuja.name, "王羽佳");
+        assert_eq!(yuja.english(), Some("Yuja Wang"));
+        assert!(yuja.knows("Yuja Wang") && yuja.knows("yuja  wang") && yuja.knows("Wang Yujia"));
+        assert!(yuja.knows("Wang, Yuja"), "the sort name");
+        assert!(!yuja.knows("Yuja"), "never a part of a name");
+
+        let lee = parse_artist_names(&fixture("mb_artist_aliases_lee_moon_sae.json"));
+        assert_eq!(lee.name, "이문세");
+        assert_eq!(lee.english(), None, "no alias carries a locale: fall back to the most played");
+        assert!(lee.knows("Lee Moon Sae") && lee.knows("Moon Sae Lee") && lee.knows("이문세"));
+        assert!(!lee.knows("I Mun-se"), "no romaniser");
     }
 
     #[test]
