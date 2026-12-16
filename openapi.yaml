@@ -3143,6 +3143,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
       security:
@@ -3186,6 +3188,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
       security:
       - apiToken:
         - read
@@ -4241,6 +4245,75 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: No report for that period — an offset past the end of the himixdown, or an instance with nothing in it yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+  /api/v1/reports/mixdown/data:
+    get:
+      tags:
+      - Statistics
+      summary: The facts a custom Mixdown can bind to.
+      description: |-
+        Scope: `read` *(since v0.139.0)*.
+
+        One report period as a flat list of named, typed values, the contract
+        for user-made Mixdown templates (#84). A template's layers name
+        bindings (`top_artist.name`, `period.plays`, `top_album.image`) and the
+        player fills them in. Tapedeck renders no custom template: drawing one
+        is the client's job (Starling). The vocabulary (scene, beat, cue, layer,
+        keyframe, easing, transition, binding) is in the docs under Reference.
+
+        Each binding has a `kind` saying how to show it: `text`, `count`,
+        `hours` (with `floor` true when some listens had no known length; say
+        "at least"), `time` (unix seconds), `colour`, `image` (a
+        web URL or a path on this server; draw a fallback under it), `series`
+        (with `labels`) or `list`. A fact the period does not have is **absent**,
+        never zero or empty. Like the mixdown, it computes nothing: every value
+        comes from `GET /api/v1/reports` for the same `unit` and `offset`. Not
+        scoped by service or player.
+      operationId: report_mixdown_data
+      parameters:
+      - name: unit
+        in: query
+        description: '`week`, `month` (default) or `year`.'
+        required: false
+        schema:
+          type: string
+          default: month
+          pattern: ^(week|month|year)$
+        example: month
+      - name: offset
+        in: query
+        description: How many periods back from the newest, matching the Reports stepper.
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+        example: 0
+      responses:
+        '200':
+          description: The bindings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MixdownData'
+        '400':
+          description: An unsupported unit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No report for that period.
           content:
             application/json:
               schema:
@@ -16145,6 +16218,10 @@ components:
         value:
           type: string
           example: Value
+        label:
+          type: string
+          description: What to call it on screen.
+          example: Living room
         rank:
           type: integer
           format: int32
@@ -27013,6 +27090,55 @@ components:
             fonts cannot draw. The video may then show boxes for it; a browser,
             which has its own fonts, usually will not.
           example: true
+    MixdownBinding:
+      type: object
+      description: One value a template can use.
+      required:
+      - key
+      - kind
+      - value
+      - about
+      properties:
+        key:
+          type: string
+          example: top_artist.name
+        kind:
+          $ref: '#/components/schemas/MixdownBindingKind'
+        value:
+          type: object
+        labels:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+            example: Living room
+          description: 'For a `series`: what each number is.'
+          example:
+          - Living room
+        floor:
+          type: boolean
+          description: |-
+            True when the figure is a lower bound: hours while some listens had
+            no known length. Say "at least".
+          example: true
+        about:
+          type: string
+          description: What it is.
+          example: About
+    MixdownBindingKind:
+      type: string
+      description: How a binding's value is shown.
+      enum:
+      - text
+      - count
+      - hours
+      - time
+      - colour
+      - image
+      - series
+      - list
+      example: text
     MixdownClip:
       type: object
       description: |-
@@ -27066,6 +27192,27 @@ components:
           format: int32
           example: 245000
           minimum: 0
+    MixdownData:
+      type: object
+      description: What a Mixdown template can bind to, for one period.
+      required:
+      - version
+      - key
+      - bindings
+      properties:
+        version:
+          type: integer
+          format: int32
+          description: Moves when a binding is added; a key once published keeps its meaning.
+          example: 1
+          minimum: 0
+        key:
+          type: string
+          example: 2026-08
+        bindings:
+          type: array
+          items:
+            $ref: '#/components/schemas/MixdownBinding'
     MixdownEase:
       type: string
       description: |-
@@ -34360,6 +34507,14 @@ components:
             The language most of its listens are in, as a name; null when none
             has one. What names a kind of session on the overview.
           example: Tamil
+        main_artist:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The artist with the most listens in it (primary credit). Tells two
+            kinds of session with the same time and mode apart.
+          example: Main artist
         shape:
           $ref: '#/components/schemas/Shape'
         attention:

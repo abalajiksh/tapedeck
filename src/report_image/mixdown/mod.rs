@@ -20,6 +20,7 @@
 //! `tiny-skia` took 93 ms. Flat shapes and text are cheaper to draw again than
 //! bitmaps are to move.
 
+pub mod bindings;
 mod scenes;
 mod styles;
 pub mod timeline;
