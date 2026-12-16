@@ -44,6 +44,7 @@ mod report_video;
 mod rockbox;
 mod romanize;
 mod server;
+mod session_stats;
 mod sinks;
 mod sittings;
 mod sources;

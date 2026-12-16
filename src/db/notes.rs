@@ -488,9 +488,16 @@ impl Database {
         let clients = (!clients.is_empty())
             .then(|| clients.into_iter().map(|(c, _)| c).take(6).collect::<Vec<_>>().join("; "));
 
+        // `updated_at` always moves forward, by a second at least: the
+        // statistics worker (`db::session_stats`) compares it for equality to
+        // tell a changed sitting, and two recomputes within one second must
+        // not look like one.
+        let now = Self::now_secs();
         sqlx::query(&crate::sql!(
             "UPDATE sessions SET started_at = ?, ended_at = ?, track_count = ?,
-                    total_duration = ?, avg_quality_score = ?, updated_at = ?, clients = ?
+                    total_duration = ?, avg_quality_score = ?,
+                    updated_at = CASE WHEN COALESCE(updated_at, 0) >= ? THEN COALESCE(updated_at, 0) + 1 ELSE ? END,
+                    clients = ?
              WHERE id = ?"
         ))
         .bind(started.unwrap_or(0))
@@ -498,7 +505,8 @@ impl Database {
         .bind(count)
         .bind(total.unwrap_or(0))
         .bind(avg)
-        .bind(Self::now_secs())
+        .bind(now)
+        .bind(now)
         .bind(clients)
         .bind(session_id)
         .execute(&mut *conn)

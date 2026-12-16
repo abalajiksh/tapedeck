@@ -296,6 +296,20 @@ the aggregates. This is the unit a person actually remembers listening in.",
             ),
         },
         ToolDef {
+            name: "session_stats",
+            title: "Session statistics",
+            description: "Statistics for one sitting (an id from `listening_sessions`): shape \
+and timing, repeats and album runs, diversity, how it compares with the user's own history \
+before it, gear, and fixable metadata, plus up to five template headlines. Every share \
+carries its population (`population`, `k`, `n`, `coverage`); a statistic whose minimum sample \
+is not met is `suppressed` with a `reason` — say so rather than guess. Genre statistics are \
+artist-level, not track-level. Skips are counted apart and say nothing about why. `ready` \
+is false for a sitting that has not settled yet.",
+            scope: scopes::LISTENING_READ,
+            read_only: true,
+            schema: obj(vec![("session_id", int_arg("The session's id"))], &["session_id"]),
+        },
+        ToolDef {
             name: "skips",
             title: "Skipped tracks",
             description: "Tracks they started and bailed out of, newest first, with **what was \
@@ -1039,6 +1053,18 @@ pub async fn call(
             };
             handler_json(
                 crate::server::sessions::list_sessions(st(), read(), Query(q))
+                    .await
+                    .into_response(),
+            )
+            .await?
+        }
+
+        "session_stats" => {
+            let id = arg_i64(args, "session_id").ok_or_else(|| {
+                ToolFailure::Execution("'session_id' is required and must be a number".into())
+            })?;
+            handler_json(
+                crate::server::sessions::session_stats(st(), read(), Path(id))
                     .await
                     .into_response(),
             )

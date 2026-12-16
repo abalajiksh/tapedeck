@@ -1,0 +1,703 @@
+//! Storage and the background worker for per-session statistics
+//! (`crate::session_stats`).
+//!
+//! No write path calls into this. The settler bumps `sessions.updated_at`
+//! whenever it changes a sitting; a sitting is due for statistics when it has
+//! none, or they are older than that, or from an older `STATS_VERSION` — and
+//! its last listen is a gap in the past, so it has settled. The worker walks
+//! each user's due sittings oldest first over their whole history held in
+//! memory, so every baseline is strictly prior. That makes the first run the
+//! chronological backfill, and every later run the same code.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use base64::Engine as _;
+use serde::Serialize;
+use tracing::{debug, info, warn};
+use utoipa::ToSchema;
+
+use super::Database;
+use crate::session_stats::{
+    self as ss, Baseline, Computed, HeadlinePrefs, Listen, PastVec, Positions, SessionCtx,
+    SessionStats, Skip, Standing,
+};
+
+/// How often the worker looks for sittings that have settled.
+const STATS_TICK: std::time::Duration = std::time::Duration::from_secs(300);
+/// Wait this long after startup before the first pass: the settler and the
+/// engine come first.
+const STATS_START_DELAY: std::time::Duration = std::time::Duration::from_secs(45);
+/// Sittings computed per pass per user. A pass holds the user's history in
+/// memory once, so a larger batch is cheaper per sitting; this bounds how
+/// long one user's backfill holds the CPU before others get a turn.
+const STATS_BATCH: i64 = 600;
+/// Rows written per transaction.
+const WRITE_CHUNK: usize = 100;
+pub const BASELINE_DAYS_PREF: &str = "session_baseline_days";
+pub const HEADLINES_PREF: &str = "session_headlines";
+
+/// A fixable flag on a sitting, as stored.
+#[derive(Debug, Clone, Serialize, ToSchema, PartialEq)]
+pub struct HygieneRow {
+    #[schema(example = "split_artist")]
+    pub kind: String,
+    #[schema(value_type = Object)]
+    pub subject: serde_json::Value,
+    /// Unix seconds; null while open.
+    pub resolved_at: Option<i64>,
+}
+
+/// One sitting's stored statistics.
+pub struct StoredStats {
+    pub stats: SessionStats,
+    pub computed_at: i64,
+    pub started_at: i64,
+}
+
+/// A sitting due for statistics: id, started_at, ended_at, updated_at.
+pub type Due = (i64, i64, i64, i64);
+
+/// One user's history, as the statistics read it.
+pub struct History {
+    pub listens: Vec<Listen>,
+    pub skips: Vec<Skip>,
+}
+
+fn parse_genres(s: Option<String>) -> Vec<String> {
+    let Some(s) = s.filter(|s| !s.trim().is_empty()) else { return Vec::new() };
+    let v: Vec<String> = serde_json::from_str::<Vec<String>>(&s).unwrap_or_else(|_| {
+        s.split([';', ',']).map(|g| g.trim().to_string()).filter(|g| !g.is_empty()).collect()
+    });
+    let mut out: Vec<String> = v.into_iter().map(|g| g.trim().to_lowercase()).collect();
+    out.dedup();
+    out
+}
+
+fn nonempty(s: Option<String>) -> Option<String> {
+    s.map(|x| x.trim().to_string()).filter(|x| !x.is_empty())
+}
+
+impl Database {
+    /// The trailing window, in days, the user's sittings are compared with.
+    pub async fn session_baseline_days(&self, user_id: i64) -> i64 {
+        self.get_preferences(user_id)
+            .await
+            .ok()
+            .and_then(|p| p.get(BASELINE_DAYS_PREF).and_then(|v| v.as_i64()))
+            .filter(|d| (1..=3650).contains(d))
+            .unwrap_or(30)
+    }
+
+    /// The reader's headline pins and hides (item 25).
+    pub async fn headline_prefs(&self, user_id: i64) -> HeadlinePrefs {
+        self.get_preferences(user_id)
+            .await
+            .ok()
+            .and_then(|p| p.get(HEADLINES_PREF).cloned())
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default()
+    }
+
+    /// Users with a sitting whose statistics are missing or out of date.
+    /// Settledness is checked per user afterwards, against their own gap.
+    pub async fn users_with_stale_session_stats(&self) -> Result<Vec<i64>, sqlx::Error> {
+        let rows: Vec<(i64,)> = sqlx::query_as(&crate::sql!(
+            "SELECT DISTINCT s.user_id FROM sessions s
+               LEFT JOIN session_stats st ON st.session_id = s.id
+              WHERE st.session_id IS NULL
+                 OR st.session_updated_at <> COALESCE(s.updated_at, 0)
+                 OR st.stats_version < ?
+              ORDER BY s.user_id"
+        ))
+        .bind(ss::STATS_VERSION)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(|r| r.0).collect())
+    }
+
+    /// This user's settled sittings due for statistics, oldest first:
+    /// `(id, started_at, ended_at, updated_at)`.
+    pub async fn stale_sessions(
+        &self,
+        user_id: i64,
+        settled_before: i64,
+        limit: i64,
+    ) -> Result<Vec<Due>, sqlx::Error> {
+        sqlx::query_as(&crate::sql!(
+            "SELECT s.id, s.started_at, COALESCE(s.ended_at, s.started_at), COALESCE(s.updated_at, 0)
+               FROM sessions s
+               LEFT JOIN session_stats st ON st.session_id = s.id
+              WHERE s.user_id = ?
+                AND COALESCE(s.ended_at, s.started_at) < ?
+                AND (st.session_id IS NULL
+                     OR st.session_updated_at <> COALESCE(s.updated_at, 0)
+                     OR st.stats_version < ?)
+              ORDER BY s.started_at, s.id
+              LIMIT ?"
+        ))
+        .bind(user_id)
+        .bind(settled_before)
+        .bind(ss::STATS_VERSION)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Every listen and skip this user has, oldest first, with what the
+    /// statistics read. Listens and skips come apart: skips are never
+    /// counted, and only the skip statistics read them.
+    pub async fn session_stats_history(&self, user_id: i64) -> Result<History, sqlx::Error> {
+        type Row = (
+            i64,
+            i64,
+            Option<i64>,
+            String,
+            String,
+            Option<String>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+            Option<String>,
+            Option<String>,
+        );
+        let rows: Vec<Row> = sqlx::query_as(&crate::sql!(
+            "SELECT id, timestamp, session_id, artist, title, album, duration, listened_ms,
+                    track_number, language, language_source, genres, release_year,
+                    mbid_recording, mbid_release
+               FROM scrobbles
+              WHERE user_id = ? AND skipped = FALSE
+              ORDER BY timestamp, id"
+        ))
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
+        type Gear = (
+            i64,
+            Option<String>,
+            Option<i64>,
+            Option<i64>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+            Option<i64>,
+            Option<bool>,
+            Option<bool>,
+            Option<String>,
+            Option<f64>,
+            Option<String>,
+        );
+        let gear: Vec<Gear> = sqlx::query_as(&crate::sql!(
+            "SELECT id, isrc, chain_id, chain_variant_id, submission_client, music_service,
+                    codec, bit_depth, sample_rate, is_lossless, is_transcoded,
+                    transcode_reason, quality_score, joint_session_id
+               FROM scrobbles
+              WHERE user_id = ? AND skipped = FALSE"
+        ))
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut gear: HashMap<i64, Gear> = gear.into_iter().map(|g| (g.0, g)).collect();
+        let credited: Vec<(i64, String, String)> = sqlx::query_as(&crate::sql!(
+            "SELECT sa.scrobble_id, sa.artist_key, sa.name
+               FROM scrobble_artists sa JOIN scrobbles s ON s.id = sa.scrobble_id
+              WHERE s.user_id = ? AND s.skipped = FALSE
+              ORDER BY sa.scrobble_id, sa.position"
+        ))
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut artists: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+        for (id, k, name) in credited {
+            artists.entry(id).or_default().push((k, name));
+        }
+        let listens = rows
+            .into_iter()
+            .map(|r| {
+                let g = gear.remove(&r.0);
+                let language = match r.10.as_deref() {
+                    Some("default") => None,
+                    _ => nonempty(r.9).map(|l| l.to_lowercase()),
+                };
+                let mut l = Listen {
+                    id: r.0,
+                    ts: r.1,
+                    session_id: r.2,
+                    artists: artists.remove(&r.0).unwrap_or_default(),
+                    artist: r.3,
+                    title: r.4,
+                    album: nonempty(r.5),
+                    duration: r.6.filter(|d| *d > 0),
+                    listened_ms: r.7.filter(|m| *m > 0),
+                    track_number: r.8.filter(|t| *t > 0),
+                    language,
+                    genres: parse_genres(r.11),
+                    year: r.12,
+                    mbid_recording: nonempty(r.13),
+                    mbid_release: nonempty(r.14),
+                    ..Default::default()
+                };
+                if let Some(g) = g {
+                    l.isrc = nonempty(g.1);
+                    l.chain_id = g.2;
+                    l.chain_variant_id = g.3;
+                    l.client = nonempty(g.4);
+                    l.service = nonempty(g.5);
+                    l.codec = nonempty(g.6);
+                    l.bit_depth = g.7;
+                    l.sample_rate = g.8;
+                    l.is_lossless = g.9;
+                    l.is_transcoded = g.10;
+                    l.transcode_reason = nonempty(g.11);
+                    l.quality_score = g.12;
+                    l.joint = g.13.is_some_and(|j| !j.is_empty());
+                }
+                if l.artists.is_empty() {
+                    l.artists = vec![(super::normalise_artist(&l.artist), l.artist.clone())];
+                }
+                l
+            })
+            .collect();
+        let skips: Vec<(i64, Option<i64>, String, Option<String>)> = sqlx::query_as(&crate::sql!(
+            "SELECT timestamp, listened_ms, title, album FROM scrobbles
+              WHERE user_id = ? AND skipped = TRUE
+              ORDER BY timestamp, id"
+        ))
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let skips = skips
+            .into_iter()
+            .map(|(ts, ms, title, album)| Skip {
+                ts,
+                listened_ms: ms,
+                title,
+                release: nonempty(album),
+            })
+            .collect();
+        Ok(History { listens, skips })
+    }
+
+    /// The vectors of sittings already computed (n ≥ 8), oldest first.
+    async fn past_vectors(&self, user_id: i64) -> Result<Vec<PastVec>, sqlx::Error> {
+        let rows: Vec<(i64, i64, Option<String>)> = sqlx::query_as(&crate::sql!(
+            "SELECT session_id, started_at, feature_vec FROM session_stats
+              WHERE user_id = ? AND n >= 8 AND stats_version = ?
+              ORDER BY started_at, session_id"
+        ))
+        .bind(user_id)
+        .bind(ss::STATS_VERSION)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, t, v)| {
+                Some(PastVec { started_at: t, session_id: id, vec: decode_vec(&v?)? })
+            })
+            .collect())
+    }
+
+    /// Write computed statistics and their hygiene flags. A flag someone
+    /// resolved stays resolved.
+    pub async fn store_session_stats(
+        &self,
+        user_id: i64,
+        rows: &[(Due, Computed)],
+    ) -> Result<(), sqlx::Error> {
+        let now = chrono::Utc::now().timestamp();
+        for chunk in rows.chunks(WRITE_CHUNK) {
+            let mut tx = super::begin_write(&self.pool).await?;
+            for ((sid, started_at, _, updated_at), c) in chunk {
+                // The sitting may have been merged away since it was read.
+                let alive: Option<(i64,)> = sqlx::query_as(&crate::sql!(
+                    "SELECT id FROM sessions WHERE id = ? AND user_id = ?"
+                ))
+                .bind(sid)
+                .bind(user_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if alive.is_none() {
+                    continue;
+                }
+                let s = &c.stats;
+                let eff_artist = s
+                    .flow
+                    .entropy
+                    .iter()
+                    .find(|e| e.feature == "artist")
+                    .and_then(|e| e.effective.get());
+                let stats = serde_json::to_string(s).unwrap_or_else(|_| "{}".into());
+                let heads = serde_json::to_string(&s.headlines).unwrap_or_else(|_| "[]".into());
+                let vec = encode_vec(&c.feature_vec);
+                sqlx::query(&crate::sql!(
+                    "INSERT INTO session_stats (session_id, user_id, stats_version, computed_at,
+                         session_updated_at, started_at, n, wall_time_s, play_time_s, continuity, typicality_a,
+                         hour_typicality, skip_rate, album_mode, mode, eff_artist,
+                         deep_cut_index, first_listen_share, anchor_count, stats, headlines,
+                         feature_vec)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     ON CONFLICT (session_id) DO UPDATE SET
+                         stats_version = excluded.stats_version,
+                         computed_at = excluded.computed_at,
+                         session_updated_at = excluded.session_updated_at,
+                         started_at = excluded.started_at,
+                         n = excluded.n,
+                         wall_time_s = excluded.wall_time_s,
+                         play_time_s = excluded.play_time_s,
+                         continuity = excluded.continuity,
+                         typicality_a = excluded.typicality_a,
+                         hour_typicality = excluded.hour_typicality,
+                         skip_rate = excluded.skip_rate,
+                         album_mode = excluded.album_mode,
+                         mode = excluded.mode,
+                         eff_artist = excluded.eff_artist,
+                         deep_cut_index = excluded.deep_cut_index,
+                         first_listen_share = excluded.first_listen_share,
+                         anchor_count = excluded.anchor_count,
+                         stats = excluded.stats,
+                         headlines = excluded.headlines,
+                         feature_vec = excluded.feature_vec"
+                ))
+                .bind(sid)
+                .bind(user_id)
+                .bind(ss::STATS_VERSION)
+                .bind(now)
+                .bind(updated_at)
+                .bind(started_at)
+                .bind(s.n as i64)
+                .bind(s.shape.wall_time_s)
+                .bind(s.shape.play_time_s.get().map(|v| v as i64))
+                .bind(s.shape.continuity.get())
+                .bind(s.contrast.typicality_a.get())
+                .bind(s.shape.hour_typicality.get())
+                .bind(s.attention.skip_rate.get())
+                .bind(s.attention.album_mode.as_deref())
+                .bind(s.mode.as_deref())
+                .bind(eff_artist)
+                .bind(s.contrast.deep_cut_index.get())
+                .bind(s.contrast.first_listen_share.get())
+                .bind(s.attention.anchor.as_ref().map(|a| a.count as i64))
+                .bind(stats)
+                .bind(heads)
+                .bind(vec)
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query(&crate::sql!(
+                    "DELETE FROM session_hygiene WHERE session_id = ? AND resolved_at IS NULL"
+                ))
+                .bind(sid)
+                .execute(&mut *tx)
+                .await?;
+                for f in &s.hygiene.flags {
+                    sqlx::query(&crate::sql!(
+                        "INSERT INTO session_hygiene (session_id, kind, subject) VALUES (?, ?, ?)
+                         ON CONFLICT (session_id, kind, subject) DO NOTHING"
+                    ))
+                    .bind(sid)
+                    .bind(&f.kind)
+                    .bind(f.subject.to_string())
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+            tx.commit().await?;
+        }
+        Ok(())
+    }
+
+    /// Statistics are stale for every sitting of this user: the next pass
+    /// recomputes them (after a change of trailing window).
+    pub async fn mark_session_stats_stale(&self, user_id: i64) -> Result<(), sqlx::Error> {
+        sqlx::query(&crate::sql!("UPDATE session_stats SET stats_version = 0 WHERE user_id = ?"))
+            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// One sitting's statistics, if computed and current.
+    pub async fn session_stats_of(
+        &self,
+        user_id: i64,
+        session_id: i64,
+    ) -> Result<Option<StoredStats>, sqlx::Error> {
+        let row: Option<(String, i64, i64)> = sqlx::query_as(&crate::sql!(
+            "SELECT stats, computed_at, started_at FROM session_stats
+              WHERE session_id = ? AND user_id = ? AND stats_version = ?"
+        ))
+        .bind(session_id)
+        .bind(user_id)
+        .bind(ss::STATS_VERSION)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.and_then(|(s, computed_at, started_at)| {
+            Some(StoredStats { stats: serde_json::from_str(&s).ok()?, computed_at, started_at })
+        }))
+    }
+
+    /// The hygiene flags on one sitting, open ones first.
+    pub async fn session_hygiene_of(
+        &self,
+        user_id: i64,
+        session_id: i64,
+    ) -> Result<Vec<HygieneRow>, sqlx::Error> {
+        let rows: Vec<(String, String, Option<i64>)> = sqlx::query_as(&crate::sql!(
+            "SELECT h.kind, h.subject, h.resolved_at FROM session_hygiene h
+               JOIN sessions s ON s.id = h.session_id
+              WHERE h.session_id = ? AND s.user_id = ?
+              ORDER BY h.resolved_at IS NOT NULL, h.kind, h.subject"
+        ))
+        .bind(session_id)
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(kind, subject, resolved_at)| HygieneRow {
+                kind,
+                subject: serde_json::from_str(&subject).unwrap_or(serde_json::Value::Null),
+                resolved_at,
+            })
+            .collect())
+    }
+
+    /// Where a sitting stands among the user's others: how unusual, and how
+    /// long for its year. Read live, so a percentile never goes stale.
+    pub async fn session_standing(
+        &self,
+        user_id: i64,
+        stored: &StoredStats,
+        tz: chrono_tz::Tz,
+    ) -> Result<Standing, sqlx::Error> {
+        use chrono::{Datelike, TimeZone};
+        let s = &stored.stats;
+        let mut st = Standing::default();
+        if let Some(t) = s.contrast.typicality_a.get() {
+            let (more, total): (i64, i64) = sqlx::query_as(&crate::sql!(
+                "SELECT COALESCE(SUM(CASE WHEN typicality_a > ? THEN 1 ELSE 0 END), 0), COUNT(*)
+                   FROM session_stats
+                  WHERE user_id = ? AND typicality_a IS NOT NULL AND stats_version = ?"
+            ))
+            .bind(t)
+            .bind(user_id)
+            .bind(ss::STATS_VERSION)
+            .fetch_one(&self.pool)
+            .await?;
+            if total >= 30 {
+                st.typicality_pct =
+                    Some(((more as f64 / total as f64) * 10_000.0).round() / 10_000.0);
+            }
+        }
+        let Some(start) = tz.timestamp_opt(stored.started_at, 0).single() else { return Ok(st) };
+        let y = start.year();
+        let bound =
+            |y: i32| tz.with_ymd_and_hms(y, 1, 1, 0, 0, 0).earliest().map(|d| d.timestamp());
+        let (Some(y0), Some(y1)) = (bound(y), bound(y + 1)) else { return Ok(st) };
+        let (in_year, longer, more_tracks, shorter, all): (i64, i64, i64, i64, i64) = sqlx::query_as(&crate::sql!(
+            "SELECT COALESCE(SUM(CASE WHEN started_at >= ? AND started_at < ? THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN started_at >= ? AND started_at < ? AND wall_time_s > ? THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN started_at >= ? AND started_at < ? AND n > ? THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN wall_time_s < ? THEN 1 ELSE 0 END), 0),
+                    COUNT(*)
+               FROM session_stats WHERE user_id = ? AND stats_version = ?"
+        ))
+        .bind(y0)
+        .bind(y1)
+        .bind(y0)
+        .bind(y1)
+        .bind(s.shape.wall_time_s)
+        .bind(y0)
+        .bind(y1)
+        .bind(s.n as i64)
+        .bind(s.shape.wall_time_s)
+        .bind(user_id)
+        .bind(ss::STATS_VERSION)
+        .fetch_one(&self.pool)
+        .await?;
+        st.year = Some(y);
+        st.sessions_in_year = Some(in_year as u32);
+        st.rank_length_year = Some(longer as u32 + 1);
+        st.rank_tracks_year = Some(more_tracks as u32 + 1);
+        if all > 0 {
+            st.rank_length_pct =
+                Some(((shorter as f64 / all as f64) * 10_000.0).round() / 10_000.0);
+        }
+        Ok(st)
+    }
+
+    /// One pass for one user: compute up to [`STATS_BATCH`] due sittings.
+    /// Returns how many were computed and whether more are due.
+    pub async fn compute_session_stats(
+        &self,
+        user_id: i64,
+        everynoise: Option<&crate::everynoise::store::EveryNoiseStore>,
+    ) -> Result<(usize, bool), sqlx::Error> {
+        let gap = self.session_gap(user_id).await?;
+        let now = chrono::Utc::now().timestamp();
+        let due = self.stale_sessions(user_id, now - gap, STATS_BATCH + 1).await?;
+        if due.is_empty() {
+            return Ok((0, false));
+        }
+        let more = due.len() as i64 > STATS_BATCH;
+        let due: Vec<Due> = due.into_iter().take(STATS_BATCH as usize).collect();
+        let tz = crate::analytics::parse_tz(
+            &self
+                .get_preferences(user_id)
+                .await?
+                .get("timezone")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default(),
+        );
+        let window = self.session_baseline_days(user_id).await;
+        let history = self.session_stats_history(user_id).await?;
+        let mut past = self.past_vectors(user_id).await?;
+        let due_ids: HashSet<i64> = due.iter().map(|d| d.0).collect();
+        // A sitting about to be recomputed must not be its own neighbour.
+        past.retain(|p| !due_ids.contains(&p.session_id));
+        let loved: HashSet<String> = self.loved_keys(user_id).await?.into_iter().collect();
+        let mut split = HashMap::new();
+        for s in self.artist_alias_suggestions(user_id).await.unwrap_or_default() {
+            let v = (s.alias.clone(), s.alias_listens, s.canonical.clone(), s.canonical_listens);
+            split.insert(super::normalise_artist(&s.alias), v.clone());
+            split.insert(super::normalise_artist(&s.canonical), v);
+        }
+        let mut positions = Positions::default();
+        if let Some(en) = everynoise {
+            let names: Vec<String> = history
+                .listens
+                .iter()
+                .flat_map(|l| l.genres.iter().cloned())
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect();
+            if let Ok(c) = en.coordinates_for(&names).await {
+                positions.by_genre = c.into_iter().map(|(k, (x, y, _))| (k, (x, y))).collect();
+            }
+            if let Ok((w, h)) = en.extent().await {
+                positions.span = w.max(h);
+            }
+        }
+        let computed = tokio::task::spawn_blocking(move || {
+            walk(&history, &due, tz, window, &positions, &loved, &split, past)
+        })
+        .await
+        .map_err(|e| sqlx::Error::Protocol(format!("session stats worker: {e}")))?;
+        let n = computed.len();
+        self.store_session_stats(user_id, &computed).await?;
+        Ok((n, more))
+    }
+}
+
+/// Walk the user's history once, computing each due sitting against
+/// everything before it.
+#[allow(clippy::too_many_arguments)]
+fn walk(
+    h: &History,
+    due: &[Due],
+    tz: chrono_tz::Tz,
+    window_days: i64,
+    positions: &Positions,
+    loved: &HashSet<String>,
+    split: &HashMap<String, (String, i64, String, i64)>,
+    mut past: Vec<PastVec>,
+) -> Vec<(Due, Computed)> {
+    let mut by_session: HashMap<i64, Vec<usize>> = HashMap::new();
+    let due_ids: HashSet<i64> = due.iter().map(|d| d.0).collect();
+    for (i, l) in h.listens.iter().enumerate() {
+        if let Some(s) = l.session_id.filter(|s| due_ids.contains(s)) {
+            by_session.entry(s).or_default().push(i);
+        }
+    }
+    let mut base = Baseline::new(tz, window_days);
+    let mut out = Vec::with_capacity(due.len());
+    for &d in due {
+        let (sid, started_at, ended_at, _) = d;
+        let Some(idx) = by_session.get(&sid) else { continue };
+        let listens: Vec<Listen> = idx.iter().map(|i| h.listens[*i].clone()).collect();
+        let t0 = listens.first().map(|l| l.ts).unwrap_or(started_at).min(started_at);
+        base.advance(&h.listens, &h.skips, positions, t0);
+        let cut = past.partition_point(|p| p.started_at < started_at);
+        let ctx = SessionCtx {
+            listens: &listens,
+            skips: &h.skips,
+            started_at,
+            ended_at,
+            base: &base,
+            positions,
+            loved,
+            split,
+            past: &past[..cut],
+        };
+        let c = ss::compute(&ctx);
+        if c.stats.n >= 8 {
+            past.insert(cut, PastVec { started_at, session_id: sid, vec: c.feature_vec.clone() });
+        }
+        out.push((d, c));
+    }
+    out
+}
+
+fn encode_vec(v: &[f32]) -> String {
+    let bytes: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+fn decode_vec(s: &str) -> Option<Vec<f32>> {
+    let b = base64::engine::general_purpose::STANDARD.decode(s).ok()?;
+    if b.len() != ss::VEC_DIM * 4 {
+        return None;
+    }
+    Some(b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
+}
+
+/// Run the statistics worker until `shutdown` turns true.
+pub fn spawn_stats_worker(
+    db: Arc<Database>,
+    everynoise: Option<crate::everynoise::store::EveryNoiseStore>,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = tokio::time::sleep(STATS_START_DELAY) => {}
+            _ = shutdown.changed() => return,
+        }
+        info!("📐 Session statistics worker running");
+        loop {
+            let mut users = db.users_with_stale_session_stats().await.unwrap_or_else(|e| {
+                warn!("📐 Could not read the sittings due for statistics: {e}");
+                Vec::new()
+            });
+            let mut total = 0usize;
+            while !users.is_empty() {
+                let mut again = Vec::new();
+                for uid in users {
+                    if *shutdown.borrow() {
+                        return;
+                    }
+                    match db.compute_session_stats(uid, everynoise.as_ref()).await {
+                        Ok((n, more)) => {
+                            total += n;
+                            if more && n > 0 {
+                                again.push(uid);
+                            }
+                        }
+                        Err(e) => warn!("📐 Session statistics for user {uid} failed: {e}"),
+                    }
+                }
+                users = again;
+            }
+            if total > 0 {
+                debug!("📐 Computed statistics for {total} sittings");
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(STATS_TICK) => {}
+                _ = shutdown.changed() => return,
+            }
+        }
+    })
+}

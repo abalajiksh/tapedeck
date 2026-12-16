@@ -16111,3 +16111,67 @@ async fn alias_keys(db: &Database) -> Vec<(String, String, i64)> {
         .await
         .unwrap()
 }
+
+/// Item 20: a settled sitting gets statistics once; a change to it (a
+/// merge here) makes them due again; deleting the sitting takes them along.
+#[tokio::test]
+async fn session_stats_are_computed_once_settled_and_follow_their_sitting() {
+    let db = testdb().await;
+    let uid = db.create_user("hana", None, "x", "user").await.unwrap();
+    // Two sittings of nine listens, a day apart, long ago (settled).
+    for s in 0..2i64 {
+        for i in 0..9i64 {
+            let mut p = play(
+                &format!("t{i}"),
+                &format!("Artist {}", i % 3),
+                (1_000_000 + s * 86_400 + i * 240) as u64,
+            );
+            p.duration = Some(230);
+            db.save_scrobble(
+                uid,
+                &p,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                ListenDisposition::LIVE,
+            )
+            .await
+            .unwrap();
+        }
+    }
+    db.settle_sessions_now(uid).await.unwrap();
+    assert_eq!(db.users_with_stale_session_stats().await.unwrap(), vec![uid]);
+    let (n, more) = db.compute_session_stats(uid, None).await.unwrap();
+    assert_eq!((n, more), (2, false));
+    assert!(db.users_with_stale_session_stats().await.unwrap().is_empty(), "nothing left due");
+    let sessions = db.list_sessions(uid, 50, 0).await.unwrap();
+    let (older, newer) = (sessions[1].id, sessions[0].id);
+    let st = db.session_stats_of(uid, newer).await.unwrap().expect("stats");
+    assert_eq!(st.stats.n, 9);
+    assert_eq!(st.stats.mode.as_deref(), Some("mix"));
+    // The second sitting replays the first: none of it is new.
+    assert_eq!(st.stats.contrast.first_listen_share.get(), Some(0.0));
+    assert!(db.session_stats_of(uid + 1, newer).await.unwrap().is_none(), "scoped to its owner");
+    let standing = db.session_standing(uid, &st, chrono_tz::Tz::UTC).await.unwrap();
+    assert_eq!(standing.sessions_in_year, Some(2));
+    assert!(standing.typicality_pct.is_none(), "fewer than 30 sittings");
+
+    // A merge changes the survivor: its statistics are due again; the
+    // merged-away sitting's row goes with it.
+    db.merge_sessions(uid, &[older, newer]).await.unwrap();
+    db.settle_sessions_now(uid).await.unwrap();
+    assert_eq!(db.users_with_stale_session_stats().await.unwrap(), vec![uid]);
+    db.compute_session_stats(uid, None).await.unwrap();
+    let merged = db.session_stats_of(uid, older).await.unwrap().expect("recomputed");
+    assert_eq!(merged.stats.n, 18);
+    let rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM session_stats WHERE user_id = ?")
+        .bind(uid)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows.0, 1, "the merged-away sitting's statistics went with it");
+}

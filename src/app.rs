@@ -32,6 +32,8 @@ pub struct App {
     engine: ScrobbleEngine,
     /// `host:port` from the configuration, bound by [`App::run`].
     addr: String,
+    /// For the session statistics worker's genre walk.
+    everynoise: crate::everynoise::store::EveryNoiseStore,
 }
 
 /// The process-wide setup that may happen only once per process: the global
@@ -238,6 +240,7 @@ pub async fn build(
     if let Err(e) = db.close_dangling_radio().await {
         warn!("📻 Could not close radio sessions left open: {e}");
     }
+    let everynoise_for_stats = everynoise.clone();
     let app_state = server::state::build(
         config,
         server::state::Services {
@@ -257,7 +260,13 @@ pub async fn build(
         engine = engine.with_lyrics(l);
     }
 
-    Ok(App { router, db, engine, addr: format!("{}:{}", config.server.host, config.server.port) })
+    Ok(App {
+        router,
+        db,
+        engine,
+        everynoise: everynoise_for_stats,
+        addr: format!("{}:{}", config.server.host, config.server.port),
+    })
 }
 
 impl App {
@@ -284,11 +293,13 @@ impl App {
     where
         F: Future<Output = ()> + Send + 'static,
     {
-        let App { router, db, mut engine, addr } = self;
+        let App { router, db, mut engine, addr, everynoise } = self;
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
         // ── Session settler (background) ── keeps every listen in its sitting.
-        let settler = crate::db::spawn_settler(db, shutdown_rx.clone());
+        let settler = crate::db::spawn_settler(db.clone(), shutdown_rx.clone());
+        // ── Session statistics (background) ── once a sitting has settled.
+        let stats = crate::db::spawn_stats_worker(db, Some(everynoise), shutdown_rx.clone());
 
         // ── HTTP server (background task; drains in-flight requests on shutdown) ──
         let server_task = tokio::spawn(async move {
@@ -319,5 +330,6 @@ impl App {
         engine.run(shutdown_rx).await;
         let _ = server_task.await;
         let _ = settler.await;
+        let _ = stats.await;
     }
 }

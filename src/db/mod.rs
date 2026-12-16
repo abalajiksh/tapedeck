@@ -3993,6 +3993,8 @@ mod migrate;
 pub(crate) mod migrations;
 mod notes;
 mod patch;
+mod session_stats;
+pub use session_stats::{spawn_stats_worker, HygieneRow, BASELINE_DAYS_PREF, HEADLINES_PREF};
 mod sessions;
 pub use sessions::spawn_settler;
 mod physical;

@@ -141,6 +141,25 @@ impl utoipa::PartialSchema for Preferences {
                 ),
             )
             .property(
+                "session_baseline_days",
+                prop(
+                    Type::Integer,
+                    "Days of history before a session that its statistics compare it with \
+                     (the trailing window), 7–365. 30 when unset. Changing it recomputes every \
+                     session's statistics in the background.",
+                ),
+            )
+            .property(
+                "session_headlines",
+                prop(
+                    Type::Object,
+                    "Session headline templates to pin or hide: `{\"pinned\": [\"H4\"], \
+                     \"hidden\": [\"H6\"]}`, ids `H1`–`H13`. Pinned ones come first in the \
+                     order given, hidden ones never show; both apply before the five-headline \
+                     cut. Unset shows the default order.",
+                ),
+            )
+            .property(
                 "theme",
                 prop(Type::String, "`light`, `dark` or `system`. The web UI's."),
             )
@@ -343,8 +362,51 @@ async fn put_preferences(
             .unwrap_or(crate::sittings::DEFAULT_GAP_SECS);
         regroup = current != g;
     }
+    let mut restat = false;
+    if let Some(v) = body.get(crate::db::BASELINE_DAYS_PREF) {
+        let Some(d) = v.as_i64().filter(|d| (7..=365).contains(d)) else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse {
+                    code: 400,
+                    error: "session_baseline_days is a whole number of days from 7 to 365".into(),
+                }),
+            )
+                .into_response();
+        };
+        restat = state.db.session_baseline_days(user.user_id).await != d;
+    }
+    if let Some(v) = body.get(crate::db::HEADLINES_PREF) {
+        let ok = serde_json::from_value::<crate::session_stats::HeadlinePrefs>(v.clone())
+            .ok()
+            .filter(|p| {
+                v.as_object().is_some_and(|o| o.keys().all(|k| k == "pinned" || k == "hidden"))
+                    && p.pinned
+                        .iter()
+                        .chain(&p.hidden)
+                        .all(|id| crate::session_stats::PRIORITY.contains(&id.as_str()))
+            })
+            .is_some();
+        if !ok {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse {
+                    code: 400,
+                    error: "session_headlines is {\"pinned\": [...], \"hidden\": [...]} with ids H1–H13".into(),
+                }),
+            )
+                .into_response();
+        }
+    }
     match state.db.merge_preferences(user.user_id, &body).await {
         Ok(prefs) => {
+            if restat {
+                state
+                    .db
+                    .mark_session_stats_stale(user.user_id)
+                    .await
+                    .or_warn("session_baseline_days: mark stale");
+            }
             if rename {
                 let db = state.db.clone();
                 let uid = user.user_id;

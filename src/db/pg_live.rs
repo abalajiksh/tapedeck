@@ -2817,4 +2817,70 @@ mod tests {
         assert_eq!(left, 0, "a deleted listen's journal goes with it");
         drop(db);
     }
+
+    /// Item 20 on Postgres: the worker's queries (the due list, the history
+    /// load, the upsert, the live standing) and the cascade with a merge.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn session_stats_work_on_postgres() {
+        let url = fresh("sessionstats").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        for s in 0..2u64 {
+            for i in 0..9u64 {
+                let ts = 1_000_000 + s * 86_400 + i * 240;
+                let mut p = crate::models::Play::new(
+                    format!("t{i}"),
+                    format!("Artist {}", i % 3),
+                    ts,
+                    format!("pg-ss-{ts}"),
+                    "test".into(),
+                );
+                p.duration = Some(230);
+                db.save_scrobble(
+                    uid,
+                    &p,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Default::default(),
+                )
+                .await
+                .unwrap_or_else(die("save_scrobble"));
+            }
+        }
+        db.settle_sessions_now(uid).await.unwrap_or_else(die("settle"));
+        assert_eq!(
+            db.users_with_stale_session_stats().await.unwrap_or_else(die("stale")),
+            vec![uid]
+        );
+        let (n, _) = db.compute_session_stats(uid, None).await.unwrap_or_else(die("compute"));
+        assert_eq!(n, 2);
+        assert!(db.users_with_stale_session_stats().await.unwrap_or_else(die("stale")).is_empty());
+        let sessions = db.list_sessions(uid, 50, 0).await.unwrap_or_else(die("list"));
+        let (older, newer) = (sessions[1].id, sessions[0].id);
+        let st = db.session_stats_of(uid, newer).await.unwrap_or_else(die("of")).expect("stats");
+        assert_eq!(st.stats.n, 9);
+        assert_eq!(st.stats.contrast.first_listen_share.get(), Some(0.0));
+        let standing =
+            db.session_standing(uid, &st, chrono_tz::Tz::UTC).await.unwrap_or_else(die("standing"));
+        assert_eq!(standing.sessions_in_year, Some(2));
+        assert!(db.session_hygiene_of(uid, newer).await.unwrap_or_else(die("hygiene")).len() <= 1);
+        db.merge_sessions(uid, &[older, newer]).await.unwrap_or_else(die("merge"));
+        db.compute_session_stats(uid, None).await.unwrap_or_else(die("recompute"));
+        let merged =
+            db.session_stats_of(uid, older).await.unwrap_or_else(die("of")).expect("merged");
+        assert_eq!(merged.stats.n, 18);
+        assert!(db.session_stats_of(uid, newer).await.unwrap_or_else(die("of")).is_none());
+        drop(db);
+    }
 }

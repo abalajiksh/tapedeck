@@ -3111,6 +3111,44 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/sessions/{id}/stats:
+    get:
+      tags:
+      - Sessions
+      summary: One session's statistics.
+      description: |-
+        Every share carries the population it is a share *of* (`population`,
+        `k`, `n`, `coverage`), and a statistic whose minimum sample is not met is
+        `suppressed` with a `reason`. Genre statistics are artist-level. Skips are
+        counted apart and say nothing about why.
+
+        Scope: `read` *(since v0.139)*.
+      operationId: session_stats
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+        example: 1
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionStatsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
   /api/v1/sessions/merge:
     post:
       tags:
@@ -9602,11 +9640,13 @@ paths:
       - Maintenance
       summary: Look up an album's releases.
       description: |-
-        Searches MusicBrainz for the album as named and, when that finds no
-        release of that title, again without edition decoration ("(Deluxe
-        Version)", "(Original Soundtrack)"). Each candidate carries what tells
-        editions apart — date, country, format, track count — and a score for how
-        well its title and credit fit. Nothing is written.
+        One MusicBrainz search per call, at the `stage` asked for: the album as
+        named (the default), then without its edition tail, then under its first
+        credited artist alone, then by title only. A wider stage runs only when
+        asked for, so other editions — which can have other tracks — are never
+        offered unasked; each candidate says how it differs ("another edition",
+        "credited to …"). Each carries what tells editions apart — date, country,
+        format, track count — and a score. Nothing is written.
       operationId: release_candidates
       parameters:
       - name: artist
@@ -9615,13 +9655,30 @@ paths:
         required: true
         schema:
           type: string
-          example: Nina Simone
+        example: Victorious Cast
       - name: album
         in: query
         required: true
         schema:
           type: string
-          example: I Put a Spell on You
+        example: 'Victorious: Music from the Hit TV Show'
+      - name: stage
+        in: query
+        description: |-
+          Which search to run: `as_sent` (the default), `no_edition`,
+          `one_artist` or `title_only`.
+        required: false
+        schema:
+          type: string
+          description: |-
+            How widely a Look up searches (#163). Each stage is one MusicBrainz
+            search, run only when asked for; nothing found is applied without a pick.
+          enum:
+          - as_sent
+          - no_edition
+          - one_artist
+          - title_only
+          example: as_sent
       responses:
         '200':
           description: Candidates, best first; may be empty.
@@ -16033,6 +16090,31 @@ paths:
       - sessionCookie: []
 components:
   schemas:
+    Absence:
+      type: object
+      required:
+      - feature
+      - value
+      - rank
+      - expected
+      properties:
+        feature:
+          type: string
+          example: Feature
+        value:
+          type: string
+          example: Value
+        rank:
+          type: integer
+          format: int32
+          description: Its rank in the user's history.
+          example: 1
+          minimum: 0
+        expected:
+          type: number
+          format: double
+          description: Listens it would have had at its usual share.
+          example: 0.5
     Accept:
       type: object
       required:
@@ -17379,6 +17461,35 @@ components:
           format: uri
           description: The client's `redirect_uri` with `code`, `iss` and `state` added.
           example: https://example.org/
+    Arc:
+      type: object
+      required:
+      - jsd
+      properties:
+        jsd:
+          $ref: '#/components/schemas/Stat'
+          description: The largest first-third vs last-third divergence over the features.
+        feature:
+          type:
+          - string
+          - 'null'
+          example: Feature
+        first_label:
+          type:
+          - string
+          - 'null'
+          example: First label
+        last_label:
+          type:
+          - string
+          - 'null'
+          example: Last label
+        lift:
+          type:
+          - number
+          - 'null'
+          format: double
+          example: 0.5
     ArtHeld:
       type: object
       description: Whether the album already has a cover.
@@ -17710,6 +17821,20 @@ components:
           type: integer
           format: int64
           example: 128
+    ArtistRun:
+      type: object
+      required:
+      - artist
+      - length
+      properties:
+        artist:
+          type: string
+          example: Nina Simone
+        length:
+          type: integer
+          format: int32
+          example: 245
+          minimum: 0
     ArtworkCoverage:
       type: object
       description: |-
@@ -17786,6 +17911,65 @@ components:
           format: int64
           description: Periods with any listening at all.
           example: 1
+    Attention:
+      type: object
+      required:
+      - unique_track_ratio
+      - repeat_tracks
+      - album_mode_share
+      - skip_count
+      - skip_rate
+      - skip_rate_lift
+      - early_skip_share
+      - skip_front_load
+      - mean_completion
+      properties:
+        unique_track_ratio:
+          $ref: '#/components/schemas/Stat'
+        anchor:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SessionAnchor'
+        repeat_tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/RepeatTrack'
+        max_artist_run:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ArtistRun'
+        album_mode_share:
+          $ref: '#/components/schemas/Stat'
+          description: Transitions to the next track of the same release.
+        album_mode:
+          type:
+          - string
+          - 'null'
+          description: '`album` (≥ 0.6), `partial`, or `mixed` (≤ 0.1).'
+          example: mixed
+        album_release:
+          type:
+          - string
+          - 'null'
+          description: The release played front to back, when `album_mode` is `album`.
+          example: Album release
+        skip_count:
+          type: integer
+          format: int32
+          example: 128
+          minimum: 0
+        skip_rate:
+          $ref: '#/components/schemas/Stat'
+        skip_rate_lift:
+          $ref: '#/components/schemas/Stat'
+          description: Against the user's skip rate before this sitting.
+        early_skip_share:
+          $ref: '#/components/schemas/Stat'
+        skip_front_load:
+          $ref: '#/components/schemas/Stat'
+          description: Skips in the first 15 minutes. A pattern, not a reason.
+        mean_completion:
+          $ref: '#/components/schemas/Stat'
     AuthStatus:
       type: object
       description: Whether anyone is signed in here, and whether the instance has been set up.
@@ -18567,6 +18751,33 @@ components:
           type: integer
           format: int64
           example: 128
+    ChainTime:
+      type: object
+      required:
+      - play_time_s
+      - listens
+      properties:
+        chain_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 3
+        chain_variant_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 7
+        play_time_s:
+          type: integer
+          format: int64
+          example: 12
+        listens:
+          type: integer
+          format: int32
+          example: 128
+          minimum: 0
     ChangePasswordRequest:
       type: object
       required:
@@ -18581,6 +18792,49 @@ components:
           description: At least 8 characters.
           example: correct horse battery staple
           minLength: 8
+    Chapter:
+      type: object
+      required:
+      - start_idx
+      - end_idx
+      - start_local
+      - end_local
+      - label_feature
+      - label_value
+      - n
+      - share_of_session
+      properties:
+        start_idx:
+          type: integer
+          format: int32
+          example: 1
+          minimum: 0
+        end_idx:
+          type: integer
+          format: int32
+          example: 1
+          minimum: 0
+        start_local:
+          type: string
+          example: Start local
+        end_local:
+          type: string
+          example: End local
+        label_feature:
+          type: string
+          example: language
+        label_value:
+          type: string
+          example: tam
+        n:
+          type: integer
+          format: int32
+          example: 128
+          minimum: 0
+        share_of_session:
+          type: number
+          format: double
+          example: 0.42
     Chart:
       type: object
       description: |-
@@ -19136,6 +19390,59 @@ components:
         lastfm_available:
           type: boolean
           example: true
+    Contrast:
+      type: object
+      required:
+      - lifts
+      - absences
+      - divergence
+      - typicality_a
+      - first_listen_share
+      - new_artist_share
+      - deep_cut_index
+      - canon_overlap
+      - rediscoveries
+      - loves_in_session
+      - nearest
+      properties:
+        lifts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Lift'
+        absences:
+          type: array
+          items:
+            $ref: '#/components/schemas/Absence'
+        divergence:
+          type: array
+          items:
+            $ref: '#/components/schemas/Divergence'
+        typicality_a:
+          $ref: '#/components/schemas/Stat'
+          description: 1 − the mean divergence from all prior history.
+        first_listen_share:
+          $ref: '#/components/schemas/Stat'
+        new_artist_share:
+          $ref: '#/components/schemas/Stat'
+        deep_cut_index:
+          $ref: '#/components/schemas/Stat'
+          description: Median prior plays of the sitting's tracks.
+        canon_overlap:
+          $ref: '#/components/schemas/Stat'
+          description: Jaccard overlap with the user's top 50 tracks before it.
+        rediscoveries:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionRediscovery'
+        loves_in_session:
+          type: integer
+          format: int32
+          example: 1
+          minimum: 0
+        nearest:
+          type: array
+          items:
+            $ref: '#/components/schemas/Nearest'
     CoverSet:
       type: object
       description: |-
@@ -20345,6 +20652,17 @@ components:
             only hidden from you.
           example: 128
           minimum: 0
+    Divergence:
+      type: object
+      required:
+      - feature
+      - jsd
+      properties:
+        feature:
+          type: string
+          example: Feature
+        jsd:
+          $ref: '#/components/schemas/Stat'
     DoomedListen:
       type: object
       description: One listen that would go.
@@ -21241,6 +21559,25 @@ components:
           format: int64
           description: Listens with this value, skips not counted.
           example: 128
+    FeatureEntropy:
+      type: object
+      required:
+      - feature
+      - entropy
+      - effective
+      - evenness
+      properties:
+        feature:
+          type: string
+          example: language
+        entropy:
+          $ref: '#/components/schemas/Stat'
+          description: Miller–Madow corrected, nats.
+        effective:
+          $ref: '#/components/schemas/Stat'
+          description: The effective number of categories.
+        evenness:
+          $ref: '#/components/schemas/Stat'
     FeaturedArtist:
       type: object
       description: |-
@@ -21404,6 +21741,43 @@ components:
               example: true
         description: The document, as the reader should now show it.
       description: 'A lookup''s outcome: the whole lyric document, or why nobody could be asked.'
+    Fidelity:
+      type: object
+      required:
+      - chains
+      - source_switches
+      - format_mix
+      - lossless_share
+      - transcoded_count
+      - transcode_reasons
+      - quality_mean
+      properties:
+        chains:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChainTime'
+        source_switches:
+          type: integer
+          format: int32
+          example: 12
+          minimum: 0
+        format_mix:
+          type: array
+          items:
+            $ref: '#/components/schemas/FormatCount'
+        lossless_share:
+          $ref: '#/components/schemas/Stat'
+        transcoded_count:
+          type: integer
+          format: int32
+          example: 128
+          minimum: 0
+        transcode_reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReasonCount'
+        quality_mean:
+          $ref: '#/components/schemas/Stat'
     FileSpoolRequest:
       type: object
       properties:
@@ -21604,6 +21978,35 @@ components:
           example: |-
             [00:12.00] First line of the song
             [00:16.50] Second line of the song
+    Flow:
+      type: object
+      required:
+      - entropy
+      - lang_switch_rate
+      - decade_switch_rate
+      - mean_year_jump
+      - walk
+      - chapters
+      - arc
+      properties:
+        entropy:
+          type: array
+          items:
+            $ref: '#/components/schemas/FeatureEntropy'
+        lang_switch_rate:
+          $ref: '#/components/schemas/Stat'
+        decade_switch_rate:
+          $ref: '#/components/schemas/Stat'
+        mean_year_jump:
+          $ref: '#/components/schemas/Stat'
+        walk:
+          $ref: '#/components/schemas/GenreWalk'
+        chapters:
+          type: array
+          items:
+            $ref: '#/components/schemas/Chapter'
+        arc:
+          $ref: '#/components/schemas/Arc'
     FoldOutcome:
       type: object
       description: |-
@@ -21764,6 +22167,33 @@ components:
             This one carries variants of its own, so it cannot be the side that
             folds. Surfaced here rather than left for the fold to refuse.
           example: true
+    FormatCount:
+      type: object
+      required:
+      - listens
+      properties:
+        codec:
+          type:
+          - string
+          - 'null'
+          example: FLAC
+        bit_depth:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 16
+        sample_rate:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 44100
+        listens:
+          type: integer
+          format: int32
+          example: 128
+          minimum: 0
     GapChange:
       type: object
       description: A session the previewed gap would treat differently.
@@ -22267,6 +22697,27 @@ components:
           - 'null'
           description: Set when nothing could be drawn.
           example: Played this one on the new amp — warmer than I remembered.
+    GenreWalk:
+      type: object
+      required:
+      - path_length
+      - displacement
+      - wander_ratio
+      - radius_gyration
+      - centroid_shift_a
+      properties:
+        path_length:
+          $ref: '#/components/schemas/Stat'
+          description: All distances are shares of the map's span. Artist-level.
+        displacement:
+          $ref: '#/components/schemas/Stat'
+        wander_ratio:
+          $ref: '#/components/schemas/Stat'
+        radius_gyration:
+          $ref: '#/components/schemas/Stat'
+        centroid_shift_a:
+          $ref: '#/components/schemas/Stat'
+          description: How far the sitting's centre sat from the user's all-time centre.
     Group:
       type: string
       description: |-
@@ -22573,6 +23024,23 @@ components:
           items:
             $ref: '#/components/schemas/HandedSitting'
           description: Newest first. `seen_at` is null for ones you have not opened.
+    Headline:
+      type: object
+      description: One sentence about the sitting, filled from a template.
+      required:
+      - id
+      - text
+      - params
+      properties:
+        id:
+          type: string
+          description: 'The template: `H1` … `H13`.'
+          example: H4
+        text:
+          type: string
+          example: Played this one on the new amp — warmer than I remembered.
+        params:
+          type: object
     Health:
       type: object
       description: What `/health` answers.
@@ -22787,6 +23255,55 @@ components:
           - 'null'
           example: simone
       additionalProperties: false
+    Hygiene:
+      type: object
+      required:
+      - mbid_coverage
+      - isrc_coverage
+      - flags
+      properties:
+        mbid_coverage:
+          $ref: '#/components/schemas/Stat'
+        isrc_coverage:
+          $ref: '#/components/schemas/Stat'
+        flags:
+          type: array
+          items:
+            $ref: '#/components/schemas/HygieneFlag'
+    HygieneFlag:
+      type: object
+      description: |-
+        Something in the sitting's metadata worth fixing. Advisory: it links to
+        the review queues and changes nothing on its own.
+      required:
+      - kind
+      - subject
+      properties:
+        kind:
+          type: string
+          description: '`split_artist`, `suspect_version`, `duplicate_catalogue` or `unmatched`.'
+          example: split_artist
+        subject:
+          type: object
+    HygieneRow:
+      type: object
+      description: A fixable flag on a sitting, as stored.
+      required:
+      - kind
+      - subject
+      properties:
+        kind:
+          type: string
+          example: split_artist
+        subject:
+          type: object
+        resolved_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix seconds; null while open.
+          example: 1765520716
     IdsSet:
       type: object
       description: What a hand fix wrote.
@@ -24340,6 +24857,42 @@ components:
           description: Lines in the words now held.
           example: 12
           minimum: 0
+    Lift:
+      type: object
+      required:
+      - feature
+      - value
+      - count
+      - k
+      - lift_a
+      properties:
+        feature:
+          type: string
+          example: language
+        value:
+          type: string
+          example: Value
+        count:
+          type: number
+          format: double
+          description: Listens (fractional for artists and genres).
+          example: 0.5
+        k:
+          type: number
+          format: double
+          example: 0.5
+        lift_a:
+          type: number
+          format: double
+          description: Against all history before the sitting.
+          example: 0.5
+        lift_w:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: Against the trailing window.
+          example: 0.5
     LinePin:
       type: object
       description: A liner note pinned to a line.
@@ -25246,6 +25799,17 @@ components:
           format: int64
           description: How many of the top artists it takes to reach 80% of `credits`.
           example: 1
+    LookupStage:
+      type: string
+      description: |-
+        How widely a Look up searches (#163). Each stage is one MusicBrainz
+        search, run only when asked for; nothing found is applied without a pick.
+      enum:
+      - as_sent
+      - no_edition
+      - one_artist
+      - title_only
+      example: as_sent
     LoveKeys:
       type: object
       description: Every loved entity as its identity key.
@@ -26713,6 +27277,20 @@ components:
           type: integer
           format: int64
           example: 128
+    Nearest:
+      type: object
+      required:
+      - session_id
+      - similarity
+      properties:
+        session_id:
+          type: integer
+          format: int64
+          example: 7
+        similarity:
+          type: number
+          format: double
+          example: 0.5
     NeighbourGenre:
       type: object
       description: |-
@@ -29437,6 +30015,13 @@ components:
           type: integer
           description: Seconds of silence that start a new listening session, 300–14400. 1800 (30 minutes) when unset. Changing it regroups your history in the background; merges, splits, names and notes are kept. Preview a value first with `GET /api/v1/sessions/gap-preview`.
           example: 245
+        session_baseline_days:
+          type: integer
+          description: Days of history before a session that its statistics compare it with (the trailing window), 7–365. 30 when unset. Changing it recomputes every session's statistics in the background.
+          example: 30
+        session_headlines:
+          type: object
+          description: 'Session headline templates to pin or hide: `{"pinned": ["H4"], "hidden": ["H6"]}`, ids `H1`–`H13`. Pinned ones come first in the order given, hidden ones never show; both apply before the five-headline cut. Unset shows the default order.'
         theme:
           type: string
           description: '`light`, `dark` or `system`. The web UI''s.'
@@ -30821,6 +31406,20 @@ components:
           description: How many notes quote this line. Zero is sent, never omitted.
           example: 1
           minimum: 0
+    ReasonCount:
+      type: object
+      required:
+      - reason
+      - listens
+      properties:
+        reason:
+          type: string
+          example: Nothing new since the last run.
+        listens:
+          type: integer
+          format: int32
+          example: 128
+          minimum: 0
     RebuildJob:
       type: object
       description: One regroup, as it runs.
@@ -31366,12 +31965,24 @@ components:
       type: object
       description: Releases MusicBrainz offers for an album, best first.
       required:
+      - stage
       - candidates
+      - next_stages
       properties:
+        stage:
+          $ref: '#/components/schemas/LookupStage'
+          description: The stage these came from.
         candidates:
           type: array
           items:
             $ref: '#/components/schemas/ReviewCandidate'
+        next_stages:
+          type: array
+          items:
+            $ref: '#/components/schemas/LookupStage'
+          description: |-
+            Stages that would search differently for these names, widest last.
+            A stage that would repeat this one's search is left out.
     ReleaseSummary:
       type: object
       description: The release as MusicBrainz names it.
@@ -31440,6 +32051,24 @@ components:
           format: int64
           description: Plays newly waiting on them. 0 when they already had everything.
           example: 128
+    RepeatTrack:
+      type: object
+      required:
+      - title
+      - artist
+      - count
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        count:
+          type: integer
+          format: int32
+          example: 128
+          minimum: 0
     ReportGraphs:
       type: object
       description: The graphs drawn under one report chapter.
@@ -32813,6 +33442,60 @@ components:
           - 'null'
           description: 'ListenBrainz only: a user token, which lets a private history be read.'
           example: td_8c1f0e6b2a9d4e7f3a5b
+    SessionAnchor:
+      type: object
+      required:
+      - title
+      - artist
+      - count
+      - positions
+      - local_times
+      - return_intervals_s
+      - is_opener
+      - is_closer
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        count:
+          type: integer
+          format: int32
+          example: 128
+          minimum: 0
+        positions:
+          type: array
+          items:
+            type: integer
+            format: int32
+            example: 1
+            minimum: 0
+          example:
+          - 1
+        local_times:
+          type: array
+          items:
+            type: string
+            example: Local time
+          description: RFC 3339, local.
+          example:
+          - Local time
+        return_intervals_s:
+          type: array
+          items:
+            type: integer
+            format: int64
+            example: 1
+          example:
+          - 1
+        is_opener:
+          type: boolean
+          example: true
+        is_closer:
+          type: boolean
+          example: true
     SessionDetail:
       type: object
       description: One session and its listens, in play order.
@@ -32862,6 +33545,23 @@ components:
           format: int64
           description: Hours of history waiting to settle. Zero when `settling` is false.
           example: 12
+    SessionRediscovery:
+      type: object
+      required:
+      - title
+      - artist
+      - dormant_days
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        dormant_days:
+          type: integer
+          format: int64
+          example: 30
     SessionRow:
       type: object
       description: |-
@@ -32992,6 +33692,111 @@ components:
             The clients its listens came from, `"; "`-joined in the order they first
             appear, e.g. `Plex; Pano Scrobbler`.
           example: Plex; Pano Scrobbler
+    SessionStats:
+      type: object
+      description: Every statistic of one sitting.
+      required:
+      - version
+      - n
+      - joint
+      - shape
+      - attention
+      - flow
+      - contrast
+      - fidelity
+      - hygiene
+      - headlines
+      properties:
+        version:
+          type: integer
+          format: int64
+          example: 1
+        n:
+          type: integer
+          format: int32
+          example: 128
+          minimum: 0
+        joint:
+          type: boolean
+          description: Some listen was part of a Shared Spool. Kept in the baselines.
+          example: true
+        mode:
+          type:
+          - string
+          - 'null'
+          description: |-
+            How the sitting was played: `loop`, `album`, `artist` or `mix`;
+            ordering-based, null under 5 listens.
+          example: mix
+        shape:
+          $ref: '#/components/schemas/Shape'
+        attention:
+          $ref: '#/components/schemas/Attention'
+        flow:
+          $ref: '#/components/schemas/Flow'
+        contrast:
+          $ref: '#/components/schemas/Contrast'
+        fidelity:
+          $ref: '#/components/schemas/Fidelity'
+        hygiene:
+          $ref: '#/components/schemas/Hygiene'
+        headlines:
+          type: array
+          items:
+            $ref: '#/components/schemas/Headline'
+          description: |-
+            Headlines that do not depend on the other sittings; the rank and
+            typicality ones are added when read.
+    SessionStatsResponse:
+      type: object
+      description: A sitting's statistics, as served.
+      required:
+      - session_id
+      - ready
+      - headlines
+      - standing
+      - hygiene
+      properties:
+        session_id:
+          type: integer
+          format: int64
+          example: 7
+        ready:
+          type: boolean
+          description: |-
+            False while the sitting is still settling or waiting for the
+            statistics worker (a few minutes after its last listen). `stats` is
+            null until then.
+          example: true
+        computed_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix seconds.
+          example: 1765520716
+        stats:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SessionStats'
+        headlines:
+          type: array
+          items:
+            $ref: '#/components/schemas/Headline'
+          description: At most five, in priority order after the reader's pins and hides.
+        badge:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Headline'
+            description: '"N metadata issues to fix", shown apart from the headlines.'
+        standing:
+          $ref: '#/components/schemas/Standing'
+          description: Where the sitting stands among the user's others, read live.
+        hygiene:
+          type: array
+          items:
+            $ref: '#/components/schemas/HygieneRow'
+          description: 'Fixable metadata, open first. Advisory: nothing changes on its own.'
     Sessions:
       type: object
       required:
@@ -33145,6 +33950,70 @@ components:
         message:
           type: string
           example: Something went wrong; the server log has the cause.
+    Shape:
+      type: object
+      required:
+      - wall_time_s
+      - play_time_s
+      - continuity
+      - tracks_per_hour
+      - gap_p50_s
+      - gap_p90_s
+      - gap_max_s
+      - long_gaps
+      - gap_negative_count
+      - longest_run_s
+      - start_local
+      - end_local
+      - crosses_midnight
+      - hour_typicality
+      properties:
+        wall_time_s:
+          type: integer
+          format: int64
+          description: Seconds from the first listen to the end of the last.
+          example: 12
+        play_time_s:
+          $ref: '#/components/schemas/Stat'
+        continuity:
+          $ref: '#/components/schemas/Stat'
+          description: 'Play time over wall time: near 1 is an unbroken sitting.'
+        tracks_per_hour:
+          $ref: '#/components/schemas/Stat'
+        gap_p50_s:
+          $ref: '#/components/schemas/Stat'
+        gap_p90_s:
+          $ref: '#/components/schemas/Stat'
+        gap_max_s:
+          $ref: '#/components/schemas/Stat'
+        long_gaps:
+          type: integer
+          format: int32
+          description: Gaps longer than two minutes.
+          example: 12
+          minimum: 0
+        gap_negative_count:
+          type: integer
+          format: int32
+          description: Listens that began before the previous one could have ended.
+          example: 128
+          minimum: 0
+        longest_run_s:
+          $ref: '#/components/schemas/Stat'
+          description: The longest stretch with no gap over 30 s.
+        start_local:
+          type: string
+          description: RFC 3339, in the user's zone.
+          example: Start local
+        end_local:
+          type: string
+          example: End local
+        crosses_midnight:
+          type: boolean
+          example: true
+        hour_typicality:
+          $ref: '#/components/schemas/Stat'
+          description: 0 = the user's quietest hours, 1 = their busiest.
     Share:
       type: object
       description: One slice of a breakdown.
@@ -35824,6 +36693,55 @@ components:
           format: int64
           description: How many offers this sitting has put in the caller's inbox.
           example: 1
+    Standing:
+      type: object
+      description: Where this sitting stands among the user's others, for H1 and H10.
+      properties:
+        typicality_pct:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: Share of the user's sittings that are more typical than this one.
+          example: 42.5
+        rank_length_year:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: Rank by wall time within the calendar year, 1 = longest.
+          example: 1
+          minimum: 0
+        year:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          example: 1965
+        rank_length_pct:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: Share of all the user's sittings shorter than this one.
+          example: 42.5
+        rank_tracks_year:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          example: 1
+          minimum: 0
+        sessions_in_year:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: |-
+            Sittings in that calendar year: a rank among fewer than ten makes
+            no headline.
+          example: 1
+          minimum: 0
     StartBody:
       type: object
       description: Both fields are optional, and so is the body.
@@ -35846,6 +36764,55 @@ components:
             `write`. `submit` is always granted; anything else unknown is ignored.
             The approval screen shows the user what they are granting.
           example: submit read write
+    Stat:
+      type: object
+      description: |-
+        The envelope every statistic is served in: a value and what it is a
+        share or measure *of*.
+      required:
+      - population
+      - k
+      - n
+      - coverage
+      - suppressed
+      properties:
+        value:
+          type:
+          - number
+          - 'null'
+          format: double
+          example: 0.5
+        population:
+          type: string
+          description: What `value` is computed over, in words.
+          example: Population
+        k:
+          type: integer
+          format: int32
+          description: Members of the population with the field known.
+          example: 1
+          minimum: 0
+        n:
+          type: integer
+          format: int32
+          description: Members of the population.
+          example: 128
+          minimum: 0
+        coverage:
+          type: number
+          format: double
+          description: '`k / n`.'
+          example: 0.5
+        suppressed:
+          type: boolean
+          description: True when the minimum-sample rule failed; `value` is then null.
+          example: true
+        reason:
+          type:
+          - string
+          - 'null'
+          description: Why it was suppressed.
+          example: Nothing new since the last run.
     StatCard:
       type: object
       description: |-

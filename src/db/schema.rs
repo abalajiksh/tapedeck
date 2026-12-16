@@ -2595,6 +2595,60 @@ impl Database {
         )
         .await?;
 
+        // v0.139.0: per-session statistics (`crate::session_stats`), computed
+        // once a sitting settles by the stats worker in `db::session_stats`.
+        // `stats` is the whole envelope tree (JSON) and the source of truth;
+        // the scalar columns are copies for sorting and the Sessions page.
+        // `user_id` and `started_at` are copied so the page needs no join;
+        // the row goes with its sitting. `feature_vec` is base64 f32 LE.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS session_stats (
+                session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL,
+                stats_version INTEGER NOT NULL,
+                computed_at INTEGER NOT NULL,
+                -- The sitting's updated_at these were computed from: a
+                -- different value now means the settler changed it since.
+                session_updated_at INTEGER NOT NULL DEFAULT 0,
+                started_at INTEGER NOT NULL,
+                n INTEGER NOT NULL,
+                wall_time_s INTEGER NOT NULL,
+                play_time_s INTEGER,
+                continuity REAL,
+                typicality_a REAL,
+                hour_typicality REAL,
+                skip_rate REAL,
+                album_mode TEXT CHECK (album_mode IN ('album', 'partial', 'mixed')),
+                mode TEXT CHECK (mode IN ('loop', 'album', 'artist', 'mix')),
+                eff_artist REAL,
+                deep_cut_index REAL,
+                first_listen_share REAL,
+                anchor_count INTEGER,
+                cluster_id INTEGER,
+                stats TEXT NOT NULL,
+                headlines TEXT NOT NULL,
+                feature_vec TEXT
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE INDEX IF NOT EXISTS idx_session_stats_user ON session_stats(user_id, started_at)",
+        )
+        .await?;
+        // Fixable metadata a sitting turned up. Advisory: a flag changes
+        // nothing; it points at the review queues. Resolved ones survive a
+        // recompute.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS session_hygiene (
+                session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL CHECK (kind IN ('split_artist', 'suspect_version', 'duplicate_catalogue', 'unmatched')),
+                subject TEXT NOT NULL,
+                resolved_at INTEGER,
+                PRIMARY KEY (session_id, kind, subject)
+            )",
+        )
+        .await?;
+
         // #153: a chain picked for the track on the deck, waiting for its
         // listen to land. One per person (the deck holds one track); the
         // engine applies it to that listen and drops it, or drops it once
