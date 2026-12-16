@@ -233,6 +233,7 @@ pub struct SessionStatsResponse {
     responses(
         (status = 200, description = "OK.", body = SessionStatsResponse),
         (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
         (status = 404, response = NotFound),
     )
 )]
@@ -318,6 +319,7 @@ pub struct OverviewQuery {
         (status = 200, description = "OK.", body = crate::session_stats::overview::Overview),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
     )
 )]
 pub(crate) async fn sessions_overview(

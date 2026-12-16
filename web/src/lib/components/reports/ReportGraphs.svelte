@@ -17,7 +17,7 @@
 	import VolumeChart from '#lib/components/charts/VolumeChart.svelte';
 	import WavesChart from '#lib/components/charts/WavesChart.svelte';
 	import LongTailChart from '#lib/components/charts/LongTailChart.svelte';
-	import SessionsChart from '#lib/components/charts/SessionsChart.svelte';
+	import SessionsCard from '#lib/components/sessions/SessionsCard.svelte';
 	import ThroneChart from '#lib/components/charts/ThroneChart.svelte';
 
 	export let unit: 'week' | 'month' | 'year';
@@ -86,7 +86,7 @@
 		{:else}
 			<div class="tile">
 				<h3 class="h-display th">Sessions</h3>
-				<SessionsChart total={g.sessions.total} gapMinutes={g.sessions.gap_minutes} lengths={g.sessions.lengths} devotion={g.sessions.devotion} height={180} />
+				<SessionsCard range={periodKey} />
 			</div>
 		{/if}
 	</section>

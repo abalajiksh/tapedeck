@@ -10,7 +10,7 @@
 	import VolumeChart from '#lib/components/charts/VolumeChart.svelte';
 	import WavesChart from '#lib/components/charts/WavesChart.svelte';
 	import LongTailChart from '#lib/components/charts/LongTailChart.svelte';
-	import SessionsChart from '#lib/components/charts/SessionsChart.svelte';
+	import SessionsCard from '#lib/components/sessions/SessionsCard.svelte';
 	import FirstListensChart from '#lib/components/charts/FirstListensChart.svelte';
 	import HabitsScatter from '#lib/components/charts/HabitsScatter.svelte';
 	import AlbumSpread from '#lib/components/charts/AlbumSpread.svelte';
@@ -581,7 +581,7 @@
 
 			<h3 class="h-display g-h">Sessions</h3>
 			<div class="panel g-panel">
-				<SessionsChart total={g.sessions.total} gapMinutes={g.sessions.gap_minutes} lengths={g.sessions.lengths} devotion={g.sessions.devotion} />
+				<SessionsCard range={range === 'all' ? 'all' : range === 'year' ? '1y' : '90d'} />
 			</div>
 
 			<!-- Not over a week: there is no "coming back" to measure in seven days. -->

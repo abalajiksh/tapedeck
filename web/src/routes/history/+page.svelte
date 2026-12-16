@@ -653,6 +653,7 @@
 				<button class="btn btn-secondary" on:click={exitMerge}>Done</button>
 			{:else}
 				<button class="btn btn-secondary" on:click={() => (mergeMode = true)}>Merge…</button>
+				<a class="btn btn-ghost" href="/sessions" style="text-decoration:none;">Overview</a>
 			{/if}
 		{:else if selectMode}
 			<button class="btn btn-secondary" on:click={exitSelect}>Done</button>

@@ -712,8 +712,9 @@ impl Database {
         let mut unassigned = Vec::new();
         for (id, t, v, mode, stats, cluster) in rows {
             let Some(vec) = v.as_deref().and_then(decode_vec) else { continue };
-            let main_language =
-                serde_json::from_str::<SessionStats>(&stats).ok().and_then(|s| s.main_language);
+            let parsed = serde_json::from_str::<SessionStats>(&stats).ok();
+            let main_language = parsed.as_ref().and_then(|s| s.main_language.clone());
+            let main_artist = parsed.and_then(|s| s.main_artist);
             if cluster.is_none() {
                 unassigned.push(members.len());
             }
@@ -723,6 +724,7 @@ impl Database {
                 vec,
                 mode,
                 main_language,
+                main_artist,
             });
         }
         let last: Option<(i64, i64)> = sqlx::query_as(&crate::sql!(

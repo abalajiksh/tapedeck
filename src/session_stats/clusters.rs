@@ -27,6 +27,7 @@ pub struct Member {
     pub vec: Vec<f32>,
     pub mode: Option<String>,
     pub main_language: Option<String>,
+    pub main_artist: Option<String>,
 }
 
 /// A stored kind.
@@ -156,6 +157,41 @@ pub fn run(members: &[Member], previous: &[Kind], tz: chrono_tz::Tz) -> Option<R
         });
     }
     kinds.retain(|k| k.size > 0);
+    // Two kinds with one name: each gets the artist most of its sittings
+    // lean on ("Late-night · artist dives · Night Artist 2"), then a number.
+    let dup = |kinds: &[Kind], l: &str| kinds.iter().filter(|k| k.label == l).count() > 1;
+    let names: Vec<Option<String>> = kinds
+        .iter()
+        .map(|k| {
+            if !dup(&kinds, &k.label) {
+                return None;
+            }
+            let mut c: std::collections::BTreeMap<&str, usize> = Default::default();
+            for (m, a) in members.iter().zip(&assign) {
+                if ids[*a] == k.cluster_id {
+                    if let Some(x) = m.main_artist.as_deref() {
+                        *c.entry(x).or_insert(0) += 1;
+                    }
+                }
+            }
+            c.into_iter()
+                .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0)))
+                .map(|(a, _)| format!("{} · {a}", k.label))
+        })
+        .collect();
+    for (k, n) in kinds.iter_mut().zip(names) {
+        if let Some(n) = n {
+            k.label = n;
+        }
+    }
+    let mut seen: std::collections::HashMap<String, usize> = Default::default();
+    for k in kinds.iter_mut() {
+        let c = seen.entry(k.label.clone()).or_insert(0);
+        *c += 1;
+        if *c > 1 {
+            k.label = format!("{} ({c})", k.label);
+        }
+    }
     let assign = members.iter().zip(&assign).map(|(m, a)| (m.session_id, Some(ids[*a]))).collect();
     Some(Run { kinds, assign, silhouette: sil })
 }
@@ -185,6 +221,7 @@ mod tests {
                     vec: x,
                     mode: Some(["album", "mix", "artist"][g].into()),
                     main_language: (g == 2).then(|| "Tamil".to_string()),
+                    main_artist: Some(format!("Artist {g}")),
                 });
             }
         }
@@ -230,6 +267,7 @@ mod tests {
                     vec: x,
                     mode: None,
                     main_language: None,
+                    main_artist: None,
                 }
             })
             .collect();

@@ -173,7 +173,7 @@
 				{/if}
 				{#if stats.contrast.absences.length}
 					<p class="sub">Missing this time:
-						{#each stats.contrast.absences as a, i}{i ? ', ' : ''}<strong>{a.value}</strong> <span class="dim">(your #{a.rank} {a.feature}, ~{a.expected.toFixed(0)} expected)</span>{/each}
+						{#each stats.contrast.absences as a, i}{i ? ', ' : ''}<strong>{a.label || a.value}</strong> <span class="dim">(your #{a.rank} {a.feature}, ~{a.expected.toFixed(0)} expected)</span>{/each}
 					</p>
 				{/if}
 				<p class="sub" title={why(stats.contrast.deep_cut_index)}>

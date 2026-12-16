@@ -454,13 +454,12 @@ pub fn build(
         }
         let (tc, th) = (cnt.iter().sum::<f64>().max(1.0), hrs.iter().sum::<f64>().max(1.0));
         let walls: Vec<f64> = base.iter().map(|r| r.wall_time_s as f64).collect();
-        let latest_mark =
-            latest.filter(|l| base.iter().any(|r| r.session_id == l.session_id)).map(|l| Latest {
-                session_id: l.session_id,
-                wall_s: l.wall_time_s,
-                pct: r4(walls.iter().filter(|w| **w < l.wall_time_s as f64).count() as f64
-                    / walls.len().max(1) as f64),
-            });
+        let latest_mark = latest.map(|l| Latest {
+            session_id: l.session_id,
+            wall_s: l.wall_time_s,
+            pct: r4(walls.iter().filter(|w| **w < l.wall_time_s as f64).count() as f64
+                / walls.len().max(1) as f64),
+        });
         let mut wv = walls.clone();
         let med = math::median(&mut wv).unwrap_or(0.0);
         // The hour-weighted median: the length above which half the hours fall.
@@ -476,15 +475,12 @@ pub fn build(
             })
             .map(|(t, _)| *t as f64)
             .unwrap_or(med);
-        let over: f64 =
-            base.iter().filter(|r| r.wall_time_s as f64 >= t_long).map(|r| r.hours_weight()).sum();
         take.hours = Some(if counts_only {
             format!("Half your sessions are under {}.", dur(med))
         } else {
             format!(
-                "Half your sessions are under {}, but {} of your listening hours come from sessions of {} or more.",
+                "Half your sessions are under {}, but half your listening hours are in sessions of {} or more.",
                 dur(med),
-                pct(over / th),
                 dur(t_long)
             )
         });
@@ -612,13 +608,22 @@ pub fn build(
                     a.1.abs().partial_cmp(&b.1.abs()).unwrap_or(std::cmp::Ordering::Equal)
                 });
             match biggest {
-                Some((m, d)) if then_hours > 0.0 && cur_hours > 0.0 && d.abs() >= 0.1 => format!(
-                    "You play {} {} than a year ago ({} → {} of your hours).",
-                    mode_word(m),
-                    if d > 0.0 { "more" } else { "less" },
-                    pct(then.get(m)),
-                    pct(current.get(m))
-                ),
+                // A year ago needs a real quarter of listening to compare with:
+                // ten hours, and at least a quarter of the recent ones.
+                Some((m, d))
+                    if then_hours >= 10.0 * 3600.0
+                        && then_hours >= cur_hours * 0.25
+                        && cur_hours > 0.0
+                        && d.abs() >= 0.1 =>
+                {
+                    format!(
+                        "You play {} {} than a year ago ({} → {} of your hours).",
+                        mode_word(m),
+                        if d > 0.0 { "more" } else { "less" },
+                        pct(then.get(m)),
+                        pct(current.get(m))
+                    )
+                }
                 _ => format!(
                     "{} of your listening is mixes; albums front to back are {}.",
                     pct(current.mix),
@@ -672,13 +677,25 @@ pub fn build(
         let lp = points.iter().find(|p| p.latest);
         let lr = dots.iter().find(|r| Some(r.session_id) == last_dot);
         take.scatter = Some(match (lp, lr) {
-            (Some(p), Some(r)) => format!(
-                "Your latest session was a {} session: {:.0} artists, mostly tracks you'd played {:.0}+ times. {} of your hours were spent exploring.",
-                p.quadrant.to_lowercase(),
-                r.eff_artist.unwrap_or(0.0),
-                r.deep_cut_index.unwrap_or(0.0),
-                pct(exploring / hours_all)
-            ),
+            (Some(p), Some(r)) => {
+                let what = match p.quadrant.as_str() {
+                    "Greatest hits" => "a greatest-hits session",
+                    "Exploring" => "an exploring session",
+                    "Deep dive" => "a deep dive",
+                    _ => "a comfort loop",
+                };
+                let dc = r.deep_cut_index.unwrap_or(0.0);
+                let tracks = if dc < 1.0 {
+                    "mostly tracks new to you".to_string()
+                } else {
+                    format!("mostly tracks you'd played {dc:.0}+ times")
+                };
+                format!(
+                    "Your latest session was {what}: {:.0} artists, {tracks}. {} of your hours were spent exploring.",
+                    r.eff_artist.unwrap_or(0.0),
+                    pct(exploring / hours_all)
+                )
+            }
             _ => format!("{} of your hours were spent exploring.", pct(exploring / hours_all)),
         });
         Some(Scatter { points, x_mid: r4(xm), y_mid: r4(ym) })

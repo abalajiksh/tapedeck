@@ -22,7 +22,7 @@ use utoipa::ToSchema;
 
 /// Bumped whenever a statistic's definition changes: every stored row with
 /// an older version is recomputed by the worker.
-pub const STATS_VERSION: i64 = 2;
+pub const STATS_VERSION: i64 = 4;
 /// Skips this close outside a sitting still belong to it.
 const SKIP_EPSILON: i64 = 120;
 /// Distribution statistics need this many listens.
@@ -351,6 +351,9 @@ pub struct Lift {
 pub struct Absence {
     pub feature: String,
     pub value: String,
+    /// What to call it on screen.
+    #[serde(default)]
+    pub label: String,
     /// Its rank in the user's history.
     pub rank: u32,
     /// Listens it would have had at its usual share.
@@ -473,6 +476,10 @@ pub struct SessionStats {
     #[serde(default)]
     #[schema(example = "Tamil")]
     pub main_language: Option<String>,
+    /// The artist with the most listens in it (primary credit). Tells two
+    /// kinds of session with the same time and mode apart.
+    #[serde(default)]
+    pub main_artist: Option<String>,
     pub shape: Shape,
     pub attention: Attention,
     pub flow: Flow,
@@ -515,6 +522,9 @@ pub struct Baseline {
     heat: [[f64; 24]; 7],
     track: HashMap<String, (u32, i64)>,
     artist: HashMap<String, (u32, i64)>,
+    /// Artist key → the name it was last credited as, for naming an artist
+    /// a sitting is missing.
+    names: HashMap<String, String>,
     listens: u64,
     skips: u64,
     centroid: (f64, f64, f64),
@@ -534,6 +544,7 @@ impl Baseline {
             heat: [[0.0; 24]; 7],
             track: HashMap::new(),
             artist: HashMap::new(),
+            names: HashMap::new(),
             listens: 0,
             skips: 0,
             centroid: (0.0, 0.0, 0.0),
@@ -560,10 +571,13 @@ impl Baseline {
             let e = self.track.entry(l.track_key()).or_insert((0, l.ts));
             e.0 += 1;
             e.1 = l.ts;
-            for (k, _) in &l.artists {
+            for (k, name) in &l.artists {
                 let e = self.artist.entry(k.clone()).or_insert((0, l.ts));
                 e.0 += 1;
                 e.1 = l.ts;
+                if self.names.get(k) != Some(name) {
+                    self.names.insert(k.clone(), name.clone());
+                }
             }
             if let Some((x, y)) = pos.of(l) {
                 self.centroid.0 += x;
@@ -1143,6 +1157,7 @@ pub fn compute(ctx: &SessionCtx) -> Computed {
                     if !c.contains_key(&v) && expected >= 3.0 {
                         absences.push(Absence {
                             feature: f.name().into(),
+                            label: label(f, &v, &ctx.base.names),
                             value: v,
                             rank: rank as u32 + 1,
                             expected: round(expected),
@@ -1381,6 +1396,15 @@ pub fn compute(ctx: &SessionCtx) -> Computed {
                 .filter(|(_, k)| *k * 2 >= n)
                 .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0)))
                 .map(|(k, _)| crate::language::iso_to_display(k))
+        },
+        main_artist: {
+            let mut c: HashMap<&str, usize> = HashMap::new();
+            for l in ls {
+                *c.entry(l.artist.as_str()).or_insert(0) += 1;
+            }
+            c.into_iter()
+                .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0)))
+                .map(|(k, _)| k.to_string())
         },
         shape,
         attention,
@@ -1657,7 +1681,13 @@ fn headlines(s: &SessionStats, tz: chrono_tz::Tz, ls: &[Listen]) -> Vec<Headline
         } else {
             l.value.clone()
         };
-        out.push(h("H2", format!("{:.0}× more {} than usual ({:.0} of {:.0} tracks).", l.lift_a, what, l.count, l.k), serde_json::json!({"lift": l.lift_a, "value": l.value, "feature": l.feature, "c": l.count, "k": l.k})));
+        // Past 20× the multiple says only "almost never otherwise".
+        let much = if l.lift_a >= 20.0 {
+            format!("Far more {what} than usual")
+        } else {
+            format!("{:.0}× more {what} than usual", l.lift_a)
+        };
+        out.push(h("H2", format!("{much} ({:.0} of {:.0} tracks).", l.count, l.k), serde_json::json!({"lift": l.lift_a, "value": l.value, "feature": l.feature, "c": l.count, "k": l.k})));
     }
     // A block in the sitting's own main language says nothing; a block in
     // another one is the story.
@@ -1702,12 +1732,7 @@ fn headlines(s: &SessionStats, tz: chrono_tz::Tz, ls: &[Listen]) -> Vec<Headline
         out.push(h("H4", format!("{} played {}×{suffix}.", a.title, a.count), serde_json::json!({"title": a.title, "artist": a.artist, "count": a.count, "is_closer": a.is_closer})));
     }
     if let Some(a) = s.contrast.absences.iter().find(|a| a.feature == "artist") {
-        let name = ls
-            .iter()
-            .flat_map(|l| l.artists.iter())
-            .find(|(k, _)| *k == a.value)
-            .map(|(_, n)| n.clone())
-            .unwrap_or_else(|| a.value.clone());
+        let name = if a.label.is_empty() { a.value.clone() } else { a.label.clone() };
         out.push(h(
             "H5",
             format!("No {name} — one of your top 5 artists."),

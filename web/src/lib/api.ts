@@ -2075,6 +2075,50 @@ export interface AlbumAggregate {
 }
 
 /** Pre-formatted by the server so every surface phrases a number identically. */
+export type ListenMode = 'album' | 'artist' | 'mix' | 'loop';
+export type ModeSplit = Record<ListenMode, number>;
+export interface SessionRef { session_id: number; started_at: number; wall_s: number; n: number }
+export interface Remembered { session_id: number; started_at: number; wall_s: number; n: number; headlines: string[] }
+/** The Sessions overview (item 22). A null module is short of its sample;
+ *  `empty` says why. Every id refers to `index`. */
+export interface SessionsOverview {
+	range: string; from: number | null; to: number;
+	sessions: number; drop_ins: number; pending: number;
+	typical: {
+		median_wall_s: number; iqr_wall_s: [number, number]; median_n: number; iqr_n: [number, number];
+		start_hour_mean: number | null; start_hour_r: number; usual_weekday: string | null;
+		per_week: number; sparkline: number[]; drop_in_share: number;
+	} | null;
+	hours: {
+		bins_min: number[]; sessions: number[]; hours: number[]; session_ids: number[][];
+		latest: { session_id: number; wall_s: number; pct: number } | null;
+		excluded_no_duration: number; counts_only: boolean;
+	} | null;
+	rhythm: {
+		grid: { starts: number; median_wall_s: number | null }[][];
+		session_ids: number[][][];
+		rituals: { label: string; weeks_hit: number; weeks: number; median_wall_s: number; session_ids: number[] }[];
+		latest_unusual_hour: boolean;
+	} | null;
+	modes: {
+		current: ModeSplit; current_ids: Partial<Record<ListenMode, number[]>>;
+		series: { period: string; split: ModeSplit; hours: number }[];
+	} | null;
+	scatter: {
+		points: { session_id: number; x: number; y: number; wall_s: number; mode: ListenMode | null; quadrant: string; latest: boolean }[];
+		x_mid: number; y_mid: number;
+	} | null;
+	kinds: {
+		cluster_id: number; label: string; sessions: number; hours: number; share: number;
+		typical_wall_s: number; sparkline: number[]; exemplar_session_id: number | null;
+		first_seen: number; session_ids: number[];
+	}[];
+	remember: Record<'unusual' | 'longest' | 'discoveries' | 'on_repeat' | 'on_this_day', Remembered[]>;
+	takeaways: Partial<Record<'typical' | 'hours' | 'rhythm' | 'modes' | 'scatter' | 'kinds', string>>;
+	empty: Partial<Record<'typical' | 'hours' | 'rhythm' | 'modes' | 'scatter' | 'kinds', string>>;
+	index: SessionRef[];
+}
+
 export interface StatCard {
 	k: string;
 	v: string;
@@ -2517,7 +2561,7 @@ export interface SessionStats {
 	};
 	contrast: {
 		lifts: SessionLift[];
-		absences: { feature: string; value: string; rank: number; expected: number }[];
+		absences: { feature: string; value: string; label: string; rank: number; expected: number }[];
 		divergence: { feature: string; jsd: Stat }[];
 		typicality_a: Stat; first_listen_share: Stat; new_artist_share: Stat; deep_cut_index: Stat; canon_overlap: Stat;
 		rediscoveries: { title: string; artist: string; dormant_days: number }[];
@@ -4863,6 +4907,10 @@ class TapedeckAPI {
 	/** A sitting's statistics; `ready` is false until it has settled. */
 	async getSessionStats(id: number): Promise<SessionStatsResponse> {
 		return this.get(`/api/v1/sessions/${id}/stats`);
+	}
+	/** The Sessions overview: `90d`, `1y`, `all`, or a report period's key. */
+	async getSessionsOverview(range: string): Promise<SessionsOverview> {
+		return this.get(`/api/v1/sessions/overview?range=${encodeURIComponent(range)}`);
 	}
 	/** Two or more ids; the earliest survives and absorbs the rest — and any
 	 *  session lying between them, since a session is contiguous. Remembered
