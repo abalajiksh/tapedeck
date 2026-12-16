@@ -152,6 +152,11 @@ pub struct NowPlaying {
     // because its chain is the device's default rather than a choice.
     #[serde(skip)]
     pub chain_id: Option<i64>,
+    // Somebody re-tagged the chain from the deck (#153). Further reports of
+    // the same track keep that chain rather than the one their source names;
+    // a new track starts clean. Internal, like `chain_id`.
+    #[serde(skip)]
+    pub retagged: bool,
     // Quality fields, named to match the frontend's `qualityLabel()` shape.
     pub format_type: Option<String>,
     pub codec: Option<String>,
@@ -246,6 +251,7 @@ impl NowPlaying {
             listening_context: None,
             chain_name: None,
             chain_id: None,
+            retagged: false,
             format_type: quality.and_then(|q| q.format_type.clone()),
             codec: quality.and_then(|q| q.codec.clone()),
             bit_depth: quality.and_then(|q| q.bit_depth),
@@ -533,6 +539,11 @@ impl NowPlayingRegistry {
             prev.title != np.title || prev.artist != np.artist || prev.album != np.album
         });
         let flipped = !changed && previous.is_some_and(|prev| prev.paused != np.paused);
+        if let Some(prev) = previous.filter(|p| !changed && p.retagged) {
+            np.chain_id = prev.chain_id;
+            np.chain_name = prev.chain_name.clone();
+            np.retagged = true;
+        }
         {
             let mut clocks = write(&self.3);
             let clock = clocks.entry(user_id).or_default();
@@ -869,6 +880,23 @@ impl NowPlayingRegistry {
 
     /// The user's current track, or `None` once it has run its course.
     /// Expired entries are dropped on read so the map can't grow unbounded.
+    /// Re-tag what is playing to another chain (#153), for the deck to show
+    /// and for later reports of the same track to keep. False when nothing
+    /// is playing.
+    pub fn retag(&self, user_id: i64, chain_id: Option<i64>, chain_name: Option<String>) -> bool {
+        let mut map = write(&self.0);
+        let now = now_secs();
+        match map.get_mut(&user_id).filter(|np| np.is_live(now)) {
+            Some(np) => {
+                np.chain_id = chain_id;
+                np.chain_name = chain_name;
+                np.retagged = true;
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn get(&self, user_id: i64) -> Option<(NowPlaying, u64)> {
         let now = now_secs();
         let mut map = write(&self.0);
@@ -1073,6 +1101,7 @@ mod tests {
             listening_context: None,
             chain_name: None,
             chain_id: None,
+            retagged: false,
             format_type: None,
             codec: None,
             bit_depth: None,

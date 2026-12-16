@@ -411,6 +411,91 @@ pub async fn report_mixdown(
         .into_response()
 }
 
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct MixdownDataQuery {
+    /// `week`, `month` (default) or `year`.
+    #[param(pattern = "^(week|month|year)$", default = "month", example = "month")]
+    pub unit: Option<String>,
+    /// How many periods back from the newest, matching the Reports stepper.
+    #[param(example = 0)]
+    pub offset: Option<usize>,
+}
+
+/// What a Mixdown template can bind to, for one period.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct MixdownData {
+    /// Moves when a binding is added; a key once published keeps its meaning.
+    pub version: u32,
+    #[schema(example = "2026-08")]
+    pub key: String,
+    pub bindings: Vec<crate::report_image::mixdown::bindings::Binding>,
+}
+
+/// The facts a custom Mixdown can bind to.
+///
+/// Scope: `read` *(since v0.139.0)*.
+///
+/// One report period as a flat list of named, typed values, the contract
+/// for user-made Mixdown templates (#84). A template's layers name
+/// bindings (`top_artist.name`, `period.plays`, `top_album.image`) and the
+/// player fills them in. Tapedeck renders no custom template: drawing one
+/// is the client's job (Starling). The vocabulary (scene, beat, cue, layer,
+/// keyframe, easing, transition, binding) is in the docs under Reference.
+///
+/// Each binding has a `kind` saying how to show it: `text`, `count`,
+/// `hours` (with `floor` true when some listens had no known length; say
+/// "at least"), `time` (unix seconds), `colour`, `image` (a
+/// web URL or a path on this server; draw a fallback under it), `series`
+/// (with `labels`) or `list`. A fact the period does not have is **absent**,
+/// never zero or empty. Like the mixdown, it computes nothing: every value
+/// comes from `GET /api/v1/reports` for the same `unit` and `offset`. Not
+/// scoped by service or player.
+#[utoipa::path(
+    get,
+    path = "/api/v1/reports/mixdown/data",
+    tag = "Statistics",
+    security(("sessionCookie" = []), ("apiToken" = ["read"])),
+    params(MixdownDataQuery),
+    responses(
+        (status = 200, description = "The bindings.", body = MixdownData),
+        (status = 400, description = "An unsupported unit.", body = ErrorResponse),
+        (status = 401, response = crate::openapi::Unauthorized),
+        (status = 403, response = crate::openapi::Forbidden),
+        (status = 404, description = "No report for that period.", body = ErrorResponse),
+    )
+)]
+pub async fn report_mixdown_data(
+    State(state): State<Arc<AppState>>,
+    auth: ReadAuth,
+    Query(q): Query<MixdownDataQuery>,
+) -> impl IntoResponse {
+    let unit_str = q.unit.clone().unwrap_or_else(|| "month".into());
+    let Some(unit) = Unit::parse(&unit_str) else {
+        return err(400, "unit must be week, month or year");
+    };
+    let user_id = auth.user.user_id;
+    let period = match load_period(&state, auth, unit, q.offset.unwrap_or(0)).await {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let key =
+        period.get("key").and_then(serde_json::Value::as_str).unwrap_or(unit.as_str()).to_string();
+    let card = Card::from_period(&period);
+    let art = resolve_art(&state, user_id, &period).await;
+    let bindings = crate::report_image::mixdown::bindings::bindings(&card, unit, &key, &art);
+    (
+        StatusCode::OK,
+        [(header::CACHE_CONTROL, "private, max-age=60")],
+        Json(MixdownData {
+            version: crate::report_image::mixdown::bindings::BINDINGS_VERSION,
+            key,
+            bindings,
+        }),
+    )
+        .into_response()
+}
+
 /// Start making a video of a mixdown.
 ///
 /// Scope: `read` *(since v0.131)*. A `POST` that needs only `read`: nothing
@@ -566,6 +651,7 @@ pub async fn report_mixdown_font(Path(file): Path<String>) -> impl IntoResponse 
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
     report_mixdown,
+    report_mixdown_data,
     report_mixdown_font,
     report_mixdown_video_start,
     report_mixdown_video_status,
@@ -576,6 +662,7 @@ pub struct Api;
 pub fn create_report_mixdown_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/reports/mixdown", get(report_mixdown))
+        .route("/api/v1/reports/mixdown/data", get(report_mixdown_data))
         .route("/api/v1/reports/mixdown/fonts/:file", get(report_mixdown_font))
         .route("/api/v1/reports/mixdown/video", post(report_mixdown_video_start))
         .route("/api/v1/reports/mixdown/video/:id", get(report_mixdown_video_status))

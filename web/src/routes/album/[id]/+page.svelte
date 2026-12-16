@@ -7,6 +7,7 @@
 	import type { AlbumView, AlbumTracklist, TracklistTrack } from '#lib/api.js';
 	import { formatDuration, qualityLabel, tierTagClass } from '#lib/utils.js';
 	import { openArtist } from '#lib/entities.js';
+	import OriginLink from '#lib/components/OriginLink.svelte';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
 	import { lovedKeys, isLovedNamed, toggleLoveByName, toggleEntityLove } from '#lib/loves.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
@@ -551,6 +552,7 @@
 						title={isLoved ? 'Loved — click to remove' : 'Love this track'}>
 						<svg viewBox="0 0 24 24" width="15" fill={isLoved ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>
 					</button>
+					<OriginLink url={t.origin_url} />
 					{#if q.text}<span class={tierTagClass(q.tier)} style="flex:none;">{q.text}</span>{/if}
 					<span class="plays">{t.plays}</span>
 					<span class="dur">{formatDuration(t.duration)}</span>

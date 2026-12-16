@@ -9,6 +9,7 @@
 	import type { ArtistView } from '#lib/api.js';
 	import { formatDuration, qualityLabel, tierTagClass } from '#lib/utils.js';
 	import { openAlbum } from '#lib/entities.js';
+	import OriginLink from '#lib/components/OriginLink.svelte';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
 	import { lovedKeys, isLovedNamed, toggleEntityLove } from '#lib/loves.js';
 	import StatStrip from '#lib/components/StatStrip.svelte';
@@ -427,6 +428,7 @@
 						{/if}
 						<div class="bar"><div class="fill" style="width:{topPlays ? (t.plays / topPlays) * 100 : 0}%"></div></div>
 					</div>
+					<OriginLink url={t.origin_url} />
 					{#if q.text}<span class={tierTagClass(q.tier)} style="flex:none;">{q.text}</span>{/if}
 					<span class="plays">{t.plays}</span>
 					<span class="dur">{formatDuration(t.duration)}</span>

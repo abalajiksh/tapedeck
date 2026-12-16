@@ -82,10 +82,21 @@ export function dayTicks(start: string, n: number, count = 6): { i: number; labe
 	}));
 }
 
-/** Pointer x inside an SVG, in the plot's own coordinates. */
-export function pointerX(e: PointerEvent, left: number): number {
-	const svg = (e.currentTarget as SVGElement).ownerSVGElement ?? (e.currentTarget as SVGSVGElement);
-	return e.clientX - svg.getBoundingClientRect().left - left;
+/**
+ * Pointer x in the plot's own coordinates: the user space of the element the
+ * handler sits on (the hover rect, drawn from x = 0 at the plot's left edge).
+ *
+ * Mapped through the element's screen matrix rather than by subtracting a
+ * padding from the SVG's box: LayerCake 10 already places the `<svg>` at
+ * `padding.left`, so subtracting the padding again put every readout one
+ * padding to the left of the pointer. The matrix also follows any CSS
+ * transform or zoom on the way.
+ */
+export function pointerX(e: PointerEvent): number {
+	const el = e.currentTarget as SVGGraphicsElement;
+	const ctm = el.getScreenCTM();
+	if (!ctm) return 0;
+	return new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse()).x;
 }
 
 /** Nice round gridlines for a 0-based value axis. */

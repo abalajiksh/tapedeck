@@ -4,3 +4,4 @@ pub mod live;
 mod pipeline;
 
 pub use self::pipeline::ScrobbleEngine;
+pub(crate) use pipeline::lyrics_backfill_disabled;

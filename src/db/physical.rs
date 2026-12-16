@@ -2025,6 +2025,22 @@ impl Database {
     /// The tombstone `''` is its own figure (#106). It was counted as "with
     /// artwork", so an instance whose every lookup had been tombstoned read
     /// "n / n listens have artwork" while showing none.
+    /// What the MusicBrainz and cover-art workers have waiting, instance-wide,
+    /// for the Operations heartbeats: listens with no recording ID, and
+    /// listens whose artwork was never looked up (`artwork_url IS NULL`; `''`
+    /// is the "looked, found nothing" tombstone). One scan, cached for five
+    /// minutes by the caller.
+    pub async fn enrichment_queues(&self) -> Result<(i64, i64), sqlx::Error> {
+        let row: (Option<i64>, Option<i64>) = sqlx::query_as(&crate::sql!(
+            "SELECT CAST(SUM(CASE WHEN mbid_recording IS NULL OR mbid_recording = '' THEN 1 ELSE 0 END) AS BIGINT),
+                    CAST(SUM(CASE WHEN artwork_url IS NULL THEN 1 ELSE 0 END) AS BIGINT)
+               FROM scrobbles WHERE skipped = FALSE"
+        ))
+        .fetch_one(&self.pool)
+        .await?;
+        Ok((row.0.unwrap_or(0), row.1.unwrap_or(0)))
+    }
+
     pub async fn artwork_coverage(&self, user_id: i64) -> Result<(i64, i64, i64), sqlx::Error> {
         let row: (i64, Option<i64>, Option<i64>) = sqlx::query_as(&crate::sql!(
             "SELECT COUNT(*),

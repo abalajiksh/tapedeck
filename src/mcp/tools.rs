@@ -144,7 +144,7 @@ any question involving a number.",
             title: "Search listens",
             description:
                 "Individual listens, newest first, optionally filtered by artist, album, track \
-or a time window. Returns the rows plus how many matched in total, so a capped result is \
+a time window, the service, player or submitting client, or free text. Returns the rows plus how many matched in total, so a capped result is \
 visibly a slice. Skips are excluded, as everywhere. `social` narrows to listening the \
 person marked as heard in company (or away from it) — note an unmarked listen means \
 nobody recorded who was there, never that they were definitely alone, so do not report \
@@ -165,6 +165,16 @@ a share of solitary listening from it.",
 Omit for everything.",
                         ),
                     ),
+                    (
+                        "q",
+                        str_arg("Anywhere in the title, release or anyone credited (substring)"),
+                    ),
+                    (
+                        "music_service",
+                        str_arg("The streaming service, exactly as a listen names it (e.g. Spotify)"),
+                    ),
+                    ("media_player", str_arg("The player the client reported, exactly")),
+                    ("submission_client", str_arg("The program that submitted the listen, exactly")),
                     ("limit", int_arg("Rows to return, 1-200 (default 50)")),
                     ("offset", int_arg("Rows to skip, for paging")),
                 ],
@@ -209,6 +219,10 @@ application does, so two spellings of one artist do not become two entries.",
                     ("range", enum_arg("Time window (default all)", RANGE_VALUES)),
                     ("limit", int_arg("Rows, 1-100 (default 25)")),
                     ("metric", enum_arg("Rank by plays or hours", &["plays", "hours"])),
+                    ("from", int_arg("Unix seconds, inclusive; with `to`, replaces `range`")),
+                    ("to", int_arg("Unix seconds, exclusive")),
+                    ("music_service", str_arg("Only listens through this service, exactly (e.g. Spotify)")),
+                    ("media_player", str_arg("Only listens on this player, exactly")),
                 ],
                 &[],
             ),
@@ -278,6 +292,43 @@ the aggregates. This is the unit a person actually remembers listening in.",
                     ("limit", int_arg("Sessions to return, 1-100 (default 25)")),
                     ("offset", int_arg("Sessions to skip")),
                 ],
+                &[],
+            ),
+        },
+        ToolDef {
+            name: "session_stats",
+            title: "Session statistics",
+            description: "Statistics for one sitting (an id from `listening_sessions`): shape \
+and timing, repeats and album runs, diversity, how it compares with the user's own history \
+before it, gear, and fixable metadata, plus up to five template headlines. Every share \
+carries its population (`population`, `k`, `n`, `coverage`); a statistic whose minimum sample \
+is not met is `suppressed` with a `reason` — say so rather than guess. Genre statistics are \
+artist-level, not track-level. Skips are counted apart and say nothing about why. `ready` \
+is false for a sitting that has not settled yet. The person can open it in Tapedeck at \
+`/session/<session_id>`.",
+            scope: scopes::LISTENING_READ,
+            read_only: true,
+            schema: obj(vec![("session_id", int_arg("The session's id"))], &["session_id"]),
+        },
+        ToolDef {
+            name: "sessions_overview",
+            title: "Sessions overview",
+            description: "How the user's listening sessions go as a whole: the typical session \
+(median length and tracks, usual start hour, sessions a week), where the listening hours go \
+by session length, when sessions happen and recurring slots, how they listen (albums, artist \
+dives, mixes, loops) over time, comfort against exploration, kinds of session found by \
+clustering, and sessions worth remembering (with ids for `session_stats`). Drop-ins of 1–2 \
+listens are counted apart and kept out of every shape figure. A module without enough \
+sessions is null with its reason in `empty`; say so rather than guess. Each `takeaways` \
+sentence is a template and safe to quote. Not scoped by service or player. The person can \
+open it in Tapedeck at `/sessions`.",
+            scope: scopes::LISTENING_READ,
+            read_only: true,
+            schema: obj(
+                vec![(
+                    "range",
+                    str_arg("90d, 1y (default), all, or a period key such as 2026, 2026-08 or 2026-W31"),
+                )],
                 &[],
             ),
         },
@@ -946,6 +997,10 @@ pub async fn call(
                 after: arg_i64(args, "after"),
                 before: arg_i64(args, "before"),
                 social: arg_bool(args, "social"),
+                music_service: arg_str(args, "music_service"),
+                media_player: arg_str(args, "media_player"),
+                submission_client: arg_str(args, "submission_client"),
+                q: arg_str(args, "q"),
             };
             handler_json(
                 crate::server::scrobbles::list_scrobbles(st(), read(), Query(q))
@@ -974,6 +1029,10 @@ pub async fn call(
                 range: arg_str(args, "range"),
                 limit: Some(arg_i64(args, "limit").unwrap_or(25).clamp(1, 100)),
                 metric: arg_str(args, "metric"),
+                from: arg_i64(args, "from"),
+                to: arg_i64(args, "to"),
+                music_service: arg_str(args, "music_service"),
+                media_player: arg_str(args, "media_player"),
             };
             handler_json(
                 crate::server::library::charts(st(), read(), Query(q)).await.into_response(),
@@ -1017,6 +1076,28 @@ pub async fn call(
             };
             handler_json(
                 crate::server::sessions::list_sessions(st(), read(), Query(q))
+                    .await
+                    .into_response(),
+            )
+            .await?
+        }
+
+        "session_stats" => {
+            let id = arg_i64(args, "session_id").ok_or_else(|| {
+                ToolFailure::Execution("'session_id' is required and must be a number".into())
+            })?;
+            handler_json(
+                crate::server::sessions::session_stats(st(), read(), Path(id))
+                    .await
+                    .into_response(),
+            )
+            .await?
+        }
+
+        "sessions_overview" => {
+            let q = crate::server::sessions::OverviewQuery { range: arg_str(args, "range") };
+            handler_json(
+                crate::server::sessions::sessions_overview(st(), read(), Query(q))
                     .await
                     .into_response(),
             )

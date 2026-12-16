@@ -302,10 +302,100 @@ export interface ArtworkLookups {
 	off_by_environment: boolean;
 }
 
+/** The source and free-text filters History adds (#155). */
+export interface HistorySourceFilter {
+	music_service?: string;
+	media_player?: string;
+	submission_client?: string;
+	/** Anywhere in the title, release or anyone credited. */
+	q?: string;
+}
+export interface HistoryFilter extends HistorySourceFilter {
+	artist?: string;
+	album?: string;
+	track?: string;
+	after?: number;
+	before?: number;
+	social?: boolean;
+}
+/** A spelling counted under another artist's name (#154). */
+export interface ArtistAlias {
+	alias: string;
+	canonical: string;
+	/** `musicbrainz`: folded by artist MBID. `user`: you confirmed it. */
+	source: 'musicbrainz' | 'user';
+	mbid?: string | null;
+	created_at: number;
+}
+
+export interface AliasSuggestion {
+	alias: string;
+	alias_listens: number;
+	canonical: string;
+	canonical_listens: number;
+	mbid: string;
+	because: string;
+}
+
+export interface ChainRule {
+	id: number;
+	field: 'media_player' | 'music_service';
+	value: string;
+	chain_id: number;
+	chain_name: string;
+	created_at: number;
+}
+export interface FacetValue { value: string; listens: number }
+export interface HistoryFacets {
+	music_service: FacetValue[];
+	media_player: FacetValue[];
+	submission_client: FacetValue[];
+}
+
+export interface DeleteLastAnswer {
+	status: 'preview' | 'deleted';
+	listens?: { id: number; title: string; artist: string; album: string | null; timestamp: number }[];
+	confirm?: string;
+	expires_at?: number;
+	deleted?: number;
+	note: string;
+}
+
+export interface DeckFeedback {
+	playing: boolean;
+	score: -1 | 0 | 1;
+	entity_id: number | null;
+	title: string | null;
+	artist: string | null;
+}
+
+/** One enrichment worker on the Operations page (v0.139.0). Times are Unix seconds. */
+export interface Heartbeat {
+	worker: 'lyrics' | 'musicbrainz' | 'artwork';
+	label: string;
+	last_tick: number | null;
+	last_tick_ms: number;
+	ticks: number;
+	/** What is waiting, counted at most five minutes ago. */
+	queue: number | null;
+	queue_counted_at: number | null;
+	hits_hour: number;
+	misses_hour: number;
+	last_error: string | null;
+	last_error_at: number | null;
+	rate_limited: boolean;
+	rate_limited_at: number | null;
+	rate_limited_until: number | null;
+	rate_limit_note: string | null;
+	/** Why it is not running, when it is switched off. */
+	off: string | null;
+}
+
 export interface OpsStatus {
 	version: string;
 	uptime_secs: number;
 	logs_enabled: boolean;
+	heartbeats: Heartbeat[];
 	/** Covers and portraits looked up from Deezer, MusicBrainz and media servers (#106). */
 	artwork_lookups: ArtworkLookups;
 	tick: {
@@ -336,6 +426,8 @@ export interface LogTail {
 	shown: number;
 	truncated: boolean;
 	lines: string[];
+	/** Every target at this level, busiest first: the chips. */
+	targets: { target: string; lines: number }[];
 }
 
 export interface EveryNoiseStatus {
@@ -1533,6 +1625,8 @@ export interface Equipment {
 export interface NowPlayingTrack {
 	title: string;
 	artist: string;
+	/** The chain, where somebody chose it (a submission's, a pressing's, or a re-tag from the deck). */
+	chain_name?: string | null;
 	/** Everyone credited, `"; "`-joined and primary first; see `creditedNames`. */
 	artist_credit?: string | null;
 	album: string | null;
@@ -1958,6 +2052,8 @@ export interface TrackAggregate {
 	artist_credit?: string | null;
 	/** Artist top-tracks only: who the track is filed under, which opens its album. */
 	artist?: string | null;
+	/** The track on the service it was played through, as a client reported it. */
+	origin_url?: string | null;
 	format_type: string | null;
 	codec: string | null;
 	bit_depth: number | null;
@@ -1979,6 +2075,50 @@ export interface AlbumAggregate {
 }
 
 /** Pre-formatted by the server so every surface phrases a number identically. */
+export type ListenMode = 'album' | 'artist' | 'mix' | 'loop';
+export type ModeSplit = Record<ListenMode, number>;
+export interface SessionRef { session_id: number; started_at: number; wall_s: number; n: number }
+export interface Remembered { session_id: number; started_at: number; wall_s: number; n: number; headlines: string[] }
+/** The Sessions overview (item 22). A null module is short of its sample;
+ *  `empty` says why. Every id refers to `index`. */
+export interface SessionsOverview {
+	range: string; from: number | null; to: number;
+	sessions: number; drop_ins: number; pending: number;
+	typical: {
+		median_wall_s: number; iqr_wall_s: [number, number]; median_n: number; iqr_n: [number, number];
+		start_hour_mean: number | null; start_hour_r: number; usual_weekday: string | null;
+		per_week: number; sparkline: number[]; drop_in_share: number;
+	} | null;
+	hours: {
+		bins_min: number[]; sessions: number[]; hours: number[]; session_ids: number[][];
+		latest: { session_id: number; wall_s: number; pct: number } | null;
+		excluded_no_duration: number; counts_only: boolean;
+	} | null;
+	rhythm: {
+		grid: { starts: number; median_wall_s: number | null }[][];
+		session_ids: number[][][];
+		rituals: { label: string; weeks_hit: number; weeks: number; median_wall_s: number; session_ids: number[] }[];
+		latest_unusual_hour: boolean;
+	} | null;
+	modes: {
+		current: ModeSplit; current_ids: Partial<Record<ListenMode, number[]>>;
+		series: { period: string; split: ModeSplit; hours: number }[];
+	} | null;
+	scatter: {
+		points: { session_id: number; x: number; y: number; wall_s: number; mode: ListenMode | null; quadrant: string; latest: boolean }[];
+		x_mid: number; y_mid: number;
+	} | null;
+	kinds: {
+		cluster_id: number; label: string; sessions: number; hours: number; share: number;
+		typical_wall_s: number; sparkline: number[]; exemplar_session_id: number | null;
+		first_seen: number; session_ids: number[];
+	}[];
+	remember: Record<'unusual' | 'longest' | 'discoveries' | 'on_repeat' | 'on_this_day', Remembered[]>;
+	takeaways: Partial<Record<'typical' | 'hours' | 'rhythm' | 'modes' | 'scatter' | 'kinds', string>>;
+	empty: Partial<Record<'typical' | 'hours' | 'rhythm' | 'modes' | 'scatter' | 'kinds', string>>;
+	index: SessionRef[];
+}
+
 export interface StatCard {
 	k: string;
 	v: string;
@@ -2314,7 +2454,7 @@ export interface ClassicalStats {
 	women: { seconds: number; known: number; composers: Share[] };
 	composer_countries: Share[];
 	performer_countries: Share[];
-	range: { key: string; name: string; role: string; composers: number; pieces: number; plays: number }[];
+	range: { key: string; name: string; role: string; roles: string[]; composers: number; pieces: number; plays: number }[];
 }
 
 export interface ClassicalTimeline {
@@ -2374,6 +2514,82 @@ export interface Session {
 	token_name: string | null;
 	/** The clients its listens came from, `"; "`-joined, first seen first. */
 	clients: string | null;
+}
+
+/** One statistic and what it is computed over. */
+export interface Stat {
+	value: number | null;
+	population: string;
+	k: number;
+	n: number;
+	coverage: number;
+	suppressed: boolean;
+	reason: string | null;
+}
+export interface Headline { id: string; text: string; params: Record<string, unknown> }
+export interface SessionChapter {
+	start_idx: number; end_idx: number; start_local: string; end_local: string;
+	label_feature: string; label_value: string; label: string; n: number; share_of_session: number;
+}
+export interface SessionLift { feature: string; value: string; count: number; k: number; lift_a: number; lift_w: number | null }
+export interface SessionStats {
+	version: number;
+	n: number;
+	joint: boolean;
+	mode: 'loop' | 'album' | 'artist' | 'mix' | null;
+	shape: {
+		wall_time_s: number; play_time_s: Stat; continuity: Stat; tracks_per_hour: Stat;
+		gap_p50_s: Stat; gap_p90_s: Stat; gap_max_s: Stat; long_gaps: number; gap_negative_count: number;
+		longest_run_s: Stat; start_local: string; end_local: string; crosses_midnight: boolean; hour_typicality: Stat;
+	};
+	attention: {
+		unique_track_ratio: Stat;
+		anchor: { title: string; artist: string; count: number; positions: number[]; local_times: string[];
+			return_intervals_s: number[]; is_opener: boolean; is_closer: boolean } | null;
+		repeat_tracks: { title: string; artist: string; count: number }[];
+		max_artist_run: { artist: string; length: number } | null;
+		album_mode_share: Stat; album_mode: string | null; album_release: string | null;
+		skip_count: number; skip_rate: Stat; skip_rate_lift: Stat; early_skip_share: Stat;
+		skip_front_load: Stat; mean_completion: Stat;
+	};
+	flow: {
+		entropy: { feature: string; entropy: Stat; effective: Stat; evenness: Stat }[];
+		lang_switch_rate: Stat; decade_switch_rate: Stat; mean_year_jump: Stat;
+		walk: { path_length: Stat; displacement: Stat; wander_ratio: Stat; radius_gyration: Stat; centroid_shift_a: Stat };
+		chapters: SessionChapter[];
+		arc: { jsd: Stat; feature: string | null; first_label: string | null; last_label: string | null; lift: number | null };
+	};
+	contrast: {
+		lifts: SessionLift[];
+		absences: { feature: string; value: string; label: string; rank: number; expected: number }[];
+		divergence: { feature: string; jsd: Stat }[];
+		typicality_a: Stat; first_listen_share: Stat; new_artist_share: Stat; deep_cut_index: Stat; canon_overlap: Stat;
+		rediscoveries: { title: string; artist: string; dormant_days: number }[];
+		loves_in_session: number;
+		nearest: { session_id: number; similarity: number }[];
+	};
+	fidelity: {
+		chains: { chain_id: number | null; chain_variant_id: number | null; play_time_s: number; listens: number }[];
+		source_switches: number;
+		format_mix: { codec: string | null; bit_depth: number | null; sample_rate: number | null; listens: number }[];
+		lossless_share: Stat; transcoded_count: number; transcode_reasons: { reason: string; listens: number }[];
+		quality_mean: Stat;
+	};
+	hygiene: { mbid_coverage: Stat; isrc_coverage: Stat; flags: { kind: string; subject: Record<string, unknown> }[] };
+	headlines: Headline[];
+}
+export interface SessionStatsResponse {
+	session_id: number;
+	ready: boolean;
+	computed_at: number | null;
+	stats: SessionStats | null;
+	headlines: Headline[];
+	badge: Headline | null;
+	standing: {
+		typicality_pct: number | null; rank_length_year: number | null; year: number | null;
+		rank_length_pct: number | null; rank_tracks_year: number | null; sessions_in_year: number | null;
+	};
+	hygiene: { kind: string; subject: Record<string, unknown>; resolved_at: number | null }[];
 }
 
 /** What one session gap makes of a history. */
@@ -2766,6 +2982,79 @@ export interface PlaylistPushResult {
 
 /** Spotify plays held twice — once from the Spotify export, once from a
  *  ListenBrainz archive that had relayed the same export. Nothing changed. */
+/** A MusicBrainz candidate the matcher offers for a review or a Look up. */
+/** How widely a Look up searches: the names as sent, then wider. */
+export type LookupStage = 'as_sent' | 'no_edition' | 'one_artist' | 'title_only';
+
+export interface MatchCandidate {
+	/** A release's MBID (album) or a recording's (track). */
+	mbid: string;
+	title: string;
+	artist: string;
+	album?: string;
+	release_mbid?: string;
+	date?: string;
+	country?: string;
+	format?: string;
+	track_count?: number;
+	length_secs?: number;
+	/** 0–1. */
+	score: number;
+	why: string[];
+}
+
+export interface MatchReview {
+	id: number;
+	kind: 'release' | 'recording';
+	artist: string;
+	album?: string;
+	title?: string;
+	plays: number;
+	candidates: MatchCandidate[];
+}
+
+export interface TrackPlan {
+	title: string;
+	plays: number;
+	recording?: string;
+	current_recording?: string;
+	current_release?: string;
+}
+
+export interface AlbumIdsPreview {
+	release: { mbid: string; title: string; artist: string; tracks: number; release_group?: string };
+	tracks: TrackPlan[];
+	would_set: number;
+	would_leave: number;
+}
+
+export interface IdsSet {
+	batch: string;
+	set: number;
+	left: number;
+}
+
+export interface MbidEditBatch {
+	batch: string;
+	label: string;
+	listens: number;
+	created_at: number;
+	undone_at?: number;
+}
+
+/** One group's place when the Sanitiser preview is paged. */
+export interface GroupPage {
+	group: SanitiseGroup;
+	total: number;
+	next?: string;
+}
+export type SanitiseGroup =
+	| 'mixed_albums'
+	| 'featured_artists'
+	| 'artist_variants'
+	| 'split_attributions'
+	| 'joined_credits';
+
 export interface MusicBrainzMiss {
 	artist: string;
 	album: string;
@@ -2823,6 +3112,8 @@ export interface SanitizePreview {
 	 *  `names` is the proposed split, primary first; empty means no safe split
 	 *  was found and the row needs one by hand. */
 	joined_credits: JoinedCredit[];
+	/** Only when the preview was asked for with `limit`. */
+	pages?: { groups: GroupPage[] };
 }
 
 export interface JoinedCredit {
@@ -3012,6 +3303,23 @@ class TapedeckAPI {
 		return this.get('/api/v1/now-playing');
 	}
 
+	/** What you said about the track on the deck: 1 loved, -1 hated, 0 neither (#153). */
+	async deckFeedback(): Promise<DeckFeedback> {
+		return this.get('/api/v1/now-playing/feedback');
+	}
+	/** File the track on the deck under another chain; its listen follows when it lands. */
+	async retagDeck(signal_chain_id: number, chain_variant_id: number | null = null): Promise<{ chain_id: number; chain_name: string; applied: number }> {
+		return this.post('/api/v1/now-playing/chain', { signal_chain_id, chain_variant_id });
+	}
+	/** Without `confirm`: what would go, and a token. With it: deletes exactly those. */
+	async deleteLast(count: number, confirm?: string): Promise<DeleteLastAnswer> {
+		return this.post('/api/v1/scrobbles/delete-last', confirm ? { count, confirm } : { count });
+	}
+	/** 1 love, 0 clear, -1 hate. A hate is stored and does nothing else. */
+	async setDeckFeedback(score: -1 | 0 | 1): Promise<DeckFeedback> {
+		return this.post('/api/v1/now-playing/feedback', { score });
+	}
+
 	// ── Sources (per user) ──
 	async getSources(): Promise<{ sources: UserSource[]; kinds: string[] }> {
 		return this.get('/api/v1/sources');
@@ -3054,8 +3362,12 @@ class TapedeckAPI {
 		/** true for listening marked as heard in company, false for the rest.
 		 *  Omit for everything — an unmarked listen is unmarked, not solitary. */
 		social?: boolean;
-	}): Promise<{ scrobbles: Scrobble[]; count: number; total: number }> {
+	} & HistorySourceFilter): Promise<{ scrobbles: Scrobble[]; count: number; total: number }> {
 		const query = new URLSearchParams();
+		for (const k of ['music_service', 'media_player', 'submission_client', 'q'] as const) {
+			const v = params?.[k]?.trim();
+			if (v) query.set(k, v);
+		}
 		if (params?.limit) query.set('limit', String(params.limit));
 		if (params?.offset) query.set('offset', String(params.offset));
 		if (params?.artist) query.set('artist', params.artist);
@@ -3291,10 +3603,14 @@ class TapedeckAPI {
 		return res.blob();
 	}
 
-	async backupBlob(): Promise<Blob> {
+	/** The whole database: a SQLite file, or a `pg_dump` archive on Postgres.
+	 * `filename` is the server's, so each backend's file keeps its extension. */
+	async backupBlob(): Promise<{ blob: Blob; filename: string }> {
 		const res = await fetch(`${BASE}/api/v1/backup`, { credentials: 'same-origin' });
 		if (!res.ok) throw await ApiError.from(res);
-		return res.blob();
+		const cd = res.headers.get('content-disposition') ?? '';
+		const filename = /filename="([^"]+)"/.exec(cd)?.[1] ?? 'tapedeck-backup.db';
+		return { blob: await res.blob(), filename };
 	}
 
 	// ── Per-user scrobble connections ──
@@ -3899,7 +4215,17 @@ class TapedeckAPI {
 
 	// ── Devices & Equipment ──
 	// ── Metadata sanitiser ──
-	async sanitizePreview(): Promise<SanitizePreview> { return this.get('/api/v1/sanitize'); }
+	/** `limit` pages every group; `group` + `after` fetch one group's next page. */
+	async sanitizePreview(paging?: { limit: number; group?: SanitiseGroup; after?: string }): Promise<SanitizePreview> {
+		const q = new URLSearchParams();
+		if (paging) {
+			q.set('limit', String(paging.limit));
+			if (paging.group) q.set('group', paging.group);
+			if (paging.after) q.set('after', paging.after);
+		}
+		const qs = q.toString();
+		return this.get(`/api/v1/sanitize${qs ? `?${qs}` : ''}`);
+	}
 	/** Booleans mean "everything in this category"; the `*_edits` lists name
 	 *  individual changes and take precedence over their boolean. */
 	async sanitizeApply(opts: {
@@ -3916,9 +4242,46 @@ class TapedeckAPI {
 		return this.post('/api/v1/sanitize', opts);
 	}
 
-	/** Albums the album-first lookup found nowhere on MusicBrainz. */
-	async musicbrainzMisses(): Promise<{ albums: MusicBrainzMiss[] }> {
-		return this.get('/api/v1/sanitize/musicbrainz-misses');
+	/** Albums the album-first lookup found nowhere on MusicBrainz, a page at a time. */
+	async musicbrainzMisses(limit = 25, after?: string): Promise<{ albums: MusicBrainzMiss[]; total?: number; next?: string }> {
+		const q = new URLSearchParams({ limit: String(limit) });
+		if (after) q.set('after', after);
+		return this.get(`/api/v1/sanitize/musicbrainz-misses?${q}`);
+	}
+
+	// ── Matching by hand (v0.139.0): reviews, Fix IDs, undo ──
+	async matchReviews(after?: number, limit = 25): Promise<{ reviews: MatchReview[]; next_after?: number }> {
+		const q = new URLSearchParams({ limit: String(limit) });
+		if (after) q.set('after', String(after));
+		return this.get(`/api/v1/sanitize/match-reviews?${q}`);
+	}
+	async acceptMatchReview(id: number, mbid: string): Promise<IdsSet> {
+		return this.post(`/api/v1/sanitize/match-reviews/${id}/accept`, { mbid });
+	}
+	async dismissMatchReview(id: number): Promise<{ listens: number }> {
+		return this.post(`/api/v1/sanitize/match-reviews/${id}/dismiss`);
+	}
+	/** One MusicBrainz search at `stage` (#163); wider stages only when asked. */
+	async releaseCandidates(
+		artist: string,
+		album: string,
+		stage: LookupStage = 'as_sent'
+	): Promise<{ stage: LookupStage; candidates: MatchCandidate[]; next_stages: LookupStage[] }> {
+		const q = new URLSearchParams({ artist, album, stage });
+		return this.get(`/api/v1/sanitize/release-candidates?${q}`);
+	}
+	/** `release` is an MBID or a musicbrainz.org release link. */
+	async previewAlbumIds(artist: string, album: string, release: string): Promise<AlbumIdsPreview> {
+		return this.post('/api/v1/sanitize/album-ids/preview', { artist, album, release });
+	}
+	async setAlbumIds(artist: string, album: string, release: string): Promise<IdsSet> {
+		return this.post('/api/v1/sanitize/album-ids', { artist, album, release });
+	}
+	async mbidEdits(): Promise<{ batches: MbidEditBatch[] }> {
+		return this.get('/api/v1/mbid-edits');
+	}
+	async undoMbidEdit(batch: string): Promise<{ restored: number; changed_since: number }> {
+		return this.post(`/api/v1/mbid-edits/${encodeURIComponent(batch)}/undo`);
 	}
 	/** Queue a missed album for another lookup, once it is on MusicBrainz. */
 	async retryMusicbrainzMiss(artist: string, album: string): Promise<{ requeued: number }> {
@@ -4457,12 +4820,18 @@ class TapedeckAPI {
 		lines?: number;
 		level?: string;
 		q?: string;
+		/** Read `q` as a regular expression. */
+		regex?: boolean;
+		/** Targets to keep; each includes everything under it. */
+		targets?: string[];
 		file?: string;
 	} = {}): Promise<LogTail> {
 		const p = new URLSearchParams();
 		if (opts.lines) p.set('lines', String(opts.lines));
 		if (opts.level) p.set('level', opts.level);
 		if (opts.q) p.set('q', opts.q);
+		if (opts.q && opts.regex) p.set('regex', 'true');
+		if (opts.targets?.length) p.set('target', opts.targets.join(','));
 		if (opts.file) p.set('file', opts.file);
 		const qs = p.toString();
 		return this.get(`/admin/logs${qs ? `?${qs}` : ''}`);
@@ -4535,6 +4904,14 @@ class TapedeckAPI {
 	async getSession(id: number): Promise<{ session: Session; scrobbles: Scrobble[] }> {
 		return this.get(`/api/v1/sessions/${id}`);
 	}
+	/** A sitting's statistics; `ready` is false until it has settled. */
+	async getSessionStats(id: number): Promise<SessionStatsResponse> {
+		return this.get(`/api/v1/sessions/${id}/stats`);
+	}
+	/** The Sessions overview: `90d`, `1y`, `all`, or a report period's key. */
+	async getSessionsOverview(range: string): Promise<SessionsOverview> {
+		return this.get(`/api/v1/sessions/overview?range=${encodeURIComponent(range)}`);
+	}
 	/** Two or more ids; the earliest survives and absorbs the rest — and any
 	 *  session lying between them, since a session is contiguous. Remembered
 	 *  as a join, so it survives a later change of gap. */
@@ -4580,8 +4957,20 @@ class TapedeckAPI {
 	}
 
 	// ── Charts ──
-	async getChart(kind: ChartKind, range: ChartRange, limit = 100, metric: 'plays' | 'hours' = 'plays'): Promise<{ kind: ChartKind; range: string; rows: ChartRow[]; split_out: number }> {
-		return this.get(`/api/v1/charts?kind=${kind}&range=${range}&limit=${limit}&metric=${metric}`);
+	async getChart(
+		kind: ChartKind,
+		range: ChartRange,
+		limit = 100,
+		metric: 'plays' | 'hours' = 'plays',
+		/** From/to (Unix seconds) replace `range`; service and player narrow it (#155). */
+		scope: { from?: number; to?: number; music_service?: string; media_player?: string } = {}
+	): Promise<{ kind: ChartKind; range: string; rows: ChartRow[]; split_out: number }> {
+		const q = new URLSearchParams({ kind, range, limit: String(limit), metric });
+		if (scope.from !== undefined) q.set('from', String(scope.from));
+		if (scope.to !== undefined) q.set('to', String(scope.to));
+		if (scope.music_service) q.set('music_service', scope.music_service);
+		if (scope.media_player) q.set('media_player', scope.media_player);
+		return this.get(`/api/v1/charts?${q}`);
 	}
 
 	// ── Classical, Scores & Ambient, the seasonal lenses ──
@@ -4784,6 +5173,39 @@ class TapedeckAPI {
 	async deleteBinding(id: number): Promise<void> { return this.delNoBody(`/api/v1/bindings/${id}`); }
 
 	// ── Bulk chain reassignment (History) ──
+	/** Chain rules (#155): a player or service files new listens under a chain. */
+	/** Artist aliases and suggestions (#154). */
+	async artistAliases(): Promise<{ aliases: ArtistAlias[]; suggestions: AliasSuggestion[] }> {
+		return this.get('/api/v1/artist-aliases');
+	}
+	async confirmArtistAlias(alias: string, canonical: string): Promise<{ moved: number }> {
+		return this.post('/api/v1/artist-aliases', { alias, canonical });
+	}
+	async rejectArtistAlias(alias: string, canonical: string): Promise<void> {
+		await this.post('/api/v1/artist-aliases/reject', { alias, canonical });
+	}
+	async removeArtistAlias(alias: string): Promise<{ moved: number }> {
+		return this.del(`/api/v1/artist-aliases?${new URLSearchParams({ alias })}`);
+	}
+	async chainRules(): Promise<{ rules: ChainRule[] }> { return this.get('/api/v1/chains/rules'); }
+	async putChainRule(field: 'media_player' | 'music_service', value: string, chain_id: number): Promise<{ id: number }> {
+		return this.post('/api/v1/chains/rules', { field, value, chain_id });
+	}
+	async deleteChainRule(id: number): Promise<void> { await this.del(`/api/v1/chains/rules/${id}`); }
+	/** The services, players and clients your listens came through (#155). */
+	async historyFacets(): Promise<HistoryFacets> {
+		return this.get('/api/v1/scrobbles/facets');
+	}
+	/** File every listen matching a History filter under one chain. `expect`
+	 *  is the total you were shown; a different count now is a 409. */
+	async bulkSetChainMatching(
+		filter: HistoryFilter,
+		expect: number,
+		signal_chain_id: number | null,
+		chain_variant_id: number | null = null
+	): Promise<{ updated: number }> {
+		return this.post('/api/v1/scrobbles/bulk-chain-matching', { filter, expect, signal_chain_id, chain_variant_id });
+	}
 	async bulkSetChain(
 		ids: number[],
 		signal_chain_id: number | null,

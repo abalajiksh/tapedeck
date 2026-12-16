@@ -269,9 +269,35 @@ impl MusicBrainzClient {
 
         self.rate_limiter.acquire().await;
 
+        // Cover Art Archive requests are the cover-art worker's; everything
+        // else here is MusicBrainz enrichment.
+        let worker = if service == "MusicBrainz" {
+            crate::heartbeat::Worker::MusicBrainz
+        } else {
+            crate::heartbeat::Worker::Artwork
+        };
         match self.http_client.get(url).header("User-Agent", &self.config.user_agent).send().await {
             Ok(resp) => {
                 crate::sinks::health().record_ok(service);
+                let status = resp.status();
+                // MusicBrainz answers a client over its rate with 503, and
+                // says nothing about how long; 429 is what anything else says.
+                if status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+                    || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+                {
+                    let wait = resp
+                        .headers()
+                        .get(reqwest::header::RETRY_AFTER)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.trim().parse::<u64>().ok());
+                    crate::heartbeat::rate_limited(
+                        worker,
+                        format!("{service} answered {}", status.as_u16()),
+                        wait,
+                    );
+                } else if status.is_server_error() {
+                    crate::heartbeat::error(worker, format!("{service} answered {status}"));
+                }
                 Ok(resp)
             }
             Err(e) => {
@@ -282,6 +308,7 @@ impl MusicBrainzClient {
                 // Two days of logs said nothing that could tell them apart.
                 let detail = crate::logging::error_chain(&e);
                 crate::sinks::health().record_failure(service, &detail);
+                crate::heartbeat::error(worker, format!("{service}: {detail}"));
                 Err(anyhow!("{}", detail))
             }
         }
@@ -576,83 +603,222 @@ impl MusicBrainzClient {
 
     // ========== TIER 3: MusicBrainz API ==========
 
+    /// One recording search, as `crate::matcher` plans it.
+    async fn search_recordings(&self, q: &crate::matcher::Query) -> Result<Vec<MBRecording>> {
+        use crate::matcher::lucene;
+        let mut query = format!(r#"recording:"{}""#, lucene(&q.title));
+        if let Some(a) = &q.artist {
+            query.push_str(&format!(r#" AND artist:"{}""#, lucene(a)));
+        }
+        let url = format!(
+            "{}/recording?query={}&fmt=json&limit=10&inc=releases+artist-credits",
+            self.config.api_base_url,
+            urlencoding::encode(&query)
+        );
+        let response = self.api_get(&url).await?;
+        if !response.status().is_success() {
+            return Err(anyhow!("MusicBrainz API error: {}", response.status()));
+        }
+        Ok(response.json::<MBApiResponse>().await?.recordings)
+    }
+
+    /// Tier 3: ask MusicBrainz, the way `crate::matcher` says — as sent, then
+    /// without edition decoration, then by each credited artist, then by
+    /// title alone — scoring every recording any search returns against what
+    /// the listen says. At most three searches, stopping at the first
+    /// confident answer. A confident answer is used; a close one becomes a
+    /// review (`match_reviews`, kind `recording`) and the lookup answers "no
+    /// result" until a person picks; nothing close is the negative cache, as
+    /// before.
     async fn fetch_from_api(
         &self,
         track_title: &str,
         artist_name: &str,
-        _album_name: Option<&str>,
+        album_name: Option<&str>,
     ) -> Result<MusicBrainzMetadata> {
-        // Build search query
-        let query = format!(r#"recording:"{}" AND artist:"{}""#, track_title, artist_name);
+        self.fetch_from_api_timed(track_title, artist_name, album_name, None).await
+    }
 
-        let url = format!(
-            "{}/recording?query={}&fmt=json&limit=1&inc=releases+artist-credits",
-            self.config.api_base_url,
-            urlencoding::encode(&query)
-        );
-
-        let response = self.api_get(&url).await?;
-
-        if !response.status().is_success() {
-            return Err(anyhow!("MusicBrainz API error: {}", response.status()));
-        }
-
-        let api_response: MBApiResponse = response.json().await?;
-
-        if let Some(recording) = api_response.recordings.first() {
-            let album_mbid = recording.releases.first().map(|r| r.id.clone());
-
-            // Fetch cover art info if we have a release MBID
-            let (caa_id, caa_release_mbid) = if let Some(ref release_mbid) = album_mbid {
-                self.fetch_cover_art_info(release_mbid).await.unwrap_or((None, None))
-            } else {
-                (None, None)
-            };
-
-            Ok(MusicBrainzMetadata {
-                track_mbid: Some(recording.id.clone()),
-                artist_mbid: recording
-                    .artist_credit
-                    .first()
-                    .and_then(|ac| ac.artist.as_ref())
-                    .map(|a| a.id.clone()),
-                album_mbid,
-                track_title: recording.title.clone(),
-                artist_name: recording
-                    .artist_credit
-                    .first()
-                    .map(|ac| ac.name.clone())
-                    .unwrap_or_else(|| artist_name.to_string()),
-                album_name: recording.releases.first().map(|r| r.title.clone()),
-                release_date: recording.releases.first().and_then(|r| r.date.clone()),
-                genres: recording.tags.iter().map(|t| t.name.clone()).collect(),
-                caa_id,
-                caa_release_mbid,
-                fetched_at: chrono::Utc::now().timestamp(),
-            })
-        } else {
-            // Store a negative-cache sentinel so we don't re-query this every cycle
-            let negative = MusicBrainzMetadata {
-                track_mbid: None,
-                artist_mbid: None,
-                album_mbid: None,
-                track_title: track_title.to_string(),
-                artist_name: artist_name.to_string(),
-                album_name: _album_name.map(|s| s.to_string()),
-                release_date: None,
-                genres: Vec::new(),
-                caa_id: None,
-                caa_release_mbid: None,
-                fetched_at: chrono::Utc::now().timestamp(),
-            };
-            // Best-effort cache — don't fail the whole call if this errors
-            if let Err(e) =
-                self.store_in_sqlite(&negative, (track_title, artist_name, _album_name)).await
-            {
-                tracing::warn!("Failed to store negative cache entry: {}", e);
+    pub(crate) async fn fetch_from_api_timed(
+        &self,
+        track_title: &str,
+        artist_name: &str,
+        album_name: Option<&str>,
+        duration_secs: Option<i64>,
+    ) -> Result<MusicBrainzMetadata> {
+        use crate::matcher::{decide, plan, score, Candidate, Verdict, Wanted};
+        let wanted = Wanted {
+            title: track_title.to_string(),
+            artist: artist_name.to_string(),
+            album: album_name.map(str::to_string),
+            duration_secs,
+        };
+        let mut seen: Vec<(MBRecording, f64, Vec<String>, u8)> = Vec::new();
+        let mut verdict = Verdict::Miss;
+        for q in plan(&wanted).into_iter().take(3) {
+            let found = self.search_recordings(&q).await?;
+            for r in found {
+                if seen.iter().any(|(s, ..)| s.id == r.id) {
+                    continue;
+                }
+                let release = best_release(&r, album_name);
+                let c = Candidate {
+                    title: r.title.clone(),
+                    artists: r.artist_credit.iter().map(|a| a.name.clone()).collect(),
+                    album: release.map(|x| x.title.clone()),
+                    duration_secs: r.length.map(|ms| (ms + 500) / 1000),
+                };
+                let (s, why) = score(&wanted, &c);
+                seen.push((r, s, why, q.tier));
             }
-            Err(NoResults(format!("No results found for {} - {}", artist_name, track_title)).into())
+            verdict = decide(seen.iter().enumerate().map(|(i, (_, s, ..))| (i, *s)).collect());
+            if matches!(verdict, Verdict::Accept(..)) {
+                break;
+            }
         }
+        // Only the search as sent is used unasked. What a looser search
+        // found — without the edition tail, under one credited artist, by
+        // title alone — waits for a person (#163).
+        if let Verdict::Accept(i, s) = verdict {
+            if seen[i].3 > 0 {
+                let mut top: Vec<(usize, f64)> = seen
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, s, ..))| *s >= crate::matcher::SHOW)
+                    .map(|(j, (_, s, ..))| (j, *s))
+                    .collect();
+                top.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                top.truncate(8);
+                debug_assert!(top.iter().any(|(j, _)| *j == i), "the accepted one scored {s}");
+                verdict = Verdict::Review(top);
+            }
+        }
+
+        if matches!(verdict, Verdict::Accept(..)) {
+            crate::heartbeat::hit(crate::heartbeat::Worker::MusicBrainz);
+        } else {
+            crate::heartbeat::miss(crate::heartbeat::Worker::MusicBrainz);
+        }
+        match verdict {
+            Verdict::Accept(i, s) => {
+                let (recording, _, _, tier) = &seen[i];
+                if *tier > 0 {
+                    tracing::debug!(
+                        "🔎 MusicBrainz: \"{artist_name} – {track_title}\" found at tier {tier} ({s:.2})"
+                    );
+                }
+                let release = best_release(recording, album_name);
+                let album_mbid = release.map(|r| r.id.clone());
+                let (caa_id, caa_release_mbid) = if let Some(ref release_mbid) = album_mbid {
+                    self.fetch_cover_art_info(release_mbid).await.unwrap_or((None, None))
+                } else {
+                    (None, None)
+                };
+                Ok(MusicBrainzMetadata {
+                    track_mbid: Some(recording.id.clone()),
+                    artist_mbid: recording
+                        .artist_credit
+                        .first()
+                        .and_then(|ac| ac.artist.as_ref())
+                        .map(|a| a.id.clone()),
+                    album_mbid,
+                    track_title: recording.title.clone(),
+                    artist_name: recording
+                        .artist_credit
+                        .first()
+                        .map(|ac| ac.name.clone())
+                        .unwrap_or_else(|| artist_name.to_string()),
+                    album_name: release.map(|r| r.title.clone()),
+                    release_date: release.and_then(|r| r.date.clone()),
+                    genres: recording.tags.iter().map(|t| t.name.clone()).collect(),
+                    caa_id,
+                    caa_release_mbid,
+                    fetched_at: chrono::Utc::now().timestamp(),
+                })
+            }
+            other => {
+                if let Verdict::Review(top) = other {
+                    let candidates: Vec<crate::db::reviews::ReviewCandidate> = top
+                        .into_iter()
+                        .map(|(i, s)| {
+                            let (r, _, why, _) = &seen[i];
+                            let release = best_release(r, album_name);
+                            crate::db::reviews::ReviewCandidate {
+                                mbid: r.id.clone(),
+                                title: r.title.clone(),
+                                artist: r
+                                    .artist_credit
+                                    .iter()
+                                    .map(|a| a.name.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", "),
+                                album: release.map(|x| x.title.clone()),
+                                release_mbid: release.map(|x| x.id.clone()),
+                                date: release.and_then(|x| x.date.clone()),
+                                country: release.and_then(|x| x.country.clone()),
+                                format: None,
+                                track_count: None,
+                                length_secs: r.length.map(|ms| (ms + 500) / 1000),
+                                score: s,
+                                why: why.clone(),
+                            }
+                        })
+                        .collect();
+                    if let Err(e) = self.record_review(artist_name, track_title, &candidates).await
+                    {
+                        tracing::warn!("Failed to record a match review: {e}");
+                    }
+                }
+                // Store a negative-cache sentinel so we don't re-query this every cycle
+                let negative = MusicBrainzMetadata {
+                    track_mbid: None,
+                    artist_mbid: None,
+                    album_mbid: None,
+                    track_title: track_title.to_string(),
+                    artist_name: artist_name.to_string(),
+                    album_name: album_name.map(|s| s.to_string()),
+                    release_date: None,
+                    genres: Vec::new(),
+                    caa_id: None,
+                    caa_release_mbid: None,
+                    fetched_at: chrono::Utc::now().timestamp(),
+                };
+                // Best-effort cache — don't fail the whole call if this errors
+                if let Err(e) =
+                    self.store_in_sqlite(&negative, (track_title, artist_name, album_name)).await
+                {
+                    tracing::warn!("Failed to store negative cache entry: {}", e);
+                }
+                Err(NoResults(format!("No results found for {} - {}", artist_name, track_title))
+                    .into())
+            }
+        }
+    }
+
+    /// A recording review, in the same database as the listens (the cache
+    /// shares its pool): see `db::reviews`.
+    async fn record_review(
+        &self,
+        artist: &str,
+        title: &str,
+        candidates: &[crate::db::reviews::ReviewCandidate],
+    ) -> Result<()> {
+        sqlx::query(&crate::sql!(
+            "INSERT INTO match_reviews
+                 (kind, artist_key, album_key, title_key, artist, album, title, candidates, created_at)
+             VALUES ('recording', ?, '', ?, ?, NULL, ?, ?, ?)
+             ON CONFLICT (kind, artist_key, album_key, title_key)
+             DO UPDATE SET candidates = excluded.candidates"
+        ))
+        .bind(crate::db::reviews::key(artist))
+        .bind(crate::db::reviews::key(title))
+        .bind(artist.trim())
+        .bind(title.trim())
+        .bind(serde_json::to_string(candidates)?)
+        .bind(chrono::Utc::now().timestamp())
+        .execute(&self.sqlite_pool)
+        .await?;
+        Ok(())
     }
 
     /// Fetch Cover Art Archive info for a release
@@ -1041,10 +1207,14 @@ impl MusicBrainzClient {
     /// the release carries the name the source sent. Not cached: what it
     /// finds is written onto the listens, and a miss is marked on them.
     pub async fn search_releases(&self, album: &str, artist: &str) -> Result<Vec<ReleaseHit>> {
-        let query =
-            format!(r#"release:"{}" AND artist:"{}""#, lucene_phrase(album), lucene_phrase(artist));
+        let query = if artist.trim().is_empty() {
+            // Title alone: the Look up's last stage, asked for by a person.
+            format!(r#"release:"{}""#, lucene_phrase(album))
+        } else {
+            format!(r#"release:"{}" AND artist:"{}""#, lucene_phrase(album), lucene_phrase(artist))
+        };
         let url = format!(
-            "{}/release?query={}&fmt=json&limit=5",
+            "{}/release?query={}&fmt=json&limit=10",
             self.config.api_base_url.trim_end_matches('/'),
             urlencoding::encode(&query)
         );
@@ -1286,12 +1456,20 @@ pub struct ReleaseTracks {
     pub tracks: Vec<ReleaseTrack>,
 }
 
-/// A release search hit: its MBID, title and Lucene score (100 = exact).
-#[derive(Debug, Clone, PartialEq)]
+/// A release search hit: its MBID, title and Lucene score (100 = exact), and
+/// what a person needs to tell one edition from another when choosing.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ReleaseHit {
     pub id: String,
     pub title: String,
     pub score: i64,
+    /// The credit as printed ("Victorious Cast").
+    pub artist: String,
+    pub date: Option<String>,
+    pub country: Option<String>,
+    /// The media formats, joined ("CD", "2×CD", "Digital Media").
+    pub format: Option<String>,
+    pub track_count: Option<i64>,
 }
 
 /// Read a release lookup with `inc=recordings+artist-credits+release-groups`.
@@ -1322,13 +1500,62 @@ pub fn parse_release_search(v: &serde_json::Value) -> Vec<ReleaseHit> {
         .into_iter()
         .flatten()
         .filter_map(|r| {
+            let artist = r["artist-credit"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| {
+                    format!(
+                        "{}{}",
+                        c["name"].as_str().unwrap_or(""),
+                        c["joinphrase"].as_str().unwrap_or("")
+                    )
+                })
+                .collect::<String>();
+            let mut formats: Vec<(String, usize)> = Vec::new();
+            for m in r["media"].as_array().into_iter().flatten() {
+                let f = m["format"].as_str().unwrap_or("Unknown").to_string();
+                match formats.iter_mut().find(|(x, _)| *x == f) {
+                    Some((_, n)) => *n += 1,
+                    None => formats.push((f, 1)),
+                }
+            }
+            let format = (!formats.is_empty()).then(|| {
+                formats
+                    .iter()
+                    .map(|(f, n)| if *n > 1 { format!("{n}×{f}") } else { f.clone() })
+                    .collect::<Vec<_>>()
+                    .join(" + ")
+            });
             Some(ReleaseHit {
                 id: r["id"].as_str()?.to_string(),
                 title: r["title"].as_str().unwrap_or("").to_string(),
                 score: r["score"].as_i64().unwrap_or(0),
+                artist,
+                date: r["date"].as_str().filter(|d| !d.is_empty()).map(str::to_string),
+                country: r["country"].as_str().map(str::to_string),
+                format,
+                track_count: r["track-count"].as_i64(),
             })
         })
         .collect()
+}
+
+/// The release a recording is credited on that best fits the listen's album:
+/// the most alike by name, else MusicBrainz's first.
+fn best_release<'a>(r: &'a MBRecording, album: Option<&str>) -> Option<&'a MBRelease> {
+    match album {
+        Some(a) if !a.trim().is_empty() => r
+            .releases
+            .iter()
+            .map(|x| (x, crate::matcher::name_similarity(a, &x.title)))
+            .fold(None, |best: Option<(&MBRelease, f64)>, (x, s)| match best {
+                Some((_, b)) if b >= s => best,
+                _ => Some((x, s)),
+            })
+            .map(|(x, _)| x),
+        _ => r.releases.first(),
+    }
 }
 
 /// A phrase for a Lucene query: quotes and backslashes would end it early.
@@ -1451,6 +1678,9 @@ struct MBApiResponse {
 struct MBRecording {
     id: String,
     title: String,
+    /// Milliseconds; scored against the listen's length.
+    #[serde(default)]
+    length: Option<i64>,
     #[serde(rename = "artist-credit")]
     artist_credit: Vec<MBArtistCredit>,
     #[serde(default)]
@@ -1477,6 +1707,8 @@ struct MBRelease {
     title: String,
     #[serde(default)]
     date: Option<String>,
+    #[serde(default)]
+    country: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1709,6 +1941,12 @@ mod credit_parse_tests {
         assert!(hits.iter().all(|h| h.score == 100));
         assert!(hits.iter().any(|h| h.id.starts_with("3d56b337")));
         assert_eq!(hits[0].title, "Victorious: Music from the Hit TV Show");
+        // What a person picks an edition by.
+        assert_eq!(hits[0].artist, "Victorious Cast");
+        assert_eq!(hits[0].date.as_deref(), Some("2012"));
+        assert_eq!(hits[0].country.as_deref(), Some("XE"));
+        assert_eq!(hits[0].format.as_deref(), Some("CD"));
+        assert_eq!(hits[0].track_count, Some(13));
     }
 
     /// Captured 2026-11-04 from `recording/b46aa725…` with the credits lookup's
@@ -1918,6 +2156,93 @@ pub fn parse_work_facts(v: &serde_json::Value) -> WorkFacts {
 }
 
 /// An artist lookup (no `inc`): type, gender, country and life span.
+/// Every name MusicBrainz knows an artist by: its own, its sort name, and its
+/// aliases — 이문세's "Lee Moon Sae", 王羽佳's "Yuja Wang" (Tapedeck #154).
+///
+/// Read for two things only: whether a spelling on a listen is really this
+/// artist (an MBID on a credit is not proof — see `unify_artist_spellings`),
+/// and which of the names to show.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ArtistNames {
+    pub name: String,
+    #[serde(default)]
+    pub sort_name: String,
+    #[serde(default)]
+    pub aliases: Vec<ArtistAlias>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ArtistAlias {
+    pub name: String,
+    #[serde(default)]
+    pub locale: Option<String>,
+    #[serde(default)]
+    pub primary: bool,
+    /// `Artist name`, `Legal name`, `Search hint`…
+    #[serde(default)]
+    pub kind: Option<String>,
+}
+
+impl ArtistNames {
+    /// The English name: the alias MusicBrainz marks primary for an `en`
+    /// locale. None when it has none (이문세's aliases carry no locale) — the
+    /// caller falls back to the spelling played most.
+    pub fn english(&self) -> Option<&str> {
+        self.aliases
+            .iter()
+            .filter(|a| a.primary)
+            .find(|a| a.locale.as_deref().is_some_and(|l| l == "en" || l.starts_with("en_")))
+            .map(|a| a.name.as_str())
+            .filter(|n| !n.trim().is_empty())
+    }
+
+    /// Every spelling, the sort name turned round too ("Lee, Moon Sae" →
+    /// "Moon Sae Lee").
+    pub fn spellings(&self) -> Vec<String> {
+        let mut out = vec![self.name.clone()];
+        if !self.sort_name.trim().is_empty() {
+            out.push(self.sort_name.clone());
+            if let Some((last, first)) = self.sort_name.split_once(", ") {
+                out.push(format!("{first} {last}"));
+            }
+        }
+        out.extend(self.aliases.iter().map(|a| a.name.clone()));
+        out.retain(|n| !n.trim().is_empty());
+        out
+    }
+
+    /// Is `spelling` one of this artist's names? Spacing, case, punctuation
+    /// and diacritics aside ("Wang Yujia" is "Wáng Yǔjiā"), never a guess
+    /// beyond what MusicBrainz lists — no romaniser: "Lee Moon Sae" is not
+    /// Revised Romanisation, which would say "I Mun-se". (`db::aliases`
+    /// reads the stored spellings the same way.)
+    #[cfg(test)]
+    pub fn knows(&self, spelling: &str) -> bool {
+        self.spellings().iter().any(|n| crate::db::artist_matches(n, spelling))
+    }
+}
+
+/// An artist lookup with `inc=aliases`.
+pub fn parse_artist_names(v: &serde_json::Value) -> ArtistNames {
+    ArtistNames {
+        name: v["name"].as_str().unwrap_or("").to_string(),
+        sort_name: v["sort-name"].as_str().unwrap_or("").to_string(),
+        aliases: v["aliases"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| {
+                Some(ArtistAlias {
+                    name: a["name"].as_str()?.to_string(),
+                    locale: a["locale"].as_str().map(str::to_string),
+                    primary: a["primary"].as_bool().unwrap_or(false),
+                    kind: a["type"].as_str().map(str::to_string),
+                })
+            })
+            .collect(),
+    }
+}
+
 pub fn parse_artist_dates(v: &serde_json::Value) -> ArtistDates {
     let span = &v["life-span"];
     ArtistDates {
@@ -2116,6 +2441,27 @@ impl MusicBrainzClient {
         }
         let v = self.facts_api(&format!("artist/{mbid}?fmt=json"), parse_artist_dates).await?;
         self.facts_store("artist", mbid, &v).await;
+        Ok(Fetched::Asked(v))
+    }
+
+    /// An artist's names and aliases (#154). Cache, then mirror, then API.
+    pub async fn artist_names(&self, mbid: &str, allow_api: bool) -> Result<Fetched<ArtistNames>> {
+        if let Some(v) = self.facts_cached("names", mbid).await {
+            return Ok(Fetched::Known(v));
+        }
+        if let Some(pool) = &self.postgres_pool {
+            if let Ok(v) = mirror_artist_names(pool, mbid).await {
+                self.facts_store("names", mbid, &v).await;
+                return Ok(Fetched::Known(v));
+            }
+        }
+        if !allow_api {
+            return Ok(Fetched::Unasked);
+        }
+        let v = self
+            .facts_api(&format!("artist/{mbid}?inc=aliases&fmt=json"), parse_artist_names)
+            .await?;
+        self.facts_store("names", mbid, &v).await;
         Ok(Fetched::Asked(v))
     }
 
@@ -2486,6 +2832,37 @@ async fn mirror_artist_dates(pool: &Pool<Postgres>, mbid: &str) -> Result<Artist
     })
 }
 
+// The dump's `artist_alias` (name, locale, primary_for_locale, type). Not
+// exercised by a test here — there is no mirror in CI — so a failure falls
+// through to the API like every other mirror read.
+async fn mirror_artist_names(pool: &Pool<Postgres>, mbid: &str) -> Result<ArtistNames> {
+    let row: Option<(String, String)> = sqlx::query_as(&crate::sql!(
+        "SELECT a.name, a.sort_name FROM artist a WHERE a.gid = $1::uuid"
+    ))
+    .bind(mbid)
+    .fetch_optional(pool)
+    .await?;
+    let Some((name, sort_name)) = row else { return Ok(ArtistNames::default()) };
+    let aliases: Vec<(String, Option<String>, bool, Option<String>)> =
+        sqlx::query_as(&crate::sql!(
+            "SELECT aa.name, aa.locale, aa.primary_for_locale, t.name
+           FROM artist_alias aa JOIN artist a ON a.id = aa.artist
+           LEFT JOIN artist_alias_type t ON t.id = aa.type
+          WHERE a.gid = $1::uuid"
+        ))
+        .bind(mbid)
+        .fetch_all(pool)
+        .await?;
+    Ok(ArtistNames {
+        name,
+        sort_name,
+        aliases: aliases
+            .into_iter()
+            .map(|(name, locale, primary, kind)| ArtistAlias { name, locale, primary, kind })
+            .collect(),
+    })
+}
+
 async fn mirror_release_facts(pool: &Pool<Postgres>, mbid: &str) -> Result<ReleaseFacts> {
     #[allow(clippy::type_complexity)]
     let row: Option<(String, String, String, Option<String>, String, String, i64, i64)> =
@@ -2633,6 +3010,23 @@ mod facts_parse_tests {
         let f = parse_recording_facts(&fixture("mb_recording_hahn_mendelssohn.json"));
         let wolff = f.performers.iter().find(|p| p.name == "Hugh Wolff").unwrap();
         assert_eq!(wolff.country.as_deref(), Some("US"));
+    }
+
+    #[test]
+    fn artist_names_read_aliases_and_the_english_one() {
+        // Captured 2026-12-16 from /ws/2/artist/<mbid>?inc=aliases (#154).
+        let yuja = parse_artist_names(&fixture("mb_artist_aliases_yuja_wang.json"));
+        assert_eq!(yuja.name, "王羽佳");
+        assert_eq!(yuja.english(), Some("Yuja Wang"));
+        assert!(yuja.knows("Yuja Wang") && yuja.knows("yuja  wang") && yuja.knows("Wang Yujia"));
+        assert!(yuja.knows("Wang, Yuja"), "the sort name");
+        assert!(!yuja.knows("Yuja"), "never a part of a name");
+
+        let lee = parse_artist_names(&fixture("mb_artist_aliases_lee_moon_sae.json"));
+        assert_eq!(lee.name, "이문세");
+        assert_eq!(lee.english(), None, "no alias carries a locale: fall back to the most played");
+        assert!(lee.knows("Lee Moon Sae") && lee.knows("Moon Sae Lee") && lee.knows("이문세"));
+        assert!(!lee.knows("I Mun-se"), "no romaniser");
     }
 
     #[test]

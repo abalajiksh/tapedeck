@@ -651,6 +651,7 @@ pub async fn submit_listens(
         //   1. explicit chain name from the client
         //   2. an output of the reporter's box (when it is tied to one)
         //   3. an output by name, from anything (the bindings before boxes)
+        //   3½. a chain rule for the player, then the service (#155)
         //   4. the submitting token's default chain
         //   5. source device's default chain
         //   none: stored with no chain, and asked about in the inbox
@@ -661,6 +662,10 @@ pub async fn submit_listens(
         // because one machine can run several players — a token per app is the
         // finer-grained statement, and the more deliberate one: you picked the
         // chain when you issued the token.
+        //
+        // A chain rule sits between: it is about the listen (the player or
+        // service the client named) rather than the app, but a guess about
+        // the hardware rather than evidence of it, so a binding still wins.
         let explicit_chain_name =
             info_ref.and_then(|ai| ai.tapedeck_chain.as_ref()).and_then(|tc| tc.chain_id.as_ref());
         // `chain_source` names the rung that won, which is only reported by the
@@ -704,6 +709,21 @@ pub async fn submit_listens(
                 None => None,
             } {
                 (Some(bound), variant, "output_binding")
+            } else if let Some((ruled, _)) = match info_ref.map(|ai| &ai.report) {
+                Some(r) => state
+                    .db
+                    .chain_by_rule(
+                        user.user_id,
+                        r.media_player.as_deref(),
+                        r.music_service_name.as_deref(),
+                        r.music_service.as_deref(),
+                    )
+                    .await
+                    .or_warn("submit_listens: chain_by_rule")
+                    .flatten(),
+                None => None,
+            } {
+                (Some(ruled), None, "source_rule")
             } else if let Some(tc) = token_chain_id {
                 (Some(tc), None, "token_default")
             } else if let Some(dev) = device_id {

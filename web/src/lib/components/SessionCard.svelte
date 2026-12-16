@@ -229,6 +229,7 @@
 					Retags every listen in this sitting.
 				</span>
 				<span style="flex:1;"></span>
+				<a class="btn btn-ghost" style="font-size:12.5px;text-decoration:none;" href={`/session/${session.id}`}>Open session</a>
 				<button class="btn btn-ghost" style="font-size:12.5px;" on:click={startEdit}>
 					{session.title || session.notes ? 'Edit note' : 'Name it…'}
 				</button>

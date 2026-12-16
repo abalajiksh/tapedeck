@@ -231,6 +231,11 @@ impl ArtworkProvider for DeezerProvider {
             .await?;
 
         if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            crate::heartbeat::rate_limited(
+                crate::heartbeat::Worker::Artwork,
+                "Deezer answered 429",
+                None,
+            );
             return Err("Deezer rate limit reached".into());
         }
         if !resp.status().is_success() {
@@ -241,6 +246,11 @@ impl ArtworkProvider for DeezerProvider {
         if let Some(e) = body.error {
             // Quota exhaustion arrives as a 200 with an error object, so it has
             // to be checked explicitly or it looks like "no results".
+            crate::heartbeat::rate_limited(
+                crate::heartbeat::Worker::Artwork,
+                format!("Deezer error: {e}"),
+                None,
+            );
             return Err(format!("Deezer error: {e}").into());
         }
 

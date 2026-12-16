@@ -70,6 +70,28 @@ mod tests {
         scoped_url(&base, &schema)
     }
 
+    /// #152: the backup endpoint's Postgres path. `pg_dump` must be on PATH
+    /// (brew's postgresql@16 keeps it in its own bin); the archive is a real
+    /// custom-format dump, which starts with the bytes `PGDMP`.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL, a reachable server and pg_dump on PATH"]
+    async fn the_backup_is_a_pg_dump_archive() {
+        let url = fresh("backup").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let path =
+            std::env::temp_dir().join(format!("tapedeck-pg-backup-{}.dump", std::process::id()));
+        db.backup_to(path.to_str().unwrap()).await.unwrap_or_else(|e| panic!("backup_to: {e}"));
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            bytes.starts_with(b"PGDMP"),
+            "not a custom-format archive: {:?}",
+            &bytes[..bytes.len().min(16)]
+        );
+    }
+
     /// The schema existing is not the application working. This is the first
     /// thing that actually reads and writes.
     ///
@@ -2312,6 +2334,274 @@ mod tests {
         drop(db);
     }
 
+    /// #154 on Postgres: names, the automatic fold, the live landing,
+    /// confirm and undo.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn artist_aliases_work_on_postgres() {
+        const LEE: &str = "a916f0a8-6210-4e05-ada5-e80216a615f4";
+        let url = fresh("aliases").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let save = |artist: &'static str, mbid: Option<&'static str>, ts: u64| {
+            let mut p = crate::models::Play::new(
+                format!("t{ts}"),
+                artist.into(),
+                ts,
+                format!("pg-al-{ts}"),
+                "test".into(),
+            );
+            p.mbid_artist = mbid.map(|m| vec![m.to_string()]);
+            p
+        };
+        for (i, (a, m)) in [
+            ("이문세", Some(LEE)),
+            ("이문세", Some(LEE)),
+            ("Lee Moon Sae", Some(LEE)),
+            ("Moon Sae Lee", None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let p = save(a, m, 1_760_000_000 + i as u64 * 3_600);
+            db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+                .await
+                .unwrap_or_else(die("save_scrobble"));
+        }
+        assert_eq!(db.artists_needing_names(10).await.unwrap_or_else(die("needing")), [LEE]);
+        let raw = std::fs::read_to_string(format!(
+            "{}/src/fixtures/mb_artist_aliases_lee_moon_sae.json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap_or_else(|e| panic!("fixture: {e}"));
+        let names = crate::musicbrainz::parse_artist_names(
+            &serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{e}")),
+        );
+        db.store_artist_names(LEE, &names).await.unwrap_or_else(die("store_artist_names"));
+        db.group_artist_names(None).await.unwrap_or_else(die("group"));
+        assert_eq!(db.apply_artist_aliases(None).await.unwrap_or_else(die("apply")), 1);
+        assert_eq!(db.group_artist_names(None).await.unwrap_or_else(die("group again")), 0);
+        let p = save("Lee Moon Sae", Some(LEE), 1_760_100_000);
+        db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap_or_else(die("save live"));
+        let count = |key: &'static str| {
+            let db = &db;
+            async move {
+                let n: i64 = sqlx::query_scalar(&crate::sql!(
+                    "SELECT COUNT(*) FROM scrobble_artists WHERE artist_key = ?"
+                ))
+                .bind(key)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap_or_else(die("count"));
+                n
+            }
+        };
+        assert_eq!(count("이문세").await, 4);
+        let s = db.artist_alias_suggestions(uid).await.unwrap_or_else(die("suggestions"));
+        assert_eq!(s.len(), 1);
+        assert_eq!(
+            db.confirm_artist_alias(uid, "Moon Sae Lee", "이문세")
+                .await
+                .unwrap_or_else(die("confirm")),
+            Ok(1)
+        );
+        assert_eq!(db.artist_aliases(uid).await.unwrap_or_else(die("list")).len(), 2);
+        assert_eq!(
+            db.remove_artist_alias(uid, "Lee Moon Sae").await.unwrap_or_else(die("undo")),
+            Some(2)
+        );
+        db.reject_artist_alias(uid, "Somebody", "이문세").await.unwrap_or_else(die("reject"));
+        assert_eq!(count("이문세").await, 3);
+        assert_eq!(
+            db.credited_spelling(uid, "Moon Sae Lee")
+                .await
+                .unwrap_or_else(die("resolve"))
+                .as_deref(),
+            Some("이문세")
+        );
+    }
+
+    /// v0.139.0's one-time requeue on Postgres: the cache deletes, the
+    /// correlated UPDATE and the marker written in the same transaction.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn the_misses_requeue_runs_once_on_postgres() {
+        let url = fresh("requeue").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let mb = crate::musicbrainz::MusicBrainzClient::new(Default::default(), db.pool.clone())
+            .await
+            .unwrap_or_else(|e| panic!("mb: {e}"));
+        mb.initialize_schema().await.unwrap_or_else(|e| panic!("mb schema: {e}"));
+        let _lyrics = crate::lyrics::LyricsClient::new(db.pool.clone())
+            .await
+            .unwrap_or_else(|e| panic!("LyricsClient::new: {e}"));
+        sqlx::query(&crate::sql!(
+            "INSERT INTO musicbrainz_cache (track_mbid, track_title, artist_name, fetched_at) VALUES (NULL, 'Missed', 'Ilse Varga', 1)"
+        ))
+        .execute(&db.pool)
+        .await
+        .unwrap_or_else(die("mb row"));
+        let mut play = crate::models::Play::new(
+            "Glasswing".into(),
+            "Ilse Varga".into(),
+            1_760_000_000,
+            "pg-rq-1".into(),
+            "test".into(),
+        );
+        play.album = Some("Lowland Hours".into());
+        db.save_scrobble(uid, &play, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap_or_else(die("save_scrobble"));
+        sqlx::query(&crate::sql!("UPDATE scrobbles SET credit_source = 'album-miss'"))
+            .execute(&db.pool)
+            .await
+            .unwrap_or_else(die("mark"));
+        db.requeue_match_misses_once(&db.pool).await;
+        let left: i64 = sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM musicbrainz_cache"))
+            .fetch_one(&db.pool)
+            .await
+            .unwrap_or_else(die("count"));
+        assert_eq!(left, 0);
+        assert_eq!(db.albums_needing_lookup(10).await.unwrap_or_else(die("queue")).len(), 1);
+        assert_eq!(
+            db.get_app_setting("match_misses_requeued")
+                .await
+                .unwrap_or_else(die("marker"))
+                .as_deref(),
+            Some("1")
+        );
+    }
+
+    /// #155 and #153 on Postgres: the history filter with every field bound
+    /// (each parameter sits beside an IS NULL), the facets' UNION, the
+    /// filter-driven chain update, a deck re-tag and delete-last's listing.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn history_filters_and_deck_retags_work_on_postgres() {
+        let url = fresh("history_filters").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let now = Database::now_secs();
+        for (i, title) in ["Glasswing", "Lumen"].into_iter().enumerate() {
+            let play = crate::models::Play::new(
+                title.into(),
+                "Ilse Varga".into(),
+                (now - 100 + i as i64 * 10) as u64,
+                format!("pg-hf-{i}"),
+                "test".into(),
+            );
+            db.save_scrobble(
+                uid,
+                &play,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap_or_else(die("save_scrobble"));
+        }
+        sqlx::query(&crate::sql!(
+            "UPDATE scrobbles SET music_service_name = 'Spotify', media_player = 'Pano', submission_client = 'Pano Scrobbler' WHERE title = 'Glasswing'"
+        ))
+        .execute(&db.pool)
+        .await
+        .unwrap_or_else(die("tag"));
+        let f = crate::db::HistoryFilter {
+            artist: Some("varga".into()),
+            album: None,
+            track: Some("glass".into()),
+            after: Some(now - 1000),
+            before: Some(now + 1000),
+            social: Some(false),
+            music_service: Some("Spotify".into()),
+            media_player: Some("Pano".into()),
+            submission_client: Some("Pano Scrobbler".into()),
+            q: Some("ilse".into()),
+        };
+        assert_eq!(db.history_count(uid, &f).await.unwrap_or_else(die("history_count")), 1);
+        assert_eq!(
+            db.history_page(uid, &f, 25, 0).await.unwrap_or_else(die("history_page")).len(),
+            1
+        );
+        let facets = db.history_facets(uid).await.unwrap_or_else(die("history_facets"));
+        assert!(facets.contains(&("media_player".into(), "Pano".into(), 1)), "{facets:?}");
+
+        let chain = crate::models::SignalChain {
+            id: None,
+            user_id: uid,
+            name: "Phone".into(),
+            description: None,
+            components: vec![],
+            listening_context: crate::models::ListeningContext::Active,
+            icon: None,
+            is_active: true,
+            shared: false,
+            total_hours: 0.0,
+            created_at: 0,
+        };
+        let cid = db.create_chain(&chain).await.unwrap_or_else(die("create_chain"));
+        assert_eq!(
+            db.history_set_chain(uid, &f, Some(cid), None)
+                .await
+                .unwrap_or_else(die("history_set_chain")),
+            1
+        );
+
+        let r = crate::db::deck::DeckRetag {
+            artist: "Ilse Varga",
+            title: "Lumen",
+            chain_id: cid,
+            chain_variant_id: None,
+            since: now - 200,
+            expires_at: now + 600,
+        };
+        assert_eq!(db.set_deck_retag(uid, &r).await.unwrap_or_else(die("set_deck_retag")), 1);
+        assert_eq!(db.apply_deck_retags().await.unwrap_or_else(die("apply_deck_retags")), 0);
+        let last = db.latest_listens(uid, 1).await.unwrap_or_else(die("latest_listens"));
+        assert_eq!(last[0].1, "Lumen");
+
+        // Chain rules (#155 c): the upsert returns the same id when moved.
+        let a = db
+            .put_chain_rule(uid, "media_player", "Pano", cid)
+            .await
+            .unwrap_or_else(die("put_chain_rule"));
+        let b = db
+            .put_chain_rule(uid, "media_player", "Pano", cid)
+            .await
+            .unwrap_or_else(die("put_chain_rule again"));
+        assert_eq!(a, b);
+        assert_eq!(
+            db.chain_by_rule(uid, Some("pano"), None, None)
+                .await
+                .unwrap_or_else(die("chain_by_rule")),
+            Some((cid, "media_player"))
+        );
+        assert_eq!(db.chain_rules(uid).await.unwrap_or_else(die("chain_rules")).len(), 1);
+    }
+
     /// The same bare `title, artist` under `GROUP BY LOWER(TRIM(…))` that hid
     /// every lyric on Postgres (#147), in the recording-MBID backfill and
     /// every rediscovery shelf: each must run, and name the track it found.
@@ -2381,6 +2671,270 @@ mod tests {
         db.apply_rating_loves(uid, crate::ratings::LoveRule::new(0.8, true), true)
             .await
             .unwrap_or_else(die("apply_rating_loves"));
+        drop(db);
+    }
+    /// Fix IDs and the review queue on Postgres (v0.139.0): `ON CONFLICT …
+    /// RETURNING`, the review join, the undo's full restore, and the
+    /// `ON DELETE CASCADE` that clears a deleted listen's journal.
+    /// #153 on Postgres: the hate lookup decodes `SELECT 1` as INT4, the
+    /// `ON DELETE SET NULL` table is created, and a pending MBID attaches.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn recording_feedback_works_on_postgres() {
+        let url = fresh("feedback").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let mbid = "68dfb551-6462-4f77-a2cb-71271f4733d2";
+        let a = db
+            .apply_feedback(uid, None, Some(mbid), None, 1, "listenbrainz")
+            .await
+            .unwrap_or_else(die("apply_feedback pending"));
+        assert!(a.pending);
+        let mut play = crate::models::Play::new(
+            "La Grenade".into(),
+            "Clara Luciani".into(),
+            1_700_000_000,
+            "pg-fb-1".into(),
+            "test".into(),
+        );
+        play.mbid_recording = Some(mbid.into());
+        db.save_scrobble(uid, &play, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap_or_else(die("save_scrobble"));
+        let placed = db.reconcile_feedback().await.unwrap_or_else(die("reconcile_feedback"));
+        assert_eq!(placed.len(), 1);
+        let entity = placed[0].1;
+        assert_eq!(db.feedback_score(uid, entity).await.unwrap_or_else(die("score")), 1);
+        db.apply_feedback(uid, Some(entity), None, None, -1, "now-playing")
+            .await
+            .unwrap_or_else(die("apply_feedback hate"));
+        assert_eq!(db.feedback_score(uid, entity).await.unwrap_or_else(die("score")), -1);
+        db.apply_feedback(uid, Some(entity), None, None, 0, "now-playing")
+            .await
+            .unwrap_or_else(die("apply_feedback clear"));
+        assert_eq!(db.feedback_score(uid, entity).await.unwrap_or_else(die("score")), 0);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn fix_ids_reviews_and_undo_work_on_postgres() {
+        use crate::db::reviews::ReviewCandidate;
+        let url = fresh("fixids").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let album = "Victorious: Music from the Hit TV Show";
+        let mut play = crate::models::Play::new(
+            "Give It Up".into(),
+            "Victorious Cast".into(),
+            1_700_000_000,
+            "pg-fix-1".into(),
+            "test".into(),
+        );
+        play.album = Some(album.into());
+        db.save_scrobble(uid, &play, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap_or_else(die("save_scrobble"));
+        // The Operations heartbeats' queue count, on this dialect: one listen,
+        // no recording ID, artwork never looked up.
+        assert_eq!(db.enrichment_queues().await.unwrap_or_else(die("enrichment_queues")), (1, 1));
+
+        let release: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/mb_release_victorious_bh.json"))
+                .unwrap();
+        let release = crate::musicbrainz::parse_release_tracks(&release);
+        let candidate = ReviewCandidate {
+            mbid: release.id.clone(),
+            title: album.into(),
+            artist: "Victorious Cast".into(),
+            album: None,
+            release_mbid: None,
+            date: None,
+            country: None,
+            format: None,
+            track_count: Some(13),
+            length_secs: None,
+            score: 0.7,
+            why: vec![],
+        };
+        let id = db
+            .upsert_match_review(
+                "release",
+                "Victorious Cast",
+                Some(album),
+                None,
+                &[candidate.clone()],
+            )
+            .await
+            .unwrap_or_else(die("upsert_match_review"));
+        let again = db
+            .upsert_match_review("release", "Victorious Cast", Some(album), None, &[candidate])
+            .await
+            .unwrap_or_else(die("upsert_match_review again"));
+        assert_eq!(id, again);
+        assert_eq!(
+            db.mark_album_review("Victorious Cast", album).await.unwrap_or_else(die("mark")),
+            1
+        );
+        let listed = db.match_reviews(uid, 0, 25).await.unwrap_or_else(die("match_reviews"));
+        assert_eq!(listed.len(), 1);
+
+        let (batch, set, _) = db
+            .set_album_ids(uid, "Victorious Cast", album, &release, "Review", true)
+            .await
+            .unwrap_or_else(die("set_album_ids"));
+        assert_eq!(set, 1);
+        assert_eq!(db.mbid_edit_batches(uid, 10).await.unwrap_or_else(die("batches")).len(), 1);
+        let undone = db.undo_mbid_batch(uid, &batch).await.unwrap_or_else(die("undo")).unwrap();
+        assert_eq!(undone.restored, 1);
+        let (source,): (Option<String>,) =
+            sqlx::query_as("SELECT credit_source FROM scrobbles WHERE user_id = $1")
+                .bind(uid)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap_or_else(die("read back"));
+        assert_eq!(source.as_deref(), Some("album-review"), "back on the review");
+
+        let (sid,): (i64,) = sqlx::query_as("SELECT id FROM scrobbles WHERE user_id = $1")
+            .bind(uid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap_or_else(die("id"));
+        db.delete_scrobble(uid, sid).await.unwrap_or_else(die("delete_scrobble"));
+        let (left,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM mbid_edits")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap_or_else(die("count"));
+        assert_eq!(left, 0, "a deleted listen's journal goes with it");
+        drop(db);
+    }
+
+    /// Item 20 on Postgres: the worker's queries (the due list, the history
+    /// load, the upsert, the live standing) and the cascade with a merge.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn session_stats_work_on_postgres() {
+        let url = fresh("sessionstats").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        for s in 0..2u64 {
+            for i in 0..9u64 {
+                let ts = 1_000_000 + s * 86_400 + i * 240;
+                let mut p = crate::models::Play::new(
+                    format!("t{i}"),
+                    format!("Artist {}", i % 3),
+                    ts,
+                    format!("pg-ss-{ts}"),
+                    "test".into(),
+                );
+                p.duration = Some(230);
+                db.save_scrobble(
+                    uid,
+                    &p,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Default::default(),
+                )
+                .await
+                .unwrap_or_else(die("save_scrobble"));
+            }
+        }
+        db.settle_sessions_now(uid).await.unwrap_or_else(die("settle"));
+        assert_eq!(
+            db.users_with_stale_session_stats().await.unwrap_or_else(die("stale")),
+            vec![uid]
+        );
+        let (n, _) = db.compute_session_stats(uid, None).await.unwrap_or_else(die("compute"));
+        assert_eq!(n, 2);
+        assert!(db.users_with_stale_session_stats().await.unwrap_or_else(die("stale")).is_empty());
+        let sessions = db.list_sessions(uid, 50, 0).await.unwrap_or_else(die("list"));
+        let (older, newer) = (sessions[1].id, sessions[0].id);
+        let st = db.session_stats_of(uid, newer).await.unwrap_or_else(die("of")).expect("stats");
+        assert_eq!(st.stats.n, 9);
+        assert_eq!(st.stats.contrast.first_listen_share.get(), Some(0.0));
+        let standing =
+            db.session_standing(uid, &st, chrono_tz::Tz::UTC).await.unwrap_or_else(die("standing"));
+        assert_eq!(standing.sessions_in_year, Some(2));
+        assert!(db.session_hygiene_of(uid, newer).await.unwrap_or_else(die("hygiene")).len() <= 1);
+        db.merge_sessions(uid, &[older, newer]).await.unwrap_or_else(die("merge"));
+        db.compute_session_stats(uid, None).await.unwrap_or_else(die("recompute"));
+        let merged =
+            db.session_stats_of(uid, older).await.unwrap_or_else(die("of")).expect("merged");
+        assert_eq!(merged.stats.n, 18);
+        assert!(db.session_stats_of(uid, newer).await.unwrap_or_else(die("of")).is_none());
+        drop(db);
+    }
+
+    /// Item 22 on Postgres: kinds of session and the overview (the cluster
+    /// tables, the run upsert, the overview's queries).
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn kinds_of_session_work_on_postgres() {
+        let url = fresh("sessionkinds").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        for d in 0..75u64 {
+            let style = d % 3;
+            let hour = [8, 14, 23][style as usize];
+            for i in 0..9u64 {
+                let ts = d * 86_400 + hour * 3600 + i * 240;
+                let mut p = crate::models::Play::new(
+                    format!("t{d}-{i}"),
+                    format!("S{style} Artist {}", (d / 3 + i) % 5),
+                    ts,
+                    format!("pg-sk-{ts}"),
+                    "test".into(),
+                );
+                p.duration = Some(230);
+                db.save_scrobble(
+                    uid,
+                    &p,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Default::default(),
+                )
+                .await
+                .unwrap_or_else(die("save"));
+            }
+        }
+        db.settle_sessions_now(uid).await.unwrap_or_else(die("settle"));
+        while db.compute_session_stats(uid, None).await.unwrap_or_else(die("compute")).1 {}
+        assert!(db.recluster_sessions(uid, false).await.unwrap_or_else(die("recluster")));
+        assert!(!db.recluster_sessions(uid, false).await.unwrap_or_else(die("again")));
+        let o = db.sessions_overview(uid, "all").await.unwrap_or_else(die("overview")).unwrap();
+        assert_eq!(o.sessions, 75);
+        assert_eq!(o.kinds.len(), 3);
+        let y = db.sessions_overview(uid, "1970").await.unwrap_or_else(die("year")).unwrap();
+        assert_eq!(y.sessions, 75);
         drop(db);
     }
 }

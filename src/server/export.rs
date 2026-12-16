@@ -165,8 +165,11 @@ async fn export(
 // GET /api/v1/backup — admin-only consistent SQLite snapshot download.
 /// Download a database snapshot.
 ///
-/// **Session-only, admin role.** A `VACUUM INTO` snapshot of the whole
-/// database — every user's listens, and the encrypted credentials.
+/// **Session-only, admin role.** A snapshot of the whole database — every
+/// user's listens, and the encrypted credentials. On SQLite, the database
+/// file itself (`VACUUM INTO`). On Postgres, a `pg_dump` custom-format
+/// archive for `pg_restore`; a host without `pg_dump` answers 501, and the
+/// listens can still be taken with `GET /api/v1/export?format=json` or `csv`.
 ///
 /// The encryption key deliberately lives **outside** the database, so it
 /// does not ride along in this file. That is what the encryption protects
@@ -177,10 +180,15 @@ async fn export(
     path = "/api/v1/backup",
     tag = "Import & export",
     responses(
-        (status = 200, description = "The SQLite file, as the attachment `tapedeck-backup.db`.",
-            body = Bytes, content_type = "application/x-sqlite3"),
+        (status = 200, description = "SQLite: the database file, as the attachment `tapedeck-backup.db`. Postgres: a `pg_dump` custom-format archive, as `tapedeck-backup.dump`.",
+            content(
+                (Bytes = "application/x-sqlite3"),
+                (Bytes = "application/octet-stream")
+            )),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
+        (status = 501, description = "Postgres build without `pg_dump` on this host, or with one older than the server, which it refuses to back up. The listens can still be exported as JSON or CSV.",
+            body = ErrorResponse),
     )
 )]
 async fn backup(State(state): State<Arc<AppState>>, user: AuthUser) -> impl IntoResponse {
@@ -191,16 +199,53 @@ async fn backup(State(state): State<Arc<AppState>>, user: AuthUser) -> impl Into
         )
             .into_response();
     }
+    #[cfg(not(feature = "postgres"))]
+    let (ext, content_type) = ("db", "application/x-sqlite3");
+    #[cfg(feature = "postgres")]
+    let (ext, content_type) = ("dump", "application/octet-stream");
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let tmp = std::env::temp_dir().join(format!("tapedeck-backup-{now}.db"));
+    let tmp = std::env::temp_dir().join(format!("tapedeck-backup-{now}.{ext}"));
     let tmp_str = tmp.to_string_lossy().to_string();
 
-    if let Err(e) = state.db.backup_to(&tmp_str).await {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse { code: 500, error: format!("Backup failed: {e}") }),
-        )
-            .into_response();
+    match state.db.backup_to(&tmp_str).await {
+        Ok(()) => {}
+        Err(crate::db::BackupError::NoPgDump) => {
+            return (
+                StatusCode::NOT_IMPLEMENTED,
+                Json(ErrorResponse {
+                    code: 501,
+                    error: "pg_dump is missing on this host, so the Postgres database cannot be \
+                            backed up from here. Install the PostgreSQL client tools on the server, \
+                            or export your listens as JSON or CSV instead."
+                        .into(),
+                }),
+            )
+                .into_response();
+        }
+        Err(crate::db::BackupError::PgDumpTooOld(detail)) => {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return (
+                StatusCode::NOT_IMPLEMENTED,
+                Json(ErrorResponse {
+                    code: 501,
+                    error: format!(
+                        "pg_dump on this host is older than the Postgres server, and pg_dump \
+                         refuses to back up a newer server ({detail}). Install the PostgreSQL \
+                         client tools of the server's version, or export your listens as JSON \
+                         or CSV instead."
+                    ),
+                }),
+            )
+                .into_response();
+        }
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ErrorResponse { code: 500, error: format!("Backup failed: {e}") }),
+            )
+                .into_response();
+        }
     }
     let bytes = match tokio::fs::read(&tmp).await {
         Ok(b) => b,
@@ -217,8 +262,11 @@ async fn backup(State(state): State<Arc<AppState>>, user: AuthUser) -> impl Into
     (
         StatusCode::OK,
         [
-            (header::CONTENT_TYPE, "application/x-sqlite3"),
-            (header::CONTENT_DISPOSITION, "attachment; filename=\"tapedeck-backup.db\""),
+            (header::CONTENT_TYPE, content_type.to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"tapedeck-backup.{ext}\""),
+            ),
         ],
         bytes,
     )

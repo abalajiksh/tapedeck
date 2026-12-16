@@ -47,7 +47,7 @@
 	let tipX = 0;
 	let wrapWidth = 0;
 	function move(e: PointerEvent, invert: (px: number) => Date) {
-		const x = pointerX(e, pad.left);
+		const x = pointerX(e);
 		const t = invert(x);
 		hover = t >= x0 && t <= x1 ? t : null;
 		tipX = x + pad.left;

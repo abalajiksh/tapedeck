@@ -42,6 +42,32 @@ pub struct ScrobblesQuery {
     /// nobody marked is *unmarked*, not proven solitary, and quietly excluding
     /// unmarked listening from a history page would hide most of it.
     pub social: Option<bool>,
+    /// The streaming service, as the facet list names it: the name the
+    /// client sent, else its domain. Exact.
+    pub music_service: Option<String>,
+    /// The player the client reported. Exact.
+    pub media_player: Option<String>,
+    /// The program that submitted the listen. Exact.
+    pub submission_client: Option<String>,
+    /// Anywhere in the title, the release or anyone credited, as a substring.
+    pub q: Option<String>,
+}
+
+impl ScrobblesQuery {
+    fn filter(&self) -> crate::db::HistoryFilter {
+        crate::db::HistoryFilter {
+            artist: self.artist.clone(),
+            album: self.album.clone(),
+            track: self.track.clone(),
+            after: self.after,
+            before: self.before,
+            social: self.social,
+            music_service: self.music_service.clone(),
+            media_player: self.media_player.clone(),
+            submission_client: self.submission_client.clone(),
+            q: self.q.clone(),
+        }
+    }
 }
 
 /// A page of the history, newest first.
@@ -84,28 +110,9 @@ pub async fn list_scrobbles(
         (Err(e), _) | (_, Err(e)) => return super::bad_input(e),
     };
 
-    let (artist, album, track) =
-        (params.artist.as_deref(), params.album.as_deref(), params.track.as_deref());
-    let page = state.db.get_recent_scrobbles(
-        user.user_id,
-        limit,
-        offset,
-        artist,
-        album,
-        track,
-        params.after,
-        params.before,
-        params.social,
-    );
-    let total = state.db.count_scrobbles(
-        user.user_id,
-        artist,
-        album,
-        track,
-        params.after,
-        params.before,
-        params.social,
-    );
+    let f = params.filter();
+    let page = state.db.history_page(user.user_id, &f, limit, offset);
+    let total = state.db.history_count(user.user_id, &f);
     match tokio::try_join!(page, total) {
         Ok((scrobbles, total)) => {
             let count = scrobbles.len();
@@ -422,12 +429,31 @@ pub async fn search(
     get,
     path = "/api/v1/sanitize",
     tag = "Maintenance",
+    params(SanitisePaging),
     responses(
         (status = 200, description = "The proposed changes, each individually selectable.", body = SanitisePreview),
+        (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
     )
 )]
-async fn sanitize_preview(State(state): State<Arc<AppState>>, user: AuthUser) -> impl IntoResponse {
+async fn sanitize_preview(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Query(paging): Query<SanitisePaging>,
+) -> impl IntoResponse {
+    let limit = match paging.limit {
+        None => None,
+        Some(n) if (1..=500).contains(&n) => Some(n as usize),
+        Some(_) => return bad_request("limit must be between 1 and 500"),
+    };
+    if paging.group.as_deref().is_some_and(|g| !SANITISE_GROUPS.contains(&g)) {
+        return bad_request(&format!("group must be one of {}", SANITISE_GROUPS.join(", ")));
+    }
+    let after: usize = match paging.after.as_deref().map(str::parse) {
+        None => 0,
+        Some(Ok(n)) => n,
+        Some(Err(_)) => return bad_request("after must be a next cursor from a previous page"),
+    };
     // Every pass is the answer here: an empty list reads as "nothing to fix",
     // which is exactly what a failed read must not say.
     let failed =
@@ -457,17 +483,86 @@ async fn sanitize_preview(State(state): State<Arc<AppState>>, user: AuthUser) ->
         Ok(v) => v,
         Err(e) => return failed(e),
     };
+    let mut pages = SanitisePages::default();
+    let mut cut = |name: &'static str, len: usize| -> std::ops::Range<usize> {
+        let mine = paging.group.as_deref().is_none_or(|g| g == name);
+        let from = if paging.group.as_deref() == Some(name) { after.min(len) } else { 0 };
+        let to = match (limit, mine) {
+            (_, false) => from,
+            (None, true) => len,
+            (Some(n), true) => (from + n).min(len),
+        };
+        let next = (mine && to < len).then(|| to.to_string());
+        pages.groups.push(GroupPage { group: name, total: len, next });
+        from..to
+    };
+    fn take<T>(mut v: Vec<T>, r: std::ops::Range<usize>) -> Vec<T> {
+        v.truncate(r.end);
+        v.drain(..r.start);
+        v
+    }
+    let r = cut("mixed_albums", albums.len());
+    let mixed_albums = take(albums, r);
+    let r = cut("featured_artists", artists.len());
+    let featured_artists = take(artists, r);
+    let r = cut("artist_variants", variants.len());
+    let artist_variants = take(variants, r);
+    let r = cut("split_attributions", splits.len());
+    let split_attributions = take(splits, r);
+    let r = cut("joined_credits", joined.len());
+    let joined_credits = take(joined, r);
     (
         StatusCode::OK,
         Json(SanitisePreview {
-            mixed_albums: albums,
-            featured_artists: artists,
-            artist_variants: variants,
-            split_attributions: splits,
-            joined_credits: joined,
+            mixed_albums,
+            featured_artists,
+            artist_variants,
+            split_attributions,
+            joined_credits,
+            pages: limit.map(|_| pages),
         }),
     )
         .into_response()
+}
+
+/// The preview's groups, by the names its fields have.
+const SANITISE_GROUPS: &[&str] = &[
+    "mixed_albums",
+    "featured_artists",
+    "artist_variants",
+    "split_attributions",
+    "joined_credits",
+];
+
+/// Paging for the preview (v0.139.0). Without `limit` every group comes
+/// whole, as before. With it, each group's first `limit` entries; with
+/// `group` too, only that group, from `after`.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SanitisePaging {
+    /// Entries per group, 1–500. The Sanitiser asks for 25.
+    pub limit: Option<i64>,
+    /// Page one group only: `mixed_albums`, `featured_artists`,
+    /// `artist_variants`, `split_attributions` or `joined_credits`.
+    pub group: Option<String>,
+    /// A group's `next` from the previous page.
+    pub after: Option<String>,
+}
+
+/// Where each group stands, when the preview was paged.
+#[derive(Debug, Default, Serialize, ToSchema)]
+pub struct SanitisePages {
+    pub groups: Vec<GroupPage>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct GroupPage {
+    pub group: &'static str,
+    /// Entries in the whole group.
+    pub total: usize,
+    /// Pass as `after` (with `group`) for the next page; absent on the last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
 
 /// What the sanitiser would change. Nothing has been changed.
@@ -485,6 +580,9 @@ pub struct SanitisePreview {
     /// Several artists stored as one string. `names` empty means no safe split
     /// was found, and the row needs one by hand.
     pub joined_credits: Vec<crate::db::JoinedCredit>,
+    /// Totals and next cursors per group; only when `limit` was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pages: Option<SanitisePages>,
 }
 
 /// One album to unify, and onto which release.
@@ -946,19 +1044,21 @@ pub struct UpdateScrobble {
     /// titles differently (case, accents, a version suffix or a featuring
     /// credit aside) is a 409 naming that song, unless `confirm_mismatch` is
     /// set. An id Tapedeck cannot look up (no cache, no mirror, no MusicBrainz
-    /// contact) is taken as sent. Must be a MusicBrainz id: anything else is a
-    /// 400.
+    /// contact) is taken as sent. A MusicBrainz id, or a musicbrainz.org
+    /// recording link (the id is kept); anything else, a link to another kind
+    /// of thing included, is a 400.
     pub mbid_recording: Option<String>,
     /// `true` keeps an `mbid_recording` that names another song: the answer to
     /// this endpoint's 409, once a person has looked. Absent means `false`.
     #[serde(default)]
     pub confirm_mismatch: bool,
     /// Fixing this also clears the resolved artwork, so the cover is re-fetched
-    /// for the release you actually meant.
+    /// for the release you actually meant. A MusicBrainz id or a
+    /// musicbrainz.org release link, as `mbid_recording`.
     pub mbid_release: Option<String>,
     /// **Not `chain_id`.** The chain to attribute this listen to.
     pub signal_chain_id: Option<i64>,
-    /// Which setup of that chain was fitted. Only accepted alongside
+    /// Which option of that chain was fitted. Only accepted alongside
     /// `signal_chain_id`, and must belong to that chain.
     // Written whenever `signal_chain_id` is — see `Database::update_scrobble`.
     pub chain_variant_id: Option<i64>,
@@ -991,8 +1091,21 @@ async fn update_scrobble(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
     Path(id): Path<i64>,
-    JsonObject(body): JsonObject<UpdateScrobble>,
+    JsonObject(mut body): JsonObject<UpdateScrobble>,
 ) -> impl IntoResponse {
+    // A pasted musicbrainz.org link is the id it names (#163); a link to
+    // another kind of thing is refused rather than its UUID taken.
+    for (field, kind, value) in [
+        ("mbid_recording", "recording", &mut body.mbid_recording),
+        ("mbid_release", "release", &mut body.mbid_release),
+    ] {
+        if let Some(sent) = value.as_deref().filter(|v| !v.trim().is_empty()) {
+            match crate::matcher::mbid_from_input(sent, kind) {
+                Ok(id) => *value = Some(id),
+                Err(why) => return bad_request(&format!("{field}: {why}")),
+            }
+        }
+    }
     // The chain has to be the caller's own. Unchecked, a listen could be filed
     // under another household member's chain — their gear hours and their
     // Reel — which is the Strix finding of v0.120.0 and the same hole
@@ -1008,7 +1121,7 @@ async fn update_scrobble(
         };
         match state.db.variant_fits_chain(user.user_id, variant, chain).await {
             Ok(true) => {}
-            Ok(false) => return bad_request("That setup belongs to a different chain"),
+            Ok(false) => return bad_request("That option belongs to a different chain"),
             Err(e) => return server_error(e.to_string()),
         }
     }
@@ -1472,7 +1585,7 @@ pub struct BulkChain {
     #[serde(default, deserialize_with = "deserialize_some")]
     #[schema(value_type = Option<i64>, required = true)]
     pub signal_chain_id: Option<Option<i64>>,
-    /// Which setup of that chain was fitted. Absent means none — and it is
+    /// Which option of that chain was fitted. Absent means none — and it is
     /// **written either way**, never left alone: a listen moved from chain A to
     /// chain B must not keep a variant belonging to A.
     #[serde(default)]
@@ -1585,7 +1698,7 @@ async fn bulk_set_chain(
         };
         match state.db.variant_fits_chain(user.user_id, variant, chain).await {
             Ok(true) => {}
-            Ok(false) => return bad_request("That setup belongs to a different chain"),
+            Ok(false) => return bad_request("That option belongs to a different chain"),
             Err(e) => return server_error(e.to_string()),
         }
     }
@@ -1595,6 +1708,175 @@ async fn bulk_set_chain(
         .bulk_set_scrobble_chain(user.user_id, &body.ids, chain_id, body.chain_variant_id)
         .await
     {
+        Ok(n) => (StatusCode::OK, Json(BulkUpdated { updated: n })).into_response(),
+        Err(e) => server_error(e.to_string()),
+    }
+}
+
+/// What History can be narrowed to by source.
+#[derive(Serialize, ToSchema)]
+pub struct HistoryFacets {
+    pub music_service: Vec<FacetValue>,
+    pub media_player: Vec<FacetValue>,
+    pub submission_client: Vec<FacetValue>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct FacetValue {
+    pub value: String,
+    /// Listens with this value, skips not counted.
+    pub listens: i64,
+}
+
+/// The services, players and clients your listens came through.
+///
+/// Scope: `read`. Each list is most listens first; pass a value back as the
+/// same-named filter on `GET /api/v1/scrobbles`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/scrobbles/facets",
+    tag = "Listens",
+    security(("sessionCookie" = []), ("apiToken" = ["read"])),
+    responses(
+        (status = 200, description = "OK.", body = HistoryFacets),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+    )
+)]
+async fn history_facets(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+) -> impl IntoResponse {
+    match state.db.history_facets(user.user_id).await {
+        Ok(rows) => {
+            let mut out = HistoryFacets {
+                music_service: vec![],
+                media_player: vec![],
+                submission_client: vec![],
+            };
+            for (field, value, listens) in rows {
+                let list = match field.as_str() {
+                    "music_service" => &mut out.music_service,
+                    "media_player" => &mut out.media_player,
+                    _ => &mut out.submission_client,
+                };
+                list.push(FacetValue { value, listens });
+            }
+            Json(out).into_response()
+        }
+        Err(e) => server_error(e.to_string()),
+    }
+}
+
+/// The body of `POST /api/v1/scrobbles/bulk-chain-matching`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BulkChainMatching {
+    /// The same filters `GET /api/v1/scrobbles` takes, by the same names.
+    /// Paging is not a filter and is refused here.
+    #[serde(default)]
+    pub filter: HistoryFilterBody,
+    /// How many listens the filter matched when you looked. If it matches a
+    /// different number now, nothing changes and the answer is a 409.
+    pub expect: i64,
+    /// The chain, or an explicit `null` to clear. **Required.**
+    #[serde(default, deserialize_with = "deserialize_some")]
+    #[schema(value_type = Option<i64>, required = true)]
+    pub signal_chain_id: Option<Option<i64>>,
+    /// An option of that chain.
+    pub chain_variant_id: Option<i64>,
+}
+
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryFilterBody {
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub track: Option<String>,
+    pub after: Option<i64>,
+    pub before: Option<i64>,
+    pub social: Option<bool>,
+    pub music_service: Option<String>,
+    pub media_player: Option<String>,
+    pub submission_client: Option<String>,
+    pub q: Option<String>,
+}
+
+// POST /api/v1/scrobbles/bulk-chain-matching — "assign all N matching" (#155).
+/// File every listen matching a History filter under one chain.
+///
+/// Session-only, like `bulk-chain`. Send the filter you are looking at and
+/// the total it showed as `expect`: if the filter matches a different number
+/// now (a listen arrived, or the filter is not what you think), nothing is
+/// changed and the answer is a **409** with the current count. An empty
+/// filter is the whole history and is allowed, with the same check.
+#[utoipa::path(
+    post,
+    path = "/api/v1/scrobbles/bulk-chain-matching",
+    tag = "Listens",
+    request_body = BulkChainMatching,
+    responses(
+        (status = 200, description = "Updated.", body = BulkUpdated),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 404, description = "The chain is not yours.", body = ErrorResponse),
+        (status = 409, description = "The filter matches a different number of listens now.", body = ErrorResponse),
+    )
+)]
+async fn bulk_set_chain_matching(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    JsonObject(body): JsonObject<BulkChainMatching>,
+) -> impl IntoResponse {
+    let Some(chain_id) = body.signal_chain_id else {
+        return bad_request(
+            "signal_chain_id is required — send a chain id, or an explicit null to clear the chain",
+        );
+    };
+    if let Some(refused) = refuse_foreign_chain(&state, user.user_id, chain_id).await {
+        return refused;
+    }
+    if let Some(variant) = body.chain_variant_id {
+        let Some(chain) = chain_id else {
+            return bad_request("chain_variant_id needs a signal_chain_id to belong to");
+        };
+        match state.db.variant_fits_chain(user.user_id, variant, chain).await {
+            Ok(true) => {}
+            Ok(false) => return bad_request("That option belongs to a different chain"),
+            Err(e) => return server_error(e.to_string()),
+        }
+    }
+    let b = body.filter;
+    let f = crate::db::HistoryFilter {
+        artist: b.artist,
+        album: b.album,
+        track: b.track,
+        after: b.after,
+        before: b.before,
+        social: b.social,
+        music_service: b.music_service,
+        media_player: b.media_player,
+        submission_client: b.submission_client,
+        q: b.q,
+    };
+    match state.db.history_count(user.user_id, &f).await {
+        Ok(n) if n == body.expect => {}
+        Ok(n) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(ErrorResponse {
+                    code: 409,
+                    error: format!(
+                        "The filter matches {n} listens now, not {}. Nothing was changed.",
+                        body.expect
+                    ),
+                }),
+            )
+                .into_response()
+        }
+        Err(e) => return server_error(e.to_string()),
+    }
+    match state.db.history_set_chain(user.user_id, &f, chain_id, body.chain_variant_id).await {
         Ok(n) => (StatusCode::OK, Json(BulkUpdated { updated: n })).into_response(),
         Err(e) => server_error(e.to_string()),
     }
@@ -3958,6 +4240,22 @@ pub struct MusicBrainzMiss {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MusicBrainzMisses {
     pub albums: Vec<MusicBrainzMiss>,
+    /// Missed albums in all; only when `limit` was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<usize>,
+    /// Pass as `after` for the next page; absent on the last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+/// Paging for the missed albums (v0.139.0); without `limit`, all of them.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct MissesPaging {
+    /// Albums per page, 1–500. The Sanitiser asks for 25.
+    pub limit: Option<i64>,
+    /// The `next` of the previous page.
+    pub after: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -3986,28 +4284,49 @@ pub struct RetriedLookup {
     get,
     path = "/api/v1/sanitize/musicbrainz-misses",
     tag = "Maintenance",
+    params(MissesPaging),
     responses(
         (status = 200, description = "Missed albums, most played first.", body = MusicBrainzMisses),
+        (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
     )
 )]
 async fn musicbrainz_misses(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
+    Query(paging): Query<MissesPaging>,
 ) -> impl IntoResponse {
+    let limit = match paging.limit {
+        None => None,
+        Some(n) if (1..=500).contains(&n) => Some(n as usize),
+        Some(_) => return bad_request("limit must be between 1 and 500"),
+    };
+    let after: usize = match paging.after.as_deref().map(str::parse) {
+        None => 0,
+        Some(Ok(n)) => n,
+        Some(Err(_)) => return bad_request("after must be a next cursor from a previous page"),
+    };
     match state.db.musicbrainz_misses(user.user_id).await {
-        Ok(rows) => Json(MusicBrainzMisses {
-            albums: rows
-                .into_iter()
-                .map(|(artist, album, plays, last_played)| MusicBrainzMiss {
-                    artist,
-                    album,
-                    plays,
-                    last_played,
-                })
-                .collect(),
-        })
-        .into_response(),
+        Ok(rows) => {
+            let total = rows.len();
+            let from = after.min(total);
+            let to = limit.map_or(total, |n| (from + n).min(total));
+            Json(MusicBrainzMisses {
+                albums: rows[from..to]
+                    .iter()
+                    .cloned()
+                    .map(|(artist, album, plays, last_played)| MusicBrainzMiss {
+                        artist,
+                        album,
+                        plays,
+                        last_played,
+                    })
+                    .collect(),
+                total: limit.map(|_| total),
+                next: (limit.is_some() && to < total).then(|| to.to_string()),
+            })
+            .into_response()
+        }
         Err(e) => server_error(e.to_string()),
     }
 }
@@ -4050,6 +4369,8 @@ fn server_error(msg: String) -> axum::response::Response {
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
     list_scrobbles,
+    history_facets,
+    bulk_set_chain_matching,
     clear_scrobbles,
     update_scrobble,
     delete_scrobble,
@@ -4091,6 +4412,11 @@ pub fn create_scrobbles_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/scrobbles", get(list_scrobbles).delete(clear_scrobbles))
         .route("/api/v1/scrobbles/bulk-chain", axum::routing::post(bulk_set_chain))
+        .route(
+            "/api/v1/scrobbles/bulk-chain-matching",
+            axum::routing::post(bulk_set_chain_matching),
+        )
+        .route("/api/v1/scrobbles/facets", get(history_facets))
         .route("/api/v1/scrobbles/bulk-company", axum::routing::post(bulk_set_company))
         .route("/api/v1/scrobbles/bulk-time", axum::routing::post(bulk_set_time))
         .route("/api/v1/scrobbles/:id", patch(update_scrobble).delete(delete_scrobble))

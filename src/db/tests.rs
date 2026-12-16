@@ -15207,6 +15207,34 @@ async fn tombstones_are_not_artwork_and_are_requeued_once() {
     assert_eq!(db.artwork_coverage(uid).await.unwrap(), (3, 1, 0));
 }
 
+/// The Operations heartbeats' queue counts: listens with no recording ID, and
+/// listens whose artwork was never looked up — a tombstone is looked up, and
+/// a skip is never counted (v0.139.0).
+#[tokio::test]
+async fn the_enrichment_queues_count_what_is_waiting_and_never_a_skip() {
+    let (db, uid, _) = art_setup().await;
+    for (i, t) in ["a", "b", "c", "d"].iter().enumerate() {
+        listen_on(&db, uid, t, "R", 1_700_000_000 + i as u64).await;
+    }
+    sqlx::query("UPDATE scrobbles SET artwork_url = '' WHERE title = 'a'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE scrobbles SET artwork_url = 'https://x/b.jpg', \
+         mbid_recording = '11111111-1111-4111-8111-111111111111' WHERE title = 'b'",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE title = 'd'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    // a: no ID, tombstoned. b: both. c: neither. d: a skip.
+    assert_eq!(db.enrichment_queues().await.unwrap(), (2, 1));
+}
+
 /// A portrait miss waits; the artists below it get their turn (#106).
 #[tokio::test]
 async fn a_portrait_miss_waits_and_lets_the_next_artist_through() {
@@ -15275,4 +15303,928 @@ async fn a_sitting_across_an_hour_line_settles_once() {
     assert_eq!(db.unsettled_session_hours(uid).await.unwrap(), 0, "the hours re-marked each other");
     let s = db.list_sessions(uid, 50, 0).await.unwrap();
     assert_eq!(s.iter().map(|s| s.track_count).collect::<Vec<_>>(), vec![1, 3]);
+}
+
+/// Fix IDs (#163) end to end on the captured Victorious release: the chosen
+/// release goes on this user's listens of the album and nobody else's, the
+/// credit pass then re-credits them from it, and one undo puts every column
+/// and artist row back exactly as it was before — the credits included.
+#[tokio::test]
+async fn fix_ids_writes_the_release_and_one_undo_puts_everything_back() {
+    use crate::musicbrainz::{parse_recording_credits, parse_release_tracks};
+    let db = testdb().await;
+    let uid = db.create_user("fix", None, "x", "user").await.unwrap();
+    let other = db.create_user("other", None, "x", "user").await.unwrap();
+    let album = "Victorious: Music from the Hit TV Show";
+    let mut give = play("Give It Up - Remastered 2012", "Victorious Cast", 10_000);
+    give.album = Some(album.into());
+    give.mbid_recording = Some("00000000-0000-0000-0000-000000000001".into());
+    let mut stray = play("A Song Not On It", "Victorious Cast", 20_000);
+    stray.album = Some(album.into());
+    for (u, p) in [(uid, &give), (uid, &stray), (other, &give)] {
+        db.save_scrobble(u, p, None, None, None, None, None, None, None, ListenDisposition::LIVE)
+            .await
+            .unwrap();
+    }
+    let state = |db: &Database, user: i64| {
+        let pool = db.pool.clone();
+        async move {
+            let rows: Vec<(
+                String,
+                String,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+            )> = sqlx::query_as(
+                "SELECT title, artist, artist_credit, credit_source, mbid_recording, mbid_release
+                       FROM scrobbles WHERE user_id = ? ORDER BY timestamp",
+            )
+            .bind(user)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            let artists: Vec<(i64, String, i64)> = sqlx::query_as(
+                "SELECT a.scrobble_id, a.name, a.position FROM scrobble_artists a
+                   JOIN scrobbles s ON s.id = a.scrobble_id WHERE s.user_id = ?
+                  ORDER BY a.scrobble_id, a.position",
+            )
+            .bind(user)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            (rows, artists)
+        }
+    };
+    let before = state(&db, uid).await;
+    let others_before = state(&db, other).await;
+
+    let release: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/mb_release_victorious_bh.json")).unwrap();
+    let release = parse_release_tracks(&release);
+    let give_rec = release.tracks[6].recording.clone();
+
+    // The preview names what would happen, title by title, and writes nothing.
+    let plan = db.plan_album_ids(uid, "Victorious Cast", album, &release).await.unwrap();
+    let on = plan.iter().find(|t| t.title.starts_with("Give It Up")).unwrap();
+    assert_eq!(on.recording.as_deref(), Some(give_rec.as_str()), "the remaster suffix aside");
+    assert!(plan.iter().find(|t| t.title == "A Song Not On It").unwrap().recording.is_none());
+    assert_eq!(state(&db, uid).await, before);
+
+    let (batch, set, left) = db
+        .set_album_ids(uid, "Victorious Cast", album, &release, "Fix IDs: test", false)
+        .await
+        .unwrap();
+    assert_eq!((set, left), (1, 1));
+    let after = state(&db, uid).await;
+    assert_eq!(after.0[0].4.as_deref(), Some(give_rec.as_str()), "a wrong recording is replaced");
+    assert_eq!(after.0[0].5.as_deref(), Some(release.id.as_str()));
+    assert_eq!(after.0[0].3.as_deref(), Some("album-matched"));
+    assert_eq!(after.0[1], before.0[1], "a title not on the release is left alone");
+    assert_eq!(state(&db, other).await, others_before, "never another user's listens");
+
+    // The credit pass reads the new IDs and re-credits the listen.
+    let give_credits: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/mb_recording_victorious_give_it_up.json"))
+            .unwrap();
+    db.apply_recording_credits(&give_rec, &parse_recording_credits(&give_credits)).await.unwrap();
+    assert_eq!(state(&db, uid).await.0[0].1, "Liz Gillies");
+
+    // One undo: all of it, credits and artist rows included.
+    assert!(db.undo_mbid_batch(other, &batch).await.unwrap().is_none(), "not theirs to undo");
+    let undone = db.undo_mbid_batch(uid, &batch).await.unwrap().unwrap();
+    assert_eq!((undone.restored, undone.changed_since), (1, 0));
+    assert_eq!(state(&db, uid).await, before);
+    assert!(db.undo_mbid_batch(uid, &batch).await.unwrap().is_none(), "once");
+    let batches = db.mbid_edit_batches(uid, 10).await.unwrap();
+    assert_eq!(batches.len(), 1);
+    assert!(batches[0].undone_at.is_some());
+}
+
+/// A close-but-unsure album waits for a person: its listens are parked, it is
+/// listed for the users whose listens wait on it, and accepting writes only
+/// theirs; "none of these" sends another user's to "Not on MusicBrainz".
+#[tokio::test]
+async fn an_unsure_album_waits_for_review_and_each_user_decides_their_own() {
+    use crate::db::reviews::ReviewCandidate;
+    use crate::musicbrainz::parse_release_tracks;
+    let db = testdb().await;
+    let a = db.create_user("a", None, "x", "user").await.unwrap();
+    let b = db.create_user("b", None, "x", "user").await.unwrap();
+    let album = "Victorious (Deluxe Edition)";
+    let mut give = play("Give It Up", "Victorious Cast", 10_000);
+    give.album = Some(album.into());
+    for u in [a, b] {
+        db.save_scrobble(
+            u,
+            &give,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            ListenDisposition::LIVE,
+        )
+        .await
+        .unwrap();
+    }
+    let release: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/mb_release_victorious_bh.json")).unwrap();
+    let release = parse_release_tracks(&release);
+    let candidate = ReviewCandidate {
+        mbid: release.id.clone(),
+        title: "Victorious: Music from the Hit TV Show".into(),
+        artist: "Victorious Cast".into(),
+        album: None,
+        release_mbid: None,
+        date: Some("2012".into()),
+        country: Some("XE".into()),
+        format: Some("CD".into()),
+        track_count: Some(13),
+        length_secs: None,
+        score: 0.7,
+        why: vec!["title differs".into()],
+    };
+    let id = db
+        .upsert_match_review("release", "Victorious Cast", Some(album), None, &[candidate.clone()])
+        .await
+        .unwrap();
+    assert_eq!(db.mark_album_review("Victorious Cast", album).await.unwrap(), 2);
+    assert!(db.albums_needing_lookup(10).await.unwrap().is_empty(), "parked, not asked again");
+    assert!(db.musicbrainz_misses(a).await.unwrap().is_empty(), "a review is not a miss");
+
+    let listed = db.match_reviews(a, 0, 25).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].id, listed[0].plays), (id, 1));
+    assert_eq!(listed[0].candidates, vec![candidate]);
+    assert_eq!(
+        db.upsert_match_review("release", "victorious cast ", Some(album), None, &[])
+            .await
+            .unwrap(),
+        id,
+        "one review per album, whatever the spelling's case"
+    );
+
+    let (_, set, _) =
+        db.set_album_ids(a, "Victorious Cast", album, &release, "Review", true).await.unwrap();
+    assert_eq!(set, 1);
+    assert!(db.match_reviews(a, 0, 25).await.unwrap().is_empty(), "decided");
+    assert_eq!(db.match_reviews(b, 0, 25).await.unwrap().len(), 1, "b still decides theirs");
+
+    let review = db.match_review(id).await.unwrap().unwrap();
+    assert_eq!(db.dismiss_match_review(b, &review).await.unwrap(), 1);
+    assert!(db.match_reviews(b, 0, 25).await.unwrap().is_empty());
+    assert_eq!(db.musicbrainz_misses(b).await.unwrap().len(), 1, "b's album is a miss now");
+}
+
+/// #153: a score of 1 is the love a heart sets, -1 is a stored hate that
+/// withdraws a love, 0 clears both; feedback naming a recording no listen
+/// carries yet waits, and is tied up once one does; deck feedback (names
+/// only) picks up the recording's MBID once a listen of it has one.
+#[tokio::test]
+async fn recording_feedback_loves_hates_clears_and_reconciles() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let mbid = "68dfb551-6462-4f77-a2cb-71271f4733d2";
+
+    // A recording no listen names: kept, not attached.
+    let a = db.apply_feedback(uid, None, Some(mbid), None, 1, "listenbrainz").await.unwrap();
+    assert!(a.pending && a.entity_id.is_none() && a.love_changed.is_none());
+    assert!(db.reconcile_feedback().await.unwrap().is_empty());
+
+    // A listen arrives carrying it; the next reconcile (an hour on) places the love.
+    let mut p = play("La Grenade", "Clara Luciani", 1_700_000_000);
+    p.mbid_recording = Some(mbid.into());
+    db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE recording_feedback SET checked_at = 0").execute(&db.pool).await.unwrap();
+    let placed = db.reconcile_feedback().await.unwrap();
+    assert_eq!(placed.len(), 1);
+    let entity = placed[0].1;
+    assert_eq!(db.feedback_score(uid, entity).await.unwrap(), 1);
+    assert!(db.is_loved(uid, entity).await.unwrap());
+
+    // A hate withdraws the love and is stored; saying it twice is one row.
+    let h = db.apply_feedback(uid, None, Some(mbid), None, -1, "listenbrainz").await.unwrap();
+    assert_eq!((h.entity_id, h.love_changed, h.pending), (Some(entity), Some(false), false));
+    db.apply_feedback(uid, Some(entity), None, None, -1, "now-playing").await.unwrap();
+    assert_eq!(db.feedback_score(uid, entity).await.unwrap(), -1);
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM recording_feedback")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
+
+    // A heart (the ordinary love) takes the hate back, then a hate again.
+    db.set_love(uid, entity, true).await.unwrap();
+    assert_eq!(db.feedback_score(uid, entity).await.unwrap(), 1);
+    db.apply_feedback(uid, Some(entity), None, None, -1, "now-playing").await.unwrap();
+
+    // 0 clears.
+    let c = db.apply_feedback(uid, Some(entity), None, None, 0, "now-playing").await.unwrap();
+    assert_eq!(c.love_changed, None, "nothing was loved, so nothing to withdraw");
+    assert_eq!(db.feedback_score(uid, entity).await.unwrap(), 0);
+
+    // The deck knows names only; the hate gets the MBID once a listen has one.
+    let deck = db.upsert_entity("recording", "Fell in Love", "Seven Hills", None).await.unwrap();
+    db.apply_feedback(uid, Some(deck), None, None, -1, "now-playing").await.unwrap();
+    let mut q = play("Fell in Love", "Seven Hills", 1_700_000_100);
+    q.mbid_recording = Some("11111111-1111-4111-8111-111111111111".into());
+    db.save_scrobble(uid, &q, None, None, None, None, None, None, None, Default::default())
+        .await
+        .unwrap();
+    db.reconcile_feedback().await.unwrap();
+    let got: Option<String> =
+        sqlx::query_scalar("SELECT recording_mbid FROM recording_feedback WHERE entity_id = ?")
+            .bind(deck)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(got.as_deref(), Some("11111111-1111-4111-8111-111111111111"));
+    assert_eq!(
+        db.get_entity(deck).await.unwrap().unwrap().mbid.as_deref(),
+        Some("11111111-1111-4111-8111-111111111111")
+    );
+}
+
+async fn retag_save(db: &Database, uid: i64, title: &str, ts: u64) {
+    db.save_scrobble(
+        uid,
+        &play(title, "Ilse Varga", ts),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+}
+
+async fn retag_chain_of(db: &Database, ts: i64) -> Option<i64> {
+    sqlx::query_scalar("SELECT chain_id FROM scrobbles WHERE timestamp = ?")
+        .bind(ts)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+}
+
+/// #153: a chain picked for the deck's track files its listen once it lands
+/// (and at once if it already has), never an earlier play of the same
+/// track, and an unused one is dropped after it expires. "Delete my last N"
+/// offers listens, never skips.
+#[tokio::test]
+async fn a_deck_retag_files_the_listen_when_it_lands_and_only_that_one() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let chain = SignalChain {
+        id: None,
+        user_id: uid,
+        name: "Hi-fi".into(),
+        description: None,
+        components: vec![],
+        listening_context: ListeningContext::Active,
+        icon: None,
+        is_active: true,
+        shared: false,
+        total_hours: 0.0,
+        created_at: 0,
+    };
+    let cid = db.create_chain(&chain).await.unwrap();
+    let now = Database::now_secs();
+    let at = (now - 30) as u64; // the deck's listen, landing in its window
+    retag_save(&db, uid, "Glasswing", 1_700_000_000).await; // an earlier play
+
+    let r = crate::db::deck::DeckRetag {
+        artist: "Ilse Varga",
+        title: "glasswing",
+        chain_id: cid,
+        chain_variant_id: None,
+        since: now - 120,
+        expires_at: now + 600,
+    };
+    assert_eq!(db.set_deck_retag(uid, &r).await.unwrap(), 0, "nothing has landed yet");
+    retag_save(&db, uid, "Glasswing", at).await;
+    assert_eq!(db.apply_deck_retags().await.unwrap(), 1);
+    assert_eq!(retag_chain_of(&db, at as i64).await, Some(cid));
+    assert_eq!(retag_chain_of(&db, 1_700_000_000).await, None, "the earlier play is not this one");
+    let left: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM deck_retags").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(left, 0, "applied, then dropped");
+
+    // An unused one waits, then goes once its window is past.
+    db.set_deck_retag(uid, &crate::db::deck::DeckRetag { title: "Lumen", ..r }).await.unwrap();
+    let left: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM deck_retags").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(left, 1, "still waiting for its listen");
+    sqlx::query("UPDATE deck_retags SET expires_at = 1").execute(&db.pool).await.unwrap();
+    db.apply_deck_retags().await.unwrap();
+    let left: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM deck_retags").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(left, 0);
+
+    // Delete-last offers listens, newest first, and never a skip.
+    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE timestamp > 1700000000")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let last = db.latest_listens(uid, 5).await.unwrap();
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].4, 1_700_000_000);
+}
+
+/// #155: History narrows by service, player, client and free text; the
+/// facets list what there is; "assign all N matching" files exactly the
+/// matching listens — never a skip, never another person's.
+#[tokio::test]
+async fn history_filters_facets_and_assign_all_matching() {
+    use crate::db::HistoryFilter;
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let other = db.create_user("other", None, "y", "user").await.unwrap();
+    for (i, (title, artist, svc, name, player, client)) in [
+        (
+            "Glasswing",
+            "Ilse Varga",
+            Some("spotify.com"),
+            Some("Spotify"),
+            Some("Pano"),
+            Some("Pano Scrobbler"),
+        ),
+        (
+            "Lumen",
+            "Ilse Varga",
+            Some("spotify.com"),
+            None,
+            Some("Poweramp"),
+            Some("Pano Scrobbler"),
+        ),
+        ("Fieldwork", "The Ostrander Trio", None, None, Some("Pano"), Some("Navidrome")),
+        (
+            "Skipped One",
+            "Ilse Varga",
+            Some("spotify.com"),
+            Some("Spotify"),
+            Some("Pano"),
+            Some("Pano Scrobbler"),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ts = 1_760_000_000 + i as u64 * 600;
+        db.save_scrobble(
+            uid,
+            &play(title, artist, ts),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE scrobbles SET music_service = ?, music_service_name = ?, media_player = ?, submission_client = ?
+              WHERE timestamp = ?",
+        )
+        .bind(svc)
+        .bind(name)
+        .bind(player)
+        .bind(client)
+        .bind(ts as i64)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE title = 'Skipped One'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.save_scrobble(
+        other,
+        &play("Glasswing", "Ilse Varga", 1_760_009_000),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+
+    let count = |f: HistoryFilter| {
+        let db = &db;
+        async move { db.history_count(uid, &f).await.unwrap() }
+    };
+    // The name the client sent, else the domain.
+    assert_eq!(
+        count(HistoryFilter { music_service: Some("Spotify".into()), ..Default::default() }).await,
+        1
+    );
+    assert_eq!(
+        count(HistoryFilter { music_service: Some("spotify.com".into()), ..Default::default() })
+            .await,
+        1
+    );
+    assert_eq!(
+        count(HistoryFilter { media_player: Some("Pano".into()), ..Default::default() }).await,
+        2
+    );
+    assert_eq!(
+        count(HistoryFilter { submission_client: Some("Navidrome".into()), ..Default::default() })
+            .await,
+        1
+    );
+    // Free text over title, release and credits; blank means no filter.
+    assert_eq!(count(HistoryFilter { q: Some("ostrander".into()), ..Default::default() }).await, 1);
+    assert_eq!(count(HistoryFilter { q: Some("  ".into()), ..Default::default() }).await, 3);
+    let page = db
+        .history_page(uid, &HistoryFilter { q: Some("varga".into()), ..Default::default() }, 25, 0)
+        .await
+        .unwrap();
+    assert_eq!(page.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Lumen", "Glasswing"]);
+
+    let facets = db.history_facets(uid).await.unwrap();
+    assert!(facets.contains(&("media_player".into(), "Pano".into(), 2)), "{facets:?}");
+    assert!(facets.contains(&("music_service".into(), "Spotify".into(), 1)));
+    assert!(
+        facets.contains(&("submission_client".into(), "Pano Scrobbler".into(), 2)),
+        "the skip is not counted"
+    );
+
+    let chain = SignalChain {
+        id: None,
+        user_id: uid,
+        name: "Phone".into(),
+        description: None,
+        components: vec![],
+        listening_context: ListeningContext::Active,
+        icon: None,
+        is_active: true,
+        shared: false,
+        total_hours: 0.0,
+        created_at: 0,
+    };
+    let cid = db.create_chain(&chain).await.unwrap();
+    let f = HistoryFilter { media_player: Some("Pano".into()), ..Default::default() };
+    assert_eq!(db.history_set_chain(uid, &f, Some(cid), None).await.unwrap(), 2);
+    let filed: Vec<(String, Option<i64>)> =
+        sqlx::query_as("SELECT title, chain_id FROM scrobbles ORDER BY id")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        filed,
+        [
+            ("Glasswing".into(), Some(cid)),
+            ("Lumen".into(), None),
+            ("Fieldwork".into(), Some(cid)),
+            ("Skipped One".into(), None),
+            ("Glasswing".into(), None),
+        ]
+    );
+}
+
+/// #155 (c): a player's rule beats a service's; a service rule matches the
+/// name sent or the domain, case-insensitively; a rule moves when set again
+/// and goes with its chain.
+#[tokio::test]
+async fn chain_rules_pick_the_player_first_then_the_service() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let mk = |name: &str| SignalChain {
+        id: None,
+        user_id: uid,
+        name: name.into(),
+        description: None,
+        components: vec![],
+        listening_context: ListeningContext::Active,
+        icon: None,
+        is_active: true,
+        shared: false,
+        total_hours: 0.0,
+        created_at: 0,
+    };
+    let phone = db.create_chain(&mk("Phone")).await.unwrap();
+    let desk = db.create_chain(&mk("Desk")).await.unwrap();
+    db.put_chain_rule(uid, "music_service", "YouTube Music", phone).await.unwrap();
+    db.put_chain_rule(uid, "media_player", "Poweramp", desk).await.unwrap();
+
+    let by = |p: Option<&'static str>, n: Option<&'static str>, d: Option<&'static str>| {
+        let db = &db;
+        async move { db.chain_by_rule(uid, p, n, d).await.unwrap() }
+    };
+    assert_eq!(
+        by(Some("poweramp"), Some("YouTube Music"), None).await,
+        Some((desk, "media_player"))
+    );
+    assert_eq!(by(Some("Pano"), Some("youtube music"), None).await, Some((phone, "music_service")));
+    assert_eq!(
+        by(None, None, Some("YouTube Music")).await,
+        Some((phone, "music_service")),
+        "domain tried too"
+    );
+    assert_eq!(by(Some(" "), None, None).await, None);
+
+    // Set again: one rule, moved.
+    db.put_chain_rule(uid, "music_service", "YouTube Music", desk).await.unwrap();
+    assert_eq!(db.chain_rules(uid).await.unwrap().len(), 2);
+    assert_eq!(by(None, Some("YouTube Music"), None).await, Some((desk, "music_service")));
+    // The chain goes, its rules go.
+    db.delete_chain(uid, desk).await.unwrap();
+    assert!(db.chain_rules(uid).await.unwrap().is_empty());
+}
+
+/// v0.139.0's one-time requeue: MusicBrainz and LRCLIB misses are cleared and
+/// `album-miss` albums go back in the lookup queue — never a hand-fixed lyric,
+/// never an album with a release review — and a second start does nothing.
+#[tokio::test]
+async fn the_old_matchers_misses_are_requeued_once() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let mb = crate::musicbrainz::MusicBrainzClient::new(Default::default(), db.pool.clone())
+        .await
+        .unwrap();
+    mb.initialize_schema().await.unwrap();
+    let _lyrics = crate::lyrics::LyricsClient::new(db.pool.clone()).await.unwrap();
+    for (mbid, title) in [(None, "Missed"), (Some("68dfb551-6462-4f77-a2cb-71271f4733d2"), "Found")]
+    {
+        sqlx::query(
+            "INSERT INTO musicbrainz_cache (track_mbid, track_title, artist_name, fetched_at) VALUES (?, ?, 'Ilse Varga', 1)",
+        )
+        .bind(mbid)
+        .bind(title)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    for (k, found, edited) in [("a|missed", 0, 0), ("a|fixed", 0, 1), ("a|found", 1, 0)] {
+        sqlx::query(
+            "INSERT INTO lyrics_cache (track_key, found, edited, fetched_at) VALUES (?, ?, ?, 1)",
+        )
+        .bind(k)
+        .bind(found)
+        .bind(edited)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    for (i, album) in ["Lowland Hours", "Reviewed Record"].into_iter().enumerate() {
+        let mut p = play(["Glasswing", "Lumen"][i], "Ilse Varga", 1_760_000_000 + i as u64 * 3_600);
+        p.album = Some(album.into());
+        db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE scrobbles SET credit_source = 'album-miss'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO match_reviews (kind, artist_key, album_key, artist, album, candidates, created_at)
+         VALUES ('release', 'ilse varga', 'reviewed record', 'Ilse Varga', 'Reviewed Record', '[]', 1)",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    db.requeue_match_misses_once(&db.pool).await;
+
+    let mb_left: Vec<String> =
+        sqlx::query_scalar("SELECT track_title FROM musicbrainz_cache ORDER BY id")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(mb_left, ["Found"]);
+    let lrc_left: Vec<String> =
+        sqlx::query_scalar("SELECT track_key FROM lyrics_cache ORDER BY track_key")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(lrc_left, ["a|fixed", "a|found"], "a hand-fixed miss stays");
+    let credit = |album: &'static str| {
+        let db = &db;
+        async move {
+            sqlx::query_scalar::<_, Option<String>>(
+                "SELECT credit_source FROM scrobbles WHERE album = ?",
+            )
+            .bind(album)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(credit("Lowland Hours").await, None, "back in the queue");
+    assert_eq!(
+        credit("Reviewed Record").await.as_deref(),
+        Some("album-miss"),
+        "a review's answer stands"
+    );
+    assert_eq!(db.albums_needing_lookup(10).await.unwrap().len(), 1);
+
+    // Once only: a miss made after it stays a miss.
+    sqlx::query("UPDATE scrobbles SET credit_source = 'album-miss' WHERE album = 'Lowland Hours'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.requeue_match_misses_once(&db.pool).await;
+    assert_eq!(credit("Lowland Hours").await.as_deref(), Some("album-miss"));
+}
+
+/// #154: one artist under several names. Spellings that share an artist MBID
+/// fold when MusicBrainz lists them as that artist's names — never a wrong
+/// MBID on somebody else's credit — under the name the preference picks; a
+/// spelling with no MBID is only suggested; confirm, reject and undo.
+#[tokio::test]
+async fn artist_aliases_fold_by_mbid_suggest_the_rest_and_undo() {
+    const LEE: &str = "a916f0a8-6210-4e05-ada5-e80216a615f4";
+    const YUJA: &str = "841236a2-176d-4032-a371-b2539f18ddca";
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let mut ts = 1_760_000_000u64;
+    let mut listen = |artist: &str, mbid: Option<&str>, title: &str| {
+        ts += 3_600;
+        let mut p = play(title, artist, ts);
+        p.mbid_artist = mbid.map(|m| vec![m.to_string()]);
+        p
+    };
+    let plays = [
+        listen("이문세", Some(LEE), "Gwanghwamun Yeonga"),
+        listen("이문세", Some(LEE), "Sarang-i Jina-myeon"),
+        listen("이문세", Some(LEE), "Sorinamu"),
+        listen("Lee Moon Sae", Some(LEE), "Yet Again"),
+        listen("Moon Sae Lee", None, "Old Love"),
+        listen("王羽佳", Some(YUJA), "Rach 3"),
+        listen("王羽佳", Some(YUJA), "Gaspard"),
+        // Sent under the English name with no ID: grouped with it by name,
+        // so it does not stop the rename.
+        listen("Yuja Wang", None, "Encore"),
+        // A wrong MBID on somebody else's credit folds nobody.
+        listen("Johann Sebastian Bach", Some(LEE), "Goldberg Aria"),
+    ];
+    for p in &plays {
+        db.save_scrobble(uid, p, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap();
+    }
+    let fixture = |name: &str| -> serde_json::Value {
+        let path = format!("{}/src/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    };
+    let wanted = db.artists_needing_names(10).await.unwrap();
+    assert!(wanted.contains(&LEE.to_string()) && wanted.contains(&YUJA.to_string()), "{wanted:?}");
+    db.store_artist_names(
+        LEE,
+        &crate::musicbrainz::parse_artist_names(&fixture("mb_artist_aliases_lee_moon_sae.json")),
+    )
+    .await
+    .unwrap();
+    db.store_artist_names(
+        YUJA,
+        &crate::musicbrainz::parse_artist_names(&fixture("mb_artist_aliases_yuja_wang.json")),
+    )
+    .await
+    .unwrap();
+    assert!(db.artists_needing_names(10).await.unwrap().is_empty());
+
+    db.group_artist_names(None).await.unwrap();
+    db.apply_artist_aliases(None).await.unwrap();
+    // English by default: Yuja Wang is MusicBrainz's English name; 이문세 has
+    // none, so the spelling played most.
+    assert_eq!(
+        alias_keys(&db).await,
+        [
+            ("johann sebastian bach".into(), "Johann Sebastian Bach".into(), 1),
+            ("moon sae lee".into(), "Moon Sae Lee".into(), 1),
+            ("yuja wang".into(), "Yuja Wang".into(), 3),
+            ("이문세".into(), "이문세".into(), 4),
+        ]
+    );
+    assert_eq!(db.credited_spelling(uid, "Lee Moon Sae").await.unwrap().as_deref(), Some("이문세"));
+    assert_eq!(db.credited_spelling(uid, "王羽佳").await.unwrap().as_deref(), Some("Yuja Wang"));
+    // A second pass changes nothing.
+    assert_eq!(db.group_artist_names(None).await.unwrap(), 0);
+    assert_eq!(db.apply_artist_aliases(None).await.unwrap(), 0);
+
+    // A live listen under an alias lands where it is counted.
+    let p = listen("Lee Moon Sae", Some(LEE), "Live Again");
+    db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+        .await
+        .unwrap();
+    assert!(alias_keys(&db).await.contains(&("이문세".into(), "이문세".into(), 5)));
+
+    // The spelling with no MBID is a suggestion, nothing more.
+    let s = db.artist_alias_suggestions(uid).await.unwrap();
+    assert_eq!(s.len(), 1, "{s:?}");
+    assert_eq!((s[0].alias.as_str(), s[0].canonical.as_str()), ("Moon Sae Lee", "이문세"));
+    assert_eq!(
+        db.confirm_artist_alias(uid, "Moon Sae Lee", "Lee Moon Sae").await.unwrap(),
+        Ok(1),
+        "via the alias"
+    );
+    assert!(db.artist_alias_suggestions(uid).await.unwrap().is_empty());
+    assert!(alias_keys(&db).await.contains(&("이문세".into(), "이문세".into(), 6)));
+    assert_eq!(db.group_artist_names(None).await.unwrap(), 0, "a hand alias is left alone");
+    assert_eq!(
+        db.confirm_artist_alias(uid, "Nobody", "이문세").await.unwrap(),
+        Err(crate::db::aliases::AliasRefusal::NoListens("alias"))
+    );
+    assert_eq!(
+        db.confirm_artist_alias(uid, "이문세", "이문세").await.unwrap(),
+        Err(crate::db::aliases::AliasRefusal::Same)
+    );
+
+    // Undo: what the source sent comes back, and the pair stays apart.
+    assert_eq!(db.remove_artist_alias(uid, "Moon Sae Lee").await.unwrap(), Some(1));
+    assert!(alias_keys(&db).await.contains(&("moon sae lee".into(), "Moon Sae Lee".into(), 1)));
+    assert!(db.artist_alias_suggestions(uid).await.unwrap().is_empty(), "answered");
+    assert_eq!(db.remove_artist_alias(uid, "Lee Moon Sae").await.unwrap(), Some(2));
+    db.group_artist_names(None).await.unwrap();
+    db.apply_artist_aliases(None).await.unwrap();
+    assert!(
+        alias_keys(&db).await.contains(&("lee moon sae".into(), "Lee Moon Sae".into(), 2)),
+        "not folded back"
+    );
+
+    // The original name instead: 王羽佳, and the spelling "Yuja Wang" with it
+    // (MusicBrainz-identified listens carry it now).
+    db.merge_preferences(uid, &serde_json::json!({ "artist_names": "original" })).await.unwrap();
+    db.group_artist_names(Some(uid)).await.unwrap();
+    db.apply_artist_aliases(Some(uid)).await.unwrap();
+    let k = alias_keys(&db).await;
+    assert!(
+        k.contains(&("王羽佳".into(), "王羽佳".into(), 3)) && !k.iter().any(|r| r.0 == "yuja wang"),
+        "{k:?}"
+    );
+    assert_eq!(db.credited_spelling(uid, "Yuja Wang").await.unwrap().as_deref(), Some("王羽佳"));
+
+    // Two spellings with no ID: suggestions. "Not the same" on one.
+    for (artist, title) in [("Wang Yujia", "Etude"), ("Wang, Yuja", "Toccata")] {
+        let p = listen(artist, None, title);
+        db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap();
+    }
+    let pairs = |s: Vec<crate::db::aliases::AliasSuggestion>| {
+        s.into_iter().map(|s| (s.alias, s.canonical)).collect::<Vec<_>>()
+    };
+    let s = pairs(db.artist_alias_suggestions(uid).await.unwrap());
+    assert_eq!(s.len(), 2, "{s:?}");
+    assert!(s.contains(&("Wang Yujia".into(), "王羽佳".into())));
+    db.reject_artist_alias(uid, "Wang, Yuja", "王羽佳").await.unwrap();
+    assert_eq!(
+        pairs(db.artist_alias_suggestions(uid).await.unwrap()),
+        [("Wang Yujia".to_string(), "王羽佳".to_string())]
+    );
+
+    // Answered the other way round — 王羽佳 counted as "Wang Yujia" — the
+    // person's word wins, and the automatic pass does not fight it.
+    assert_eq!(db.confirm_artist_alias(uid, "王羽佳", "Wang Yujia").await.unwrap(), Ok(3));
+    db.group_artist_names(Some(uid)).await.unwrap();
+    db.apply_artist_aliases(Some(uid)).await.unwrap();
+    assert!(
+        alias_keys(&db).await.contains(&("wang yujia".into(), "Wang Yujia".into(), 4)),
+        "{:?}",
+        alias_keys(&db).await
+    );
+    assert_eq!(db.group_artist_names(Some(uid)).await.unwrap(), 0, "settled");
+    assert_eq!(db.apply_artist_aliases(Some(uid)).await.unwrap(), 0);
+    assert_eq!(db.credited_spelling(uid, "王羽佳").await.unwrap().as_deref(), Some("Wang Yujia"));
+}
+
+async fn alias_keys(db: &Database) -> Vec<(String, String, i64)> {
+    sqlx::query_as("SELECT artist_key, MAX(name), COUNT(*) FROM scrobble_artists GROUP BY artist_key ORDER BY artist_key")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap()
+}
+
+/// Item 20: a settled sitting gets statistics once; a change to it (a
+/// merge here) makes them due again; deleting the sitting takes them along.
+#[tokio::test]
+async fn session_stats_are_computed_once_settled_and_follow_their_sitting() {
+    let db = testdb().await;
+    let uid = db.create_user("hana", None, "x", "user").await.unwrap();
+    // Two sittings of nine listens, a day apart, long ago (settled).
+    for s in 0..2i64 {
+        for i in 0..9i64 {
+            let mut p = play(
+                &format!("t{i}"),
+                &format!("Artist {}", i % 3),
+                (1_000_000 + s * 86_400 + i * 240) as u64,
+            );
+            p.duration = Some(230);
+            db.save_scrobble(
+                uid,
+                &p,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                ListenDisposition::LIVE,
+            )
+            .await
+            .unwrap();
+        }
+    }
+    db.settle_sessions_now(uid).await.unwrap();
+    assert_eq!(db.users_with_stale_session_stats().await.unwrap(), vec![uid]);
+    let (n, more) = db.compute_session_stats(uid, None).await.unwrap();
+    assert_eq!((n, more), (2, false));
+    assert!(db.users_with_stale_session_stats().await.unwrap().is_empty(), "nothing left due");
+    let sessions = db.list_sessions(uid, 50, 0).await.unwrap();
+    let (older, newer) = (sessions[1].id, sessions[0].id);
+    let st = db.session_stats_of(uid, newer).await.unwrap().expect("stats");
+    assert_eq!(st.stats.n, 9);
+    assert_eq!(st.stats.mode.as_deref(), Some("mix"));
+    // The second sitting replays the first: none of it is new.
+    assert_eq!(st.stats.contrast.first_listen_share.get(), Some(0.0));
+    assert!(db.session_stats_of(uid + 1, newer).await.unwrap().is_none(), "scoped to its owner");
+    let standing = db.session_standing(uid, &st, chrono_tz::Tz::UTC).await.unwrap();
+    assert_eq!(standing.sessions_in_year, Some(2));
+    assert!(standing.typicality_pct.is_none(), "fewer than 30 sittings");
+
+    // A merge changes the survivor: its statistics are due again; the
+    // merged-away sitting's row goes with it.
+    db.merge_sessions(uid, &[older, newer]).await.unwrap();
+    db.settle_sessions_now(uid).await.unwrap();
+    assert_eq!(db.users_with_stale_session_stats().await.unwrap(), vec![uid]);
+    db.compute_session_stats(uid, None).await.unwrap();
+    let merged = db.session_stats_of(uid, older).await.unwrap().expect("recomputed");
+    assert_eq!(merged.stats.n, 18);
+    let rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM session_stats WHERE user_id = ?")
+        .bind(uid)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows.0, 1, "the merged-away sitting's statistics went with it");
+}
+
+/// Item 22: three habits (morning, afternoon, late night, each with its own
+/// artists) come out as three kinds of session, the overview reads them
+/// back, and it is scoped to its owner.
+#[tokio::test]
+async fn kinds_of_session_are_found_and_the_overview_reads_them() {
+    let db = testdb().await;
+    let uid = db.create_user("ines", None, "x", "user").await.unwrap();
+    let other = db.create_user("jo", None, "x", "user").await.unwrap();
+    for d in 0..75i64 {
+        let style = d % 3;
+        let hour = [8, 14, 23][style as usize];
+        for i in 0..9i64 {
+            let artist = format!("S{style} Artist {}", (d / 3 + i) % 5);
+            let mut p =
+                play(&format!("t{d}-{i}"), &artist, (d * 86_400 + hour * 3600 + i * 240) as u64);
+            p.duration = Some(230);
+            db.save_scrobble(
+                uid,
+                &p,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                ListenDisposition::LIVE,
+            )
+            .await
+            .unwrap();
+        }
+    }
+    db.settle_sessions_now(uid).await.unwrap();
+    while db.compute_session_stats(uid, None).await.unwrap().1 {}
+    assert!(db.recluster_sessions(uid, false).await.unwrap(), "first run is due at 60 sittings");
+    let o = db.sessions_overview(uid, "all").await.unwrap().expect("overview");
+    assert_eq!(o.sessions, 75);
+    assert_eq!(o.drop_ins, 0);
+    assert!(o.typical.is_some());
+    assert_eq!(o.kinds.len(), 3, "{:?}", o.kinds.iter().map(|k| &k.label).collect::<Vec<_>>());
+    let mut labels: Vec<String> =
+        o.kinds.iter().map(|k| k.label.split(" · ").next().unwrap().to_string()).collect();
+    labels.sort();
+    assert_eq!(labels, ["Afternoon", "Late-night", "Morning"]);
+    assert_eq!(o.kinds.iter().map(|k| k.sessions).sum::<u32>(), 75);
+    // Nothing new: no second run.
+    assert!(!db.recluster_sessions(uid, false).await.unwrap());
+    assert!(db.sessions_overview(uid, "nonsense").await.unwrap().is_none());
+    let theirs = db.sessions_overview(other, "all").await.unwrap().unwrap();
+    assert_eq!(theirs.sessions, 0);
+    assert!(theirs.kinds.is_empty());
 }

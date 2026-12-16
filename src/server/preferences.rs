@@ -55,6 +55,17 @@ impl utoipa::PartialSchema for Preferences {
                 .pattern(Some("^(performer|composer)$")),
             )
             .property(
+                "artist_names",
+                prop(
+                    Type::String,
+                    "Which name an artist known by several is shown under (#154): `english` \
+                     (the default — MusicBrainz's English name, else the spelling you played \
+                     most) or `original` (MusicBrainz's own name, e.g. 이문세). Changing it \
+                     re-files those credits in the background.",
+                )
+                .pattern(Some("^(english|original)$")),
+            )
+            .property(
                 "split_classical",
                 prop(
                     Type::Boolean,
@@ -127,6 +138,25 @@ impl utoipa::PartialSchema for Preferences {
                      minutes) when unset. Changing it regroups your history in the background; \
                      merges, splits, names and notes are kept. Preview a value first with \
                      `GET /api/v1/sessions/gap-preview`.",
+                ),
+            )
+            .property(
+                "session_baseline_days",
+                prop(
+                    Type::Integer,
+                    "Days of history before a session that its statistics compare it with \
+                     (the trailing window), 7–365. 30 when unset. Changing it recomputes every \
+                     session's statistics in the background.",
+                ),
+            )
+            .property(
+                "session_headlines",
+                prop(
+                    Type::Object,
+                    "Session headline templates to pin or hide: `{\"pinned\": [\"H4\"], \
+                     \"hidden\": [\"H6\"]}`, ids `H1`–`H13`. Pinned ones come first in the \
+                     order given, hidden ones never show; both apply before the five-headline \
+                     cut. Unset shows the default order.",
                 ),
             )
             .property(
@@ -290,6 +320,23 @@ async fn put_preferences(
             }
         }
     }
+    // The name an artist with several is shown under (#154): a change
+    // re-files those credits, in the background (a whole history can be
+    // many statements).
+    let mut rename = false;
+    if let Some(v) = body.get(crate::db::aliases::ARTIST_NAMES_PREF) {
+        let Some(v) = v.as_str().filter(|v| *v == "english" || *v == "original") else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse {
+                    code: 400,
+                    error: "artist_names is `english` or `original`".into(),
+                }),
+            )
+                .into_response();
+        };
+        rename = state.db.artist_name_pref(user.user_id).await != v;
+    }
     // The session gap groups the whole history: in range, and a change marks
     // every hour for the settler to regroup in the background (#102).
     let mut regroup = false;
@@ -315,8 +362,60 @@ async fn put_preferences(
             .unwrap_or(crate::sittings::DEFAULT_GAP_SECS);
         regroup = current != g;
     }
+    let mut restat = false;
+    if let Some(v) = body.get(crate::db::BASELINE_DAYS_PREF) {
+        let Some(d) = v.as_i64().filter(|d| (7..=365).contains(d)) else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse {
+                    code: 400,
+                    error: "session_baseline_days is a whole number of days from 7 to 365".into(),
+                }),
+            )
+                .into_response();
+        };
+        restat = state.db.session_baseline_days(user.user_id).await != d;
+    }
+    if let Some(v) = body.get(crate::db::HEADLINES_PREF) {
+        let ok = serde_json::from_value::<crate::session_stats::HeadlinePrefs>(v.clone())
+            .ok()
+            .filter(|p| {
+                v.as_object().is_some_and(|o| o.keys().all(|k| k == "pinned" || k == "hidden"))
+                    && p.pinned
+                        .iter()
+                        .chain(&p.hidden)
+                        .all(|id| crate::session_stats::PRIORITY.contains(&id.as_str()))
+            })
+            .is_some();
+        if !ok {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse {
+                    code: 400,
+                    error: "session_headlines is {\"pinned\": [...], \"hidden\": [...]} with ids H1–H13".into(),
+                }),
+            )
+                .into_response();
+        }
+    }
     match state.db.merge_preferences(user.user_id, &body).await {
         Ok(prefs) => {
+            if restat {
+                state
+                    .db
+                    .mark_session_stats_stale(user.user_id)
+                    .await
+                    .or_warn("session_baseline_days: mark stale");
+            }
+            if rename {
+                let db = state.db.clone();
+                let uid = user.user_id;
+                tokio::spawn(async move {
+                    use crate::logging::OrWarn;
+                    db.group_artist_names(Some(uid)).await.or_warn("artist_names: regroup");
+                    db.apply_artist_aliases(Some(uid)).await.or_warn("artist_names: apply");
+                });
+            }
             if regroup {
                 state
                     .db

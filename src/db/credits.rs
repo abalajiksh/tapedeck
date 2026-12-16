@@ -188,11 +188,24 @@ pub(crate) fn track_for<'a>(
     if key.is_empty() {
         return None;
     }
-    release
+    if let Some(t) =
+        release.tracks.iter().find(|t| normalise_artist(strip_featuring(&t.title)) == key)
+    {
+        return Some(t.recording.as_str());
+    }
+    // Then the same title once edition decoration is set aside on both sides
+    // ("Here Comes the Sun - Remastered 2009", "Song (feat. X)"), v0.139.0.
+    // Still one title to one track: a decorated title that two tracks share
+    // after stripping ("Song" and "Song (Live)") takes neither.
+    let want = crate::matcher::key(&crate::matcher::strip_decorations(title).0);
+    let mut found = release
         .tracks
         .iter()
-        .find(|t| normalise_artist(strip_featuring(&t.title)) == key)
-        .map(|t| t.recording.as_str())
+        .filter(|t| crate::matcher::key(&crate::matcher::strip_decorations(&t.title).0) == want);
+    match (found.next(), found.next()) {
+        (Some(t), None) => Some(t.recording.as_str()),
+        _ => None,
+    }
 }
 
 /// How many of `titles` are on `release` — how the lookup picks an edition.
@@ -809,6 +822,12 @@ impl Database {
         .await?;
         if own.is_some() {
             return Ok(None);
+        }
+        // Folded onto another name (#154).
+        if let Some((_, canonical)) =
+            self.canonical_artist(user_id, &Database::artist_key(name)).await?
+        {
+            return Ok(Some(canonical));
         }
         // Only on a miss, so the unindexed `LIKE` is paid rarely. The same
         // function both sides, so SQLite's ASCII-only LOWER cannot disagree.

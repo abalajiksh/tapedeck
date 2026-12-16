@@ -335,7 +335,10 @@ pub struct Subset {
 pub struct RangeRow {
     pub key: String,
     pub name: String,
+    /// Every role they played in, most-played first, joined with " · ".
     pub role: String,
+    /// The same roles as a list.
+    pub roles: Vec<String>,
     /// Distinct composers you heard them play — Bachtrack's "countries
     /// visited", for listens.
     pub composers: i64,
@@ -540,33 +543,57 @@ fn fold_stats(
 
     // Performers: where they are from, and who took you across most composers.
     let mut performer_countries: HashMap<String, (i64, i64, HashSet<String>)> = HashMap::new();
-    // Name, composers, pieces, plays — per performer and role.
-    type Reach = (String, HashSet<String>, HashSet<String>, i64);
-    let mut reach: HashMap<(String, String), Reach> = HashMap::new();
+    // Per performer, across every role they played in: a violinist who also
+    // directs from the bow (Anne-Sophie Mutter with the Trondheim Soloists) is
+    // one performer who took you to these composers, not two rows. Plays per
+    // piece take the larger role's count, since a listen where she is both
+    // soloist and conductor is one listen, not two.
+    #[derive(Default)]
+    struct Reach {
+        name: String,
+        roles: HashMap<String, i64>,
+        composers: HashSet<String>,
+        pieces: HashMap<String, i64>,
+    }
+    let mut reach: HashMap<String, Reach> = HashMap::new();
+    let mut piece_role_plays: HashMap<(String, String, String), i64> = HashMap::new();
     for (key, name, role, country, composer, piece, plays) in perf {
         if let Some(c) = country {
             let e = performer_countries.entry(c.clone()).or_default();
             e.1 += plays;
             e.2.insert(key.clone());
         }
-        let e = reach
-            .entry((key.clone(), role.clone()))
-            .or_insert_with(|| (name.clone(), HashSet::new(), HashSet::new(), 0));
-        if let Some(c) = composer {
-            e.1.insert(c.clone());
+        let e = reach.entry(key.clone()).or_default();
+        if e.name.is_empty() {
+            e.name = name.clone();
         }
-        e.2.insert(piece.clone());
-        e.3 += plays;
+        *e.roles.entry(role.clone()).or_default() += plays;
+        if let Some(c) = composer {
+            e.composers.insert(c.clone());
+        }
+        *piece_role_plays.entry((key.clone(), piece.clone(), role.clone())).or_default() += plays;
+    }
+    for ((key, piece, _), plays) in piece_role_plays {
+        if let Some(e) = reach.get_mut(&key) {
+            let p = e.pieces.entry(piece).or_default();
+            *p = (*p).max(plays);
+        }
     }
     let mut range: Vec<RangeRow> = reach
         .into_iter()
-        .map(|((key, role), (name, comps, pieces, plays))| RangeRow {
-            key,
-            name,
-            role,
-            composers: comps.len() as i64,
-            pieces: pieces.len() as i64,
-            plays,
+        .map(|(key, r)| {
+            let mut roles: Vec<(String, i64)> = r.roles.into_iter().collect();
+            roles.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            let roles: Vec<String> = roles.into_iter().map(|(role, _)| role).collect();
+            RangeRow {
+                key,
+                name: r.name,
+                role: roles.join(" · "),
+                roles,
+                composers: r.composers.len() as i64,
+                pieces: r.pieces.len() as i64,
+                plays: r.pieces.values().sum(),
+            }
         })
         .filter(|r| r.composers > 1)
         .collect();
@@ -2057,6 +2084,40 @@ pub fn create_insights_router() -> Router<Arc<AppState>> {
 
 #[cfg(test)]
 mod tests {
+    /// "Who took you furthest": a performer who plays in two roles (Mutter as
+    /// soloist, and directing the Trondheim Soloists) is one row, with both
+    /// roles named, composers counted once, and a listen where she is both
+    /// counted once.
+    #[test]
+    fn a_performer_in_two_roles_is_one_row() {
+        let row = |role: &str, composer: &str, piece: &str, plays: i64| {
+            (
+                "a:mutter".to_string(),
+                "Anne-Sophie Mutter".to_string(),
+                role.to_string(),
+                None,
+                Some(composer.to_string()),
+                piece.to_string(),
+                plays,
+            )
+        };
+        let perf = vec![
+            row("soloist", "c:mozart", "p:k216", 4),
+            row("soloist", "c:sibelius", "p:op47", 3),
+            row("soloist", "c:vivaldi", "p:seasons", 5),
+            row("conductor", "c:vivaldi", "p:seasons", 5),
+            row("conductor", "c:previn", "p:previn", 2),
+        ];
+        let stats = fold_stats(&[], &perf, chrono_tz::UTC, 2026);
+        let mutter: Vec<_> = stats.range.iter().filter(|r| r.key == "a:mutter").collect();
+        assert_eq!(mutter.len(), 1, "one row, not one per role");
+        let m = mutter[0];
+        assert_eq!(m.roles, vec!["soloist".to_string(), "conductor".to_string()]);
+        assert_eq!(m.role, "soloist · conductor");
+        assert_eq!((m.composers, m.pieces), (4, 4));
+        assert_eq!(m.plays, 4 + 3 + 5 + 2, "the Vivaldi listens counted once");
+    }
+
     use super::*;
 
     /// `season=300000` panicked inside chrono, and `year=-2147481731`

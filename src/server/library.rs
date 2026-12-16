@@ -777,6 +777,14 @@ pub struct ChartQuery {
     /// Statistics hands off here carrying its own metric, and the two lists
     /// disagreeing would defeat the point of the handoff.
     pub metric: Option<String>,
+    /// Unix seconds, inclusive. With either of these, `range` is ignored.
+    pub from: Option<i64>,
+    /// Unix seconds, exclusive.
+    pub to: Option<i64>,
+    /// Only listens through this service, as `/api/v1/scrobbles/facets` names it.
+    pub music_service: Option<String>,
+    /// Only listens on this player.
+    pub media_player: Option<String>,
 }
 
 /// Ranked chart over one window. The Statistics page shows the head of these
@@ -828,22 +836,41 @@ pub async fn charts(
         Ok(n) => n,
         Err(e) => return super::bad_input(e),
     };
-    let after = crate::server::scrobbles::range_after(q.range.as_deref());
+    let dated = q.from.is_some() || q.to.is_some();
+    if let (Some(f), Some(t)) = (q.from, q.to) {
+        if f >= t {
+            return err(StatusCode::BAD_REQUEST, "from must be before to");
+        }
+    }
+    let (after, before) = if dated {
+        (q.from, q.to)
+    } else {
+        (crate::server::scrobbles::range_after(q.range.as_deref()), None)
+    };
+    let blank = |v: &Option<String>| {
+        v.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+    };
+    let src = crate::db::ChartSource {
+        music_service: blank(&q.music_service),
+        media_player: blank(&q.media_player),
+    };
 
     let by_hours = q.metric.as_deref() == Some("hours");
     let exclude = super::insights::split_mask(&state, user.user_id).await;
     let split_out = state
         .db
-        .split_out(user.user_id, after, exclude)
+        .split_out_scoped(user.user_id, after, before, exclude, &src)
         .await
         .or_warn("charts: split_out")
         .unwrap_or(0);
-    match state.db.top_chart(user.user_id, kind, after, limit, by_hours, exclude).await {
-        Ok(rows) => (
-            StatusCode::OK,
-            Json(Chart { kind, range: q.range.unwrap_or_else(|| "all".into()), rows, split_out }),
-        )
-            .into_response(),
+    let range =
+        if dated { "custom".to_string() } else { q.range.clone().unwrap_or_else(|| "all".into()) };
+    match state
+        .db
+        .chart_scoped(user.user_id, kind, after, before, limit, by_hours, exclude, 0, &src)
+        .await
+    {
+        Ok(rows) => (StatusCode::OK, Json(Chart { kind, range, rows, split_out })).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }

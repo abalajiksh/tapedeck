@@ -480,6 +480,10 @@ pub struct TrackAggregate {
     /// under its composer — and is what opens the album; null on an album page.
     #[sqlx(default)]
     pub artist: Option<String>,
+    /// A link to the track on the service it was played through, as a
+    /// client reported it (`origin_url`). One of them, when listens disagree.
+    #[sqlx(default)]
+    pub origin_url: Option<String>,
     pub format_type: Option<String>,
     pub codec: Option<String>,
     #[sqlx(try_from = "crate::db::dialect::Int32")]
@@ -1166,6 +1170,10 @@ pub struct Database {
     secrets: Arc<SecretBox>,
     /// The session settler's nudge and lock (`db::sessions`).
     settle: sessions::SettleState,
+    /// The URL the pool was opened with. Read only by the Postgres backup,
+    /// which hands it to `pg_dump` through libpq's environment, never argv.
+    #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
+    url: String,
 }
 
 /// What moving a listen in time actually did, and what it could not do.
@@ -1802,7 +1810,7 @@ impl Database {
     pub async fn new(database_url: &str, secrets: Arc<SecretBox>) -> Result<Self, sqlx::Error> {
         check_database_url(database_url)?;
         let pool = Self::connect(database_url).await?;
-        let db = Self { pool, secrets, settle: Default::default() };
+        let db = Self { pool, secrets, settle: Default::default(), url: database_url.to_string() };
         // The current shape, then walking an existing database up to it, then
         // the indexes over whatever those two produced. `indexes()` is last
         // because it names columns `migrate()` may only just have added — see
@@ -3966,17 +3974,27 @@ pub use facets::{
     ClassicalStatRow, DatedArtist, FacetListen, FacetOverride, InsightFilter, InsightRow,
     PerformerStatRow, RoleCoverage, TimelineRow,
 };
+pub(crate) mod aliases;
+pub(crate) mod chain_rules;
+pub(crate) mod deck;
 pub mod dialect;
+pub(crate) mod feedback;
 mod gear;
 #[cfg(test)]
 pub(crate) mod guards;
 mod import;
 mod library;
 mod listens;
+pub(crate) mod mbid_edits;
+pub(crate) mod reviews;
+pub use listens::{BackupError, HistoryFilter};
+pub use notes::ChartSource;
 mod migrate;
 pub(crate) mod migrations;
 mod notes;
 mod patch;
+mod session_stats;
+pub use session_stats::{spawn_stats_worker, HygieneRow, BASELINE_DAYS_PREF, HEADLINES_PREF};
 mod sessions;
 pub use sessions::spawn_settler;
 mod physical;

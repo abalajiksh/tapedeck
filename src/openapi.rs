@@ -1615,4 +1615,66 @@ mod tests {
             "openapi.yaml states another version than Cargo.toml"
         );
     }
+
+    /// Every required input has an example (v0.139.0), so Schemathesis's
+    /// examples phase can call each operation with a request that reaches
+    /// the handler rather than one it invents and the validator refuses.
+    /// Path and required query parameters need one; so does each required
+    /// property of a required JSON body. Exempt: files (multipart), booleans
+    /// and enums (the values are the example), references to a schema (it is
+    /// checked where it is defined), and arrays whose items are references.
+    #[test]
+    fn every_required_input_has_an_example() {
+        let doc = serde_json::to_value(super::document()).expect("spec as JSON");
+        let schemas = &doc["components"]["schemas"];
+        let resolve = |v: &serde_json::Value| -> serde_json::Value {
+            match v.get("$ref").and_then(|r| r.as_str()) {
+                Some(r) => schemas[r.rsplit('/').next().unwrap_or_default()].clone(),
+                None => v.clone(),
+            }
+        };
+        let exempt = |v: &serde_json::Value| -> bool {
+            let has = |v: &serde_json::Value| {
+                v.get("example").is_some()
+                    || v.get("examples").is_some()
+                    || v.get("$ref").is_some()
+                    || v.get("allOf").is_some()
+                    || v.get("oneOf").is_some()
+                    || v.get("anyOf").is_some()
+                    || v.get("enum").is_some()
+                    || v.get("type").and_then(|t| t.as_str()) == Some("boolean")
+                    || v.get("format").and_then(|t| t.as_str()) == Some("binary")
+            };
+            has(v) || v.get("items").is_some_and(has)
+        };
+        let mut bad = Vec::new();
+        for (path, ops) in doc["paths"].as_object().into_iter().flatten() {
+            for (method, op) in ops.as_object().into_iter().flatten() {
+                if !["get", "post", "put", "patch", "delete"].contains(&method.as_str()) {
+                    continue;
+                }
+                for p in op["parameters"].as_array().into_iter().flatten() {
+                    let required = p["required"].as_bool().unwrap_or(false) || p["in"] == "path";
+                    if required && p.get("example").is_none() && !exempt(&p["schema"]) {
+                        bad.push(format!("{method} {path}: parameter {}", p["name"]));
+                    }
+                }
+                let body = &op["requestBody"];
+                if body["required"].as_bool().unwrap_or(false) {
+                    let Some(json) = body["content"].get("application/json") else { continue };
+                    if json.get("example").is_some() {
+                        continue;
+                    }
+                    let schema = resolve(&json["schema"]);
+                    for k in schema["required"].as_array().into_iter().flatten() {
+                        let k = k.as_str().unwrap_or_default();
+                        if !exempt(&schema["properties"][k]) {
+                            bad.push(format!("{method} {path}: body property {k}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "inputs without an example:\n{}", bad.join("\n"));
+    }
 }

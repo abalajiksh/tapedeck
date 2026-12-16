@@ -1982,6 +1982,19 @@ impl Database {
                 .await;
         }
 
+        // v0.139.0: which `sessions.updated_at` a sitting's statistics were
+        // computed from. For a database that made `session_stats` on a build
+        // of this branch before the column existed; 0 makes every row due,
+        // which is right: they were computed by an older shape.
+        if !has_column(&self.pool, "session_stats", "session_updated_at").await {
+            info!("⚙️ Migrating: adding session_stats.session_updated_at...");
+            let _ = sqlx::query(
+                "ALTER TABLE session_stats ADD COLUMN session_updated_at INTEGER NOT NULL DEFAULT 0",
+            )
+            .execute(&self.pool)
+            .await;
+        }
+
         Ok(())
     }
 }
@@ -2103,4 +2116,107 @@ impl Database {
             ),
         }
     }
+
+    /// v0.139.0: give the new matcher a go at everything the old one missed.
+    /// Runs once, at the first start of a version that has it.
+    ///
+    /// Three kinds of "we looked, there was nothing", which would otherwise be
+    /// believed for days or for ever:
+    /// - MusicBrainz's negative cache (`musicbrainz_cache` rows with no track
+    ///   MBID, normally retried after 7 days);
+    /// - LRCLIB's misses (`lyrics_cache.found = 0`, normally 30 days), never a
+    ///   row someone edited or picked by hand;
+    /// - albums the album-first lookup marked `album-miss`, which nothing
+    ///   retried except a person pressing "Look again".
+    ///
+    /// Untouched: dismissals, Fix IDs, reviews, anything a person decided. An
+    /// `album-miss` can also be a person's "None of these" on a release
+    /// review, but the review queue arrives in this same version, so at its
+    /// first start none can exist yet. That is why the requeue and its marker
+    /// are one transaction: a run that fails is not retried later, after
+    /// someone may have answered a review. As a second guard an album with a
+    /// release review is skipped (its keys are compared with SQL's `LOWER`,
+    /// which on SQLite folds ASCII only, so that guard is partial).
+    ///
+    /// The caches are in `aux` (the client database), cleared first: clearing
+    /// a negative cache costs a retry and nothing else, so doing it twice is
+    /// harmless. The backfill drains the queue at its usual pace — about 25
+    /// MusicBrainz and 8 LRCLIB lookups a round — so a large history takes
+    /// days, and nothing waits for it.
+    pub async fn requeue_match_misses_once(&self, aux: &Pool<Db>) {
+        const MARKER: &str = "match_misses_requeued";
+        if self.get_app_setting(MARKER).await.ok().flatten().is_some() {
+            return;
+        }
+        let mb =
+            sqlx::query(&crate::sql!("DELETE FROM musicbrainz_cache WHERE track_mbid IS NULL"))
+                .execute(aux)
+                .await
+                .map(|r| r.rows_affected());
+        // The lyrics cache can be missing (it is optional); then there is
+        // nothing to clear.
+        let lrc = sqlx::query(&crate::sql!(
+            "DELETE FROM lyrics_cache WHERE found = 0 AND edited = 0 AND chosen = 0"
+        ))
+        .execute(aux)
+        .await
+        .map(|r| r.rows_affected());
+
+        let albums = async {
+            let mut tx = super::begin_write(&self.pool).await?;
+            let n = sqlx::query(&crate::sql!(
+                "UPDATE scrobbles SET credit_source = NULL
+                  WHERE credit_source = 'album-miss'
+                    AND NOT EXISTS (SELECT 1 FROM match_reviews r
+                                     WHERE r.kind = 'release'
+                                       AND r.artist_key = LOWER(TRIM(scrobbles.artist))
+                                       AND r.album_key = LOWER(TRIM(COALESCE(scrobbles.album, ''))))"
+            ))
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            sqlx::query(&crate::sql!(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES (?, '1', ?)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+            ))
+            .bind(MARKER)
+            .bind(Self::now_secs())
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok::<u64, sqlx::Error>(n)
+        }
+        .await;
+
+        match albums {
+            Ok(n) => {
+                let mb = mb.unwrap_or(0);
+                let lrc = lrc.unwrap_or(0);
+                if n + mb + lrc > 0 {
+                    info!(
+                        "⚙️ Migrating: the new matcher gets another look at old misses — {mb} \
+                         MusicBrainz, {lrc} lyrics, {n} listen(s) of albums not found before. \
+                         The backfill works through them over the coming days"
+                    );
+                }
+            }
+            Err(e) => warn!(
+                "⚠️ Could not requeue the old matcher's misses (not retried): {}",
+                crate::logging::error_chain(&e)
+            ),
+        }
+        if let Err(e) = albums_marker_fallback(self, MARKER).await {
+            warn!("⚠️ Could not record the misses requeue: {}", crate::logging::error_chain(&e));
+        }
+    }
+}
+
+/// After a failed requeue, still record that it ran, so it is never retried
+/// once reviews may exist (see `requeue_match_misses_once`). A no-op when the
+/// transaction already wrote it.
+async fn albums_marker_fallback(db: &Database, marker: &str) -> Result<(), sqlx::Error> {
+    if db.get_app_setting(marker).await?.is_none() {
+        db.set_app_setting(marker, "failed").await?;
+    }
+    Ok(())
 }

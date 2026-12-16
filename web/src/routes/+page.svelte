@@ -6,6 +6,7 @@
 	import ScrobbleRow from '#lib/components/ScrobbleRow.svelte';
 	import { deck, watchNowPlaying } from '#lib/nowplaying.js';
 	import { formatDuration, qualityLabel, tierTagClass, mediumLabel } from '#lib/utils.js';
+	import DeckActions from '#lib/components/DeckActions.svelte';
 	import { loadLoves, lovedKeys, isLovedNamed, toggleLoveByName } from '#lib/loves.js';
 	import { openAlbum } from '#lib/entities.js';
 	import { creditedNames } from '#lib/credits.js';
@@ -109,6 +110,34 @@
 	}
 
 	$: heroLoved = hero ? isLovedNamed($lovedKeys, 'track', hero.artist, hero.title) : false;
+
+	// A hate (#153): stored and nothing else. Only for what is playing — the
+	// endpoint answers about the deck — and read again when the track changes.
+	let hatedKey = '';
+	let hateBusy = false;
+	$: heroHated = !!live && hatedKey === nowKey && nowKey !== '' && !heroLoved;
+	let feedbackFor = '';
+	$: if (live && nowKey && nowKey !== feedbackFor) {
+		feedbackFor = nowKey;
+		const asked = nowKey;
+		api.deckFeedback()
+			.then((f) => { if (asked === nowKey) hatedKey = f.score === -1 ? asked : ''; })
+			.catch(() => {});
+	}
+	async function toggleHate() {
+		if (!live || hateBusy) return;
+		hateBusy = true;
+		const was = heroHated;
+		try {
+			const f = await api.setDeckFeedback(was ? 0 : -1);
+			hatedKey = f.score === -1 ? nowKey : '';
+			// A hate withdraws a love; let the hearts hear about it.
+			if (!was) loadLoves();
+		} catch (e) {
+			console.warn('feedback', e);
+		}
+		hateBusy = false;
+	}
 	let lastKey: string | null = null;
 	$: if (!loading && nowKey !== lastKey) {
 		// The scrobble lands when the *previous* track ends, which the source
@@ -201,6 +230,19 @@
 					>
 						<svg viewBox="0 0 24 24" width="21" fill={heroLoved ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>
 					</button>
+					{#if live}
+						<button
+							class="deck-heart deck-hate"
+							class:hated={heroHated}
+							disabled={hateBusy}
+							title={heroHated ? 'Not for you — kept, and nothing else' : 'Not for me'}
+							aria-label={heroHated ? 'Take back “not for me”' : 'Not for me'}
+							aria-pressed={heroHated}
+							on:click={toggleHate}
+						>
+							<svg viewBox="0 0 24 24" width="20" fill={heroHated ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.7a2 2 0 0 0-2 1.7l-1.4 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h2.7A2.3 2.3 0 0 1 22 4.3v7A2.3 2.3 0 0 1 19.7 13H17"/></svg>
+						</button>
+					{/if}
 				</div>
 				<p style="margin:0 0 14px;color:var(--td-muted);font-size:15.5px;">
 					<ArtistLinks artist={hero.artist} credit={hero.artist_credit} />{#if hero.album} — <button class="deck-link" on:click={() => hero && openAlbumOf(heroAlbumArtist(hero), hero.album)}>{hero.album}</button>{/if}
@@ -245,6 +287,7 @@
 					     because it follows the playhead: against the fallback row
 					     — the most recent listen, which finished some time ago —
 					     there is no line to be on. -->
+					<DeckActions artist={live.artist} title={live.title} chainName={live.chain_name ?? null} />
 					<LyricStrip
 						artist={live.artist}
 						title={live.title}
@@ -327,6 +370,8 @@
 	}
 	.deck-heart:hover { color: #b2622d; transform: scale(1.08); }
 	.deck-heart.loved { color: #c67139; }
+	.deck-hate:hover { color: var(--td-muted); }
+	.deck-hate.hated { color: var(--td-muted); }
 
 	/* Anchors would be wrong here — the deck knows names, not entity ids, so
 	   opening one is a resolve round-trip (see #lib/entities). Styled to read

@@ -14,7 +14,74 @@ const HISTORY_WHERE: &str = "WHERE user_id = ? AND skipped = FALSE
                AND (? IS NULL OR LOWER(title) LIKE '%' || LOWER(?) || '%')
                AND (? IS NULL OR timestamp >= ?)
                AND (? IS NULL OR timestamp <= ?)
-               AND (? IS NULL OR (company IS NOT NULL) = ?)";
+               AND (? IS NULL OR (company IS NOT NULL) = ?)
+               AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
+               AND (? IS NULL OR media_player = ?)
+               AND (? IS NULL OR submission_client = ?)
+               AND (? IS NULL OR LOWER(title || ' ' || COALESCE(album, '') || ' ' || artist || ' '
+                        || COALESCE(artist_credit, '') || ' ' || COALESCE(artist_display, ''))
+                      LIKE '%' || LOWER(?) || '%')";
+
+/// What History is narrowed to (#155). Every field is optional; the same
+/// filter drives the page, its total and "assign all N matching to a
+/// chain", so the three can never disagree. Text fields match as substrings,
+/// case-insensitively; the three source fields match exactly, as the facet
+/// list gives them.
+#[derive(Debug, Default, Clone)]
+pub struct HistoryFilter {
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub track: Option<String>,
+    pub after: Option<i64>,
+    pub before: Option<i64>,
+    pub social: Option<bool>,
+    /// The service's name as the client sent it (`music_service_name`),
+    /// else its domain (`music_service`).
+    pub music_service: Option<String>,
+    pub media_player: Option<String>,
+    pub submission_client: Option<String>,
+    /// Anywhere in the title, release or anyone credited.
+    pub q: Option<String>,
+}
+
+/// Bind a [`HistoryFilter`] after the user id, each value twice, in
+/// `HISTORY_WHERE`'s order.
+macro_rules! bind_history {
+    ($q:expr, $user:expr, $f:expr) => {{
+        let f: &HistoryFilter = $f;
+        let blank = |v: &Option<String>| {
+            v.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+        };
+        let (artist, album, track) = (blank(&f.artist), blank(&f.album), blank(&f.track));
+        let (svc, player, client, q) = (
+            blank(&f.music_service),
+            blank(&f.media_player),
+            blank(&f.submission_client),
+            blank(&f.q),
+        );
+        $q.bind($user)
+            .bind(artist.clone())
+            .bind(artist)
+            .bind(album.clone())
+            .bind(album)
+            .bind(track.clone())
+            .bind(track)
+            .bind(f.after)
+            .bind(f.after)
+            .bind(f.before)
+            .bind(f.before)
+            .bind(f.social)
+            .bind(f.social)
+            .bind(svc.clone())
+            .bind(svc)
+            .bind(player.clone())
+            .bind(player)
+            .bind(client.clone())
+            .bind(client)
+            .bind(q.clone())
+            .bind(q)
+    }};
+}
 
 impl Database {
     /// Should this listen be kept from forwarding because the track is short?
@@ -346,6 +413,12 @@ impl Database {
         };
 
         for (position, (name, mbid)) in credited_artists(play).into_iter().enumerate() {
+            // A spelling folded onto another (#154) lands where it is counted.
+            let (key, name) =
+                match self.canonical_artist(user_id, &Database::artist_key(&name)).await? {
+                    Some(c) => c,
+                    None => (Database::artist_key(&name), name),
+                };
             // `OR IGNORE` rather than a check: the primary key already says one
             // row per artist per listen, and a tag crediting somebody twice is
             // a real thing rather than an error worth failing a listen over.
@@ -354,7 +427,7 @@ impl Database {
                  VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
             ))
             .bind(scrobble_id)
-            .bind(Database::artist_key(&name))
+            .bind(&key)
             .bind(&name)
             .bind(position as i64)
             .bind(mbid)
@@ -858,10 +931,43 @@ impl Database {
     /// (`VACUUM INTO`), safe to run while the server is live — including under
     /// WAL. The path must be server-controlled; single quotes are escaped since
     /// VACUUM INTO takes a string literal, not a bound parameter.
-    pub async fn backup_to(&self, path: &str) -> Result<(), sqlx::Error> {
+    /// SQLite: a `VACUUM INTO` snapshot at `path`.
+    #[cfg(not(feature = "postgres"))]
+    pub async fn backup_to(&self, path: &str) -> Result<(), BackupError> {
         let safe = path.replace('\'', "''");
-        sqlx::query(&crate::sql!(&format!("VACUUM INTO '{}'", safe))).execute(&self.pool).await?;
+        sqlx::query(&crate::sql!(&format!("VACUUM INTO '{}'", safe)))
+            .execute(&self.pool)
+            .await
+            .map_err(|e| BackupError::Failed(e.to_string()))?;
         Ok(())
+    }
+
+    /// Postgres has no `VACUUM INTO` (#152): `pg_dump -Fc` writes a custom-format
+    /// archive at `path`, restored with `pg_restore`. The connection goes to it
+    /// through libpq's `PG*` variables, so the password is never on a command
+    /// line where `ps` would show it. Without `pg_dump` on `PATH` the answer is
+    /// [`BackupError::NoPgDump`], which the endpoint turns into a 501.
+    #[cfg(feature = "postgres")]
+    pub async fn backup_to(&self, path: &str) -> Result<(), BackupError> {
+        let Some(pg_dump) = find_on_path("pg_dump") else { return Err(BackupError::NoPgDump) };
+        let mut cmd = tokio::process::Command::new(pg_dump);
+        cmd.args(["--format=custom", "--no-owner", "--file", path]);
+        for (k, v) in pg_env(&self.url).map_err(BackupError::Failed)? {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().await.map_err(|e| BackupError::Failed(format!("pg_dump: {e}")))?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if out.status.success() {
+            Ok(())
+        } else if let Some(detail) = version_mismatch(&stderr) {
+            Err(BackupError::PgDumpTooOld(detail))
+        } else {
+            Err(BackupError::Failed(format!(
+                "pg_dump exited with {}: {}",
+                out.status,
+                stderr.trim()
+            )))
+        }
     }
     pub async fn get_recent_scrobbles(
         &self,
@@ -875,31 +981,49 @@ impl Database {
         before: Option<i64>,
         social: Option<bool>,
     ) -> Result<Vec<ScrobbleRecord>, sqlx::Error> {
-        sqlx::query_as::<_, ScrobbleRecord>(&crate::sql!(&format!(
+        let f = HistoryFilter {
+            artist: artist_filter.map(str::to_owned),
+            album: album_filter.map(str::to_owned),
+            track: track_filter.map(str::to_owned),
+            after,
+            before,
+            social,
+            ..Default::default()
+        };
+        self.history_page(user_id, &f, limit, offset).await
+    }
+
+    /// A page of History under `f`, newest first.
+    pub async fn history_page(
+        &self,
+        user_id: i64,
+        f: &HistoryFilter,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<ScrobbleRecord>, sqlx::Error> {
+        let sql = format!(
             "SELECT * FROM scrobbles {}
              ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?",
             HISTORY_WHERE
-        )))
-        .bind(user_id)
-        .bind(artist_filter)
-        .bind(artist_filter)
-        .bind(album_filter)
-        .bind(album_filter)
-        .bind(track_filter)
-        .bind(track_filter)
-        .bind(after)
-        .bind(after)
-        .bind(before)
-        .bind(before)
-        .bind(social)
-        .bind(social)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(&self.pool)
-        .await
+        );
+        let stmt = crate::sql!(&sql);
+        bind_history!(sqlx::query_as::<_, ScrobbleRecord>(&stmt), user_id, f)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&self.pool)
+            .await
     }
-    /// How many listens [`Self::get_recent_scrobbles`] would page through with
-    /// the same filters — the History page's total and its jump-to-date.
+
+    /// How many listens [`Self::history_page`] would page through with the
+    /// same filter — the History page's total and its jump-to-date.
+    pub async fn history_count(&self, user_id: i64, f: &HistoryFilter) -> Result<i64, sqlx::Error> {
+        let sql = format!("SELECT COUNT(*) FROM scrobbles {}", HISTORY_WHERE);
+        let stmt = crate::sql!(&sql);
+        bind_history!(sqlx::query_scalar(&stmt), user_id, f).fetch_one(&self.pool).await
+    }
+
+    /// [`Self::history_count`] with the old positional filters, for tests.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn count_scrobbles(
         &self,
@@ -911,26 +1035,70 @@ impl Database {
         before: Option<i64>,
         social: Option<bool>,
     ) -> Result<i64, sqlx::Error> {
-        sqlx::query_scalar(&crate::sql!(&format!(
-            "SELECT COUNT(*) FROM scrobbles {}",
+        let f = HistoryFilter {
+            artist: artist_filter.map(str::to_owned),
+            album: album_filter.map(str::to_owned),
+            track: track_filter.map(str::to_owned),
+            after,
+            before,
+            social,
+            ..Default::default()
+        };
+        self.history_count(user_id, &f).await
+    }
+
+    /// File every listen matching `f` under one chain (or none), in one
+    /// statement — "assign all N matching" on History (#155). Returns how
+    /// many changed.
+    pub async fn history_set_chain(
+        &self,
+        user_id: i64,
+        f: &HistoryFilter,
+        chain_id: Option<i64>,
+        variant_id: Option<i64>,
+    ) -> Result<u64, sqlx::Error> {
+        // The filter runs as a subquery over the same rows, so its binds
+        // come after the chain's and the outer user id.
+        let sql = format!(
+            "UPDATE scrobbles SET chain_id = ?, chain_variant_id = ?
+              WHERE user_id = ? AND id IN (SELECT id FROM scrobbles {})",
             HISTORY_WHERE
-        )))
+        );
+        let stmt = crate::sql!(&sql);
+        let q = sqlx::query(&stmt).bind(chain_id).bind(variant_id).bind(user_id);
+        Ok(bind_history!(q, user_id, f).execute(&self.pool).await?.rows_affected())
+    }
+
+    /// The values History can be narrowed to by source, with how many
+    /// listens each has, most first: `(field, value, listens)` where field
+    /// is `music_service`, `media_player` or `submission_client`.
+    pub async fn history_facets(
+        &self,
+        user_id: i64,
+    ) -> Result<Vec<(String, String, i64)>, sqlx::Error> {
+        sqlx::query_as(&crate::sql!(
+            "SELECT field, value, n FROM (
+                SELECT 'music_service' AS field, COALESCE(music_service_name, music_service) AS value, COUNT(*) AS n
+                  FROM scrobbles WHERE user_id = ? AND skipped = FALSE
+                   AND COALESCE(music_service_name, music_service) IS NOT NULL
+                 GROUP BY COALESCE(music_service_name, music_service)
+                UNION ALL
+                SELECT 'media_player', media_player, COUNT(*)
+                  FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND media_player IS NOT NULL
+                 GROUP BY media_player
+                UNION ALL
+                SELECT 'submission_client', submission_client, COUNT(*)
+                  FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND submission_client IS NOT NULL
+                 GROUP BY submission_client
+             ) f ORDER BY field, n DESC, value"
+        ))
         .bind(user_id)
-        .bind(artist_filter)
-        .bind(artist_filter)
-        .bind(album_filter)
-        .bind(album_filter)
-        .bind(track_filter)
-        .bind(track_filter)
-        .bind(after)
-        .bind(after)
-        .bind(before)
-        .bind(before)
-        .bind(social)
-        .bind(social)
-        .fetch_one(&self.pool)
+        .bind(user_id)
+        .bind(user_id)
+        .fetch_all(&self.pool)
         .await
     }
+
     /// Search a user's own listening history by name.
     ///
     /// Deliberately over `scrobbles` rather than `entities`: entities only exist
@@ -1232,4 +1400,123 @@ fn forwarded_info(r: &ScrobbleRecord) -> serde_json::Map<String, serde_json::Val
         }
     }
     out
+}
+
+/// Why a backup was not made.
+#[derive(Debug)]
+pub enum BackupError {
+    /// Postgres build, and no `pg_dump` on this host's `PATH`.
+    NoPgDump,
+    /// `pg_dump` is older than the server, which it refuses to dump. Carries
+    /// pg_dump's own line naming both versions.
+    PgDumpTooOld(String),
+    Failed(String),
+}
+
+impl std::fmt::Display for BackupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BackupError::NoPgDump => f.write_str("pg_dump is not installed on this host"),
+            BackupError::PgDumpTooOld(d) => write!(f, "pg_dump is older than the server ({d})"),
+            BackupError::Failed(e) => f.write_str(e),
+        }
+    }
+}
+
+/// pg_dump's refusal to dump a newer server, as the line naming both
+/// versions ("server version: 16.15 …; pg_dump version: 15.20 …"), or the
+/// whole message when that line is missing. None for any other failure.
+#[cfg(feature = "postgres")]
+pub fn version_mismatch(stderr: &str) -> Option<String> {
+    if !stderr.contains("server version mismatch") {
+        return None;
+    }
+    let detail = stderr
+        .lines()
+        .find(|l| l.contains("server version:"))
+        .map(|l| l.trim().trim_start_matches("pg_dump: detail:").trim())
+        .unwrap_or(stderr.trim());
+    Some(detail.to_string())
+}
+
+/// The first executable called `name` on `PATH`.
+#[cfg(feature = "postgres")]
+fn find_on_path(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+/// A `postgres://` URL as libpq's environment variables. Percent-escapes in
+/// the user and password are decoded, as libpq would decode them in a URI.
+#[cfg(feature = "postgres")]
+pub(crate) fn pg_env(url: &str) -> Result<Vec<(&'static str, String)>, String> {
+    let u = reqwest::Url::parse(url).map_err(|e| format!("database URL: {e}"))?;
+    let dec =
+        |s: &str| urlencoding::decode(s).map(|c| c.into_owned()).unwrap_or_else(|_| s.to_string());
+    let mut env = Vec::new();
+    if let Some(h) = u.host_str() {
+        env.push(("PGHOST", h.trim_matches(['[', ']']).to_string()));
+    }
+    if let Some(p) = u.port() {
+        env.push(("PGPORT", p.to_string()));
+    }
+    if !u.username().is_empty() {
+        env.push(("PGUSER", dec(u.username())));
+    }
+    if let Some(p) = u.password() {
+        env.push(("PGPASSWORD", dec(p)));
+    }
+    let db = u.path().trim_start_matches('/');
+    if !db.is_empty() {
+        env.push(("PGDATABASE", dec(db)));
+    }
+    for (k, v) in u.query_pairs() {
+        match k.as_ref() {
+            "sslmode" => env.push(("PGSSLMODE", v.into_owned())),
+            "host" => env.push(("PGHOST", v.into_owned())),
+            "port" => env.push(("PGPORT", v.into_owned())),
+            "user" => env.push(("PGUSER", v.into_owned())),
+            "password" => env.push(("PGPASSWORD", v.into_owned())),
+            "dbname" => env.push(("PGDATABASE", v.into_owned())),
+            "options" => env.push(("PGOPTIONS", v.into_owned())),
+            _ => {}
+        }
+    }
+    Ok(env)
+}
+
+#[cfg(all(test, feature = "postgres"))]
+mod pg_env_tests {
+    /// #152: the URL reaches pg_dump as libpq variables, decoded, with the
+    /// password in the environment and never in an argument.
+    #[test]
+    fn a_postgres_url_becomes_libpq_variables() {
+        let env = super::pg_env(
+            "postgres://td%40home:p%3Ass%2Fw@db.lan:5433/tapedeck?sslmode=require&options=-c%20search_path%3Dx",
+        )
+        .unwrap();
+        let get = |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("PGHOST"), Some("db.lan"));
+        assert_eq!(get("PGPORT"), Some("5433"));
+        assert_eq!(get("PGUSER"), Some("td@home"));
+        assert_eq!(get("PGPASSWORD"), Some("p:ss/w"));
+        assert_eq!(get("PGDATABASE"), Some("tapedeck"));
+        assert_eq!(get("PGSSLMODE"), Some("require"));
+        assert_eq!(get("PGOPTIONS"), Some("-c search_path=x"));
+        assert!(super::pg_env("not a url").is_err());
+    }
+
+    /// The PR guard's pod met exactly this: Debian 12's pg_dump 15 against a
+    /// Postgres 16 server. It is a 501 naming both versions, not a 500.
+    #[test]
+    fn an_older_pg_dump_is_named_with_both_versions() {
+        let stderr = "pg_dump: error: aborting because of server version mismatch\n\
+                      pg_dump: detail: server version: 16.15 (Debian 16.15-1.pgdg13+2); \
+                      pg_dump version: 15.20 (Debian 15.20-0+deb12u1)\n";
+        assert_eq!(
+            super::version_mismatch(stderr).as_deref(),
+            Some("server version: 16.15 (Debian 16.15-1.pgdg13+2); pg_dump version: 15.20 (Debian 15.20-0+deb12u1)")
+        );
+        assert_eq!(super::version_mismatch("pg_dump: error: connection refused"), None);
+    }
 }

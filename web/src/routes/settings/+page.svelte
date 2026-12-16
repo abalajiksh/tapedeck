@@ -26,6 +26,11 @@
 	} from '#lib/api.js';
 	import SourcesPanel from '#lib/components/SourcesPanel.svelte';
 	import ImportPanel from '#lib/components/ImportPanel.svelte';
+	import DeleteLast from '#lib/components/DeleteLast.svelte';
+	import MatchFixes from '#lib/components/MatchFixes.svelte';
+	import ArtistAliases from '#lib/components/ArtistAliases.svelte';
+	import FixIds from '#lib/components/FixIds.svelte';
+	import GroupPager from '#lib/components/GroupPager.svelte';
 
 	const uiVersion = __UI_VERSION__;
 	let backendVersion = '…';
@@ -328,24 +333,6 @@
 	let removingDupes = false;
 	let dupesMsg = '';
 
-	// Albums MusicBrainz does not have — a record bought on Qobuz that nobody
-	// has added yet. Listed so it can be added there and looked up again; a
-	// miss is otherwise never asked about twice.
-	let mbMisses: import('#lib/api.js').MusicBrainzMiss[] = [];
-	let mbRetried: Record<string, boolean> = {};
-	const missKey = (m: { artist: string; album: string }) => `${m.artist}\u0000${m.album}`;
-	const mbSearchUrl = (m: { artist: string; album: string }) =>
-		`https://musicbrainz.org/search?type=release&method=indexed&query=${encodeURIComponent(`release:"${m.album}" AND artist:"${m.artist}"`)}`;
-	async function loadMbMisses() {
-		try { mbMisses = (await api.musicbrainzMisses()).albums; } catch { mbMisses = []; }
-	}
-	async function retryMbMiss(m: { artist: string; album: string }) {
-		try {
-			await api.retryMusicbrainzMiss(m.artist, m.album);
-			mbRetried = { ...mbRetried, [missKey(m)]: true };
-		} catch { /* the row stays as it was */ }
-	}
-
 	async function loadSpotifyDupes() {
 		try { spotifyDupes = await api.spotifyDuplicates(); } catch { spotifyDupes = null; }
 	}
@@ -497,6 +484,66 @@
 	}
 	onDestroy(() => clearTimeout(gapTimer));
 
+	// ── Session statistics: the baseline window and which headlines show ──
+	// (item 25). Hidden templates never show; pinned ones come first, in the
+	// order pinned; the rest keep the default order.
+	const HEADLINES: { id: string; text: string }[] = [
+		{ id: 'H1', text: 'More unusual than most of your sessions' },
+		{ id: 'H2', text: 'Much more of something than usual (a language, genre, decade or artist)' },
+		{ id: 'H3', text: 'A stretch in another language or genre' },
+		{ id: 'H4', text: 'A track played again and again' },
+		{ id: 'H5', text: 'One of your top artists missing' },
+		{ id: 'H11', text: 'Drifted from one sound to another' },
+		{ id: 'H6', text: 'Played during your quietest hours' },
+		{ id: 'H9', text: 'A track back after a long while' },
+		{ id: 'H7', text: 'An album played front to back' },
+		{ id: 'H8', text: 'Mostly first listens' },
+		{ id: 'H10', text: 'Among your longest sessions of the year' },
+		{ id: 'H13', text: 'Metadata issues to fix (the badge)' }
+	];
+	let statsLoaded = false;
+	let baselineDays = 30;
+	let savedBaselineDays = 30;
+	let pinned: string[] = [];
+	let hidden: string[] = [];
+	let statsMsg = '';
+	async function loadStatsPrefs() {
+		statsLoaded = true;
+		try {
+			const p = await api.getPreferences();
+			if (typeof p.session_baseline_days === 'number') baselineDays = savedBaselineDays = p.session_baseline_days;
+			const h = p.session_headlines as { pinned?: string[]; hidden?: string[] } | undefined;
+			pinned = h?.pinned ?? [];
+			hidden = h?.hidden ?? [];
+		} catch { /* defaults stand */ }
+	}
+	$: if (section === 'maintenance' && !statsLoaded) loadStatsPrefs();
+	$: baselineValid = Number.isInteger(baselineDays) && baselineDays >= 7 && baselineDays <= 365;
+	async function saveHeadlines(nextPinned: string[], nextHidden: string[]) {
+		statsMsg = '';
+		try {
+			await api.putPreferences({ session_headlines: { pinned: nextPinned, hidden: nextHidden } });
+			pinned = nextPinned;
+			hidden = nextHidden;
+		} catch (e) {
+			statsMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
+		}
+	}
+	const togglePin = (id: string) =>
+		saveHeadlines(pinned.includes(id) ? pinned.filter((x) => x !== id) : [...pinned, id], hidden.filter((x) => x !== id));
+	const toggleHide = (id: string) =>
+		saveHeadlines(pinned.filter((x) => x !== id), hidden.includes(id) ? hidden.filter((x) => x !== id) : [...hidden, id]);
+	async function saveBaseline() {
+		if (!baselineValid) return;
+		try {
+			await api.putPreferences({ session_baseline_days: baselineDays });
+			savedBaselineDays = baselineDays;
+			statsMsg = 'Saved. Session statistics are recomputed in the background over the next few minutes.';
+		} catch (e) {
+			statsMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
+		}
+	}
+
 	function pause(secs: number): string {
 		if (secs >= 3600) {
 			const h = Math.floor(secs / 3600), m = Math.round((secs % 3600) / 60);
@@ -525,9 +572,47 @@
 		pullingLoves = false;
 	}
 
+	// 25 per group, read from the server a page at a time (v0.139.0): a long
+	// history's preview was hundreds of rows in one scroll. Each group keeps
+	// the `after` its earlier pages were read with, so Previous goes back.
+	const SAN_PAGE = 25;
+	type Group = import('#lib/api.js').SanitiseGroup;
+	let sanTrail: Partial<Record<Group, (string | undefined)[]>> = {};
+	let sanAt: Partial<Record<Group, string | undefined>> = {};
+	let sanFixing: Record<string, boolean> = {};
+	$: sanPage = (g: Group) => sanitize?.pages?.groups.find((p) => p.group === g);
+	$: sanFrom = (g: Group) => (sanAt[g] ? Number(sanAt[g]) : 0);
+	async function sanGo(g: Group, after: string | undefined, back = false) {
+		if (!sanitize) return;
+		try {
+			const page = await api.sanitizePreview({ limit: SAN_PAGE, group: g, after });
+			const trail = sanTrail[g] ?? [];
+			sanTrail = { ...sanTrail, [g]: back ? trail.slice(0, -1) : [...trail, sanAt[g]] };
+			sanAt = { ...sanAt, [g]: after };
+			sanitize = {
+				...sanitize,
+				[g]: page[g],
+				pages: {
+					groups: (sanitize.pages?.groups ?? []).map((p) =>
+						p.group === g ? (page.pages?.groups.find((x) => x.group === g) ?? p) : p
+					)
+				}
+			};
+			if (g === 'mixed_albums') for (const a of sanitize.mixed_albums) {
+				if (a.winner && !albumChoice[albumKey(a)]) albumChoice[albumKey(a)] = a.winner;
+			}
+			if (g === 'joined_credits') for (const j of sanitize.joined_credits) {
+				if (!j.names.length && !handSplit[joinedKey(j)]) handSplit[joinedKey(j)] = guessSplit(handSubject(j));
+			}
+			selectAll(true);
+		} catch { /* the page stays as it was */ }
+	}
+
 	async function loadSanitize() {
 		try {
-			sanitize = await api.sanitizePreview();
+			sanitize = await api.sanitizePreview({ limit: SAN_PAGE });
+			sanTrail = {};
+			sanAt = {};
 			// Default each album to the plurality; the operator overrules it per row.
 			albumChoice = {};
 			for (const a of sanitize.mixed_albums) {
@@ -720,6 +805,9 @@
 	let weekSaved = false;
 	/** Who a classical listen is filed under when MusicBrainz names both. */
 	let creditPrimary: 'performer' | 'composer' = 'performer';
+	/** #154: which name an artist known by several is shown under. */
+	let artistNames: 'english' | 'original' = 'english';
+	let namesSaved = false;
 	/** Whether classical, and score & ambient, keep to their own tabs rather
 	 *  than Top Charts. Both on unless switched off. */
 	let splitClassical = true;
@@ -796,6 +884,10 @@
 	let logTail: LogTail | null = null;
 	let logLevel = 'info';
 	let logQuery = '';
+	/** Read the filter as a regular expression. */
+	let logRegex = false;
+	/** Targets chosen from the chips; none means every target. */
+	let logTargets: string[] = [];
 	let logFile = '';
 	let logLines = 300;
 	let logBusy = false;
@@ -837,6 +929,8 @@
 				lines: logLines,
 				level: logLevel,
 				q: logQuery || undefined,
+				regex: logRegex,
+				targets: logTargets,
 				file: logFile || undefined
 			});
 			if (!logFile) logFile = logTail.file;
@@ -844,6 +938,29 @@
 			opsErr = e instanceof Error ? e.message : String(e);
 		} finally {
 			logBusy = false;
+		}
+	}
+
+	// The lines on screen, ready to paste into an issue: the version and the
+	// filter that found them first, so a reader knows what they are looking
+	// at, then the lines in a fence. Only what the filter shows: narrowing it
+	// is how a person picks what to share, and reads it before they do.
+	let logCopied = false;
+	async function copyLogForIssue() {
+		if (!logTail) return;
+		const filter = [
+			logLevel ? `level ${logLevel}` : 'every level',
+			logQuery ? `${logRegex ? 'pattern' : 'filter'} "${logQuery}"` : '',
+			logTargets.length ? `targets ${logTargets.join(', ')}` : '',
+			logTail.file
+		].filter(Boolean).join(' · ');
+		const text = `Tapedeck ${__UI_VERSION__} · ${filter} · last ${logTail.shown} of ${logTail.matched} matching lines\n\n\`\`\`text\n${logTail.lines.join('\n')}\n\`\`\`\n`;
+		try {
+			await navigator.clipboard.writeText(text);
+			logCopied = true;
+			setTimeout(() => (logCopied = false), 2500);
+		} catch (e) {
+			opsErr = 'Could not copy: ' + (e instanceof Error ? e.message : String(e));
 		}
 	}
 
@@ -857,6 +974,24 @@
 		}
 	} else if (opsTimer) {
 		opsTimer = life.stop(opsTimer);
+	}
+
+	function toggleTarget(t: string) {
+		logTargets = logTargets.includes(t) ? logTargets.filter((x) => x !== t) : [...logTargets, t];
+		loadLog();
+	}
+	/** `tapedeck::db::sessions` reads as `db::sessions`; other crates keep their name. */
+	const shortTarget = (t: string) => t.replace(/^tapedeck::/, '');
+
+	/** One word for a worker's state, and the pill colour that goes with it. */
+	function beatState(h: import('#lib/api.js').Heartbeat, now: number): [string, '' | 'good' | 'warn' | 'bad'] {
+		if (h.off) return ['Off', ''];
+		// MusicBrainz says Retry-After: 1, so "still waiting" is a second
+		// long; a 503 in the last two minutes is still worth the colour.
+		if (h.rate_limited || (h.rate_limited_at && now - h.rate_limited_at < 120)) return ['Slowed down', 'warn'];
+		if (h.last_error_at && now - h.last_error_at < 900 && h.hits_hour === 0) return ['Failing', 'bad'];
+		if (h.last_tick == null) return ['Not run yet', ''];
+		return ['Running', 'good'];
 	}
 
 	async function doRestart() {
@@ -1150,6 +1285,11 @@
 			splitSaved = true;
 			setTimeout(() => (splitSaved = false), 2000);
 		} catch { /* ignore */ }
+	}
+
+	async function saveArtistNames() {
+		try { await api.putPreferences({ artist_names: artistNames }); namesSaved = true; setTimeout(() => (namesSaved = false), 2000); }
+		catch { /* ignore */ }
 	}
 
 	async function saveCreditPrimary() {
@@ -1725,6 +1865,7 @@
 				thresholdSecs = Math.min(3600, Math.max(10, Math.round(prefs.scrobble_threshold_secs)));
 			if (prefs.lyrics_indic_style === 'iso') indicStyle = 'iso';
 			if (prefs.credit_primary === 'composer') creditPrimary = 'composer';
+			if (prefs.artist_names === 'original') artistNames = 'original';
 			if (prefs.split_classical === false) splitClassical = false;
 			forwardShort = prefs.forward_short_tracks === true;
 			if (prefs.split_scores === false) splitScores = false;
@@ -1737,7 +1878,6 @@
 		loadLyricStatus();
 		loadSanitize();
 		loadSpotifyDupes();
-		loadMbMisses();
 		loadDiscogs();
 		loadAmai();
 		loadEveryNoise();
@@ -1865,18 +2005,23 @@
 		} catch (e) { exportMsg = 'Notes export failed'; }
 	}
 
+	let backupErr = '';
 	async function doBackup() {
+		backupErr = '';
 		try {
-			const blob = await api.backupBlob();
+			const { blob, filename } = await api.backupBlob();
 			const url = URL.createObjectURL(blob);
 			const a = document.createElement('a');
 			a.href = url;
-			a.download = 'tapedeck-backup.db';
+			a.download = filename;
 			a.click();
 			URL.revokeObjectURL(url);
 			exportMsg = 'Backup downloaded';
 			setTimeout(() => (exportMsg = ''), 3000);
-		} catch (e) { exportMsg = 'Backup failed (admin only)'; }
+		} catch (e) {
+			// The server's own words: a 501 says pg_dump is missing and points at the export.
+			backupErr = e instanceof ApiError && e.reason ? e.reason : 'Backup failed (admin only)';
+		}
 	}
 
 	async function doClear() {
@@ -3264,7 +3409,7 @@
 						<button class="btn btn-primary" on:click={createToken} disabled={creating || !newTokenName.trim()}>{creating ? '…' : 'Create'}</button>
 					</div>
 					<p style="font-size:12px;color:var(--td-muted-2);margin:10px 0 0;">
-						One token per app is the idea: give it a chain here and every listen it submits is attributed to that setup, with nothing to configure in the app itself.
+						One token per app is the idea: give it a chain here and every listen it submits is attributed to that chain, with nothing to configure in the app itself.
 						A listen that carries its own chain, or arrives through a mapped output, still wins.
 						<br>
 						<strong>Allow reading</strong> additionally lets the app list your chains, devices, gear and what's playing — so it can offer a chain picker instead of asking you to type a name. It can still only read your own data, and can't change anything.
@@ -3479,6 +3624,12 @@
 				{#if exportMsg}
 					<div style="margin-top:14px;display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--td-good-fg);background:var(--td-good-bg);padding:7px 14px;border-radius:999px;">✓ {exportMsg}</div>
 				{/if}
+				{#if backupErr}
+					<div role="alert" style="margin-top:14px;font-size:13px;color:var(--td-bad-fg);background:var(--td-bad-bg);padding:9px 14px;border-radius:12px;max-width:62ch;">{backupErr}</div>
+				{/if}
+				<div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--td-border);">
+					<DeleteLast on:deleted={(e) => (listenCount = Math.max(0, listenCount - e.detail))} />
+				</div>
 			<p style="font-size:12px;color:var(--td-muted-2);margin:14px 0 0;">
 					The DB backup contains every user's listens and their encrypted credentials — treat it
 					like a password file. The encryption key is kept outside the database and is
@@ -3623,39 +3774,28 @@
 						</div>
 					</div>
 				</div>
-			</div>
-			{#if mbMisses.length}
-				<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
-					<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Not on MusicBrainz</h3>
-					<p style="font-size:13px;color:var(--td-muted);margin:0 0 6px;max-width:64ch;">
-						Albums Tapedeck looked for and MusicBrainz doesn't have — often a record sold
-						on Qobuz or Bandcamp that nobody has added yet. Until it's there, its listens
-						keep the credits your sources sent.
-					</p>
-					<p style="font-size:12.5px;color:var(--td-muted-3);margin:0;max-width:64ch;">
-						Anyone can add a release to MusicBrainz; Harmony imports one from a Qobuz,
-						Bandcamp or Spotify link. Once it's there, <em>Look again</em> asks on the
-						next pass.
-					</p>
-					{#each mbMisses as m (missKey(m))}
-						<div class="row">
-							<div class="row-main">
-								<div class="row-title">{m.album}</div>
-								<div class="row-sub">{m.artist} · {m.plays.toLocaleString()} {m.plays === 1 ? 'play' : 'plays'}</div>
-							</div>
-							<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:13px;">
-								<a href={mbSearchUrl(m)} target="_blank" rel="noopener noreferrer">Search MusicBrainz ↗</a>
-								<a href="https://harmony.pulsewidth.org.uk/" target="_blank" rel="noopener noreferrer">Add with Harmony ↗</a>
-								{#if mbRetried[missKey(m)]}
-									<span style="color:var(--td-good-fg);">Queued ✓</span>
-								{:else}
-									<button class="btn btn-secondary" on:click={() => retryMbMiss(m)}>Look again</button>
-								{/if}
-							</div>
+				<div class="row">
+					<div class="row-main">
+						<div class="row-title">Artists with several names show</div>
+						<div class="row-sub">
+							For an artist MusicBrainz knows by more than one name — 王羽佳 and Yuja Wang. The
+							English name is MusicBrainz's own, or else the name you played most. Changing it
+							re-files those credits in the background.
 						</div>
-					{/each}
+					</div>
+					<div style="display:flex;gap:8px;align-items:center;">
+						{#if namesSaved}<span style="color:var(--td-good-fg);">✓</span>{/if}
+						<div style="display:flex;background:var(--td-sidebar);border-radius:999px;padding:4px;gap:2px;">
+							<button class="seg-btn" class:on={artistNames === 'english'}
+								on:click={() => { if (artistNames !== 'english') { artistNames = 'english'; saveArtistNames(); } }}>The English name</button>
+							<button class="seg-btn" class:on={artistNames === 'original'}
+								on:click={() => { if (artistNames !== 'original') { artistNames = 'original'; saveArtistNames(); } }}>The original</button>
+						</div>
+					</div>
 				</div>
-			{/if}
+			</div>
+			<ArtistAliases />
+			<MatchFixes />
 			{#if spotifyDupes?.copies || dupesMsg}
 				<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
 					<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Spotify plays counted twice</h3>
@@ -3715,9 +3855,9 @@
 					{@const total = sanitize.mixed_albums.length + sanitize.featured_artists.length + sanitize.artist_variants.length + sanitize.split_attributions.reduce((n, sp) => n + sp.folding.length, 0) + sanitize.joined_credits.filter((j) => j.names.length).length}
 					{#if total || sanitize.joined_credits.length}
 						<div class="san-bar">
-							<span style="font-weight:600;font-size:14px;">{pickedCount} of {total} selected</span>
+							<span style="font-weight:600;font-size:14px;">{pickedCount} of {total} on these pages selected</span>
 							<span style="flex:1;"></span>
-							<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => selectAll(true)}>Select all</button>
+							<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => selectAll(true)}>Select all on these pages</button>
 							<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => selectAll(false)}>None</button>
 						</div>
 
@@ -3752,10 +3892,22 @@
 											{#if chosen}
 												<a class="san-link" href={`https://musicbrainz.org/release/${chosen}`} target="_blank" rel="noopener">check →</a>
 											{/if}
+											<button class="btn btn-ghost" style="font-size:12.5px;" aria-expanded={!!sanFixing[key]}
+												on:click|preventDefault={() => (sanFixing = { ...sanFixing, [key]: !sanFixing[key] })}>
+												Fix IDs
+											</button>
 										</span>
 									</span>
 								</label>
+								{#if sanFixing[key]}
+									<div style="padding:0 12px 12px 40px;">
+										<FixIds artist={a.artist} album={a.album} on:applied={loadSanitize} />
+									</div>
+								{/if}
 							{/each}
+							<GroupPager page={sanPage('mixed_albums')} from={sanFrom('mixed_albums')} shown={sanitize.mixed_albums.length}
+								canBack={!!sanTrail['mixed_albums']?.length}
+								on:next={(e) => sanGo('mixed_albums', e.detail)} on:prev={() => sanGo('mixed_albums', sanTrail['mixed_albums']?.at(-1), true)} />
 						{/if}
 
 						{#if sanitize.featured_artists.length}
@@ -3770,6 +3922,9 @@
 									</span>
 								</label>
 							{/each}
+							<GroupPager page={sanPage('featured_artists')} from={sanFrom('featured_artists')} shown={sanitize.featured_artists.length}
+								canBack={!!sanTrail['featured_artists']?.length}
+								on:next={(e) => sanGo('featured_artists', e.detail)} on:prev={() => sanGo('featured_artists', sanTrail['featured_artists']?.at(-1), true)} />
 						{/if}
 
 						{#if sanitize.artist_variants.length}
@@ -3802,6 +3957,9 @@
 									</label>
 								{/each}
 							{/each}
+							<GroupPager page={sanPage('artist_variants')} from={sanFrom('artist_variants')} shown={sanitize.artist_variants.length}
+								canBack={!!sanTrail['artist_variants']?.length}
+								on:next={(e) => sanGo('artist_variants', e.detail)} on:prev={() => sanGo('artist_variants', sanTrail['artist_variants']?.at(-1), true)} />
 						{/if}
 
 						{#if sanitize.split_attributions.length}
@@ -3833,6 +3991,9 @@
 									</label>
 								{/each}
 							{/each}
+							<GroupPager page={sanPage('split_attributions')} from={sanFrom('split_attributions')} shown={sanitize.split_attributions.length}
+								canBack={!!sanTrail['split_attributions']?.length}
+								on:next={(e) => sanGo('split_attributions', e.detail)} on:prev={() => sanGo('split_attributions', sanTrail['split_attributions']?.at(-1), true)} />
 						{/if}
 
 						{#if sanitize.joined_credits.some((j) => j.names.length)}
@@ -3901,9 +4062,12 @@
 							</details>
 						{/if}
 
+						<GroupPager page={sanPage('joined_credits')} from={sanFrom('joined_credits')} shown={sanitize.joined_credits.length}
+								canBack={!!sanTrail['joined_credits']?.length}
+								on:next={(e) => sanGo('joined_credits', e.detail)} on:prev={() => sanGo('joined_credits', sanTrail['joined_credits']?.at(-1), true)} />
 						<button class="btn btn-primary" style="margin-top:16px;" on:click={runSanitize}
 							disabled={sanitizing || !pickedCount}>
-							{sanitizing ? 'Sanitising…' : `Apply ${pickedCount} change${pickedCount === 1 ? '' : 's'}`}
+							{sanitizing ? 'Sanitising…' : `Apply ${pickedCount} change${pickedCount === 1 ? '' : 's'} on these pages`}
 						</button>
 					{:else}
 						<p style="font-size:14px;color:var(--td-muted);margin:0;">Nothing to fix — every album agrees with itself.</p>
@@ -4000,6 +4164,44 @@
 				{/if}
 				{#if sessionMsg}
 					<p style="font-size:13px;color:var(--td-good-fg);margin:12px 0 0;">{sessionMsg}</p>
+				{/if}
+			</div>
+
+			<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
+				<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Session statistics</h3>
+				<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;max-width:66ch;">
+					Each session is compared with all your listening before it and with a recent window.
+					Its page leads with up to five headlines; pin the kinds you want first, hide the ones
+					you don't care for.
+				</p>
+				<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px;">
+					<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:center;gap:8px;">
+						"Lately" means the last
+						<input class="input" type="number" min="7" max="365" step="1" bind:value={baselineDays}
+							style="width:80px;" aria-label="Recent window in days">
+						days
+					</label>
+					<button class="btn btn-secondary" on:click={saveBaseline} aria-label="Save the recent window"
+						disabled={!baselineValid || baselineDays === savedBaselineDays}>Save</button>
+				</div>
+				{#if !baselineValid}
+					<p style="font-size:12px;color:var(--td-bad-fg);margin:-10px 0 12px;">A whole number of days from 7 to 365.</p>
+				{/if}
+				<div class="hl-list">
+					{#each HEADLINES as h}
+						<div class="hl-row" class:hl-hidden={hidden.includes(h.id)}>
+							<span class="hl-text">{h.text}{#if pinned.includes(h.id)} <span class="hl-tag">pinned {pinned.indexOf(h.id) + 1}</span>{/if}</span>
+							<button class="btn btn-ghost hl-btn" aria-pressed={pinned.includes(h.id)} on:click={() => togglePin(h.id)}>
+								{pinned.includes(h.id) ? 'Unpin' : 'Pin'}
+							</button>
+							<button class="btn btn-ghost hl-btn" aria-pressed={hidden.includes(h.id)} on:click={() => toggleHide(h.id)}>
+								{hidden.includes(h.id) ? 'Show' : 'Hide'}
+							</button>
+						</div>
+					{/each}
+				</div>
+				{#if statsMsg}
+					<p style="font-size:13px;color:{statsMsg.startsWith('Failed') ? 'var(--td-bad-fg)' : 'var(--td-good-fg)'};margin:12px 0 0;">{statsMsg}</p>
 				{/if}
 			</div>
 
@@ -4249,6 +4451,47 @@
 					{/if}
 				</div>
 
+				<!-- The three enrichment workers (v0.139.0). Each is a pass inside the
+				     engine's backfill round; until now the log was the only way to
+				     tell whether one was getting anywhere. -->
+				{#if ops?.heartbeats?.length}
+					<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
+						<h3 class="h-display" style="font-size:19px;margin:0 0 4px;">Enrichment</h3>
+						<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;">
+							The workers that fill in what a listen arrived without. Each runs a short pass
+							every round; <em>found</em> and <em>nothing</em> count what the service answered in
+							the last hour, and <em>waiting</em> is recounted every five minutes.
+						</p>
+						<div class="beats">
+							{#each ops.heartbeats as h (h.worker)}
+								{@const st = beatState(h, nowSec)}
+								<div class="beat">
+									<div class="beathead">
+										<span class="opsname">{h.label}</span>
+										<span class="opspill" class:good={st[1] === 'good'} class:warn={st[1] === 'warn'} class:bad={st[1] === 'bad'}>{st[0]}</span>
+									</div>
+									{#if h.off}
+										<div class="opssub">{h.off}</div>
+									{/if}
+									<dl class="beatfacts">
+										<div><dt>Last pass</dt><dd>{h.last_tick == null ? '—' : ago(h.last_tick, nowSec)}</dd>{#if h.last_tick != null}<dd class="opssub">took {dur(h.last_tick_ms)}</dd>{/if}</div>
+										<div><dt>Waiting</dt><dd>{h.queue == null ? 'counting…' : h.queue.toLocaleString()}</dd></div>
+										<div><dt>Last hour</dt><dd>{h.hits_hour.toLocaleString()} found</dd><dd class="opssub">{h.misses_hour.toLocaleString()} nothing</dd></div>
+									</dl>
+									{#if h.rate_limit_note && h.rate_limited_at && (h.rate_limited || nowSec - h.rate_limited_at < 3600)}
+										<div class="opssub">
+											Asked to slow down {ago(h.rate_limited_at, nowSec)}: {h.rate_limit_note}{#if h.rate_limited && h.rate_limited_until} · waiting until {new Date(h.rate_limited_until * 1000).toLocaleTimeString()}{/if}
+										</div>
+									{/if}
+									{#if h.last_error}
+										<div class="opserr" title={h.last_error}>{ago(h.last_error_at, nowSec)}: {h.last_error}</div>
+									{/if}
+								</div>
+							{/each}
+						</div>
+					</div>
+				{/if}
+
 				<!-- Artwork lookups (#106): the switch on every request for a picture.
 				     A large library asked Deezer and MusicBrainz more than its owner
 				     was comfortable with, and stopping the server was the only off. -->
@@ -4397,18 +4640,41 @@
 							{/if}
 							<input
 								class="input"
-								placeholder="Filter…"
+								placeholder={logRegex ? 'Pattern, e.g. lrclib|deezer' : 'Filter…'}
 								bind:value={logQuery}
 								on:keydown={(e) => e.key === 'Enter' && loadLog()}
 								style="flex:1;min-width:140px;"
+								aria-label="Filter the log"
+								spellcheck="false"
 							/>
+							<label class="logre" title="Read the filter as a regular expression">
+								<input type="checkbox" bind:checked={logRegex} on:change={() => logQuery && loadLog()} />
+								Regex
+							</label>
 							<button class="btn btn-secondary" on:click={loadLog} disabled={logBusy}>
 								{logBusy ? '…' : 'Refresh'}
 							</button>
 							<a class="btn btn-secondary" href={api.logDownloadUrl(logFile || undefined)} download>
 								Download
 							</a>
+							<button class="btn btn-secondary" on:click={copyLogForIssue} disabled={!logTail?.lines.length}
+								title="Copy the lines shown, with the version and filter, as a block to paste into an issue">
+								{logCopied ? 'Copied' : 'Copy for an issue'}
+							</button>
 						</div>
+						{#if logTail?.targets?.length}
+							<div class="logchips" role="group" aria-label="Targets">
+								{#each logTail.targets.slice(0, 16) as t (t.target)}
+									<button class="logchip" class:on={logTargets.includes(t.target)} aria-pressed={logTargets.includes(t.target)}
+										title={t.target} on:click={() => toggleTarget(t.target)}>
+										{shortTarget(t.target)} <span>{t.lines.toLocaleString()}</span>
+									</button>
+								{/each}
+								{#if logTargets.length}
+									<button class="logchip clear" on:click={() => { logTargets = []; loadLog(); }}>Every target</button>
+								{/if}
+							</div>
+						{/if}
 						{#if logTail}
 							<div class="logview">
 								{#each logTail.lines as line}
@@ -4840,6 +5106,24 @@
 		color: var(--td-accent);
 	}
 
+	.beats { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+	.beat { background: var(--td-sidebar); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+	.beathead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+	.beatfacts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0; }
+	.beatfacts dt { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--td-muted-3); }
+	.beatfacts dd { margin: 2px 0 0; font-size: 14px; font-weight: 600; }
+	.beatfacts dd.opssub { font-weight: 400; margin-top: 0; }
+	.beat .opserr { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+	.logre { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--td-muted); white-space: nowrap; }
+	.logchips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+	.logchip {
+		border: 1px solid var(--td-border); background: transparent; color: var(--td-muted);
+		border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; font-family: inherit;
+	}
+	.logchip span { color: var(--td-muted-3); margin-left: 4px; }
+	.logchip.on { background: var(--td-accent); color: var(--td-on-accent); border-color: transparent; }
+	.logchip.on span { color: inherit; opacity: .8; }
+	.logchip.clear { border-style: dashed; }
 	.logbar {
 		display: flex;
 		gap: 10px;
@@ -4885,4 +5169,10 @@
 	.gap-kind { font-size: 11px; padding: 1px 7px; border-radius: 999px; margin-right: 6px; background: var(--td-good-bg, rgba(127, 127, 127, 0.15)); }
 	.gap-split { background: var(--td-warn-bg, rgba(127, 127, 127, 0.15)); }
 	.gap-when { color: var(--td-muted-3); font-size: 12px; }
+	.hl-list { display: flex; flex-direction: column; gap: 2px; max-width: 640px; }
+	.hl-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--td-border); }
+	.hl-text { flex: 1; font-size: 13.5px; }
+	.hl-hidden .hl-text { color: var(--td-muted-2); text-decoration: line-through; }
+	.hl-tag { font-size: 11px; color: var(--td-accent); margin-left: 4px; }
+	.hl-btn { font-size: 12.5px; padding: 4px 10px; }
 </style>

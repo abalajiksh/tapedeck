@@ -432,7 +432,7 @@ const BACKFILL_INTERVAL_SECS: i64 = 60;
 ///
 /// Anything other than `0`, `false` or empty counts as on, because a flag set
 /// to stop an outage should not need its spelling checked.
-fn lyrics_backfill_disabled() -> bool {
+pub(crate) fn lyrics_backfill_disabled() -> bool {
     match std::env::var("TAPEDECK_DISABLE_LYRICS_BACKFILL") {
         Ok(v) => !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "no"),
         Err(_) => false,
@@ -1879,7 +1879,20 @@ impl ScrobbleEngine {
             // The rule: this is a backstop for a pass that is slow *between*
             // awaits, never a licence to leave a slow query in one. If a pass
             // is timing out here, fix the pass.
-            if tokio::time::timeout(left, pass).await.is_err() {
+            // Which Operations heartbeat this pass beats. Portraits and
+            // classification are left out: neither is one of the three cards.
+            let beat = match which {
+                0..=4 | 7 => Some(crate::heartbeat::Worker::MusicBrainz),
+                5 => Some(crate::heartbeat::Worker::Lyrics),
+                6 => Some(crate::heartbeat::Worker::Artwork),
+                _ => None,
+            };
+            let started = Instant::now();
+            let finished = tokio::time::timeout(left, pass).await;
+            if let Some(w) = beat {
+                crate::heartbeat::tick(w, started.elapsed());
+            }
+            if finished.is_err() {
                 let name = BACKFILL_PASS_NAMES[which];
                 let secs = self.backfill_budget().as_secs();
                 if step == 0 {
@@ -1909,6 +1922,38 @@ impl ScrobbleEngine {
         }
 
         self.backfill_cursor = advance_backfill_cursor(self.backfill_cursor, ran, PASSES);
+
+        // Feedback a ListenBrainz client or the deck gave before the recording
+        // could be named (#153). Bounded inside: 25 rows, each hourly at most.
+        match self.db.reconcile_feedback().await {
+            Ok(loved) => {
+                for (uid, entity) in loved {
+                    let Ok(Some(e)) = self.db.get_entity(entity).await else { continue };
+                    // A love not mirrored now is not mirrored later either, so
+                    // say so rather than sending it to no sinks in silence.
+                    let Some(sinks) =
+                        crate::sinks::sinks_for_user(&self.db, uid, &self.listenbrainz_url)
+                            .await
+                            .or_warn("feedback reconcile: sinks_for_user")
+                    else {
+                        continue;
+                    };
+                    crate::sinks::submit_love(
+                        &sinks,
+                        &e.artist_name,
+                        &e.name,
+                        e.mbid.as_deref(),
+                        true,
+                    )
+                    .await;
+                }
+            }
+            Err(e) => warn!("💬 could not reconcile recording feedback: {e}"),
+        }
+        // A chain picked for the deck's track, once its listen lands (#153).
+        if let Err(e) = self.db.apply_deck_retags().await {
+            warn!("🔗 could not apply a deck re-tag: {e}");
+        }
 
         if ran < PASSES {
             debug!(

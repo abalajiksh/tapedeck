@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { syncUrl } from '#lib/url.js';
 	import { api } from '#lib/api.js';
-	import type { ChartRow, ChartKind, ChartRange } from '#lib/api.js';
+	import type { ChartRow, ChartKind, ChartRange, HistoryFacets } from '#lib/api.js';
 	import { openAlbum, openArtist } from '#lib/entities.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
@@ -31,8 +31,25 @@
 	/** Classical and score left out, because they have tabs of their own. */
 	let splitOut = 0;
 	let loading = true;
+	// From/to dates (the browser's zone) replace the preset window; service
+	// and player narrow whichever window is on (#155).
+	let fromDate = '';
+	let toDate = '';
+	let fService = '';
+	let fPlayer = '';
+	let facets: HistoryFacets | null = null;
+	$: dated = !!(fromDate || toDate);
+	const day = (d: string, end = false) => {
+		const t = new Date(d + 'T00:00:00');
+		if (end) t.setDate(t.getDate() + 1);
+		return Math.floor(t.getTime() / 1000);
+	};
+	const shortDate = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+	$: datedWord = fromDate && toDate ? `from ${shortDate(fromDate)} to ${shortDate(toDate)}`
+		: fromDate ? `since ${shortDate(fromDate)}` : toDate ? `up to ${shortDate(toDate)}` : '';
+	$: sourceWord = [fService && `through ${fService}`, fPlayer && `on ${fPlayer}`].filter(Boolean).join(' ');
 
-	$: rangeWord = timeframes.find((t) => t.k === range)?.word ?? '';
+	$: rangeWord = [dated ? datedWord : timeframes.find((t) => t.k === range)?.word ?? '', sourceWord].filter(Boolean).join(' ');
 	$: kindLabel = kinds.find((k) => k.k === kind)?.label ?? '';
 	$: unit = metric === 'hours' ? 'h' : '';
 	$: value = (r: ChartRow) =>
@@ -59,7 +76,12 @@
 	async function load() {
 		loading = true;
 		try {
-			const c = await api.getChart(kind, range, 100, metric);
+			const c = await api.getChart(kind, range, 100, metric, {
+				from: fromDate ? day(fromDate) : undefined,
+				to: toDate ? day(toDate, true) : undefined,
+				music_service: fService || undefined,
+				media_player: fPlayer || undefined
+			});
 			rows = c.rows;
 			splitOut = c.split_out ?? 0;
 		} catch (e) {
@@ -68,11 +90,17 @@
 		}
 		loading = false;
 		// Linkable: a chart you're looking at should survive a reload.
-		syncUrl(`/charts?kind=${kind}&range=${range}&metric=${metric}`);
+		const u = new URLSearchParams({ kind, range, metric });
+		if (fromDate) u.set('from', fromDate);
+		if (toDate) u.set('to', toDate);
+		if (fService) u.set('service', fService);
+		if (fPlayer) u.set('player', fPlayer);
+		syncUrl(`/charts?${u}`);
 	}
 
 	function setKind(k: ChartKind) { kind = k; load(); }
-	function setRange(r: ChartRange) { range = r; load(); }
+	function setRange(r: ChartRange) { range = r; fromDate = toDate = ''; load(); }
+	function clearScope() { fromDate = toDate = fService = fPlayer = ''; load(); }
 	/** Refetches, like the range does — the chart is cut to 100 rows, so the
 	 *  ranking has to come back from the server. */
 	function setMetric(m: 'plays' | 'hours') { metric = m; load(); }
@@ -89,7 +117,12 @@
 		if (k && kinds.some((x) => x.k === k)) kind = k;
 		if (r && timeframes.some((x) => x.k === r)) range = r;
 		if (m === 'plays' || m === 'hours') metric = m;
+		fromDate = q.get('from') ?? '';
+		toDate = q.get('to') ?? '';
+		fService = q.get('service') ?? '';
+		fPlayer = q.get('player') ?? '';
 		load();
+		api.historyFacets().then((f) => (facets = f)).catch(() => {});
 	});
 </script>
 
@@ -123,8 +156,28 @@
 
 <div style="display:inline-flex;flex-wrap:wrap;background:var(--td-sidebar);border-radius:999px;padding:4px;gap:2px;margin-bottom:26px;">
 	{#each timeframes as tf}
-		<button class="seg-btn" class:on={range === tf.k} on:click={() => setRange(tf.k)}>{tf.label}</button>
+		<button class="seg-btn" class:on={!dated && range === tf.k} on:click={() => setRange(tf.k)}>{tf.label}</button>
 	{/each}
+</div>
+
+<div class="scope">
+	<label>From <input class="input" type="date" bind:value={fromDate} on:change={load} /></label>
+	<label>To <input class="input" type="date" bind:value={toDate} on:change={load} /></label>
+	<label>Service
+		<select class="input" bind:value={fService} on:change={load}>
+			<option value="">Any</option>
+			{#each facets?.music_service ?? [] as f}<option value={f.value}>{f.value}</option>{/each}
+			{#if fService && !facets?.music_service.some((f) => f.value === fService)}<option value={fService}>{fService}</option>{/if}
+		</select>
+	</label>
+	<label>Player
+		<select class="input" bind:value={fPlayer} on:change={load}>
+			<option value="">Any</option>
+			{#each facets?.media_player ?? [] as f}<option value={f.value}>{f.value}</option>{/each}
+			{#if fPlayer && !facets?.media_player.some((f) => f.value === fPlayer)}<option value={fPlayer}>{fPlayer}</option>{/if}
+		</select>
+	</label>
+	{#if dated || fService || fPlayer}<button class="btn btn-ghost" style="font-size:12.5px;" on:click={clearScope}>Clear</button>{/if}
 </div>
 
 {#if loading}
@@ -277,4 +330,7 @@
 		font-size: 13px; font-weight: 600; width: 76px;
 		text-align: right; flex: none; font-variant-numeric: tabular-nums;
 	}
+	.scope { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin: -12px 0 24px; }
+	.scope label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--td-muted); }
+	.scope .input { width: auto; min-width: 130px; }
 </style>

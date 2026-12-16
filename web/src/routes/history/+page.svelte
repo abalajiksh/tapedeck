@@ -5,7 +5,7 @@
 	import { syncUrl } from '#lib/url.js';
 	import { api, lyricKey } from '#lib/api.js';
 	import { ApiError } from '#lib/errors.js';
-	import type { Scrobble, SignalChain , ChainVariant } from '#lib/api.js';
+	import type { HistoryFacets, HistoryFilter, Scrobble, SignalChain , ChainVariant } from '#lib/api.js';
 	import ScrobbleRow from '#lib/components/ScrobbleRow.svelte';
 	import { variantLabel } from '#lib/components/chains/format.js';
 	import InspectListen from '#lib/components/InspectListen.svelte';
@@ -28,7 +28,22 @@
 	// read page 2+; keyset on (timestamp, id) if that ever bites.
 	let page = 1;
 	let total = 0;
-	const PAGE = 50;
+	// 25, 50 or 100 a page, kept in the URL as `per` (#155).
+	const PER_PAGE = [25, 50, 100] as const;
+	let PAGE = 50;
+	// The source and date filters behind "More filters". Dates are the
+	// date inputs' own YYYY-MM-DD, read in the browser's zone.
+	let more = false;
+	let fromDate = '';
+	let toDate = '';
+	let fService = '';
+	let fPlayer = '';
+	let fClient = '';
+	let facets: HistoryFacets | null = null;
+	// "All N matching" instead of the ticked rows.
+	let allMatching = false;
+	let bulkNotice = '';
+	$: moreCount = [fromDate, toDate, fService, fPlayer, fClient].filter(Boolean).length;
 	let jumpDate = '';
 
 	// ── Sessions ──
@@ -85,6 +100,13 @@
 		if (scope.artist) q.set('artist', scope.artist);
 		if (scope.album) q.set('album', scope.album);
 		if (scope.track) q.set('track', scope.track);
+		if (filter.trim()) q.set('q', filter.trim());
+		if (fromDate) q.set('from', fromDate);
+		if (toDate) q.set('to', toDate);
+		if (fService) q.set('service', fService);
+		if (fPlayer) q.set('player', fPlayer);
+		if (fClient) q.set('client', fClient);
+		if (PAGE !== 50) q.set('per', String(PAGE));
 		if (groupBy === 'session') {
 			q.set('view', 'session');
 			if (sessPage > 1) q.set('page', String(sessPage));
@@ -114,7 +136,9 @@
 		const end = new Date(jumpDate + 'T00:00:00');
 		end.setDate(end.getDate() + 1);
 		try {
-			const newer = (await api.getScrobbles({ ...filters(), limit: 1, after: Math.floor(end.getTime() / 1000) })).total;
+			const f = filters();
+			const after = Math.max(Math.floor(end.getTime() / 1000), f.after ?? 0);
+			const newer = (await api.getScrobbles({ ...f, limit: 1, after })).total;
 			goPage(Math.floor(newer / PAGE) + 1);
 		} catch (e) { console.warn('jump', e); }
 	}
@@ -292,11 +316,22 @@
 	}
 
 	async function applyBulkChain() {
-		if (!selected.size) return;
+		if (!selected.size && !allMatching) return;
 		const cid = bulkChain ? Number(bulkChain) : null;
 		const vid = cid && bulkVariant ? Number(bulkVariant) : null;
 		saving = true;
 		try {
+			if (allMatching) {
+				const name = cid ? chainsById[cid]?.name ?? 'that chain' : 'no chain';
+				if (!confirm(`File all ${total.toLocaleString()} matching listens under ${name}?`)) { saving = false; return; }
+				const r = await api.bulkSetChainMatching(filters(), total, cid, vid);
+				bulkNotice = `${r.updated.toLocaleString()} listens filed under ${name}.`;
+				allMatching = false;
+				exitSelect();
+				await load();
+				saving = false;
+				return;
+			}
 			await api.bulkSetChain([...selected], cid, vid);
 			const chain = cid; // scrobbles carry chain_id
 			scrobbles = scrobbles.map((s) =>
@@ -338,15 +373,44 @@
 		return out;
 	}
 
-	function filters() {
+	/** A date input's day, as Unix seconds at its start (or its end). */
+	function daySecs(d: string, end = false): number | undefined {
+		if (!d) return undefined;
+		const t = new Date(d + 'T00:00:00');
+		if (end) t.setDate(t.getDate() + 1);
+		return Math.floor(t.getTime() / 1000) - (end ? 1 : 0);
+	}
+
+	function filters(): HistoryFilter {
 		return {
-			// The typed filter is an artist filter; a scope from search can
-			// narrow by album or track instead.
-			artist: filter || scope.artist || undefined,
+			// The box searches titles, releases and everyone credited; a scope
+			// from search narrows by artist, album or track exactly as before.
+			q: filter.trim() || undefined,
+			artist: scope.artist,
 			album: scope.album,
 			track: scope.track,
-			social: socialFilter ?? undefined
+			social: socialFilter ?? undefined,
+			after: daySecs(fromDate),
+			before: daySecs(toDate, true),
+			music_service: fService || undefined,
+			media_player: fPlayer || undefined,
+			submission_client: fClient || undefined
 		};
+	}
+
+	function clearMore() {
+		fromDate = toDate = fService = fPlayer = fClient = '';
+		void load(true);
+	}
+	async function openMore() {
+		more = !more;
+		if (more && !facets) {
+			try { facets = await api.historyFacets(); } catch { /* the selects stay empty */ }
+		}
+	}
+	function setPer(n: number) {
+		PAGE = n;
+		void load(true);
 	}
 
 	/** `reset` is a filter change: back to page 1, since the old page number
@@ -531,6 +595,17 @@
 			album: q.get('album') ?? undefined,
 			track: q.get('track') ?? undefined
 		};
+		filter = q.get('q') ?? '';
+		fromDate = q.get('from') ?? '';
+		toDate = q.get('to') ?? '';
+		fService = q.get('service') ?? '';
+		fPlayer = q.get('player') ?? '';
+		fClient = q.get('client') ?? '';
+		const per = Number(q.get('per'));
+		if ((PER_PAGE as readonly number[]).includes(per)) PAGE = per;
+		// Not `moreCount`: reactive statements have not run yet inside onMount.
+		more = [fromDate, toDate, fService, fPlayer, fClient].some(Boolean);
+		if (more) api.historyFacets().then((f) => (facets = f)).catch(() => {});
 		const p = Math.max(1, Number(q.get('page')) || 1);
 		if (q.get('view') === 'session') {
 			groupBy = 'session';
@@ -578,6 +653,7 @@
 				<button class="btn btn-secondary" on:click={exitMerge}>Done</button>
 			{:else}
 				<button class="btn btn-secondary" on:click={() => (mergeMode = true)}>Merge…</button>
+				<a class="btn btn-ghost" href="/sessions" style="text-decoration:none;">Overview</a>
 			{/if}
 		{:else if selectMode}
 			<button class="btn btn-secondary" on:click={exitSelect}>Done</button>
@@ -596,11 +672,49 @@
 				<button class="seg-btn" class:on={socialFilter === true} on:click={() => setSocial(true)}>With others</button>
 				<button class="seg-btn" class:on={socialFilter === false} on:click={() => setSocial(false)}>Unmarked</button>
 			</div>
-			<input class="input" style="width:200px;" bind:value={filter} on:input={onFilter} placeholder="Filter by artist…">
+			<input class="input" style="width:220px;" type="search" bind:value={filter} on:input={onFilter} placeholder="Search titles, releases, artists…" aria-label="Search listens">
+			<button class="btn btn-secondary" class:on={more} aria-expanded={more} on:click={openMore}>
+				More filters{moreCount ? ` · ${moreCount}` : ''}
+			</button>
 			<input class="input" style="width:auto;" type="date" bind:value={jumpDate} on:change={jumpTo} aria-label="Jump to a date">
 		{/if}
 	</div>
 </div>
+
+{#if groupBy === 'day' && more}
+	<div class="panel more-filters">
+		<label>From <input class="input" type="date" bind:value={fromDate} on:change={() => load(true)} /></label>
+		<label>To <input class="input" type="date" bind:value={toDate} on:change={() => load(true)} /></label>
+		<label>Service
+			<select class="input" bind:value={fService} on:change={() => load(true)}>
+				<option value="">Any</option>
+				{#each facets?.music_service ?? [] as f}<option value={f.value}>{f.value} ({f.listens.toLocaleString()})</option>{/each}
+				{#if fService && !facets?.music_service.some((f) => f.value === fService)}<option value={fService}>{fService}</option>{/if}
+			</select>
+		</label>
+		<label>Player
+			<select class="input" bind:value={fPlayer} on:change={() => load(true)}>
+				<option value="">Any</option>
+				{#each facets?.media_player ?? [] as f}<option value={f.value}>{f.value} ({f.listens.toLocaleString()})</option>{/each}
+				{#if fPlayer && !facets?.media_player.some((f) => f.value === fPlayer)}<option value={fPlayer}>{fPlayer}</option>{/if}
+			</select>
+		</label>
+		<label>Sent by
+			<select class="input" bind:value={fClient} on:change={() => load(true)}>
+				<option value="">Any</option>
+				{#each facets?.submission_client ?? [] as f}<option value={f.value}>{f.value} ({f.listens.toLocaleString()})</option>{/each}
+				{#if fClient && !facets?.submission_client.some((f) => f.value === fClient)}<option value={fClient}>{fClient}</option>{/if}
+			</select>
+		</label>
+		<label>Per page
+			<select class="input" value={String(PAGE)} on:change={(e) => setPer(Number(e.currentTarget.value))}>
+				{#each PER_PAGE as n}<option value={String(n)}>{n}</option>{/each}
+			</select>
+		</label>
+		{#if moreCount}<button class="btn btn-ghost" style="font-size:12.5px;" on:click={clearMore}>Clear these</button>{/if}
+		<span class="matched">{total.toLocaleString()} listen{total === 1 ? '' : 's'} match</span>
+	</div>
+{/if}
 
 {#if scopeLabel}
 	<div class="panel" style="border-radius:14px;padding:10px 16px;margin-bottom:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -613,11 +727,26 @@
 	</div>
 {/if}
 
+{#if bulkNotice && !selectMode}
+	<p role="status" style="margin:0 0 14px;font-size:13px;color:var(--td-good-fg);">✓ {bulkNotice}
+		<button class="btn btn-ghost" style="font-size:12px;padding:2px 8px;" on:click={() => (bulkNotice = '')}>Dismiss</button></p>
+{/if}
+
 {#if selectMode}
 	<div class="panel" style="position:sticky;top:0;z-index:30;border-radius:14px;padding:12px 16px;margin-bottom:16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--td-surface2);">
-		<span style="font-weight:600;font-size:14px;">{selectedCount} selected</span>
+		{#if allMatching}
+			<span style="font-weight:600;font-size:14px;">All {total.toLocaleString()} matching</span>
+			<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => (allMatching = false)}>Just the ticked ones</button>
+		{:else}
+			<span style="font-weight:600;font-size:14px;">{selectedCount} selected</span>
+			{#if total > scrobbles.length}
+				<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => (allMatching = true)}>
+					Select all {total.toLocaleString()} matching
+				</button>
+			{/if}
+		{/if}
 		<span style="flex:1;"></span>
-		<span style="font-size:13px;color:var(--td-muted);">Set chain:</span>
+		<span style="font-size:13px;color:var(--td-muted);">Set chain{allMatching ? ' on all of them' : ''}:</span>
 		<select class="input" style="width:auto;min-width:170px;" bind:value={bulkChain}>
 			<option value="">— clear chain —</option>
 			{#each chains as c}<option value={c.id}>{c.name}</option>{/each}
@@ -629,7 +758,10 @@
 				{#each bulkVariants as v}<option value={v.id}>{variantLabel(v, [])}</option>{/each}
 			</select>
 		{/if}
-		<button class="btn btn-primary" on:click={applyBulkChain} disabled={!selectedCount || saving}>{saving ? 'Applying…' : 'Apply'}</button>
+		<button class="btn btn-primary" on:click={applyBulkChain} disabled={(!selectedCount && !allMatching) || saving}>{saving ? 'Applying…' : 'Apply'}</button>
+		{#if allMatching}
+			<div style="flex-basis:100%;font-size:12.5px;color:var(--td-muted);">The chain applies to every listen these filters match, on every page. Marking who you heard them with and moving them in time stay with the ticked listens.</div>
+		{/if}
 		<div style="flex-basis:100%;height:0;"></div>
 		<span style="font-size:13px;color:var(--td-muted);">Heard with:</span>
 		<input
@@ -726,8 +858,8 @@
 	<Pager {page} size={PAGE} {total} busy={loading} on:go={(e) => goPage(e.detail)} />
 {:else if loading}
 	<div style="display:flex;justify-content:center;padding:60px;"><div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
-{:else if filter}
-	<div class="panel" style="border-radius:22px;padding:44px;text-align:center;color:var(--td-muted);">No listens matching “{filter}”.</div>
+{:else if filter || moreCount}
+	<div class="panel" style="border-radius:22px;padding:44px;text-align:center;color:var(--td-muted);">No listens match {filter ? `“${filter}”` : 'these filters'}.</div>
 {:else}
 	<div class="panel" style="border-radius:22px;padding:48px 44px;text-align:center;">
 		<div class="h-display" style="font-size:20px;margin-bottom:6px;">The tape is blank</div>
@@ -870,4 +1002,11 @@
 		background: var(--td-bad-bg);
 		color: var(--td-bad-fg);
 	}
+	.more-filters {
+		border-radius: 14px; padding: 12px 16px; margin-bottom: 16px;
+		display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap;
+	}
+	.more-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--td-muted); }
+	.more-filters .input { width: auto; min-width: 130px; }
+	.more-filters .matched { margin-left: auto; font-size: 12.5px; color: var(--td-muted-2); align-self: center; }
 </style>

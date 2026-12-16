@@ -37,7 +37,8 @@ pub const SCORE_SUGGESTED: i64 = 64;
 
 /// Bumped whenever a rule or the canon changes, so every listen is decided
 /// again. The facts behind them are cached, so a bump costs no lookups.
-pub const VERSION: i64 = 1;
+// 2: a classical form name needs a second sign (form_corroborated).
+pub const VERSION: i64 = 2;
 
 /// MusicBrainz work types that make a piece classical whoever wrote it — the
 /// structure that pulls in Hildegard, Pärt or Ysaÿe without a list. "Song",
@@ -317,6 +318,93 @@ fn tagged(tags: &[(String, i64)], names: &[&str]) -> bool {
 
 /// Ambient is the album's *top* genre, with at least two votes. Artist tags are
 /// never used: Aphex Twin is tagged ambient by 25 people, and *Syro* is not.
+/// Tags that say a piece belongs to concert music. Matched whole, any case.
+const CLASSICAL_TAGS: &[&str] = &[
+    "classical",
+    "classical music",
+    "baroque",
+    "romantic",
+    "romanticism",
+    "early music",
+    "medieval",
+    "renaissance",
+    "chamber music",
+    "opera",
+    "contemporary classical",
+    "modern classical",
+    "minimalism",
+    "post-minimalism",
+    "impressionism",
+    "neoclassicism",
+    "choral",
+    "art song",
+    "lied",
+];
+
+/// Tags that say a release is popular music, where a classical form name on a
+/// work is borrowed.
+const POPULAR_TAGS: &[&str] = &[
+    "rock",
+    "pop",
+    "punk",
+    "punk rock",
+    "pop punk",
+    "pop rock",
+    "alternative rock",
+    "indie rock",
+    "hard rock",
+    "progressive rock",
+    "metal",
+    "heavy metal",
+    "hip hop",
+    "rap",
+    "electronic",
+    "k-pop",
+    "j-pop",
+];
+
+/// Why a work typed as a classical form really is one — or `None`. Any one
+/// of: it was composed before 1950; a classical tag on the work, recording or
+/// release group; or its composer is not who is playing it, and nothing
+/// files the release as popular music. A band playing its own "Song-cycle"
+/// fails all three.
+fn form_corroborated(
+    listen: &ListenView,
+    rec: Option<&RecordingFacts>,
+    work: Option<&WorkRef>,
+    piece_work: Option<&WorkFacts>,
+    group: Option<&GroupFacts>,
+) -> Option<&'static str> {
+    if piece_work.and_then(|w| w.composed).is_some_and(|y| y < 1950) {
+        return Some("composed before 1950");
+    }
+    let tag_sets = [
+        piece_work.map(|w| w.tags.as_slice()),
+        rec.map(|r| r.tags.as_slice()),
+        group.map(|g| g.tags.as_slice()),
+        group.map(|g| g.genres.as_slice()),
+    ];
+    if tag_sets.iter().flatten().any(|t| tagged(t, CLASSICAL_TAGS)) {
+        return Some("tagged classical");
+    }
+    let composers: Vec<&(String, String)> = work
+        .map(|w| w.composers.iter())
+        .into_iter()
+        .flatten()
+        .chain(piece_work.map(|w| w.composers.iter()).into_iter().flatten())
+        .collect();
+    if composers.is_empty() {
+        return None;
+    }
+    let plays_own = composers.iter().any(|(name, mbid)| {
+        listen.mbid_artist.iter().any(|m| m.eq_ignore_ascii_case(mbid))
+            || listen.credit_names.iter().any(|n| n.eq_ignore_ascii_case(name))
+    });
+    let popular =
+        group.is_some_and(|g| tagged(&g.tags, POPULAR_TAGS) || tagged(&g.genres, POPULAR_TAGS));
+    (!plays_own && !popular).then_some("played by someone other than its composer")
+}
+
 pub fn ambient_album(group: &GroupFacts) -> bool {
     let is_amb = |g: &str| AMBIENT_GENRES.iter().any(|a| g.eq_ignore_ascii_case(a));
     let amb = group.genres.iter().filter(|(g, _)| is_amb(g)).map(|(_, n)| *n).max().unwrap_or(0);
@@ -388,7 +476,12 @@ pub fn classify(
         if let Some(t) =
             ty.filter(|t| CLASSICAL_WORK_TYPES.iter().any(|c| c.eq_ignore_ascii_case(t)))
         {
-            why_classical = Some(format!("a {} in MusicBrainz", t.to_lowercase()));
+            // The form alone is not enough: rock borrows these names. Green
+            // Day's "Homecoming" is a Song-cycle in MusicBrainz, and a rock
+            // opera is an Opera. One more sign has to agree.
+            if let Some(also) = form_corroborated(listen, rec, work, piece_work, group) {
+                why_classical = Some(format!("a {} in MusicBrainz, {also}", t.to_lowercase()));
+            }
         }
     }
     if let Some(why) = why_classical {

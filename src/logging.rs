@@ -58,20 +58,32 @@ impl LogLevelHandle {
         Ok(Self { filter, _detached: Some(std::sync::Arc::new(layer)) })
     }
 
-    /// Update the log level at runtime
+    /// Update the filter at runtime: a bare level (`debug`, in any case,
+    /// which also quiets the noisy dependencies) or any `EnvFilter`
+    /// directive, such as `tapedeck::lyrics=debug,info`. A directive that
+    /// does not parse is refused with the parser's own message and the live
+    /// filter is left as it was.
     pub fn set_level(&self, level: &str) -> Result<(), String> {
-        let directive = match level.to_uppercase().as_str() {
-            "TRACE" => "trace",
-            "DEBUG" => "debug",
-            "INFO" => "info",
-            "WARN" => "warn",
-            "ERROR" => "error",
-            _ => return Err(format!("Invalid log level: {}", level)),
-        };
-
-        self.filter
-            .reload(EnvFilter::new(expand_directive(directive)))
-            .map_err(|e| format!("Failed to apply log level: {}", e))
+        let trimmed = level.trim();
+        if trimmed.is_empty() {
+            return Err("Invalid log level: empty".to_string());
+        }
+        // `EnvFilter` reads a bare word as a target ("loud" = everything
+        // from a module named loud), so a typo of a level would be taken
+        // and silence everything else. A part without `=` must be a level.
+        const LEVELS: [&str; 6] = ["trace", "debug", "info", "warn", "error", "off"];
+        if let Some(bad) = trimmed
+            .split(',')
+            .map(str::trim)
+            .find(|p| !p.contains('=') && !LEVELS.contains(&p.to_ascii_lowercase().as_str()))
+        {
+            return Err(format!(
+                "Invalid log level {bad:?}: a part without `=` must be one of trace, debug, info, warn, error, off"
+            ));
+        }
+        let filter = EnvFilter::try_new(expand_directive(trimmed))
+            .map_err(|e| format!("Invalid log level {trimmed:?}: {e}"))?;
+        self.filter.reload(filter).map_err(|e| format!("Failed to apply log level: {}", e))
     }
 
     /// Get the current log level
@@ -258,6 +270,25 @@ mod tests {
     }
 
     use super::*;
+
+    /// #109: the per-target form the API documents is applied, bare levels
+    /// still work in any case, and a typo is refused rather than read as a
+    /// target that silences everything else.
+    #[test]
+    fn set_level_takes_directives_and_refuses_typos() {
+        let h = LogLevelHandle::detached("info").unwrap();
+        h.set_level("tapedeck=debug,info").unwrap();
+        let now = h.get_level();
+        assert!(now.contains("tapedeck=debug") && now.contains("info"), "{now}");
+        h.set_level("WARN").unwrap();
+        assert_eq!(h.get_level(), "warn");
+        h.set_level("DEBUG").unwrap();
+        assert_eq!(h.get_level(), "debug");
+        for bad in ["loud", "", "tapedeck=debug,verbose", "tapedeck=loudest"] {
+            assert!(h.set_level(bad).is_err(), "{bad:?} should be refused");
+        }
+        assert_eq!(h.get_level(), "debug", "a refusal leaves the filter alone");
+    }
 
     #[derive(Debug)]
     struct Layer(&'static str, Option<Box<Layer>>);

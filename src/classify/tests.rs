@@ -445,3 +445,49 @@ fn the_period_fallback_agrees_with_cross_era() {
         }
     }
 }
+
+/// Green Day's "Homecoming" is a Song-cycle in MusicBrainz (work captured
+/// 2026-12-15, `work/4db8f095…?inc=tags+genres+work-rels+artist-rels`), and
+/// "Song-cycle" is a classical form. Green Day composed it and plays it, and
+/// nothing tags it classical, so it stays out of the Classical tab.
+#[test]
+fn a_band_playing_its_own_song_cycle_is_not_classical() {
+    let w = parse_work_facts(&fixture("mb_work_green_day_homecoming.json"));
+    assert_eq!(w.work_type.as_deref(), Some("Song-cycle"));
+    let green_day = w.composers.first().map(|(_, m)| m.clone()).expect("a composer");
+    let l =
+        ListenView::new("Homecoming", "Green Day", None, Some("American Idiot"), Some(&green_day));
+    let o = classify(&l, None, Some(&w), None, None);
+    assert_eq!(o.facets & CLASSICAL, 0, "{:?}", o.evidence);
+
+    // The same work typed alike, played by someone else, on nothing filed as
+    // popular music, would count; and a rock release keeps a cover out.
+    let cover = ListenView::new("Homecoming", "Some Quartet", None, None, None);
+    assert_ne!(classify(&cover, None, Some(&w), None, None).facets & CLASSICAL, 0);
+    let rock = GroupFacts { genres: vec![("punk rock".into(), 3)], tags: vec![] };
+    assert_eq!(classify(&cover, None, Some(&w), None, Some(&rock)).facets & CLASSICAL, 0);
+}
+
+/// A classical form with a second sign still needs no composer list: a
+/// classical tag, or a date before 1950, is enough.
+#[test]
+fn a_classical_form_with_a_tag_or_an_old_date_counts() {
+    let mut w = WorkFacts {
+        mbid: "w-x".into(),
+        title: "Suite No. 1".into(),
+        work_type: Some("Suite".into()),
+        composers: vec![("Someone".into(), "c-1".into())],
+        ..Default::default()
+    };
+    let l = ListenView::new("Suite No. 1", "Someone", None, None, Some("c-1"));
+    assert_eq!(
+        classify(&l, None, Some(&w), None, None).facets & CLASSICAL,
+        0,
+        "plays own, untagged"
+    );
+    w.tags = vec![("baroque".into(), 2)];
+    assert_ne!(classify(&l, None, Some(&w), None, None).facets & CLASSICAL, 0, "tagged");
+    w.tags.clear();
+    w.composed = Some(1911);
+    assert_ne!(classify(&l, None, Some(&w), None, None).facets & CLASSICAL, 0, "dated");
+}

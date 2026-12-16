@@ -47,6 +47,45 @@ use std::path::PathBuf;
 /// A reason is mandatory. "It looked fine" is not one — every entry here is a
 /// claim that the query is *not* about how much someone listened.
 const EXEMPT: &[(&str, &str)] = &[
+    // ── Artist aliases (db::aliases, #154) ──
+    (
+        "remove_artist_alias",
+        "undoing an alias re-credits every listen whose source sent that \
+         spelling, skips included (their credits were moved too); reads what \
+         was sent, counts nothing",
+    ),
+    // ── Setting IDs by hand (db::reviews): an ID is a fact about the
+    // recording, so a skip of the track gets it too; nothing is counted ──
+    (
+        "album_listens",
+        "Fix IDs writes the release onto every listen of the album, skips \
+         included; reads ids and titles, counts nothing",
+    ),
+    (
+        "snapshot",
+        "keeps one listen's IDs and credits by id before a hand edit, so it \
+         can be undone; counts nothing",
+    ),
+    (
+        "apply_deck_retags_for",
+        "finds the listen of the track on the deck to re-tag its chain, a \
+         skip included (it was played through that chain too); counts nothing",
+    ),
+    (
+        "recording_entity_for_mbid",
+        "names the recording a feedback MBID points at; a skip names it as \
+         well as a listen, and nothing is counted",
+    ),
+    (
+        "recording_mbid_of_entity",
+        "reads the recording MBID a listen of an entity carries, skips \
+         included; nothing is counted",
+    ),
+    (
+        "set_track_ids",
+        "an accepted review writes the recording onto every listen of the \
+         track, skips included; counts nothing",
+    ),
     (
         "fill_quality_blanks",
         "reads the session of the one row it just wrote, by id, to recompute \

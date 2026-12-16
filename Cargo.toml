@@ -1,6 +1,6 @@
 [package]
 name = "tapedeck"
-version = "0.138.1"
+version = "0.139.0"
 edition = "2021"
 # Builds the SvelteKit UI into static/ before rustc runs, so `cargo build` is
 # the whole build and a fresh clone compiles. See build.rs.
@@ -132,13 +132,15 @@ utoipa = { version = "5.5", features = ["yaml", "preserve_order", "preserve_path
 # allocator is slow under the allocation-heavy work here — whole-history reads,
 # report rendering. mimalloc is the global allocator on musl only (main.rs), so
 # every glibc build — the hosts, OBS — keeps exactly the allocator it had.
+# The matcher's edition-decoration and credit patterns (`src/matcher.rs`),
+# and the OpenAPI example checks. Already in the tree through
+# tracing-subscriber, so naming it adds no crate.
+regex = "1"
+
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc = { version = "0.1.52", default-features = false }
 
 [dev-dependencies]
-# Checks the OpenAPI examples against their schemas' `pattern`s. Already in
-# the tree through tracing-subscriber; this only names it for the tests.
-regex = "1"
 yaml-rust2 = "0.13.0"
 
 # Debug builds optimise the crates that draw and encode a frame, and nothing

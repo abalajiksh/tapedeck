@@ -193,6 +193,151 @@ async fn get_session(
     (StatusCode::OK, Json(SessionDetail { session, scrobbles })).into_response()
 }
 
+/// A sitting's statistics, as served.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SessionStatsResponse {
+    pub session_id: i64,
+    /// False while the sitting is still settling or waiting for the
+    /// statistics worker (a few minutes after its last listen). `stats` is
+    /// null until then.
+    pub ready: bool,
+    /// Unix seconds.
+    pub computed_at: Option<i64>,
+    pub stats: Option<crate::session_stats::SessionStats>,
+    /// At most five, in priority order after the reader's pins and hides.
+    pub headlines: Vec<crate::session_stats::Headline>,
+    /// "N metadata issues to fix", shown apart from the headlines.
+    pub badge: Option<crate::session_stats::Headline>,
+    /// Where the sitting stands among the user's others, read live.
+    pub standing: crate::session_stats::Standing,
+    /// Fixable metadata, open first. Advisory: nothing changes on its own.
+    pub hygiene: Vec<crate::db::HygieneRow>,
+}
+
+// GET /api/v1/sessions/:id/stats — computed by the background worker once a
+// sitting settles (`db::session_stats`); the percentiles are read live.
+/// One session's statistics.
+///
+/// Every share carries the population it is a share *of* (`population`,
+/// `k`, `n`, `coverage`), and a statistic whose minimum sample is not met is
+/// `suppressed` with a `reason`. Genre statistics are artist-level. Skips are
+/// counted apart and say nothing about why.
+///
+/// Scope: `read` *(since v0.139)*.
+#[utoipa::path(
+    get,
+    path = "/api/v1/sessions/{id}/stats",
+    tag = "Sessions",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(("id" = i64, Path, example = 1)),
+    responses(
+        (status = 200, description = "OK.", body = SessionStatsResponse),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+    )
+)]
+pub(crate) async fn session_stats(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    match state.db.get_session(user.user_id, id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Session not found"),
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+    match session_stats_body(&state, user.user_id, id).await {
+        Ok(body) => (StatusCode::OK, Json(body)).into_response(),
+        Err(e) => super::read_failed("that session's statistics", &e).into_response(),
+    }
+}
+
+/// The response body, shared with the MCP tool.
+pub(crate) async fn session_stats_body(
+    state: &AppState,
+    user_id: i64,
+    id: i64,
+) -> Result<SessionStatsResponse, sqlx::Error> {
+    let hygiene = state.db.session_hygiene_of(user_id, id).await?;
+    let Some(stored) = state.db.session_stats_of(user_id, id).await? else {
+        return Ok(SessionStatsResponse {
+            session_id: id,
+            ready: false,
+            computed_at: None,
+            stats: None,
+            headlines: Vec::new(),
+            badge: None,
+            standing: Default::default(),
+            hygiene,
+        });
+    };
+    let tz = super::scrobbles::user_tz_for(state, user_id).await;
+    let standing = state.db.session_standing(user_id, &stored, tz).await?;
+    let prefs = state.db.headline_prefs(user_id).await;
+    let (headlines, badge) =
+        crate::session_stats::with_population(&stored.stats.headlines, &standing, &prefs);
+    Ok(SessionStatsResponse {
+        session_id: id,
+        ready: true,
+        computed_at: Some(stored.computed_at),
+        stats: Some(stored.stats),
+        headlines,
+        badge,
+        standing,
+        hygiene,
+    })
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct OverviewQuery {
+    /// `90d`, `1y` (the default), `all`, or a report period's key: `2026`,
+    /// `2026-08`, `2026-W31`.
+    #[param(example = "1y")]
+    pub range: Option<String>,
+}
+
+/// The Sessions overview.
+///
+/// *(since v0.139.0)* Seven modules over your settled sittings, read from
+/// their stored statistics: your typical session, where the hours go (share
+/// of sittings against share of listening hours by length), when sessions
+/// happen and your recurring slots, how you listen (albums, artist dives,
+/// mixes, loops) over time, comfort against exploration, the kinds of
+/// session clustering finds, and sittings worth remembering. Drop-ins of 1–2
+/// listens are counted and kept out of every shape figure. A module without
+/// enough sittings is null, with the reason in `empty`; every takeaway
+/// sentence comes from a template. Not scoped by service or player.
+#[utoipa::path(
+    get,
+    path = "/api/v1/sessions/overview",
+    tag = "Sessions",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(OverviewQuery),
+    responses(
+        (status = 200, description = "OK.", body = crate::session_stats::overview::Overview),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+    )
+)]
+pub(crate) async fn sessions_overview(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Query(q): Query<OverviewQuery>,
+) -> impl IntoResponse {
+    let range = q.range.as_deref().unwrap_or("1y");
+    match state.db.sessions_overview(user.user_id, range).await {
+        Ok(Some(o)) => (StatusCode::OK, Json(o)).into_response(),
+        Ok(None) => err(
+            StatusCode::BAD_REQUEST,
+            "range must be 90d, 1y, all, or a period key such as 2026, 2026-08 or 2026-W31",
+        ),
+        Err(e) => super::read_failed("the sessions overview", &e).into_response(),
+    }
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct MergeRequest {
     /// Two or more session ids. The earliest survives.
@@ -933,6 +1078,8 @@ fn preview(
 #[openapi(paths(
     list_sessions,
     get_session,
+    session_stats,
+    sessions_overview,
     update_session,
     merge,
     split,
@@ -951,7 +1098,9 @@ pub fn create_sessions_router() -> Router<Arc<AppState>> {
         // A literal segment deeper than "/:id", so matchit tells them apart.
         .route("/api/v1/sessions/rebuild/:job_id", get(rebuild_status))
         .route("/api/v1/sessions/gap-preview", get(gap_preview))
+        .route("/api/v1/sessions/overview", get(sessions_overview))
         .route("/api/v1/sessions", get(list_sessions))
         .route("/api/v1/sessions/:id", get(get_session).patch(update_session))
         .route("/api/v1/sessions/:id/split", post(split))
+        .route("/api/v1/sessions/:id/stats", get(session_stats))
 }

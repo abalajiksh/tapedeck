@@ -2459,6 +2459,236 @@ impl Database {
         )
         .await?;
 
+        // v0.139.0: matches too uncertain to apply (`crate::matcher`). The
+        // backfill asks MusicBrainz for everyone at once, so a review is keyed
+        // by the names, not by a user; each user sees the ones their own
+        // listens are waiting on, and what they decide is written to their
+        // listens only. `candidates` is JSON, best first. A release review's
+        // listens carry `credit_source = 'album-review'` so the lookup does
+        // not ask again; a recording review's listens just stay blank.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS match_reviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL CHECK (kind IN ('release', 'recording')),
+                artist_key TEXT NOT NULL,
+                album_key TEXT NOT NULL DEFAULT '',
+                title_key TEXT NOT NULL DEFAULT '',
+                artist TEXT NOT NULL,
+                album TEXT,
+                title TEXT,
+                candidates TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                UNIQUE (kind, artist_key, album_key, title_key)
+            )",
+        )
+        .await?;
+        // A recording review someone said "none of these" to: hidden from
+        // them only; their listens keep what their sources sent.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS match_review_dismissals (
+                review_id INTEGER NOT NULL REFERENCES match_reviews(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (review_id, user_id)
+            )",
+        )
+        .await?;
+
+        // v0.139.0: every MBID a person set by hand (Fix IDs, a pasted link,
+        // an accepted review). `before` is the listen's whole identity and
+        // credit state as it was (`db::mbid_edits::Snapshot`, JSON, its
+        // `scrobble_artists` rows included), so undoing a batch also undoes
+        // the credits a later pass filed from those IDs. `after` holds the
+        // IDs this edit set: a listen changed again since is left alone.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS mbid_edits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                batch TEXT NOT NULL,
+                scrobble_id INTEGER NOT NULL REFERENCES scrobbles(id) ON DELETE CASCADE,
+                label TEXT NOT NULL,
+                before TEXT NOT NULL,
+                after TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                undone_at INTEGER
+            )",
+        )
+        .await?;
+        self.ddl("CREATE INDEX IF NOT EXISTS idx_mbid_edits_batch ON mbid_edits(user_id, batch)")
+            .await?;
+
+        // #153: recording feedback that is not a love. A love lives in
+        // `loves`; this holds a hate (score -1, stored and nothing else), and
+        // feedback that names a recording Tapedeck cannot yet tie to an
+        // entity — a ListenBrainz client's MBID for a track never listened to
+        // here, or an MSID, which Tapedeck has no equivalent of. The settler
+        // pass in `reconcile_feedback` ties them up as listens get enriched.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS recording_feedback (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                score INTEGER NOT NULL CHECK (score IN (-1, 1)),
+                recording_mbid TEXT,
+                recording_msid TEXT,
+                entity_id INTEGER REFERENCES entities(id) ON DELETE SET NULL,
+                source TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                checked_at INTEGER
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE INDEX IF NOT EXISTS idx_recording_feedback_user ON recording_feedback(user_id, entity_id)",
+        )
+        .await?;
+
+        // #155: a rung of the chain ladder keyed by where a listen came
+        // from. A player or a service names one of the person's chains; the
+        // chain is the preset, so there is no second attribution system.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS chain_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                field TEXT NOT NULL CHECK (field IN ('music_service', 'media_player')),
+                value TEXT NOT NULL,
+                chain_id INTEGER NOT NULL REFERENCES signal_chains(id) ON DELETE CASCADE,
+                created_at INTEGER NOT NULL,
+                UNIQUE (user_id, field, value)
+            )",
+        )
+        .await?;
+
+        // #154: every name MusicBrainz knows an artist by, for the MBIDs
+        // worth asking about (`db::aliases`). `asked = 0` is a placeholder:
+        // an artist with one Latin-script spelling, not looked up unless a
+        // second spelling turns up.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS artist_names (
+                mbid TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                sort_name TEXT NOT NULL DEFAULT '',
+                english TEXT,
+                spellings TEXT NOT NULL DEFAULT '[]',
+                asked INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
+            )",
+        )
+        .await?;
+
+        // #154: one spelling counted under another, per person. `source`
+        // is `musicbrainz` (folded by artist MBID) or `user`; `status`
+        // `rejected` keeps a "not the same" answer, so nothing folds the
+        // pair again.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS artist_aliases (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                alias_key TEXT NOT NULL,
+                alias_name TEXT NOT NULL,
+                canonical_key TEXT NOT NULL,
+                canonical_name TEXT NOT NULL,
+                source TEXT NOT NULL CHECK (source IN ('musicbrainz', 'user')),
+                mbid TEXT,
+                status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'rejected')),
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (user_id, alias_key)
+            )",
+        )
+        .await?;
+
+        // v0.139.0: per-session statistics (`crate::session_stats`), computed
+        // once a sitting settles by the stats worker in `db::session_stats`.
+        // `stats` is the whole envelope tree (JSON) and the source of truth;
+        // the scalar columns are copies for sorting and the Sessions page.
+        // `user_id` and `started_at` are copied so the page needs no join;
+        // the row goes with its sitting. `feature_vec` is base64 f32 LE.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS session_stats (
+                session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL,
+                stats_version INTEGER NOT NULL,
+                computed_at INTEGER NOT NULL,
+                -- The sitting's updated_at these were computed from: a
+                -- different value now means the settler changed it since.
+                session_updated_at INTEGER NOT NULL DEFAULT 0,
+                started_at INTEGER NOT NULL,
+                n INTEGER NOT NULL,
+                wall_time_s INTEGER NOT NULL,
+                play_time_s INTEGER,
+                continuity REAL,
+                typicality_a REAL,
+                hour_typicality REAL,
+                skip_rate REAL,
+                album_mode TEXT CHECK (album_mode IN ('album', 'partial', 'mixed')),
+                mode TEXT CHECK (mode IN ('loop', 'album', 'artist', 'mix')),
+                eff_artist REAL,
+                deep_cut_index REAL,
+                first_listen_share REAL,
+                anchor_count INTEGER,
+                cluster_id INTEGER,
+                stats TEXT NOT NULL,
+                headlines TEXT NOT NULL,
+                feature_vec TEXT
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE INDEX IF NOT EXISTS idx_session_stats_user ON session_stats(user_id, started_at)",
+        )
+        .await?;
+        // Kinds of sessions (item 22): the last clustering run's groups,
+        // matched run to run so an id keeps its name and first sighting.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS session_clusters (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                cluster_id INTEGER NOT NULL,
+                label TEXT NOT NULL,
+                centroid TEXT NOT NULL,
+                first_seen INTEGER NOT NULL,
+                size INTEGER NOT NULL,
+                PRIMARY KEY (user_id, cluster_id)
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS session_cluster_runs (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                ran_at INTEGER NOT NULL,
+                sessions INTEGER NOT NULL,
+                silhouette REAL
+            )",
+        )
+        .await?;
+        // Fixable metadata a sitting turned up. Advisory: a flag changes
+        // nothing; it points at the review queues. Resolved ones survive a
+        // recompute.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS session_hygiene (
+                session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL CHECK (kind IN ('split_artist', 'suspect_version', 'duplicate_catalogue', 'unmatched')),
+                subject TEXT NOT NULL,
+                resolved_at INTEGER,
+                PRIMARY KEY (session_id, kind, subject)
+            )",
+        )
+        .await?;
+
+        // #153: a chain picked for the track on the deck, waiting for its
+        // listen to land. One per person (the deck holds one track); the
+        // engine applies it to that listen and drops it, or drops it once
+        // the track is long over.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS deck_retags (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                artist TEXT NOT NULL,
+                title TEXT NOT NULL,
+                chain_id INTEGER NOT NULL REFERENCES signal_chains(id) ON DELETE CASCADE,
+                chain_variant_id INTEGER,
+                since INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL
+            )",
+        )
+        .await?;
+
         Ok(())
     }
 }
