@@ -3876,7 +3876,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '501':
-          description: Postgres build without `pg_dump` on this host. The listens can still be exported as JSON or CSV.
+          description: Postgres build without `pg_dump` on this host, or with one older than the server, which it refuses to back up. The listens can still be exported as JSON or CSV.
           content:
             application/json:
               schema:

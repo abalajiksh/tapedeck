@@ -956,13 +956,16 @@ impl Database {
             cmd.env(k, v);
         }
         let out = cmd.output().await.map_err(|e| BackupError::Failed(format!("pg_dump: {e}")))?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
         if out.status.success() {
             Ok(())
+        } else if let Some(detail) = version_mismatch(&stderr) {
+            Err(BackupError::PgDumpTooOld(detail))
         } else {
             Err(BackupError::Failed(format!(
                 "pg_dump exited with {}: {}",
                 out.status,
-                String::from_utf8_lossy(&out.stderr).trim()
+                stderr.trim()
             )))
         }
     }
@@ -1404,6 +1407,9 @@ fn forwarded_info(r: &ScrobbleRecord) -> serde_json::Map<String, serde_json::Val
 pub enum BackupError {
     /// Postgres build, and no `pg_dump` on this host's `PATH`.
     NoPgDump,
+    /// `pg_dump` is older than the server, which it refuses to dump. Carries
+    /// pg_dump's own line naming both versions.
+    PgDumpTooOld(String),
     Failed(String),
 }
 
@@ -1411,9 +1417,26 @@ impl std::fmt::Display for BackupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             BackupError::NoPgDump => f.write_str("pg_dump is not installed on this host"),
+            BackupError::PgDumpTooOld(d) => write!(f, "pg_dump is older than the server ({d})"),
             BackupError::Failed(e) => f.write_str(e),
         }
     }
+}
+
+/// pg_dump's refusal to dump a newer server, as the line naming both
+/// versions ("server version: 16.15 …; pg_dump version: 15.20 …"), or the
+/// whole message when that line is missing. None for any other failure.
+#[cfg(feature = "postgres")]
+pub fn version_mismatch(stderr: &str) -> Option<String> {
+    if !stderr.contains("server version mismatch") {
+        return None;
+    }
+    let detail = stderr
+        .lines()
+        .find(|l| l.contains("server version:"))
+        .map(|l| l.trim().trim_start_matches("pg_dump: detail:").trim())
+        .unwrap_or(stderr.trim());
+    Some(detail.to_string())
 }
 
 /// The first executable called `name` on `PATH`.
@@ -1481,5 +1504,19 @@ mod pg_env_tests {
         assert_eq!(get("PGSSLMODE"), Some("require"));
         assert_eq!(get("PGOPTIONS"), Some("-c search_path=x"));
         assert!(super::pg_env("not a url").is_err());
+    }
+
+    /// The PR guard's pod met exactly this: Debian 12's pg_dump 15 against a
+    /// Postgres 16 server. It is a 501 naming both versions, not a 500.
+    #[test]
+    fn an_older_pg_dump_is_named_with_both_versions() {
+        let stderr = "pg_dump: error: aborting because of server version mismatch\n\
+                      pg_dump: detail: server version: 16.15 (Debian 16.15-1.pgdg13+2); \
+                      pg_dump version: 15.20 (Debian 15.20-0+deb12u1)\n";
+        assert_eq!(
+            super::version_mismatch(stderr).as_deref(),
+            Some("server version: 16.15 (Debian 16.15-1.pgdg13+2); pg_dump version: 15.20 (Debian 15.20-0+deb12u1)")
+        );
+        assert_eq!(super::version_mismatch("pg_dump: error: connection refused"), None);
     }
 }

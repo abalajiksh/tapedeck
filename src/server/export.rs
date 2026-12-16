@@ -187,7 +187,7 @@ async fn export(
             )),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
-        (status = 501, description = "Postgres build without `pg_dump` on this host. The listens can still be exported as JSON or CSV.",
+        (status = 501, description = "Postgres build without `pg_dump` on this host, or with one older than the server, which it refuses to back up. The listens can still be exported as JSON or CSV.",
             body = ErrorResponse),
     )
 )]
@@ -218,6 +218,22 @@ async fn backup(State(state): State<Arc<AppState>>, user: AuthUser) -> impl Into
                             backed up from here. Install the PostgreSQL client tools on the server, \
                             or export your listens as JSON or CSV instead."
                         .into(),
+                }),
+            )
+                .into_response();
+        }
+        Err(crate::db::BackupError::PgDumpTooOld(detail)) => {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return (
+                StatusCode::NOT_IMPLEMENTED,
+                Json(ErrorResponse {
+                    code: 501,
+                    error: format!(
+                        "pg_dump on this host is older than the Postgres server, and pg_dump \
+                         refuses to back up a newer server ({detail}). Install the PostgreSQL \
+                         client tools of the server's version, or export your listens as JSON \
+                         or CSV instead."
+                    ),
                 }),
             )
                 .into_response();
