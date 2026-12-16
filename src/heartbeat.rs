@@ -233,7 +233,10 @@ pub async fn recount(db: &crate::db::Database) {
     if !queues_stale() {
         return;
     }
-    let lyrics = db.count_tracks_wanting_language().await.ok();
+    let lyrics = crate::logging::OrWarn::or_warn(
+        db.count_tracks_wanting_language().await,
+        "heartbeat: could not count the lyrics queue",
+    );
     let (mb, art) = match db.enrichment_queues().await {
         Ok((m, a)) => (Some(m), Some(a)),
         Err(e) => {

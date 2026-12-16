@@ -1929,9 +1929,15 @@ impl ScrobbleEngine {
             Ok(loved) => {
                 for (uid, entity) in loved {
                     let Ok(Some(e)) = self.db.get_entity(entity).await else { continue };
-                    let sinks = crate::sinks::sinks_for_user(&self.db, uid, &self.listenbrainz_url)
-                        .await
-                        .unwrap_or_default();
+                    // A love not mirrored now is not mirrored later either, so
+                    // say so rather than sending it to no sinks in silence.
+                    let Some(sinks) =
+                        crate::sinks::sinks_for_user(&self.db, uid, &self.listenbrainz_url)
+                            .await
+                            .or_warn("feedback reconcile: sinks_for_user")
+                    else {
+                        continue;
+                    };
                     crate::sinks::submit_love(
                         &sinks,
                         &e.artist_name,

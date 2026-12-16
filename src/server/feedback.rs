@@ -180,8 +180,12 @@ pub async fn deck_feedback(
         .flatten()
         // `find_entity` falls back to the name alone; that is someone else's song.
         .filter(|e| e.artist_name.eq_ignore_ascii_case(np.artist.trim()));
+    // The answer is this score: a failed read is a 500, never "neither".
     let score = match &entity {
-        Some(e) => state.db.feedback_score(user.user_id, e.id).await.unwrap_or(0),
+        Some(e) => match state.db.feedback_score(user.user_id, e.id).await {
+            Ok(s) => s,
+            Err(e) => return super::read_failed("your feedback", &e).into_response(),
+        },
         None => 0,
     };
     Json(DeckFeedback {

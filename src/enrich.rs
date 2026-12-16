@@ -1636,7 +1636,11 @@ async fn album_first(
                 .or_warn("album_first: upsert_match_review")
                 .is_some()
             {
-                let n = db.mark_album_review(artist, album).await.unwrap_or(0);
+                let n = db
+                    .mark_album_review(artist, album)
+                    .await
+                    .or_warn("album_first: mark_album_review")
+                    .unwrap_or(0);
                 debug!(
                     "💿 \"{album}\": {} close editions, {n} listens wait for a review",
                     candidates.len()
