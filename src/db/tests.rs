@@ -3308,6 +3308,105 @@ async fn statistics_refreshed_after_an_import_reach_the_whole_pool() {
     }
 }
 
+/// An account made after the first start is on the current grouping rules
+/// from its first listen, so a restart must not regroup it: it used to have no
+/// `session_grouping` row and was marked whole at every account's next start.
+#[tokio::test]
+async fn a_new_account_is_already_on_the_current_grouping() {
+    let db = testdb().await;
+    let uid = db.create_user("ines", None, "x", "user").await.unwrap();
+    let version: i64 = sqlx::query_scalar("SELECT version FROM session_grouping WHERE user_id = ?")
+        .bind(uid)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(version, crate::db::sessions::GROUPING_VERSION);
+    db.save_scrobble(
+        uid,
+        &play("t", "A", 1_000),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        ListenDisposition::LIVE,
+    )
+    .await
+    .unwrap();
+    db.settle_sessions_now(uid).await.unwrap();
+    assert_eq!(db.adopt_session_grouping().await.unwrap(), 0, "nobody to regroup");
+    assert_eq!(db.unsettled_session_hours(uid).await.unwrap(), 0);
+}
+
+/// A regroup that changes no sitting leaves every `updated_at` alone, so the
+/// statistics worker has nothing to redo; a real change still moves it.
+#[tokio::test]
+async fn a_regroup_that_changes_nothing_leaves_the_sittings_unstamped() {
+    let db = testdb().await;
+    let uid = db.create_user("jun", None, "x", "user").await.unwrap();
+    for (i, ts) in [1_000, 1_200, 1_400, 10_000, 10_200].iter().enumerate() {
+        db.save_scrobble(
+            uid,
+            &play(&format!("t{i}"), "A", *ts),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            ListenDisposition::LIVE,
+        )
+        .await
+        .unwrap();
+    }
+    db.settle_sessions_now(uid).await.unwrap();
+    // Far in the past, so a bump cannot hide inside the same second.
+    sqlx::query("UPDATE sessions SET updated_at = 100 WHERE user_id = ?")
+        .bind(uid)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    async fn stamps(db: &Database, uid: i64) -> Vec<(i64, i64)> {
+        // Oldest sitting first: the settler works newest first, so ids don't say.
+        sqlx::query_as("SELECT id, updated_at FROM sessions WHERE user_id = ? ORDER BY started_at")
+            .bind(uid)
+            .fetch_all(&db.pool)
+            .await
+            .unwrap()
+    }
+    let before = stamps(&db, uid).await;
+    assert_eq!(before.len(), 2);
+
+    db.mark_all_sessions(uid).await.unwrap();
+    let s = db.settle_sessions_now(uid).await.unwrap();
+    assert_eq!(s.moved, 0, "the same rules group the same listens the same way");
+    assert_eq!(stamps(&db, uid).await, before, "nothing changed, nothing stamped");
+
+    // A listen joining the first sitting changes it, and only it.
+    db.save_scrobble(
+        uid,
+        &play("t5", "A", 1_600),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        ListenDisposition::LIVE,
+    )
+    .await
+    .unwrap();
+    db.settle_sessions_now(uid).await.unwrap();
+    let after = stamps(&db, uid).await;
+    assert_eq!(after.len(), 2);
+    assert!(after[0].1 > 100, "the sitting that gained a listen is stamped");
+    assert_eq!(after[1], before[1], "the other sitting is not");
+}
+
 #[tokio::test]
 async fn sessions_merge_and_split_and_keep_their_aggregates_honest() {
     let db = testdb().await;
