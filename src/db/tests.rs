@@ -15847,3 +15847,99 @@ async fn chain_rules_pick_the_player_first_then_the_service() {
     db.delete_chain(uid, desk).await.unwrap();
     assert!(db.chain_rules(uid).await.unwrap().is_empty());
 }
+
+/// v0.139.0's one-time requeue: MusicBrainz and LRCLIB misses are cleared and
+/// `album-miss` albums go back in the lookup queue — never a hand-fixed lyric,
+/// never an album with a release review — and a second start does nothing.
+#[tokio::test]
+async fn the_old_matchers_misses_are_requeued_once() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let mb = crate::musicbrainz::MusicBrainzClient::new(Default::default(), db.pool.clone())
+        .await
+        .unwrap();
+    mb.initialize_schema().await.unwrap();
+    let _lyrics = crate::lyrics::LyricsClient::new(db.pool.clone()).await.unwrap();
+    for (mbid, title) in [(None, "Missed"), (Some("68dfb551-6462-4f77-a2cb-71271f4733d2"), "Found")]
+    {
+        sqlx::query(
+            "INSERT INTO musicbrainz_cache (track_mbid, track_title, artist_name, fetched_at) VALUES (?, ?, 'Ilse Varga', 1)",
+        )
+        .bind(mbid)
+        .bind(title)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    for (k, found, edited) in [("a|missed", 0, 0), ("a|fixed", 0, 1), ("a|found", 1, 0)] {
+        sqlx::query(
+            "INSERT INTO lyrics_cache (track_key, found, edited, fetched_at) VALUES (?, ?, ?, 1)",
+        )
+        .bind(k)
+        .bind(found)
+        .bind(edited)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    for (i, album) in ["Lowland Hours", "Reviewed Record"].into_iter().enumerate() {
+        let mut p = play(["Glasswing", "Lumen"][i], "Ilse Varga", 1_760_000_000 + i as u64 * 3_600);
+        p.album = Some(album.into());
+        db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE scrobbles SET credit_source = 'album-miss'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO match_reviews (kind, artist_key, album_key, artist, album, candidates, created_at)
+         VALUES ('release', 'ilse varga', 'reviewed record', 'Ilse Varga', 'Reviewed Record', '[]', 1)",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    db.requeue_match_misses_once(&db.pool).await;
+
+    let mb_left: Vec<String> =
+        sqlx::query_scalar("SELECT track_title FROM musicbrainz_cache ORDER BY id")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(mb_left, ["Found"]);
+    let lrc_left: Vec<String> =
+        sqlx::query_scalar("SELECT track_key FROM lyrics_cache ORDER BY track_key")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(lrc_left, ["a|fixed", "a|found"], "a hand-fixed miss stays");
+    let credit = |album: &'static str| {
+        let db = &db;
+        async move {
+            sqlx::query_scalar::<_, Option<String>>(
+                "SELECT credit_source FROM scrobbles WHERE album = ?",
+            )
+            .bind(album)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(credit("Lowland Hours").await, None, "back in the queue");
+    assert_eq!(
+        credit("Reviewed Record").await.as_deref(),
+        Some("album-miss"),
+        "a review's answer stands"
+    );
+    assert_eq!(db.albums_needing_lookup(10).await.unwrap().len(), 1);
+
+    // Once only: a miss made after it stays a miss.
+    sqlx::query("UPDATE scrobbles SET credit_source = 'album-miss' WHERE album = 'Lowland Hours'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.requeue_match_misses_once(&db.pool).await;
+    assert_eq!(credit("Lowland Hours").await.as_deref(), Some("album-miss"));
+}

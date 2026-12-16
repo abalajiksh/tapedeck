@@ -229,6 +229,10 @@ pub async fn build(
         }
     };
 
+    // Once, at the first start of v0.139.0: the new matcher retries what the
+    // old one gave up on. After the lyrics client, which creates its table.
+    db.requeue_match_misses_once(&sqlite_pool).await;
+
     // A tuner lives in memory, so any radio session still open ended when the
     // last process did.
     if let Err(e) = db.close_dangling_radio().await {

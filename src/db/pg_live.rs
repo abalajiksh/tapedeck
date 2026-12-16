@@ -2334,6 +2334,63 @@ mod tests {
         drop(db);
     }
 
+    /// v0.139.0's one-time requeue on Postgres: the cache deletes, the
+    /// correlated UPDATE and the marker written in the same transaction.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn the_misses_requeue_runs_once_on_postgres() {
+        let url = fresh("requeue").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let mb = crate::musicbrainz::MusicBrainzClient::new(Default::default(), db.pool.clone())
+            .await
+            .unwrap_or_else(|e| panic!("mb: {e}"));
+        mb.initialize_schema().await.unwrap_or_else(|e| panic!("mb schema: {e}"));
+        let _lyrics = crate::lyrics::LyricsClient::new(db.pool.clone())
+            .await
+            .unwrap_or_else(|e| panic!("LyricsClient::new: {e}"));
+        sqlx::query(&crate::sql!(
+            "INSERT INTO musicbrainz_cache (track_mbid, track_title, artist_name, fetched_at) VALUES (NULL, 'Missed', 'Ilse Varga', 1)"
+        ))
+        .execute(&db.pool)
+        .await
+        .unwrap_or_else(die("mb row"));
+        let mut play = crate::models::Play::new(
+            "Glasswing".into(),
+            "Ilse Varga".into(),
+            1_760_000_000,
+            "pg-rq-1".into(),
+            "test".into(),
+        );
+        play.album = Some("Lowland Hours".into());
+        db.save_scrobble(uid, &play, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap_or_else(die("save_scrobble"));
+        sqlx::query(&crate::sql!("UPDATE scrobbles SET credit_source = 'album-miss'"))
+            .execute(&db.pool)
+            .await
+            .unwrap_or_else(die("mark"));
+        db.requeue_match_misses_once(&db.pool).await;
+        let left: i64 = sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM musicbrainz_cache"))
+            .fetch_one(&db.pool)
+            .await
+            .unwrap_or_else(die("count"));
+        assert_eq!(left, 0);
+        assert_eq!(db.albums_needing_lookup(10).await.unwrap_or_else(die("queue")).len(), 1);
+        assert_eq!(
+            db.get_app_setting("match_misses_requeued")
+                .await
+                .unwrap_or_else(die("marker"))
+                .as_deref(),
+            Some("1")
+        );
+    }
+
     /// #155 and #153 on Postgres: the history filter with every field bound
     /// (each parameter sits beside an IS NULL), the facets' UNION, the
     /// filter-driven chain update, a deck re-tag and delete-last's listing.
