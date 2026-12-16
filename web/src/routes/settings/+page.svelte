@@ -484,6 +484,66 @@
 	}
 	onDestroy(() => clearTimeout(gapTimer));
 
+	// ── Session statistics: the baseline window and which headlines show ──
+	// (item 25). Hidden templates never show; pinned ones come first, in the
+	// order pinned; the rest keep the default order.
+	const HEADLINES: { id: string; text: string }[] = [
+		{ id: 'H1', text: 'More unusual than most of your sessions' },
+		{ id: 'H2', text: 'Much more of something than usual (a language, genre, decade or artist)' },
+		{ id: 'H3', text: 'A stretch in another language or genre' },
+		{ id: 'H4', text: 'A track played again and again' },
+		{ id: 'H5', text: 'One of your top artists missing' },
+		{ id: 'H11', text: 'Drifted from one sound to another' },
+		{ id: 'H6', text: 'Played during your quietest hours' },
+		{ id: 'H9', text: 'A track back after a long while' },
+		{ id: 'H7', text: 'An album played front to back' },
+		{ id: 'H8', text: 'Mostly first listens' },
+		{ id: 'H10', text: 'Among your longest sessions of the year' },
+		{ id: 'H13', text: 'Metadata issues to fix (the badge)' }
+	];
+	let statsLoaded = false;
+	let baselineDays = 30;
+	let savedBaselineDays = 30;
+	let pinned: string[] = [];
+	let hidden: string[] = [];
+	let statsMsg = '';
+	async function loadStatsPrefs() {
+		statsLoaded = true;
+		try {
+			const p = await api.getPreferences();
+			if (typeof p.session_baseline_days === 'number') baselineDays = savedBaselineDays = p.session_baseline_days;
+			const h = p.session_headlines as { pinned?: string[]; hidden?: string[] } | undefined;
+			pinned = h?.pinned ?? [];
+			hidden = h?.hidden ?? [];
+		} catch { /* defaults stand */ }
+	}
+	$: if (section === 'maintenance' && !statsLoaded) loadStatsPrefs();
+	$: baselineValid = Number.isInteger(baselineDays) && baselineDays >= 7 && baselineDays <= 365;
+	async function saveHeadlines(nextPinned: string[], nextHidden: string[]) {
+		statsMsg = '';
+		try {
+			await api.putPreferences({ session_headlines: { pinned: nextPinned, hidden: nextHidden } });
+			pinned = nextPinned;
+			hidden = nextHidden;
+		} catch (e) {
+			statsMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
+		}
+	}
+	const togglePin = (id: string) =>
+		saveHeadlines(pinned.includes(id) ? pinned.filter((x) => x !== id) : [...pinned, id], hidden.filter((x) => x !== id));
+	const toggleHide = (id: string) =>
+		saveHeadlines(pinned.filter((x) => x !== id), hidden.includes(id) ? hidden.filter((x) => x !== id) : [...hidden, id]);
+	async function saveBaseline() {
+		if (!baselineValid) return;
+		try {
+			await api.putPreferences({ session_baseline_days: baselineDays });
+			savedBaselineDays = baselineDays;
+			statsMsg = 'Saved. Session statistics are recomputed in the background over the next few minutes.';
+		} catch (e) {
+			statsMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
+		}
+	}
+
 	function pause(secs: number): string {
 		if (secs >= 3600) {
 			const h = Math.floor(secs / 3600), m = Math.round((secs % 3600) / 60);
@@ -4084,6 +4144,44 @@
 				{/if}
 			</div>
 
+			<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
+				<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Session statistics</h3>
+				<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;max-width:66ch;">
+					Each session is compared with all your listening before it and with a recent window.
+					Its page leads with up to five headlines; pin the kinds you want first, hide the ones
+					you don't care for.
+				</p>
+				<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px;">
+					<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:center;gap:8px;">
+						"Lately" means the last
+						<input class="input" type="number" min="7" max="365" step="1" bind:value={baselineDays}
+							style="width:80px;" aria-label="Recent window in days">
+						days
+					</label>
+					<button class="btn btn-secondary" on:click={saveBaseline} aria-label="Save the recent window"
+						disabled={!baselineValid || baselineDays === savedBaselineDays}>Save</button>
+				</div>
+				{#if !baselineValid}
+					<p style="font-size:12px;color:var(--td-bad-fg);margin:-10px 0 12px;">A whole number of days from 7 to 365.</p>
+				{/if}
+				<div class="hl-list">
+					{#each HEADLINES as h}
+						<div class="hl-row" class:hl-hidden={hidden.includes(h.id)}>
+							<span class="hl-text">{h.text}{#if pinned.includes(h.id)} <span class="hl-tag">pinned {pinned.indexOf(h.id) + 1}</span>{/if}</span>
+							<button class="btn btn-ghost hl-btn" aria-pressed={pinned.includes(h.id)} on:click={() => togglePin(h.id)}>
+								{pinned.includes(h.id) ? 'Unpin' : 'Pin'}
+							</button>
+							<button class="btn btn-ghost hl-btn" aria-pressed={hidden.includes(h.id)} on:click={() => toggleHide(h.id)}>
+								{hidden.includes(h.id) ? 'Show' : 'Hide'}
+							</button>
+						</div>
+					{/each}
+				</div>
+				{#if statsMsg}
+					<p style="font-size:13px;color:{statsMsg.startsWith('Failed') ? 'var(--td-bad-fg)' : 'var(--td-good-fg)'};margin:12px 0 0;">{statsMsg}</p>
+				{/if}
+			</div>
+
 			<!-- Above Album Art on purpose: this is the pass the others key off.
 			     The ISRC, work-language and release-year lookups all need a
 			     recording MBID, and an imported listen never had one. -->
@@ -5044,4 +5142,10 @@
 	.gap-kind { font-size: 11px; padding: 1px 7px; border-radius: 999px; margin-right: 6px; background: var(--td-good-bg, rgba(127, 127, 127, 0.15)); }
 	.gap-split { background: var(--td-warn-bg, rgba(127, 127, 127, 0.15)); }
 	.gap-when { color: var(--td-muted-3); font-size: 12px; }
+	.hl-list { display: flex; flex-direction: column; gap: 2px; max-width: 640px; }
+	.hl-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--td-border); }
+	.hl-text { flex: 1; font-size: 13.5px; }
+	.hl-hidden .hl-text { color: var(--td-muted-2); text-decoration: line-through; }
+	.hl-tag { font-size: 11px; color: var(--td-accent); margin-left: 4px; }
+	.hl-btn { font-size: 12.5px; padding: 4px 10px; }
 </style>
