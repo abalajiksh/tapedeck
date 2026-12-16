@@ -1109,7 +1109,7 @@ impl LyricsClient {
         album: Option<&str>,
         duration: Option<i64>,
     ) -> Result<Option<Found>, LyricsError> {
-        use crate::matcher::{decide, plan, score, Candidate, Verdict, Wanted};
+        use crate::matcher::{decide, plan, score_words as score, Candidate, Verdict, Wanted};
         let wanted = Wanted {
             title: title.to_string(),
             artist: artist.to_string(),

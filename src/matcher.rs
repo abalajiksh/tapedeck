@@ -10,7 +10,9 @@
 //! last, and every candidate any tier returns is [`score`]d against what the
 //! listen actually says. A candidate at or above [`ACCEPT`] is used; one below
 //! it is a guess, and a guess goes to a person for review — never into the
-//! listen on its own.
+//! listen on its own. Only the search as sent can be used unasked: anything
+//! the looser tiers find, and any candidate that matches only once an
+//! edition tail is removed, waits for a person (#163).
 //!
 //! Pure: no I/O, so each caller keeps its own client, rate limit and cache.
 
@@ -250,6 +252,18 @@ pub fn name_similarity(a: &str, b: &str) -> f64 {
 /// fatal whatever else agrees — the same title by someone else is a cover,
 /// not this recording.
 pub fn score(w: &Wanted, c: &Candidate) -> (f64, Vec<String>) {
+    score_as(w, c, true)
+}
+
+/// [`score`] for lyrics: the words of a remaster or a deluxe edition's track
+/// are the words of the track, and showing them files nothing on the listen
+/// (*Other versions* swaps them), so an edition tail does not hold a lyric
+/// back. IDs are what the edition rule protects.
+pub fn score_words(w: &Wanted, c: &Candidate) -> (f64, Vec<String>) {
+    score_as(w, c, false)
+}
+
+fn score_as(w: &Wanted, c: &Candidate, editions_matter: bool) -> (f64, Vec<String>) {
     let mut why = Vec::new();
     let title = name_similarity(&w.title, &c.title);
     let sent = credited(&w.artist);
@@ -288,6 +302,16 @@ pub fn score(w: &Wanted, c: &Candidate) -> (f64, Vec<String>) {
     }
     if title < 0.8 {
         why.push(format!("title differs ({})", c.title));
+    }
+    // Names alike only once an edition tail comes off are another edition,
+    // not this one: "Live", "Deluxe", "(Original Motion Picture
+    // Soundtrack)", a remaster from another country. Never used unasked —
+    // a person picks (#163, 2026-12-16).
+    let edition = |a: &str, b: &str| key(a) != key(b) && name_similarity(a, b) >= 0.97;
+    let album_edition = matches!((&w.album, &c.album), (Some(a), Some(b)) if edition(a, b));
+    if editions_matter && (edition(&w.title, &c.title) || album_edition) {
+        why.push("another edition".into());
+        s = s.min(ACCEPT - 0.01);
     }
     (s.clamp(0.0, 1.0), why)
 }
@@ -492,15 +516,23 @@ mod tests {
     }
 
     #[test]
-    fn a_spelling_variant_or_a_decorated_title_still_matches() {
+    fn a_spelling_variant_matches_and_a_decorated_title_is_a_question() {
         let w =
             Wanted { title: "Jai Ho".into(), artist: "A.R. Rahman".into(), ..Default::default() };
-        let c = Candidate {
-            title: "Jai Ho (From \"Slumdog Millionaire\" Soundtrack)".into(),
+        let spelled = Candidate {
+            title: "Jai Ho".into(),
             artists: vec!["A. R. Rahman".into()],
             ..Default::default()
         };
-        assert!(score(&w, &c).0 >= ACCEPT, "{:?}", score(&w, &c));
+        assert!(score(&w, &spelled).0 >= ACCEPT, "{:?}", score(&w, &spelled));
+        // Found, and shown to a person — never used unasked (#163).
+        let decorated = Candidate {
+            title: "Jai Ho (From \"Slumdog Millionaire\" Soundtrack)".into(),
+            ..spelled.clone()
+        };
+        let (s, why) = score(&w, &decorated);
+        assert!((SHOW..ACCEPT).contains(&s), "{s} {why:?}");
+        assert!(why.iter().any(|y| y == "another edition"));
         let feat = Wanted {
             title: "Get Lucky".into(),
             artist: "Daft Punk feat. Pharrell Williams".into(),
@@ -512,6 +544,53 @@ mod tests {
             ..Default::default()
         };
         assert!(score(&feat, &c).0 >= ACCEPT);
+    }
+
+    /// The four cases from #163's 2026-12-16 comment: an edition's tail is
+    /// never stripped into an automatic match.
+    #[test]
+    fn another_edition_is_never_used_unasked() {
+        let cases = [
+            // 1. a deluxe edition, with tracks the original lacks
+            ("Planet Pit", "Planet Pit (Deluxe Version)", "Pitbull"),
+            // 2. a soundtrack and the studio album of one name
+            ("Frozen", "Frozen (Original Motion Picture Soundtrack)", "Various"),
+            // 3. a live album and the studio one
+            ("Unplugged", "Unplugged (Live)", "Alice"),
+            // 4. a remaster
+            ("Abbey Road", "Abbey Road (Remastered 2019)", "The Beatles"),
+        ];
+        for (sent, other, artist) in cases {
+            for (a, b) in [(sent, other), (other, sent)] {
+                let w = Wanted {
+                    title: "Track".into(),
+                    artist: artist.into(),
+                    album: Some(a.into()),
+                    duration_secs: Some(200),
+                };
+                let c = Candidate {
+                    title: "Track".into(),
+                    artists: vec![artist.into()],
+                    album: Some(b.into()),
+                    duration_secs: Some(200),
+                };
+                let (s, why) = score(&w, &c);
+                assert!(s < ACCEPT, "{a} → {b}: {s} {why:?}");
+                assert!(s >= SHOW, "still shown for review: {a} → {b}: {s}");
+            }
+        }
+        // The live recording of a title, against the studio one.
+        let w = Wanted {
+            title: "Hallelujah (Live)".into(),
+            artist: "Jeff Buckley".into(),
+            ..Default::default()
+        };
+        let c = Candidate {
+            title: "Hallelujah".into(),
+            artists: vec!["Jeff Buckley".into()],
+            ..Default::default()
+        };
+        assert!(score(&w, &c).0 < ACCEPT);
     }
 
     #[test]

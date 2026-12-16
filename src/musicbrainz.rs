@@ -676,6 +676,23 @@ impl MusicBrainzClient {
                 break;
             }
         }
+        // Only the search as sent is used unasked. What a looser search
+        // found — without the edition tail, under one credited artist, by
+        // title alone — waits for a person (#163).
+        if let Verdict::Accept(i, s) = verdict {
+            if seen[i].3 > 0 {
+                let mut top: Vec<(usize, f64)> = seen
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, s, ..))| *s >= crate::matcher::SHOW)
+                    .map(|(j, (_, s, ..))| (j, *s))
+                    .collect();
+                top.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                top.truncate(8);
+                debug_assert!(top.iter().any(|(j, _)| *j == i), "the accepted one scored {s}");
+                verdict = Verdict::Review(top);
+            }
+        }
 
         if matches!(verdict, Verdict::Accept(..)) {
             crate::heartbeat::hit(crate::heartbeat::Worker::MusicBrainz);

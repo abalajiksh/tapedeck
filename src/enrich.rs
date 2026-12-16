@@ -1573,9 +1573,12 @@ async fn album_first(
             }
         }
         if let Some((n, release, hit)) = best {
-            // As sent, any match is written (the rule since v0.110); with
-            // the decoration off, at least half the titles must be on it.
-            if pass == 0 || n * 2 >= titles.len() {
+            // As sent, any match is written (the rule since v0.110). With the
+            // edition tail off it is another edition until a person says
+            // otherwise — a deluxe, live or soundtrack release, a remaster
+            // from another country — so it goes to review, never onto the
+            // listens (#163, 2026-12-16).
+            if pass == 0 {
                 outcome = AlbumOutcome::Found(release);
                 break;
             }
