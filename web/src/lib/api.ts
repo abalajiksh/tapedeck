@@ -2863,6 +2863,9 @@ export interface PlaylistPushResult {
 /** Spotify plays held twice — once from the Spotify export, once from a
  *  ListenBrainz archive that had relayed the same export. Nothing changed. */
 /** A MusicBrainz candidate the matcher offers for a review or a Look up. */
+/** How widely a Look up searches: the names as sent, then wider. */
+export type LookupStage = 'as_sent' | 'no_edition' | 'one_artist' | 'title_only';
+
 export interface MatchCandidate {
 	/** A release's MBID (album) or a recording's (track). */
 	mbid: string;
@@ -4138,8 +4141,13 @@ class TapedeckAPI {
 	async dismissMatchReview(id: number): Promise<{ listens: number }> {
 		return this.post(`/api/v1/sanitize/match-reviews/${id}/dismiss`);
 	}
-	async releaseCandidates(artist: string, album: string): Promise<{ candidates: MatchCandidate[] }> {
-		const q = new URLSearchParams({ artist, album });
+	/** One MusicBrainz search at `stage` (#163); wider stages only when asked. */
+	async releaseCandidates(
+		artist: string,
+		album: string,
+		stage: LookupStage = 'as_sent'
+	): Promise<{ stage: LookupStage; candidates: MatchCandidate[]; next_stages: LookupStage[] }> {
+		const q = new URLSearchParams({ artist, album, stage });
 		return this.get(`/api/v1/sanitize/release-candidates?${q}`);
 	}
 	/** `release` is an MBID or a musicbrainz.org release link. */

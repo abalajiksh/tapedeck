@@ -4,7 +4,7 @@
 	// preview says, title by title, what each listen would get; Apply writes
 	// it to your listens only; Undo puts every one back exactly.
 	import { createEventDispatcher } from 'svelte';
-	import { api, type AlbumIdsPreview, type MatchCandidate } from '#lib/api.js';
+	import { api, type AlbumIdsPreview, type LookupStage, type MatchCandidate } from '#lib/api.js';
 	import { ApiError } from '#lib/errors.js';
 
 	/** The album as the Sanitiser lists it. */
@@ -26,11 +26,25 @@
 	const say = (e: unknown) => (e instanceof ApiError && e.reason ? e.reason : String(e));
 	const pct = (n: number) => `${Math.round(n * 100)}%`;
 
-	async function lookUp() {
+	// Each stage is one MusicBrainz search, run only when picked (#163): a
+	// wider one finds other editions and other credits, which may hold other
+	// tracks, so nothing it finds is offered until someone asks.
+	let stage: LookupStage = 'as_sent';
+	let nextStages: LookupStage[] = [];
+	const STAGE_LABEL: Record<LookupStage, string> = {
+		as_sent: 'as named',
+		no_edition: 'Try without the edition',
+		one_artist: 'Try the first artist alone',
+		title_only: 'Try the title alone'
+	};
+	async function lookUp(at: LookupStage = 'as_sent') {
 		looking = true;
 		error = '';
 		try {
-			candidates = (await api.releaseCandidates(artist, album)).candidates;
+			const r = await api.releaseCandidates(artist, album, at);
+			candidates = r.candidates;
+			stage = r.stage;
+			nextStages = r.next_stages;
 		} catch (e) {
 			error = say(e);
 		}
@@ -88,7 +102,7 @@
 		<button class="btn btn-secondary" on:click={showPreview} disabled={!release.trim() || previewing}>
 			{previewing ? 'Reading…' : 'Preview'}
 		</button>
-		<button class="btn btn-ghost" on:click={lookUp} disabled={looking}>{looking ? 'Looking…' : 'Look up'}</button>
+		<button class="btn btn-ghost" on:click={() => lookUp('as_sent')} disabled={looking}>{looking ? 'Looking…' : 'Look up'}</button>
 	</div>
 
 	{#if candidates}
@@ -107,7 +121,18 @@
 				{/each}
 			</ul>
 		{:else}
-			<p class="note">MusicBrainz has nothing close. Add it there (Harmony imports from a Qobuz, Bandcamp or Spotify link), then look again.</p>
+			<p class="note">
+				Nothing {stage === 'as_sent' ? 'under these names' : 'at this stage'}.
+				{#if !nextStages.length}Add it to MusicBrainz (Harmony imports from a Qobuz, Bandcamp or Spotify link), then look again.{/if}
+			</p>
+		{/if}
+		{#if nextStages.length}
+			<div class="stages">
+				<span class="s">Search wider — one search each; other editions can have other tracks:</span>
+				{#each nextStages as s (s)}
+					<button class="btn btn-ghost" on:click={() => lookUp(s)} disabled={looking}>{STAGE_LABEL[s]}</button>
+				{/each}
+			</div>
 		{/if}
 	{/if}
 
@@ -151,6 +176,7 @@
 </div>
 
 <style>
+	.stages { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-top: 0.4rem; }
 	.fix { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; }
 	.line { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 	.cands, .plan { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }

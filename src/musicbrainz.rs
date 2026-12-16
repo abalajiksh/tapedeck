@@ -1207,8 +1207,12 @@ impl MusicBrainzClient {
     /// the release carries the name the source sent. Not cached: what it
     /// finds is written onto the listens, and a miss is marked on them.
     pub async fn search_releases(&self, album: &str, artist: &str) -> Result<Vec<ReleaseHit>> {
-        let query =
-            format!(r#"release:"{}" AND artist:"{}""#, lucene_phrase(album), lucene_phrase(artist));
+        let query = if artist.trim().is_empty() {
+            // Title alone: the Look up's last stage, asked for by a person.
+            format!(r#"release:"{}""#, lucene_phrase(album))
+        } else {
+            format!(r#"release:"{}" AND artist:"{}""#, lucene_phrase(album), lucene_phrase(artist))
+        };
         let url = format!(
             "{}/release?query={}&fmt=json&limit=10",
             self.config.api_base_url.trim_end_matches('/'),

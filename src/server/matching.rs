@@ -231,28 +231,68 @@ async fn dismiss_review(
     }
 }
 
+/// How widely a Look up searches (#163). Each stage is one MusicBrainz
+/// search, run only when asked for; nothing found is applied without a pick.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LookupStage {
+    /// The album and artist exactly as named.
+    #[default]
+    AsSent,
+    /// The album without its edition tail ("(Deluxe Version)",
+    /// "(Original Motion Picture Soundtrack)", "- Remastered 2011"): finds
+    /// other editions, which may have other tracks.
+    NoEdition,
+    /// The album under its first credited artist alone.
+    OneArtist,
+    /// The album title with no artist at all.
+    TitleOnly,
+}
+
+impl LookupStage {
+    const ALL: [LookupStage; 4] = [
+        LookupStage::AsSent,
+        LookupStage::NoEdition,
+        LookupStage::OneArtist,
+        LookupStage::TitleOnly,
+    ];
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct AlbumQuery {
     /// The album's artist as the Sanitiser lists it.
+    #[param(example = "Victorious Cast")]
     pub artist: String,
+    #[param(example = "Victorious: Music from the Hit TV Show")]
     pub album: String,
+    /// Which search to run: `as_sent` (the default), `no_edition`,
+    /// `one_artist` or `title_only`.
+    #[param(inline)]
+    pub stage: Option<LookupStage>,
 }
 
 /// Releases MusicBrainz offers for an album, best first.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ReleaseCandidates {
+    /// The stage these came from.
+    pub stage: LookupStage,
     pub candidates: Vec<ReviewCandidate>,
+    /// Stages that would search differently for these names, widest last.
+    /// A stage that would repeat this one's search is left out.
+    pub next_stages: Vec<LookupStage>,
 }
 
 // GET /api/v1/sanitize/release-candidates
 /// Look up an album's releases.
 ///
-/// Searches MusicBrainz for the album as named and, when that finds no
-/// release of that title, again without edition decoration ("(Deluxe
-/// Version)", "(Original Soundtrack)"). Each candidate carries what tells
-/// editions apart — date, country, format, track count — and a score for how
-/// well its title and credit fit. Nothing is written.
+/// One MusicBrainz search per call, at the `stage` asked for: the album as
+/// named (the default), then without its edition tail, then under its first
+/// credited artist alone, then by title only. A wider stage runs only when
+/// asked for, so other editions — which can have other tracks — are never
+/// offered unasked; each candidate says how it differs ("another edition",
+/// "credited to …"). Each carries what tells editions apart — date, country,
+/// format, track count — and a score. Nothing is written.
 #[utoipa::path(
     get,
     path = "/api/v1/sanitize/release-candidates",
@@ -270,25 +310,18 @@ async fn release_candidates(
     _user: AuthUser,
     Query(q): Query<AlbumQuery>,
 ) -> Response {
-    use crate::matcher::{credited, name_similarity, strip_decorations, SHOW};
+    use crate::matcher::{credited, key, name_similarity, strip_decorations, SHOW};
     if q.artist.trim().is_empty() || q.album.trim().is_empty() {
         return err(StatusCode::BAD_REQUEST, "artist and album are required");
     }
-    let mut hits = match state.mb_client.search_releases(&q.album, &q.artist).await {
+    let stage = q.stage.unwrap_or_default();
+    let core = strip_decorations(&q.album).0;
+    let (album, artist) = stage_search(stage, &q.album, &q.artist);
+    let next_stages = stages_after(stage, &q.album, &q.artist);
+    let hits = match state.mb_client.search_releases(&album, &artist).await {
         Ok(h) => h,
         Err(e) => return mb_unreachable(e),
     };
-    let core = strip_decorations(&q.album).0;
-    if !hits.iter().any(|h| name_similarity(&q.album, &h.title) >= 0.97) {
-        let primary = credited(&q.artist).into_iter().next().unwrap_or_else(|| q.artist.clone());
-        if let Ok(more) = state.mb_client.search_releases(&core, &primary).await {
-            for h in more {
-                if hits.iter().all(|x| x.id != h.id) {
-                    hits.push(h);
-                }
-            }
-        }
-    }
     let mut candidates: Vec<ReviewCandidate> = hits
         .into_iter()
         .map(|h| {
@@ -298,7 +331,9 @@ async fn release_candidates(
                 .map(|a| name_similarity(a, &h.artist))
                 .fold(name_similarity(&q.artist, &h.artist), f64::max);
             let mut why = Vec::new();
-            if title < 0.97 {
+            if key(&q.album) != key(&h.title) && key(&core) == key(&strip_decorations(&h.title).0) {
+                why.push("another edition".to_string());
+            } else if title < 0.97 {
                 why.push("title differs".to_string());
             }
             if artist < 0.8 {
@@ -319,11 +354,67 @@ async fn release_candidates(
                 why,
             }
         })
-        .filter(|c| c.score >= SHOW)
+        .filter(|c| c.score >= SHOW || stage != LookupStage::AsSent)
         .collect();
     candidates.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
     candidates.truncate(12);
-    Json(ReleaseCandidates { candidates }).into_response()
+    Json(ReleaseCandidates { stage, candidates, next_stages }).into_response()
+}
+
+/// The album and artist one stage searches for.
+fn stage_search(stage: LookupStage, album: &str, artist: &str) -> (String, String) {
+    use crate::matcher::{credited, strip_decorations};
+    match stage {
+        LookupStage::AsSent => (album.into(), artist.into()),
+        LookupStage::NoEdition => (strip_decorations(album).0, artist.into()),
+        LookupStage::OneArtist => {
+            (album.into(), credited(artist).into_iter().next().unwrap_or_else(|| artist.into()))
+        }
+        LookupStage::TitleOnly => (album.into(), String::new()),
+    }
+}
+
+/// The wider stages still worth offering after `stage`: one whose search
+/// would repeat an earlier one (no edition tail to drop, a single credited
+/// artist) is left out.
+fn stages_after(stage: LookupStage, album: &str, artist: &str) -> Vec<LookupStage> {
+    use crate::matcher::key;
+    let k = |s| {
+        let (a, b) = stage_search(s, album, artist);
+        (key(&a), key(&b))
+    };
+    let mut seen: Vec<(String, String)> =
+        LookupStage::ALL.into_iter().take_while(|s| *s != stage).map(k).collect();
+    seen.push(k(stage));
+    LookupStage::ALL
+        .into_iter()
+        .skip_while(|s| *s != stage)
+        .skip(1)
+        .filter(|s| {
+            let x = k(*s);
+            let new = !seen.contains(&x);
+            seen.push(x);
+            new
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod stage_tests {
+    use super::*;
+
+    #[test]
+    fn each_stage_searches_once_and_repeats_are_left_out() {
+        use LookupStage::*;
+        let (a, b) = ("Planet Pit (Deluxe Version)", "Pitbull feat. Ne-Yo");
+        assert_eq!(stages_after(AsSent, a, b), vec![NoEdition, OneArtist, TitleOnly]);
+        assert_eq!(stage_search(NoEdition, a, b).0, "Planet Pit");
+        assert_eq!(stage_search(OneArtist, a, b).1, "Pitbull");
+        assert_eq!(stage_search(TitleOnly, a, b).1, "");
+        // No tail to drop and one artist: only the title-only stage is new.
+        assert_eq!(stages_after(AsSent, "Abbey Road", "The Beatles"), vec![TitleOnly]);
+        assert_eq!(stages_after(TitleOnly, a, b), Vec::<LookupStage>::new());
+    }
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
