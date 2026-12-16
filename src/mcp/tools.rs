@@ -304,7 +304,8 @@ before it, gear, and fixable metadata, plus up to five template headlines. Every
 carries its population (`population`, `k`, `n`, `coverage`); a statistic whose minimum sample \
 is not met is `suppressed` with a `reason` — say so rather than guess. Genre statistics are \
 artist-level, not track-level. Skips are counted apart and say nothing about why. `ready` \
-is false for a sitting that has not settled yet.",
+is false for a sitting that has not settled yet. The person can open it in Tapedeck at \
+`/session/<session_id>`.",
             scope: scopes::LISTENING_READ,
             read_only: true,
             schema: obj(vec![("session_id", int_arg("The session's id"))], &["session_id"]),

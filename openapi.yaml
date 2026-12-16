@@ -18801,6 +18801,7 @@ components:
       - end_local
       - label_feature
       - label_value
+      - label
       - n
       - share_of_session
       properties:
@@ -18826,6 +18827,10 @@ components:
         label_value:
           type: string
           example: tam
+        label:
+          type: string
+          description: What to call it on screen ("Tamil").
+          example: Tamil
         n:
           type: integer
           format: int32

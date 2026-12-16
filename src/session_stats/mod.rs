@@ -303,6 +303,9 @@ pub struct Chapter {
     pub label_feature: String,
     #[schema(example = "tam")]
     pub label_value: String,
+    /// What to call it on screen ("Tamil").
+    #[schema(example = "Tamil")]
+    pub label: String,
     pub n: u32,
     pub share_of_session: f64,
 }
@@ -708,10 +711,11 @@ pub fn compute(ctx: &SessionCtx) -> Computed {
     } else {
         Stat::of((play as f64 / wall as f64).clamp(0.0, 1.0), d_pop, with_d.len(), n)
     };
-    let tracks_per_hour = if wall > 0 {
+    // Under ten minutes a rate per hour is noise ("3,724 an hour").
+    let tracks_per_hour = if wall >= 600 {
         Stat::of(n as f64 / (wall as f64 / 3600.0), "listens", n, n)
     } else {
-        Stat::none("listens", n, n, "no wall time")
+        Stat::none("listens", n, n, "shorter than ten minutes")
     };
     let mut gaps = Vec::new();
     let mut negative = 0u32;
@@ -1423,6 +1427,11 @@ fn chapters(ls: &[Listen], tz: chrono_tz::Tz) -> Vec<Chapter> {
                 start_local: local_str(tz, ls[i].ts),
                 end_local: local_str(tz, ls[end].ts + ls[end].duration.unwrap_or(0)),
                 label_feature: feature.into(),
+                label: if feature == "language" {
+                    crate::language::iso_to_display(&v)
+                } else {
+                    v.clone()
+                },
                 label_value: v,
                 n: len as u32,
                 share_of_session: round(len as f64 / n as f64),

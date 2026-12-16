@@ -435,9 +435,23 @@ impl Database {
         .bind(ss::STATS_VERSION)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.and_then(|(s, computed_at, started_at)| {
-            Some(StoredStats { stats: serde_json::from_str(&s).ok()?, computed_at, started_at })
-        }))
+        let Some((raw, computed_at, started_at)) = row else { return Ok(None) };
+        match serde_json::from_str::<SessionStats>(&raw) {
+            Ok(stats) => Ok(Some(StoredStats { stats, computed_at, started_at })),
+            Err(e) => {
+                // A shape this build cannot read: due again, so the worker
+                // writes it afresh rather than the page waiting forever.
+                warn!("📐 Statistics for session {session_id} are unreadable ({e}); recomputing");
+                sqlx::query(&crate::sql!(
+                    "UPDATE session_stats SET stats_version = 0 WHERE session_id = ? AND user_id = ?"
+                ))
+                .bind(session_id)
+                .bind(user_id)
+                .execute(&self.pool)
+                .await?;
+                Ok(None)
+            }
+        }
     }
 
     /// The hygiene flags on one sitting, open ones first.

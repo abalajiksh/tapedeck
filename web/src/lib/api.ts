@@ -2472,6 +2472,82 @@ export interface Session {
 	clients: string | null;
 }
 
+/** One statistic and what it is computed over. */
+export interface Stat {
+	value: number | null;
+	population: string;
+	k: number;
+	n: number;
+	coverage: number;
+	suppressed: boolean;
+	reason: string | null;
+}
+export interface Headline { id: string; text: string; params: Record<string, unknown> }
+export interface SessionChapter {
+	start_idx: number; end_idx: number; start_local: string; end_local: string;
+	label_feature: string; label_value: string; label: string; n: number; share_of_session: number;
+}
+export interface SessionLift { feature: string; value: string; count: number; k: number; lift_a: number; lift_w: number | null }
+export interface SessionStats {
+	version: number;
+	n: number;
+	joint: boolean;
+	mode: 'loop' | 'album' | 'artist' | 'mix' | null;
+	shape: {
+		wall_time_s: number; play_time_s: Stat; continuity: Stat; tracks_per_hour: Stat;
+		gap_p50_s: Stat; gap_p90_s: Stat; gap_max_s: Stat; long_gaps: number; gap_negative_count: number;
+		longest_run_s: Stat; start_local: string; end_local: string; crosses_midnight: boolean; hour_typicality: Stat;
+	};
+	attention: {
+		unique_track_ratio: Stat;
+		anchor: { title: string; artist: string; count: number; positions: number[]; local_times: string[];
+			return_intervals_s: number[]; is_opener: boolean; is_closer: boolean } | null;
+		repeat_tracks: { title: string; artist: string; count: number }[];
+		max_artist_run: { artist: string; length: number } | null;
+		album_mode_share: Stat; album_mode: string | null; album_release: string | null;
+		skip_count: number; skip_rate: Stat; skip_rate_lift: Stat; early_skip_share: Stat;
+		skip_front_load: Stat; mean_completion: Stat;
+	};
+	flow: {
+		entropy: { feature: string; entropy: Stat; effective: Stat; evenness: Stat }[];
+		lang_switch_rate: Stat; decade_switch_rate: Stat; mean_year_jump: Stat;
+		walk: { path_length: Stat; displacement: Stat; wander_ratio: Stat; radius_gyration: Stat; centroid_shift_a: Stat };
+		chapters: SessionChapter[];
+		arc: { jsd: Stat; feature: string | null; first_label: string | null; last_label: string | null; lift: number | null };
+	};
+	contrast: {
+		lifts: SessionLift[];
+		absences: { feature: string; value: string; rank: number; expected: number }[];
+		divergence: { feature: string; jsd: Stat }[];
+		typicality_a: Stat; first_listen_share: Stat; new_artist_share: Stat; deep_cut_index: Stat; canon_overlap: Stat;
+		rediscoveries: { title: string; artist: string; dormant_days: number }[];
+		loves_in_session: number;
+		nearest: { session_id: number; similarity: number }[];
+	};
+	fidelity: {
+		chains: { chain_id: number | null; chain_variant_id: number | null; play_time_s: number; listens: number }[];
+		source_switches: number;
+		format_mix: { codec: string | null; bit_depth: number | null; sample_rate: number | null; listens: number }[];
+		lossless_share: Stat; transcoded_count: number; transcode_reasons: { reason: string; listens: number }[];
+		quality_mean: Stat;
+	};
+	hygiene: { mbid_coverage: Stat; isrc_coverage: Stat; flags: { kind: string; subject: Record<string, unknown> }[] };
+	headlines: Headline[];
+}
+export interface SessionStatsResponse {
+	session_id: number;
+	ready: boolean;
+	computed_at: number | null;
+	stats: SessionStats | null;
+	headlines: Headline[];
+	badge: Headline | null;
+	standing: {
+		typicality_pct: number | null; rank_length_year: number | null; year: number | null;
+		rank_length_pct: number | null; rank_tracks_year: number | null; sessions_in_year: number | null;
+	};
+	hygiene: { kind: string; subject: Record<string, unknown>; resolved_at: number | null }[];
+}
+
 /** What one session gap makes of a history. */
 export interface GapShape {
 	gap_seconds: number;
@@ -4783,6 +4859,10 @@ class TapedeckAPI {
 	}
 	async getSession(id: number): Promise<{ session: Session; scrobbles: Scrobble[] }> {
 		return this.get(`/api/v1/sessions/${id}`);
+	}
+	/** A sitting's statistics; `ready` is false until it has settled. */
+	async getSessionStats(id: number): Promise<SessionStatsResponse> {
+		return this.get(`/api/v1/sessions/${id}/stats`);
 	}
 	/** Two or more ids; the earliest survives and absorbs the rest — and any
 	 *  session lying between them, since a session is contiguous. Remembered

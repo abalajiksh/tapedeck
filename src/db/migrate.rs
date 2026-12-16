@@ -1982,6 +1982,19 @@ impl Database {
                 .await;
         }
 
+        // v0.139.0: which `sessions.updated_at` a sitting's statistics were
+        // computed from. For a database that made `session_stats` on a build
+        // of this branch before the column existed; 0 makes every row due,
+        // which is right: they were computed by an older shape.
+        if !has_column(&self.pool, "session_stats", "session_updated_at").await {
+            info!("⚙️ Migrating: adding session_stats.session_updated_at...");
+            let _ = sqlx::query(
+                "ALTER TABLE session_stats ADD COLUMN session_updated_at INTEGER NOT NULL DEFAULT 0",
+            )
+            .execute(&self.pool)
+            .await;
+        }
+
         Ok(())
     }
 }
