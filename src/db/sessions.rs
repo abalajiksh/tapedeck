@@ -594,6 +594,12 @@ impl Database {
 
         let now = Self::now_secs();
         let mut touched: HashSet<i64> = HashSet::new();
+        // The touched sittings this write certainly changed: created, renamed
+        // into, absorbing or absorbed, gaining or losing a listen. The rest of
+        // `touched` is recomputed in case a delete emptied it, and keeps its
+        // `updated_at` unless an aggregate moved — or a regroup that changes
+        // nothing would make every sitting's statistics stale.
+        let mut changed: HashSet<i64> = HashSet::new();
         let (mut cleared, mut moved) = (0usize, 0usize);
 
         for plan in &plans {
@@ -632,6 +638,7 @@ impl Database {
                     }
                 };
                 touched.insert(sid);
+                changed.insert(sid);
                 // A sitting that lost to the elder hands over its name and notes
                 // where the survivor has none — what a merge by hand did.
                 for a in &g.absorbs {
@@ -650,9 +657,11 @@ impl Database {
                     .execute(&mut *tx)
                     .await?;
                     touched.insert(*a);
+                    changed.insert(*a);
                 }
                 for chunk in g.moving.chunks(SESSION_LINK_CHUNK) {
                     touched.extend(chunk.iter().filter_map(|(_, from)| *from));
+                    changed.extend(chunk.iter().filter_map(|(_, from)| *from));
                     let placeholders = vec!["?"; chunk.len()].join(",");
                     // `+user_id`: see `rebuild_sessions`' history in #87 — without
                     // it SQLite answers the ownership check from the time index
@@ -697,7 +706,8 @@ impl Database {
             .fetch_all(&mut *tx)
             .await?;
             if !skipped_in.is_empty() {
-                touched.extend(skipped_in);
+                touched.extend(skipped_in.iter().copied());
+                changed.extend(skipped_in);
                 sqlx::query(&crate::sql!(
                     "UPDATE scrobbles SET session_id = NULL
                       WHERE user_id = ? AND skipped = TRUE AND session_id IS NOT NULL
@@ -749,7 +759,7 @@ impl Database {
         }
 
         for sid in &touched {
-            Self::recompute_session_on(&mut tx, *sid).await?;
+            Self::recompute_session_on(&mut tx, *sid, changed.contains(sid)).await?;
         }
 
         // Compare-and-delete: a mark whose counter moved since it was read

@@ -75,10 +75,66 @@ struct Beat {
     rate_limit_note: Option<String>,
 }
 
+// The bookkeeping lives on `Beat`, taking `now`, so a test can drive its own
+// beats: the registry is process-wide, and lyrics, enrichment and Deezer tests
+// record into it from other threads (v0.139.0 failed on arm64 that way).
 impl Beat {
     fn prune(&mut self, now: i64) {
         while self.events.front().is_some_and(|(t, _)| now - *t > WINDOW_SECS) {
             self.events.pop_front();
+        }
+    }
+
+    fn tick(&mut self, now: i64, took: Duration) {
+        self.last_tick = Some(now);
+        self.last_tick_ms = took.as_millis() as u64;
+        self.ticks += 1;
+    }
+
+    fn event(&mut self, now: i64, hit: bool) {
+        self.prune(now);
+        if self.events.len() >= MAX_EVENTS {
+            self.events.pop_front();
+        }
+        self.events.push_back((now, hit));
+    }
+
+    fn error(&mut self, now: i64, msg: &str) {
+        self.last_error = Some((now, msg.chars().take(500).collect()));
+    }
+
+    fn rate_limited(&mut self, now: i64, note: String, wait: Option<u64>) {
+        self.rate_limited_at = Some(now);
+        self.rate_limited_until = Some(now + wait.map_or(RATE_LIMIT_SHOWN_SECS, |s| s as i64));
+        self.rate_limit_note = Some(note);
+    }
+
+    fn heartbeat(
+        &mut self,
+        w: Worker,
+        now: i64,
+        queue: Option<i64>,
+        queue_counted_at: Option<i64>,
+    ) -> Heartbeat {
+        self.prune(now);
+        let hits = self.events.iter().filter(|(_, h)| *h).count() as u32;
+        Heartbeat {
+            worker: w.key(),
+            label: w.label(),
+            last_tick: self.last_tick,
+            last_tick_ms: self.last_tick_ms,
+            ticks: self.ticks,
+            queue,
+            queue_counted_at,
+            hits_hour: hits,
+            misses_hour: self.events.len() as u32 - hits,
+            last_error: self.last_error.as_ref().map(|(_, m)| m.clone()),
+            last_error_at: self.last_error.as_ref().map(|(at, _)| *at),
+            rate_limited: self.rate_limited_until.is_some_and(|u| u > now),
+            rate_limited_at: self.rate_limited_at,
+            rate_limited_until: self.rate_limited_until,
+            rate_limit_note: self.rate_limit_note.clone(),
+            off: None,
         }
     }
 }
@@ -109,21 +165,11 @@ fn with<R>(w: Worker, f: impl FnOnce(&mut Beat, i64) -> R) -> R {
 
 /// The worker's pass ran, and took this long.
 pub fn tick(w: Worker, took: Duration) {
-    with(w, |b, now| {
-        b.last_tick = Some(now);
-        b.last_tick_ms = took.as_millis() as u64;
-        b.ticks += 1;
-    });
+    with(w, |b, now| b.tick(now, took));
 }
 
 fn event(w: Worker, hit: bool) {
-    with(w, |b, now| {
-        b.prune(now);
-        if b.events.len() >= MAX_EVENTS {
-            b.events.pop_front();
-        }
-        b.events.push_back((now, hit));
-    });
+    with(w, |b, now| b.event(now, hit));
 }
 
 /// The service had what was asked for.
@@ -139,17 +185,13 @@ pub fn miss(w: Worker) {
 /// The service could not be asked, or did not answer. Kept once, verbatim.
 pub fn error(w: Worker, msg: impl Into<String>) {
     let msg: String = msg.into();
-    with(w, |b, now| b.last_error = Some((now, msg.chars().take(500).collect())));
+    with(w, |b, now| b.error(now, &msg));
 }
 
 /// The service asked us to slow down: `wait` when it said for how long.
 pub fn rate_limited(w: Worker, note: impl Into<String>, wait: Option<u64>) {
     let note = note.into();
-    with(w, |b, now| {
-        b.rate_limited_at = Some(now);
-        b.rate_limited_until = Some(now + wait.map_or(RATE_LIMIT_SHOWN_SECS, |s| s as i64));
-        b.rate_limit_note = Some(note);
-    });
+    with(w, |b, now| b.rate_limited(now, note, wait));
 }
 
 /// One worker, as the Operations page shows it. Times are Unix seconds.
@@ -192,27 +234,7 @@ pub fn snapshot() -> Vec<Heartbeat> {
     Worker::ALL
         .iter()
         .map(|&w| {
-            let b = &mut beats[w.index()];
-            b.prune(t);
-            let hits = b.events.iter().filter(|(_, h)| *h).count() as u32;
-            Heartbeat {
-                worker: w.key(),
-                label: w.label(),
-                last_tick: b.last_tick,
-                last_tick_ms: b.last_tick_ms,
-                ticks: b.ticks,
-                queue: queues.and_then(|(_, q)| q[w.index()]),
-                queue_counted_at: counted_at,
-                hits_hour: hits,
-                misses_hour: b.events.len() as u32 - hits,
-                last_error: b.last_error.as_ref().map(|(_, m)| m.clone()),
-                last_error_at: b.last_error.as_ref().map(|(at, _)| *at),
-                rate_limited: b.rate_limited_until.is_some_and(|u| u > t),
-                rate_limited_at: b.rate_limited_at,
-                rate_limited_until: b.rate_limited_until,
-                rate_limit_note: b.rate_limit_note.clone(),
-                off: None,
-            }
+            beats[w.index()].heartbeat(w, t, queues.and_then(|(_, q)| q[w.index()]), counted_at)
         })
         .collect()
 }
@@ -252,29 +274,54 @@ pub async fn recount(db: &crate::db::Database) {
 mod tests {
     use super::*;
 
-    // One test touches the registry, because it is process-wide.
+    // Never the process-wide registry: lyrics, enrichment and Deezer tests
+    // record into it from other threads, so its counts are not this test's.
+    // The v0.139.0 arm64 run read a lyrics test's hit as `hits_hour = 1`.
     #[test]
     fn the_hour_counts_answers_and_a_wait_is_shown_until_it_ends() {
-        tick(Worker::Artwork, Duration::from_millis(1234));
-        hit(Worker::Artwork);
-        hit(Worker::Artwork);
-        miss(Worker::Artwork);
-        error(Worker::Artwork, "Deezer returned 500");
-        rate_limited(Worker::Artwork, "Deezer quota", Some(30));
-        let s = snapshot();
-        let art = s.iter().find(|h| h.worker == "artwork").unwrap();
-        assert_eq!(art.last_tick_ms, 1234);
-        assert!(art.ticks >= 1);
-        assert!(art.hits_hour >= 2 && art.misses_hour >= 1);
-        assert_eq!(art.last_error.as_deref(), Some("Deezer returned 500"));
-        assert!(art.rate_limited);
-        assert_eq!(art.rate_limited_until.unwrap() - art.rate_limited_at.unwrap(), 30);
-        let lyr = s.iter().find(|h| h.worker == "lyrics").unwrap();
-        assert!(!lyr.rate_limited);
+        let now = 1_800_000_000;
+        let mut art = Beat::default();
+        art.tick(now, Duration::from_millis(1234));
+        art.event(now, true);
+        art.event(now, true);
+        art.event(now, false);
+        art.error(now, "Deezer returned 500");
+        art.rate_limited(now, "Deezer quota".into(), Some(30));
+        let h = art.heartbeat(Worker::Artwork, now, Some(7), Some(now));
+        assert_eq!((h.worker, h.last_tick_ms, h.ticks), ("artwork", 1234, 1));
+        assert_eq!((h.hits_hour, h.misses_hour), (2, 1));
+        assert_eq!(h.last_error.as_deref(), Some("Deezer returned 500"));
+        assert_eq!(h.queue, Some(7));
+        assert!(h.rate_limited);
+        assert_eq!(h.rate_limited_until.unwrap() - h.rate_limited_at.unwrap(), 30);
 
-        // An hour-old answer leaves the window.
-        with(Worker::Lyrics, |b, now| b.events.push_back((now - WINDOW_SECS - 1, true)));
-        let lyr = snapshot().into_iter().find(|h| h.worker == "lyrics").unwrap();
-        assert_eq!(lyr.hits_hour, 0);
+        // The wait ends when it said it would.
+        assert!(!art.heartbeat(Worker::Artwork, now + 30, None, None).rate_limited);
+        // A slow-down with no wait named is shown for the default stretch.
+        let mut lyr = Beat::default();
+        lyr.rate_limited(now, "LRCLIB 429".into(), None);
+        assert!(
+            lyr.heartbeat(Worker::Lyrics, now + RATE_LIMIT_SHOWN_SECS - 1, None, None).rate_limited
+        );
+        assert!(
+            !lyr.heartbeat(Worker::Lyrics, now + RATE_LIMIT_SHOWN_SECS, None, None).rate_limited
+        );
+
+        // An hour-old answer leaves the window; one exactly an hour old stays.
+        let mut mb = Beat::default();
+        mb.event(now - WINDOW_SECS - 1, true);
+        mb.event(now - WINDOW_SECS, false);
+        let h = mb.heartbeat(Worker::MusicBrainz, now, None, None);
+        assert_eq!((h.hits_hour, h.misses_hour), (0, 1));
+    }
+
+    // The public functions reach the right worker's beat. Only `ticks`, which
+    // nothing but the engine's backfill round writes, so no other test races it.
+    #[test]
+    fn the_registry_records_per_worker() {
+        let before = snapshot().into_iter().find(|h| h.worker == "artwork").unwrap().ticks;
+        tick(Worker::Artwork, Duration::from_millis(5));
+        let after = snapshot().into_iter().find(|h| h.worker == "artwork").unwrap().ticks;
+        assert!(after > before);
     }
 }

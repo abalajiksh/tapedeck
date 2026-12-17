@@ -444,12 +444,20 @@ impl Database {
     /// is what makes merge and split self-cleaning.
     pub async fn recompute_session(&self, session_id: i64) -> Result<bool, sqlx::Error> {
         let mut conn = self.pool.acquire().await?;
-        Self::recompute_session_on(&mut conn, session_id).await
+        Self::recompute_session_on(&mut conn, session_id, true).await
     }
     /// `recompute_session`, inside a transaction the caller already holds.
+    ///
+    /// `changed` says the caller knows the sitting changed (listens moved in or
+    /// out, it was created or absorbed another), so `updated_at` moves whatever
+    /// the aggregates say. Without it, `updated_at` moves only when an
+    /// aggregate does: a regroup that recomputes every sitting of a history and
+    /// changes none of them must not send them all back to the statistics
+    /// worker.
     pub(super) async fn recompute_session_on(
         conn: &mut <Db as sqlx::Database>::Connection,
         session_id: i64,
+        changed: bool,
     ) -> Result<bool, sqlx::Error> {
         let agg: Option<(i64, Option<i64>, Option<i64>, Option<i64>, Option<f64>)> =
             sqlx::query_as(&crate::sql!(
@@ -488,6 +496,36 @@ impl Database {
         let clients = (!clients.is_empty())
             .then(|| clients.into_iter().map(|(c, _)| c).take(6).collect::<Vec<_>>().join("; "));
 
+        let started = started.unwrap_or(0);
+        let total = total.unwrap_or(0);
+        if !changed {
+            type Stored = (i64, Option<i64>, i64, i64, Option<f64>, Option<String>);
+            let stored: Option<Stored> = sqlx::query_as(&crate::sql!(
+                "SELECT started_at, ended_at, COALESCE(track_count, 0), COALESCE(total_duration, 0),
+                        avg_quality_score, clients
+                   FROM sessions WHERE id = ?"
+            ))
+            .bind(session_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+            // The average goes through a REAL column and back: equal to within
+            // rounding is equal.
+            let same_avg = |a: Option<f64>, b: Option<f64>| match (a, b) {
+                (Some(a), Some(b)) => (a - b).abs() < 1e-9,
+                (a, b) => a.is_none() && b.is_none(),
+            };
+            if stored.as_ref().is_some_and(|(s, e, n, t, a, c)| {
+                *s == started
+                    && *e == ended
+                    && *n == count
+                    && *t == total
+                    && same_avg(*a, avg)
+                    && *c == clients
+            }) {
+                return Ok(true);
+            }
+        }
+
         // `updated_at` always moves forward, by a second at least: the
         // statistics worker (`db::session_stats`) compares it for equality to
         // tell a changed sitting, and two recomputes within one second must
@@ -500,10 +538,10 @@ impl Database {
                     clients = ?
              WHERE id = ?"
         ))
-        .bind(started.unwrap_or(0))
+        .bind(started)
         .bind(ended)
         .bind(count)
-        .bind(total.unwrap_or(0))
+        .bind(total)
         .bind(avg)
         .bind(now)
         .bind(now)
