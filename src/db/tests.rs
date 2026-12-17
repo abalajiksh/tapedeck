@@ -16445,3 +16445,137 @@ async fn kinds_of_session_are_found_and_the_overview_reads_them() {
     assert_eq!(theirs.sessions, 0);
     assert!(theirs.kinds.is_empty());
 }
+
+/// #173: the Statistics additions. The previous period is counted as the
+/// current one is (and as the page's cards are); rising and falling need five
+/// plays in one period; skips count nowhere; the shortest track leaves out
+/// anything under 30 s; a genre knows its artists; and the tracks behind a
+/// top artist or album add up to that row's plays.
+#[tokio::test]
+async fn statistics_compare_trends_genres_and_drill_downs() {
+    use crate::db::stats_detail::ArtistTrend;
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let now = chrono::Utc::now().timestamp();
+    let day = 86_400;
+    let mut n = 0u64;
+    #[allow(clippy::too_many_arguments)]
+    async fn put(
+        db: &Database,
+        uid: i64,
+        n: &mut u64,
+        title: &str,
+        artist: &str,
+        ts: i64,
+        dur: Option<u64>,
+        skipped: bool,
+        genres: Option<&str>,
+    ) {
+        *n += 1;
+        let mut p = play(title, artist, ts as u64);
+        p.source_id = format!("s-{n}");
+        p.album = Some(format!("{artist} Album"));
+        p.duration = dur;
+        let how = crate::models::ListenDisposition { skipped, ..Default::default() };
+        db.save_scrobble(uid, &p, None, None, None, None, None, None, None, how).await.unwrap();
+        if let Some(g) = genres {
+            sqlx::query("UPDATE scrobbles SET genres = ? WHERE source_id = ?")
+                .bind(g)
+                .bind(&p.source_id)
+                .execute(&db.pool)
+                .await
+                .unwrap();
+        }
+    }
+    // An hour apart: the same track minutes apart is one listen (dedup).
+    let this = |i: i64| now - day - i * 3_600;
+    let prev = |i: i64| now - 9 * day - i * 3_600;
+    for i in 0..6 {
+        let dur = [Some(200), Some(600), Some(20), None, Some(200), Some(45)][i as usize];
+        put(
+            &db,
+            uid,
+            &mut n,
+            &format!("A{}", i % 3),
+            "Alpha",
+            this(i),
+            dur,
+            false,
+            Some(r#"["rock"]"#),
+        )
+        .await;
+    }
+    put(&db, uid, &mut n, "A0", "Alpha", prev(0), Some(200), false, None).await;
+    put(&db, uid, &mut n, "B0", "Bravo", this(10), Some(200), false, None).await;
+    for i in 0..3 {
+        // Skips: never counted, never the longest.
+        put(&db, uid, &mut n, "B9", "Bravo", this(20 + i), Some(900), true, Some(r#"["rock"]"#))
+            .await;
+    }
+    for i in 0..6 {
+        put(&db, uid, &mut n, "B0", "Bravo", prev(10 + i), Some(200), false, None).await;
+    }
+    put(&db, uid, &mut n, "C0", "Charlie", this(30), Some(200), false, None).await;
+    put(&db, uid, &mut n, "C0", "Charlie", this(31), Some(200), false, None).await;
+    put(&db, uid, &mut n, "C0", "Charlie", prev(30), Some(200), false, None).await;
+    for i in 0..5 {
+        put(
+            &db,
+            uid,
+            &mut n,
+            "D0",
+            "Delta",
+            this(40 + i),
+            Some(200),
+            false,
+            Some(r#"["rock","pop"]"#),
+        )
+        .await;
+    }
+
+    let since = now - 7 * day;
+    let before = since - 7 * day;
+    let current = db.window_totals(uid, Some(since), None).await.unwrap();
+    let ranged = db.get_ranged_stats(uid, Some(since), false).await.unwrap();
+    assert_eq!(
+        (current.plays, current.artists, current.albums, current.tracks),
+        (ranged.totals.plays, ranged.totals.artists, ranged.totals.albums, ranged.totals.tracks),
+        "the same population as the page's cards"
+    );
+    assert_eq!(current.plays, 6 + 1 + 2 + 5);
+    let previous = db.window_totals(uid, Some(before), Some(since)).await.unwrap();
+    assert_eq!((previous.plays, previous.artists), (1 + 6 + 1, 3));
+
+    let (rising, falling) = db.artist_trends(uid, before, since).await.unwrap();
+    let t = |name: &str, current, previous, change_pct| ArtistTrend {
+        name: name.into(),
+        current,
+        previous,
+        change_pct,
+    };
+    assert_eq!(rising, [t("Alpha", 6, 1, Some(500)), t("Delta", 5, 0, None)]);
+    assert_eq!(falling, [t("Bravo", 1, 6, Some(-83))], "Charlie is under the floor");
+
+    let (longest, shortest) = db.track_lengths(uid, Some(since)).await.unwrap();
+    assert_eq!(longest.map(|l| (l.title, l.seconds)), Some(("A1".into(), 600)));
+    assert_eq!(shortest.map(|l| (l.title, l.seconds)), Some(("A2".into(), 45)), "20 s is left out");
+
+    let genres = db.genre_details(uid, Some(since), 30).await.unwrap();
+    let g: Vec<_> = genres.iter().map(|g| (g.name.as_str(), g.mentions, g.artists)).collect();
+    assert_eq!(g, [("rock", 11, 2), ("pop", 5, 1)], "skipped listens carry no mentions");
+    let artists = db.genre_artists(uid, "ROCK", Some(since)).await.unwrap();
+    let a: Vec<_> = artists.iter().map(|a| (a.name.as_str(), a.plays)).collect();
+    assert_eq!(a, [("Alpha", 6), ("Delta", 5)]);
+
+    let top = ranged.top_artists.iter().find(|a| a.name == "Alpha").unwrap().plays;
+    let tracks = db.artist_period_tracks(uid, "alpha", Some(since)).await.unwrap();
+    assert_eq!(tracks.iter().map(|t| t.plays).sum::<i64>(), top);
+    assert_eq!(tracks.len(), 3);
+    let album = ranged.top_albums.iter().find(|a| a.name == "Bravo Album").unwrap();
+    let tracks =
+        db.album_period_tracks(uid, &album.name, &album.artist, Some(since)).await.unwrap();
+    assert_eq!(tracks.iter().map(|t| t.plays).sum::<i64>(), album.plays);
+    assert_eq!(album.plays, 1, "the skips are not tracks of it");
+    let all = db.artist_period_tracks(uid, "Bravo", None).await.unwrap();
+    assert_eq!(all.iter().map(|t| t.plays).sum::<i64>(), 7, "all time: 1 + 6, no skips");
+}

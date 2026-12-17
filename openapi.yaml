@@ -9712,6 +9712,184 @@ paths:
       - sessionCookie: []
       - apiToken:
         - write
+  /api/v1/stats/compare:
+    get:
+      tags:
+      - Statistics
+      summary: The range against the equal period before it.
+      description: |-
+        Scope: `read` *(since v0.140)*. The headline counts for both (defined as
+        `/api/v1/stats` defines them, so a change compares like with like), the
+        longest and shortest track, and artists rising and falling. Skips are
+        never counted.
+      operationId: stats_compare
+      parameters:
+      - name: range
+        in: query
+        description: |-
+          As `/api/v1/stats`: `today`, `d7` (or `week`), `month` (or `last30`),
+          `year`, or `all`, the default.
+        required: false
+        schema:
+          type: string
+          default: all
+          example: today
+          pattern: ^(today|d7|week|month|last30|year|all)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsCompare'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/genres:
+    get:
+      tags:
+      - Statistics
+      summary: Genres with how many artists each covers.
+      description: |-
+        Scope: `read` *(since v0.140)*. The 30 most-mentioned genres in the range.
+        One listen carries several tags, so the percentages are shares of tag
+        mentions, never of plays.
+      operationId: stats_genres
+      parameters:
+      - name: range
+        in: query
+        description: |-
+          As `/api/v1/stats`: `today`, `d7` (or `week`), `month` (or `last30`),
+          `year`, or `all`, the default.
+        required: false
+        schema:
+          type: string
+          default: all
+          example: today
+          pattern: ^(today|d7|week|month|last30|year|all)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenreDetails'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/genre-artists:
+    get:
+      tags:
+      - Statistics
+      summary: The artists behind one genre.
+      description: |-
+        Scope: `read` *(since v0.140)*. Everyone credited on the listens in the
+        range that carry the genre, most played first, at most 200.
+      operationId: stats_genre_artists
+      parameters:
+      - name: genre
+        in: query
+        description: The genre, as `/api/v1/stats/genres` names it (any case).
+        required: true
+        schema:
+          type: string
+          example: vocal jazz
+      - name: range
+        in: query
+        required: false
+        schema:
+          type: string
+          default: all
+          example: today
+          pattern: ^(today|d7|week|month|last30|year|all)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenreArtists'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/tracks:
+    get:
+      tags:
+      - Statistics
+      summary: The tracks behind one top artist or album, in the range.
+      description: |-
+        Scope: `read` *(since v0.140)*. Give `artist`, or `album` with
+        `album_artist`; anything else is a 400. Counted as Top Artists and Top
+        Albums count, so the plays add up to the row that was opened.
+      operationId: stats_tracks
+      parameters:
+      - name: artist
+        in: query
+        description: 'An artist (any of its names): the tracks crediting them.'
+        required: false
+        schema:
+          type: string
+          example: Nina Simone
+      - name: album
+        in: query
+        description: 'An album, with `album_artist`: its tracks.'
+        required: false
+        schema:
+          type: string
+          example: I Put a Spell on You
+      - name: album_artist
+        in: query
+        description: Who the album is filed under, as Top Albums gives it.
+        required: false
+        schema:
+          type: string
+          example: Nina Simone
+      - name: range
+        in: query
+        required: false
+        schema:
+          type: string
+          default: all
+          example: today
+          pattern: ^(today|d7|week|month|last30|year|all)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PeriodTracks'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
   /api/v1/sanitize/match-reviews:
     get:
       tags:
@@ -18047,6 +18225,34 @@ components:
           format: int32
           example: 245
           minimum: 0
+    ArtistTrend:
+      type: object
+      description: An artist's plays in the period and in the one before.
+      required:
+      - name
+      - current
+      - previous
+      properties:
+        name:
+          type: string
+          example: Nina Simone
+        current:
+          type: integer
+          format: int64
+          example: 1
+        previous:
+          type: integer
+          format: int64
+          example: 12
+        change_pct:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            Whole percent against `previous`; absent when there was nothing
+            before (new in this period).
+          example: 42
     ArtworkCoverage:
       type: object
       description: |-
@@ -22770,6 +22976,16 @@ components:
           type: integer
           format: int64
           example: 1
+    GenreArtists:
+      type: object
+      required:
+      - artists
+      properties:
+        artists:
+          type: array
+          items:
+            $ref: '#/components/schemas/NamedPlays'
+          description: Everyone credited on listens carrying the genre, by those listens.
     GenreBands:
       type: object
       description: |-
@@ -22804,6 +23020,47 @@ components:
           description: One row per sub-bucket; each row is the named shares then `other`.
           example:
           - - 0.42
+    GenreDetail:
+      type: object
+      description: A genre with how many artists it covers.
+      required:
+      - name
+      - mentions
+      - pct
+      - artists
+      properties:
+        name:
+          type: string
+          example: vocal jazz
+        mentions:
+          type: integer
+          format: int64
+          description: Listens carrying the tag. One listen carries several tags.
+          example: 12
+        pct:
+          type: integer
+          format: int64
+          description: |-
+            A whole percentage of all tag mentions in the window, **not of
+            listens**.
+          example: 42
+        artists:
+          type: integer
+          format: int64
+          description: Distinct credited artists on listens carrying the tag.
+          example: 128
+    GenreDetails:
+      type: object
+      required:
+      - genres
+      properties:
+        genres:
+          type: array
+          items:
+            $ref: '#/components/schemas/GenreDetail'
+          description: |-
+            The 30 most-mentioned genres. `pct` is a share of **tag mentions, not
+            listens**.
     GenreMap:
       type: object
       description: Everything on the map, and where your listening sits on it.
@@ -27848,6 +28105,20 @@ components:
           type: integer
           format: int64
           example: 128
+    NamedPlays:
+      type: object
+      description: A name and its plays.
+      required:
+      - name
+      - plays
+      properties:
+        name:
+          type: string
+          example: Desk setup
+        plays:
+          type: integer
+          format: int64
+          example: 128
     Nearest:
       type: object
       required:
@@ -29895,6 +30166,16 @@ components:
           type: integer
           format: int64
           example: 128
+    PeriodTracks:
+      type: object
+      required:
+      - tracks
+      properties:
+        tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatsPeriodTrack'
+          description: Most played first, at most 200.
     Person:
       type: object
       required:
@@ -37892,6 +38173,47 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SpiProgramme'
+    StatsCompare:
+      type: object
+      description: The period against the one before it.
+      required:
+      - current
+      - rising
+      - falling
+      properties:
+        current:
+          $ref: '#/components/schemas/WindowTotals'
+          description: The headline counts for the range.
+        previous:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/WindowTotals'
+            description: |-
+              The same counts for the equal stretch just before. Absent for `all`,
+              which has nothing before it.
+        longest:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/TrackLength'
+            description: The longest track played in the range.
+        shortest:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/TrackLength'
+            description: The shortest, leaving out anything under 30 s.
+        rising:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArtistTrend'
+          description: |-
+            Artists with more plays than in the period before, by how many more.
+            Only artists with at least 5 plays in one of the two periods. Empty
+            for `all`.
+        falling:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArtistTrend'
+          description: Artists with fewer, by how many fewer.
     StatsGraphs:
       type: object
       required:
@@ -37978,6 +38300,45 @@ components:
           items:
             $ref: '#/components/schemas/Anchor'
           description: Artists you mostly play one song from, most anchored first.
+    StatsPeriodTrack:
+      type: object
+      description: One track played in the window.
+      required:
+      - title
+      - artist
+      - plays
+      - last_played
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        artist_credit:
+          type:
+          - string
+          - 'null'
+          example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        album_artist:
+          type:
+          - string
+          - 'null'
+          example: Nina Simone
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        last_played:
+          type: integer
+          format: int64
+          description: Unix seconds.
+          example: 1765520716
     Step:
       type: object
       description: |-
@@ -39247,6 +39608,40 @@ components:
           - boolean
           - 'null'
           example: true
+    TrackLength:
+      type: object
+      description: One track by its length.
+      required:
+      - title
+      - artist
+      - seconds
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        artist_credit:
+          type:
+          - string
+          - 'null'
+          example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        album_artist:
+          type:
+          - string
+          - 'null'
+          description: Who the album is filed under, for opening it.
+          example: Nina Simone
+        seconds:
+          type: integer
+          format: int64
+          example: 245
     TrackMetadata:
       type: object
       required:
@@ -40411,6 +40806,39 @@ components:
           items:
             $ref: '#/components/schemas/ClientShare'
           description: The twelve players with the most listens.
+    WindowTotals:
+      type: object
+      description: |-
+        The headline counts for one window, defined as the page's cards define
+        them.
+      required:
+      - plays
+      - hours
+      - artists
+      - albums
+      - tracks
+      properties:
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        hours:
+          type: number
+          format: double
+          description: Summed over listens with a known length, one decimal place.
+          example: 12.5
+        artists:
+          type: integer
+          format: int64
+          example: 128
+        albums:
+          type: integer
+          format: int64
+          example: 128
+        tracks:
+          type: integer
+          format: int64
+          example: 128
     Word:
       type: object
       description: 'A word: parts written together, words separated by a space.'

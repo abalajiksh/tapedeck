@@ -2734,6 +2734,73 @@ mod tests {
         assert_eq!((listed[0].id, listed[0].kind.as_str()), (album, "release"));
     }
 
+    /// #173: the Statistics additions on this dialect — the windowed totals,
+    /// the summed CASEs of the trends, `json_each` genres with the credits
+    /// joined, and both drill-downs.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn statistics_additions_run_on_postgres() {
+        let url = fresh("stats173").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let now = chrono::Utc::now().timestamp();
+        for i in 0..6i64 {
+            let mut p = crate::models::Play::new(
+                format!("Track {}", i % 2),
+                "Alpha".into(),
+                (now - 86_400 - i * 3_600) as u64,
+                format!("pg-s173-{i}"),
+                "test".into(),
+            );
+            p.album = Some("Alpha Album".into());
+            p.duration = Some(100 + i as u64 * 10);
+            db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+                .await
+                .unwrap_or_else(die("save_scrobble"));
+        }
+        sqlx::query("UPDATE scrobbles SET genres = '[\"rock\",\"pop\"]'")
+            .execute(&db.pool)
+            .await
+            .unwrap_or_else(die("set genres"));
+        let since = now - 7 * 86_400;
+        let before = since - 7 * 86_400;
+        let cur = db.window_totals(uid, Some(since), None).await.unwrap_or_else(die("totals"));
+        assert_eq!((cur.plays, cur.artists, cur.albums, cur.tracks), (6, 1, 1, 2));
+        let prev = db
+            .window_totals(uid, Some(before), Some(since))
+            .await
+            .unwrap_or_else(die("previous totals"));
+        assert_eq!(prev.plays, 0);
+        let (rising, falling) =
+            db.artist_trends(uid, before, since).await.unwrap_or_else(die("trends"));
+        assert_eq!((rising.len(), falling.len()), (1, 0));
+        assert_eq!((rising[0].current, rising[0].previous, rising[0].change_pct), (6, 0, None));
+        let (longest, shortest) =
+            db.track_lengths(uid, Some(since)).await.unwrap_or_else(die("lengths"));
+        assert_eq!(longest.map(|l| l.seconds), Some(150));
+        assert_eq!(shortest.map(|l| l.seconds), Some(100));
+        let genres = db.genre_details(uid, None, 30).await.unwrap_or_else(die("genres"));
+        assert_eq!(genres.len(), 2);
+        assert!(genres.iter().all(|g| g.mentions == 6 && g.artists == 1 && g.pct == 50));
+        let artists =
+            db.genre_artists(uid, "Rock", None).await.unwrap_or_else(die("genre artists"));
+        assert_eq!(artists.len(), 1);
+        assert_eq!(artists[0].plays, 6);
+        let by_artist =
+            db.artist_period_tracks(uid, "Alpha", Some(since)).await.unwrap_or_else(die("artist"));
+        assert_eq!(by_artist.iter().map(|t| t.plays).sum::<i64>(), 6);
+        let by_album = db
+            .album_period_tracks(uid, "Alpha Album", "Alpha", Some(since))
+            .await
+            .unwrap_or_else(die("album"));
+        assert_eq!(by_album.len(), 2);
+    }
+
     #[tokio::test]
     #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
     async fn fix_ids_reviews_and_undo_work_on_postgres() {

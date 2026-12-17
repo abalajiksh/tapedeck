@@ -39,6 +39,7 @@ pub mod ratelimit;
 mod ratings;
 pub mod rediscovery;
 mod rejections;
+mod stats_detail;
 /// Every JSON request body is read through this, not axum's `Json` (#114).
 pub(crate) use rejections::{speaks_oauth, JsonObject};
 pub mod report_image;
@@ -220,6 +221,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         deck::Api::openapi(),
         delete_last::Api::openapi(),
         feedback::Api::openapi(),
+        stats_detail::Api::openapi(),
         matching::Api::openapi(),
         sources::Api::openapi(),
         connections::Api::openapi(),
@@ -269,6 +271,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(deck::create_deck_router())
         .merge(delete_last::create_delete_last_router())
         .merge(feedback::create_feedback_router())
+        .merge(stats_detail::create_stats_detail_router())
         .merge(matching::create_matching_router())
         .merge(sessions::create_sessions_router())
         .merge(physical::create_physical_router())

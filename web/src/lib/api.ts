@@ -485,6 +485,33 @@ export interface DashboardStats {
 
 export type StatsRange = 'week' | 'month' | 'last30' | 'year' | 'all';
 
+/** One window's headline counts, defined as the Statistics cards define them. */
+export interface WindowTotals { plays: number; hours: number; artists: number; albums: number; tracks: number }
+export interface TrackLength {
+	title: string; artist: string; artist_credit?: string | null;
+	album?: string | null; album_artist?: string | null; seconds: number;
+}
+export interface ArtistTrend {
+	name: string; current: number; previous: number;
+	/** Absent when there was nothing before: new in this period. */
+	change_pct?: number | null;
+}
+export interface StatsCompare {
+	current: WindowTotals;
+	/** Absent for `all`. */
+	previous?: WindowTotals | null;
+	longest?: TrackLength | null;
+	/** Leaves out anything under 30 s. */
+	shortest?: TrackLength | null;
+	rising: ArtistTrend[];
+	falling: ArtistTrend[];
+}
+export interface GenreDetail { name: string; mentions: number; pct: number; artists: number }
+export interface StatsPeriodTrack {
+	title: string; artist: string; artist_credit?: string | null;
+	album?: string | null; album_artist?: string | null; plays: number; last_played: number;
+}
+
 export interface RangedStats {
 	totals: {
 		plays: number; hours: number; artists: number; albums: number; tracks: number;
@@ -3412,6 +3439,24 @@ class TapedeckAPI {
 	 *  the browser would only reorder the top 50 by plays. */
 	async getRangedStats(range: StatsRange = 'all', metric: 'plays' | 'hours' = 'plays'): Promise<RangedStats> {
 		return this.get(`/api/v1/stats?range=${range}&metric=${metric}`);
+	}
+	/** The range against the equal period before it, track lengths, rising and falling artists (#173). */
+	async getStatsCompare(range: StatsRange): Promise<StatsCompare> {
+		return this.get(`/api/v1/stats/compare?range=${range}`);
+	}
+	/** Genres with their artist counts (#173). `pct` is of tag mentions, not listens. */
+	async getStatsGenres(range: StatsRange): Promise<{ genres: GenreDetail[] }> {
+		return this.get(`/api/v1/stats/genres?range=${range}`);
+	}
+	async getStatsGenreArtists(range: StatsRange, genre: string): Promise<{ artists: { name: string; plays: number }[] }> {
+		return this.get(`/api/v1/stats/genre-artists?${new URLSearchParams({ range, genre })}`);
+	}
+	/** The tracks behind one top artist, or one album, in the range (#173). */
+	async getStatsTracks(
+		range: StatsRange,
+		of: { artist: string } | { album: string; album_artist: string }
+	): Promise<{ tracks: StatsPeriodTrack[] }> {
+		return this.get(`/api/v1/stats/tracks?${new URLSearchParams({ range, ...of })}`);
 	}
 
 	/** Period reports, newest first. */
