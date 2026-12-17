@@ -10,6 +10,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { api, type ChainComponent, type Device, type Equipment, type Room } from '#lib/api.js';
+	import { isGone } from '#lib/gear.js';
 	import RoomIcon from '#lib/components/chains/RoomIcon.svelte';
 	import { roomGlyph } from '#lib/components/chains/layout.js';
 	import {
@@ -74,7 +75,8 @@
 	// What the start suggests first, then by name.
 	$: byGroup = (g: GearGroup) =>
 		equipment
-			.filter((e) => groupOf(e.equipment_type) === g)
+			// A new chain is built from gear you still have (#165).
+			.filter((e) => groupOf(e.equipment_type) === g && !isGone(e))
 			.sort((a, b) => {
 				const pa = prefer(a.equipment_type);
 				const pb = prefer(b.equipment_type);

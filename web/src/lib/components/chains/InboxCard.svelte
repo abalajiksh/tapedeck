@@ -8,6 +8,7 @@
 	import { createEventDispatcher } from 'svelte';
 	import { api, type Equipment, type InboxQuestion, type SignalChain } from '#lib/api.js';
 	import { formatHours } from '#lib/utils.js';
+	import { isGone } from '#lib/gear.js';
 
 	export let q: InboxQuestion;
 	export let chains: SignalChain[] = [];
@@ -20,7 +21,8 @@
 	let error = '';
 
 	const SOURCE_TYPES = new Set(['phone', 'computer', 'dap', 'source', 'transport', 'turntable', 'radio', 'receiver']);
-	$: boxes = equipment.filter((e) => SOURCE_TYPES.has(e.equipment_type));
+	// Gear that has left (#165) is never the answer to "which box is this?".
+	$: boxes = equipment.filter((e) => SOURCE_TYPES.has(e.equipment_type) && !isGone(e));
 
 	// same_box
 	let ticked = new Set<string>((q.reporters ?? []).map((r) => `${r.kind}:${r.id}`));

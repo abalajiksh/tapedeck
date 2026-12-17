@@ -28,6 +28,7 @@
 		type WhatsOn
 	} from '#lib/api.js';
 	import { formatHours } from '#lib/utils.js';
+	import { isGone, goneLabel } from '#lib/gear.js';
 	import RouteNode, { type RouteNodeData } from '#lib/components/chains/nodes/RouteNode.svelte';
 	import FlowBridge from '#lib/components/chains/FlowBridge.svelte';
 	import { BUILT_IN, ICON_FOR_GEAR, ICON_FOR_ROLE } from '#lib/components/chains/layout.js';
@@ -95,7 +96,8 @@
 			equipmentId: step.equipment_id ?? null,
 			name: step.name,
 			role: step.type,
-			sub: g ? [g.brand, g.model].filter(Boolean).join(' ') : '',
+			// A box for gear that has left says so on the box (#165).
+			sub: g ? (isGone(g) ? goneLabel(g) : [g.brand, g.model].filter(Boolean).join(' ')) : '',
 			icon: (g ? ICON_FOR_GEAR[g.equipment_type] : ICON_FOR_ROLE[step.type]) ?? null,
 			builtIn: g ? BUILT_IN.has(g.equipment_type) : false,
 			detail: step.detail ?? null,
@@ -217,8 +219,10 @@
 	$: inRoute = new Set(nodes.flatMap((n) => n.data.options.length ? n.data.options : n.data.equipmentId != null ? [n.data.equipmentId] : []));
 	$: palette = (['heard', 'between', 'from'] as GearGroup[]).map((g) => ({
 		group: g,
+		// Gear that has left (#165) stays on the boxes that name it, never in
+		// the palette.
 		gear: equipment
-			.filter((e) => groupOf(e.equipment_type) === g)
+			.filter((e) => groupOf(e.equipment_type) === g && !isGone(e))
 			.sort((a, b) => Number(inRoute.has(b.id)) - Number(inRoute.has(a.id)) || a.name.localeCompare(b.name))
 	}));
 	let dragging: Equipment | null = null;
@@ -506,7 +510,7 @@
 							on:click={() => addGear(g)} title="Drag onto the canvas, or click to add a box">
 							<span class="grip" aria-hidden="true">⋮⋮</span>
 							<span class="pname">{g.name}</span>
-							{#if inRoute.has(g.id)}<span class="ptag">in route</span>{:else if g.status === 'lent'}<span class="ptag">lent out</span>{/if}
+							{#if inRoute.has(g.id)}<span class="ptag">in route</span>{:else if g.status === 'lent'}<span class="ptag">lent out</span>{:else if g.status === 'on_loan'}<span class="ptag">on loan</span>{/if}
 						</button>
 					{/each}
 					{#if newGroup === p.group}

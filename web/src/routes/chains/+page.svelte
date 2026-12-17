@@ -5,6 +5,7 @@
 	import ChainRules from '#lib/components/ChainRules.svelte';
 	import type { DeviceBinding, InboxQuestion, Room, SignalChain, Equipment, ChainComponent, ChainInput, EquipmentInput, Binding, Device, ChainVariant, FoldSuggestion, WhatsOn } from '#lib/api.js';
 	import { formatHours, timeAgo, toDateInput, fromDateInput, ownedFor, formatDateTime } from '#lib/utils.js';
+	import { STATUSES, GONE, LOANS, isGone } from '#lib/gear.js';
 	import ChainIcon, { CHAIN_ICONS, CHAIN_ICON_LABELS } from '#lib/components/ChainIcon.svelte';
 	import ChainGraph from '#lib/components/chains/ChainGraph.svelte';
 	import ChainList from '#lib/components/chains/ChainList.svelte';
@@ -366,16 +367,10 @@
 	// "iem" and "dac-amp" don't survive text-transform:capitalize intact.
 	const gearTypeLabel = (v: string) => gearTypes.find((t) => t.v === v)?.label ?? v;
 
-	// Why a piece of gear is not in a chain. Three answers cover it: it just
-	// arrived, it is a spare, or someone else has it. Stored on `equipment.status`
-	// and only ever shown for gear no chain names — on gear in daily use the
-	// question does not arise.
-	const gearStatuses = [
-		{ v: 'new', label: 'New', colour: '#7a8a5e' },
-		{ v: 'spare', label: 'Spare', colour: '#9a8f7d' },
-		{ v: 'lent', label: 'Lent out', colour: '#c67139' }
-	];
-	const gearStatus = (v: string | null | undefined) => gearStatuses.find((s) => s.v === v);
+	// Where a piece of gear stands (#165): new, spare, lent out, on loan, or
+	// gone for good. Stored on `equipment.status`; the words are in
+	// `#lib/gear.ts`, kept in step with the server's list.
+	const gearStatuses = STATUSES;
 
 	// Picking a piece of gear should fill in its chain position too — nobody
 	// wants to tell the app twice that headphones go at the end. Guessed once on
@@ -438,6 +433,9 @@
 	 *  it does not load is a value that editing the brand silently erases. That
 	 *  is exactly what an edit used to do to `notes`. */
 	let gStatus: string | null = null;
+	/** When it left (gone statuses) and when a loan ends, as `YYYY-MM-DD`. */
+	let gLeft = '';
+	let gDue = '';
 	/** When it was bought, as `YYYY-MM-DD`. Distinct from `first_used`, which is
 	 *  when Tapedeck first saw it — most gear is owned well before it is
 	 *  catalogued, and burn-in hours are counted from the purchase. */
@@ -590,8 +588,13 @@
 				_cc.filter((_, j) => j !== i).map((c) => c.equipment_id).filter((x) => x != null)
 			);
 			const slot = _cc[i]?.type ?? '';
+			// Gear that has left (#165) is offered only to the step that still
+			// names it, so an old chain opens as it was without inviting it back.
 			return _eq.filter(
-				(e) => !blocked(e, taken, slot) && (_all[i] || gearFitsSlot(e.equipment_type, slot))
+				(e) =>
+					(!isGone(e) || _cc[i]?.equipment_id === e.id) &&
+					!blocked(e, taken, slot) &&
+					(_all[i] || gearFitsSlot(e.equipment_type, slot))
 			);
 		})(equipment, cComps, showAllGear);
 
@@ -604,7 +607,7 @@
 			);
 			const slot = _cc[i]?.type ?? '';
 			return _eq.filter(
-				(e) => !blocked(e, taken, slot) && !gearFitsSlot(e.equipment_type, slot)
+				(e) => !isGone(e) && !blocked(e, taken, slot) && !gearFitsSlot(e.equipment_type, slot)
 			).length;
 		})(equipment, cComps, showAllGear);
 
@@ -641,7 +644,7 @@
 	// ── equipment editor ──
 	function newGear() {
 		gearId = null; gName = ''; gType = 'headphones'; gBrand = ''; gModel = ''; gNotes = ''; gAliases = '';
-		gBought = ''; gStatus = null;
+		gBought = ''; gStatus = null; gLeft = ''; gDue = '';
 		gearOpen = true;
 	}
 	function editGear(e: Equipment) {
@@ -651,6 +654,8 @@
 		// erases — which is exactly what an edit did to a note before this.
 		gNotes = e.notes ?? '';
 		gStatus = e.status ?? null;
+		gLeft = toDateInput(e.left_at);
+		gDue = toDateInput(e.due_back);
 		gBought = toDateInput(e.purchased_at);
 		gAliases = (e.aliases ?? []).join(', ');
 		gearOpen = true;
@@ -676,6 +681,10 @@
 				: await api.updateEquipment(gearId, {
 						...data,
 						status: gStatus,
+						// Sent only when the status has a use for it; the server
+						// clears a date the status does not.
+						...(gStatus && GONE.has(gStatus) ? { left_at: fromDateInput(gLeft) } : {}),
+						...(gStatus && LOANS.has(gStatus) ? { due_back: fromDateInput(gDue) } : {}),
 						aliases: gAliases.split(',').map((a) => a.trim()).filter(Boolean)
 					});
 			// Refresh gear without reloading chains — the chain editor may be open
@@ -708,9 +717,12 @@
 				brand: e.brand ?? undefined, model: e.model ?? undefined,
 				notes: e.notes ?? undefined,
 				purchased_at: e.purchased_at,
-				status: next
+				status: next,
+				// Marked gone from the rack: today, unless a date is already
+				// there. Anything else is left for the editor.
+				...(next && GONE.has(next) && !e.left_at ? { left_at: Math.floor(Date.now() / 1000) } : {})
 			});
-			equipment = equipment.map((x) => (x.id === e.id ? { ...x, status: next } : x));
+			equipment = (await api.getEquipment()).equipment;
 		} catch (err) { alert('Failed to tag gear: ' + err); }
 	}
 
@@ -1142,6 +1154,37 @@
 					</div>
 					<div class="field"><label for="go">Notes</label><input id="go" class="input" bind:value={gNotes}></div>
 					{#if gearId != null}
+						<!-- Where it stands (#165). Gone gear keeps every listen and hour;
+						     it only leaves the pickers. -->
+						<div style="display:flex;gap:12px;flex-wrap:wrap;">
+							<div class="field" style="flex:1;min-width:160px;">
+								<label for="gs">Where it stands</label>
+								<select id="gs" class="input" bind:value={gStatus}>
+									<option value={null}>In use, or nothing to say</option>
+									{#each gearStatuses as st}<option value={st.v}>{st.label}</option>{/each}
+								</select>
+							</div>
+							{#if gStatus && GONE.has(gStatus)}
+								<div class="field" style="flex:1;min-width:160px;">
+									<label for="gl">{gearStatuses.find((x) => x.v === gStatus)?.label} on</label>
+									<input id="gl" class="input" type="date" bind:value={gLeft}>
+								</div>
+							{:else if gStatus && LOANS.has(gStatus)}
+								<div class="field" style="flex:1;min-width:160px;">
+									<label for="gd">{gStatus === 'on_loan' ? 'Goes back on' : 'Comes back on'}</label>
+									<input id="gd" class="input" type="date" bind:value={gDue}>
+								</div>
+							{/if}
+						</div>
+						{#if gStatus && GONE.has(gStatus)}
+							<p style="margin:-4px 0 0;font-size:12px;color:var(--td-muted-2);">
+								It leaves the chain pickers and the inbox's suggestions. Every listen and hour stays, and a chain that still names it says so.
+							</p>
+						{:else if gStatus === 'on_loan'}
+							<p style="margin:-4px 0 0;font-size:12px;color:var(--td-muted-2);">
+								A borrowed unit, a review sample say. The dashboard counts down to the date; nothing is sent anywhere.
+							</p>
+						{/if}
 						<!-- Remembered from the inbox, editable here: an app that reports
 						     one of these names is suggested as this box, never tied to it
 						     without asking. -->

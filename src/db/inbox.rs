@@ -505,7 +505,10 @@ impl Database {
         .fetch_all(&self.pool)
         .await?;
         let gear: Vec<GearNames> = sqlx::query_as(&crate::sql!(
-            "SELECT id, name, type, model, aliases FROM equipment WHERE user_id = ?"
+            // Gear that has left (#165) is never suggested as the box a
+            // reporter is: a sold phone's name now belongs to someone else's.
+            "SELECT id, name, type, model, aliases FROM equipment
+              WHERE user_id = ? AND (status IS NULL OR status NOT IN ('sold', 'returned', 'retired'))"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)

@@ -10,6 +10,7 @@
 		type DurationPreview, type DurationProposal, type SpoolView
 	} from '#lib/api.js';
 	import { formatDuration, formatDateTime, timeAgo, toDateInput, fromDateInput, ownedFor, formatHours } from '#lib/utils.js';
+	import { isGone } from '#lib/gear.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
 	import ChainIcon from '#lib/components/ChainIcon.svelte';
 
@@ -976,7 +977,8 @@
 	 *  be describing a part it doesn't have. */
 	const WEAR_METER: Record<string, string> = { cartridge: 'Stylus hours' };
 	$: wearItems = gear
-		.filter((g) => WEAR_TYPES.includes(g.equipment_type) && g.total_hours > 0)
+		// A sold cartridge's stylus is someone else's to watch (#165).
+		.filter((g) => WEAR_TYPES.includes(g.equipment_type) && g.total_hours > 0 && !isGone(g))
 		.sort((a, b) => b.total_hours - a.total_hours);
 
 	async function loadGear() {
@@ -2129,7 +2131,7 @@
 							<label for="k-gear" title="Noted against the play and exported; hours come from the chain">On (noted only)</label>
 							<select id="k-gear" class="input" bind:value={playGear} on:change={saveMeta}>
 								<option value={null}>— no deck —</option>
-								{#each gear as g}<option value={g.id}>{g.name}{g.brand ? ` — ${g.brand}` : ''}</option>{/each}
+								{#each gear.filter((g) => !isGone(g) || g.id === playGear) as g}<option value={g.id}>{g.name}{g.brand ? ` — ${g.brand}` : ''}</option>{/each}
 							</select>
 						</div>
 						<div class="field" style="flex:0 0 160px;">

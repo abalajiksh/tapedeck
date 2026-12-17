@@ -1443,13 +1443,19 @@ export interface EquipmentInput {
 	/** When it was bought, unix seconds. Distinct from `first_used`, which is
 	 *  when Tapedeck first saw it. */
 	purchased_at?: number | null;
-	/** Why it is not in a chain — `new`, `spare` or `lent`. Accepted on update
-	 *  only; the create endpoint has no field for it, since gear is tagged from
-	 *  the "Not in a chain yet" table once it exists.
+	/** Where it stands — `new`, `spare`, `lent`, `on_loan`, `sold`,
+	 *  `returned`, `retired` (see `#lib/gear.ts`). Accepted on update only; the
+	 *  create endpoint has no field for it.
 	 *
 	 *  Note the update endpoint is a whole-record replace, so every caller has
 	 *  to send this back or tagging a spare clears it. */
 	status?: string | null;
+	/** When it left, unix seconds; kept only with a gone status. Absent leaves
+	 *  the stored date alone, null clears it. */
+	left_at?: number | null;
+	/** When a loan ends, unix seconds; kept only with `on_loan` or `lent`.
+	 *  Absent leaves it alone. */
+	due_back?: number | null;
 	/** Other names this box reports as. Absent leaves them alone: the one
 	 *  field the whole-record replace does not clear. */
 	aliases?: string[];
@@ -1647,9 +1653,13 @@ export interface Equipment {
 	last_used: number | null;
 	notes: string | null;
 	purchased_at: number | null;
-	/** `new`, `spare` or `lent`, or null when nothing has been said. Only ever
-	 *  meaningful for gear no chain names. */
+	/** Where it stands (see `#lib/gear.ts`), or null when nothing has been
+	 *  said. */
 	status: string | null;
+	/** When it left for good, unix seconds (sold, returned, retired). */
+	left_at: number | null;
+	/** When a loan ends, unix seconds (on loan, lent out). */
+	due_back: number | null;
 	/** Which chains and variants `total_hours` is made of, largest first. Empty
 	 *  for gear nothing has logged time through. */
 	sources: GearHours[];

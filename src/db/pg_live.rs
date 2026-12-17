@@ -198,10 +198,50 @@ mod tests {
             .await
             .unwrap_or_else(die("upsert_equipment"));
         let e = db
-            .update_equipment(uid, hd650, "SL-1200", "headphones", None, None, None, None, None)
+            .update_equipment(
+                uid,
+                hd650,
+                "SL-1200",
+                "headphones",
+                None,
+                None,
+                None,
+                None,
+                None,
+                Default::default(),
+            )
             .await
             .unwrap_err();
         assert!(crate::db::is_unique_violation(&e), "{}", crate::logging::error_chain(&e));
+
+        // The lifecycle dates (#165): `CASE WHEN ?` takes a bound bool, and
+        // a stated date with a gone status is kept while a loan date is not.
+        let dates = crate::db::gear::GearDates {
+            left_at: Some(Some(1_762_000_000)),
+            due_back: Some(Some(1_800_000_000)),
+        };
+        db.update_equipment(
+            uid,
+            hd650,
+            "HD 650",
+            "headphones",
+            None,
+            None,
+            None,
+            None,
+            Some("sold"),
+            dates,
+        )
+        .await
+        .unwrap_or_else(die("update_equipment with dates"));
+        let row = db
+            .get_equipment(uid)
+            .await
+            .unwrap_or_else(die("get_equipment"))
+            .into_iter()
+            .find(|g| g.id == hd650)
+            .unwrap();
+        assert_eq!((row.left_at, row.due_back), (Some(1_762_000_000), None));
     }
 
     /// What `main` does before it serves anything, against a database nobody

@@ -223,6 +223,9 @@ impl Database {
             ("spool_captures", "original_played_at", "BIGINT"),
             // v0.138.0: the clients a sitting's listens came from (#102).
             ("sessions", "clients", "TEXT"),
+            // v0.140.0: when gear left, and when a loan ends (#165).
+            ("equipment", "left_at", "BIGINT"),
+            ("equipment", "due_back", "BIGINT"),
         ] {
             if !has_column(&self.pool, table, column).await? {
                 info!("⚙️ Migrating: {table}.{column}...");
@@ -1993,6 +1996,16 @@ impl Database {
             )
             .execute(&self.pool)
             .await;
+        }
+
+        // v0.140.0: when gear left for good, and when a loan ends (#165).
+        for column in ["left_at", "due_back"] {
+            if !has_column(&self.pool, "equipment", column).await {
+                info!("⚙️ Migrating: adding equipment.{column}...");
+                let _ = sqlx::query(&format!("ALTER TABLE equipment ADD COLUMN {column} INTEGER"))
+                    .execute(&self.pool)
+                    .await;
+            }
         }
 
         Ok(())

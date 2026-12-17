@@ -6063,7 +6063,18 @@ async fn a_rename_onto_a_taken_name_is_a_unique_violation() {
         db.upsert_equipment(uid, "HD 650", "headphones", None, None, 0.0, None).await.unwrap();
     db.upsert_equipment(uid, "SL-1200", "turntable", None, None, 0.0, None).await.unwrap();
     let e = db
-        .update_equipment(uid, hd650, "SL-1200", "headphones", None, None, None, None, None)
+        .update_equipment(
+            uid,
+            hd650,
+            "SL-1200",
+            "headphones",
+            None,
+            None,
+            None,
+            None,
+            None,
+            Default::default(),
+        )
         .await
         .unwrap_err();
     assert!(super::is_unique_violation(&e), "{e}");
@@ -8482,12 +8493,14 @@ async fn an_existing_database_gains_the_gear_status_column() {
         None,
         Some("the good pads"),
         None,
-        Some("spare"),
+        Some("sold"),
+        crate::db::gear::GearDates { left_at: Some(Some(1_762_000_000)), due_back: None },
     )
     .await
     .unwrap();
     let after = db.get_equipment(1).await.unwrap();
-    assert_eq!(after[0].status.as_deref(), Some("spare"));
+    assert_eq!(after[0].status.as_deref(), Some("sold"));
+    assert_eq!(after[0].left_at, Some(1_762_000_000), "and so are the v0.140.0 dates");
     assert_eq!(after[0].notes.as_deref(), Some("the good pads"));
 }
 
@@ -13753,6 +13766,100 @@ async fn an_alias_is_remembered_once_and_suggests_the_box() {
         gear.iter().find(|g| g.id == phone).unwrap().reporters,
         vec!["Chrome on xq-dq54".to_string()]
     );
+}
+
+/// Gear that has left (#165) keeps every hour, drops out of the inbox's
+/// suggestions, and its dates follow its status: a date the status has no use
+/// for is cleared, a date not mentioned is kept.
+#[tokio::test]
+async fn gear_that_has_left_keeps_its_hours_and_leaves_the_suggestions() {
+    use crate::db::gear::GearDates;
+    let db = testdb().await;
+    let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
+    let now = Database::now_secs();
+    let phone = db.upsert_equipment(uid, "Pixel", "phone", None, None, 0.0, None).await.unwrap();
+    let cid = db
+        .create_chain(&SignalChain {
+            id: None,
+            user_id: uid,
+            name: "Commute".into(),
+            description: None,
+            components: vec![ChainComponent {
+                component_type: ComponentType::Source,
+                name: "Pixel".into(),
+                detail: None,
+                since: None,
+                equipment_id: Some(phone),
+                options: None,
+                slot_name: None,
+            }],
+            listening_context: ListeningContext::Active,
+            icon: None,
+            is_active: true,
+            shared: false,
+            total_hours: 0.0,
+            created_at: 0,
+        })
+        .await
+        .unwrap();
+    let mut p = play("a", "x", (now - 7_200) as u64);
+    p.duration = Some(3600);
+    db.save_scrobble(uid, &p, None, None, None, None, None, None, None, ListenDisposition::LIVE)
+        .await
+        .unwrap();
+    let ids: Vec<i64> = db.get_all_scrobbles(uid).await.unwrap().iter().map(|r| r.id).collect();
+    db.bulk_set_scrobble_chain(uid, &ids, Some(cid), None).await.unwrap();
+    let row = |gear: Vec<EquipmentRow>| gear.into_iter().find(|g| g.id == phone).unwrap();
+    let hours = |g: &EquipmentRow| (g.total_hours * 100.0).round() / 100.0;
+    assert_eq!(hours(&row(db.get_equipment(uid).await.unwrap())), 1.0);
+
+    // A reporter by the same name is suggested as this box while it is ours.
+    let dev = db.upsert_device(uid, "m-p", Some("Pixel"), None, None).await.unwrap();
+    unfiled(&db, uid, now - 60, Some(dev), None, None, "ingest", false).await;
+    let qs = db.chain_inbox(uid).await.unwrap();
+    assert!(qs.iter().any(|q| q.kind == "same_box" && q.equipment_id == Some(phone)));
+
+    let set = |status: Option<&'static str>, dates: GearDates| {
+        let db = &db;
+        async move {
+            assert!(db
+                .update_equipment(
+                    uid, phone, "Pixel", "phone", None, None, None, None, status, dates
+                )
+                .await
+                .unwrap());
+            row(db.get_equipment(uid).await.unwrap())
+        }
+    };
+
+    // Sold: the date is kept, every hour stays, and the inbox stops asking.
+    let sold =
+        set(Some("sold"), GearDates { left_at: Some(Some(1_762_000_000)), due_back: None }).await;
+    assert_eq!((sold.status.as_deref(), sold.left_at), (Some("sold"), Some(1_762_000_000)));
+    assert_eq!(hours(&sold), 1.0, "a status never changes a count");
+    assert_eq!(
+        db.get_chain(uid, cid).await.unwrap().unwrap().components[0].equipment_id,
+        Some(phone),
+        "the chain still names it"
+    );
+    let qs = db.chain_inbox(uid).await.unwrap();
+    assert!(!qs.iter().any(|q| q.equipment_id == Some(phone)), "gone gear is never suggested");
+
+    // Re-saved without the date (an older editor): kept.
+    let again = set(Some("retired"), GearDates::default()).await;
+    assert_eq!(again.left_at, Some(1_762_000_000));
+
+    // Back in use: the leaving date goes, since it is no longer true.
+    let back = set(Some("spare"), GearDates::default()).await;
+    assert_eq!((back.left_at, back.due_back), (None, None));
+
+    // On loan with a date; lent keeps it when not mentioned; nothing clears it.
+    let due = now + 12 * 86_400;
+    let lent =
+        set(Some("on_loan"), GearDates { left_at: Some(Some(5)), due_back: Some(Some(due)) }).await;
+    assert_eq!((lent.left_at, lent.due_back), (None, Some(due)), "a loan has no leaving date");
+    assert_eq!(set(Some("lent"), GearDates::default()).await.due_back, Some(due));
+    assert_eq!(set(None, GearDates::default()).await.due_back, None);
 }
 
 // ── What's on now (phase 3) ──

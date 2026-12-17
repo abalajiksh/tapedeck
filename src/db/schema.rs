@@ -391,6 +391,12 @@ impl Database {
                 -- constraint here would mean a rebuild to add a word. NULL is
                 -- the usual state and means nothing has been said.
                 status TEXT,
+                -- When it left for good (sold, returned, retired), unix
+                -- seconds; and when a loan ends, either way (on loan to us, or
+                -- lent out). Dates only, never a count: a piece that has left
+                -- keeps every listen and hour it ever had (#165).
+                left_at INTEGER,
+                due_back INTEGER,
                 -- Other names this box reports as, a JSON array of strings: a
                 -- phone's model number (XQ-DQ54), an app's own name for it. Filled
                 -- by answering the inbox, never guessed; a reporter matching one is

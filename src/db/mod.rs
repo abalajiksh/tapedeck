@@ -3949,10 +3949,20 @@ pub struct EquipmentRow {
     /// through.
     #[sqlx(skip)]
     pub sources: Vec<GearHours>,
-    /// Why this piece is not in a chain — `new`, `spare` or `lent`. Null is the
-    /// usual state and means nothing has been said. Free text: the UI owns the
-    /// vocabulary.
+    /// Where this piece stands, when it is not simply in use: `new`, `spare`,
+    /// `lent` (ours, with someone else), `on_loan` (borrowed, a review unit),
+    /// or gone for good — `sold`, `returned`, `retired`. Null is the usual
+    /// state and means nothing has been said.
     pub status: Option<String>,
+    /// *(since v0.140.0)* When it left, unix seconds: set for `sold`,
+    /// `returned` and `retired` gear when a date was given. A piece that has
+    /// left keeps every listen and hour.
+    #[sqlx(default)]
+    pub left_at: Option<i64>,
+    /// *(since v0.140.0)* When a loan ends, unix seconds: for `on_loan` (it
+    /// goes back) and `lent` (it comes home).
+    #[sqlx(default)]
+    pub due_back: Option<i64>,
     /// Other names this box reports as (a phone's model number), remembered
     /// from inbox answers or typed in. A reporter matching one is suggested as
     /// this box, never tied to it without asking.
@@ -3985,7 +3995,7 @@ pub(crate) mod deck;
 pub mod dialect;
 pub(crate) mod feedback;
 pub use feedback::NotForMe;
-mod gear;
+pub mod gear;
 #[cfg(test)]
 pub(crate) mod guards;
 mod import;

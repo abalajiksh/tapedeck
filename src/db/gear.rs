@@ -8,6 +8,28 @@
 use super::*;
 use std::collections::hash_map::Entry;
 
+/// Every word `equipment.status` may hold (#165). Checked on write; the column
+/// stays free text so a new word is a code change, not a table rebuild.
+pub const GEAR_STATUSES: &[&str] =
+    &["new", "spare", "lent", "on_loan", "sold", "returned", "retired"];
+/// Gone for good. Such gear drops out of pickers and suggestions and keeps
+/// every listen and hour it ever had.
+pub const GONE_STATUSES: &[&str] = &["sold", "returned", "retired"];
+/// Away for a while, with a date it ends: borrowed (`on_loan`) or lent out.
+pub const LOAN_STATUSES: &[&str] = &["lent", "on_loan"];
+
+pub fn gear_is_gone(status: &str) -> bool {
+    GONE_STATUSES.contains(&status)
+}
+
+/// The two lifecycle dates on an update. The outer `None` means "not
+/// mentioned": leave the stored date alone. `Some(None)` clears it.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct GearDates {
+    pub left_at: Option<Option<i64>>,
+    pub due_back: Option<Option<i64>>,
+}
+
 impl Database {
     pub async fn upsert_device(
         &self,
@@ -854,7 +876,8 @@ impl Database {
         let mut rows: Vec<EquipmentRow> = sqlx::query_as(&crate::sql!(
             "SELECT e.id, e.user_id, e.name, e.type, e.brand, e.model,
                     CAST(0.0 AS DOUBLE PRECISION) AS total_hours,
-                    e.first_used, e.last_used, e.notes, e.purchased_at, e.status, e.aliases
+                    e.first_used, e.last_used, e.notes, e.purchased_at, e.status,
+                    e.left_at, e.due_back, e.aliases
                FROM equipment e
               WHERE e.user_id = ?"
         ))
@@ -948,10 +971,19 @@ impl Database {
         notes: Option<&str>,
         purchased_at: Option<i64>,
         status: Option<&str>,
+        dates: GearDates,
     ) -> Result<bool, sqlx::Error> {
+        // A date the status has no use for is cleared rather than kept: gear
+        // brought back into use is not still "sold 2026-11-02". A date not
+        // mentioned is left as it is, so an editor that predates the dates
+        // cannot wipe them.
+        let gone = status.is_some_and(gear_is_gone);
+        let loan = status.is_some_and(|s| LOAN_STATUSES.contains(&s));
         let res = sqlx::query(&crate::sql!(
             "UPDATE equipment SET name = ?, type = ?, brand = ?, model = ?, notes = ?,
-                    purchased_at = ?, status = ?
+                    purchased_at = ?, status = ?,
+                    left_at = CASE WHEN ? THEN (CASE WHEN ? THEN ? ELSE left_at END) END,
+                    due_back = CASE WHEN ? THEN (CASE WHEN ? THEN ? ELSE due_back END) END
               WHERE id = ? AND user_id = ?",
         ))
         .bind(name)
@@ -961,6 +993,12 @@ impl Database {
         .bind(notes)
         .bind(purchased_at)
         .bind(status)
+        .bind(gone)
+        .bind(dates.left_at.is_some())
+        .bind(dates.left_at.flatten())
+        .bind(loan)
+        .bind(dates.due_back.is_some())
+        .bind(dates.due_back.flatten())
         .bind(id)
         .bind(user_id)
         .execute(&self.pool)

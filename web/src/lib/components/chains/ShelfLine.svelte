@@ -20,7 +20,11 @@
 	const STATUS: Record<string, { label: string; cls: string }> = {
 		new: { label: 'New', cls: 'tag-accent-2' },
 		spare: { label: 'Spare', cls: 'tag-neutral' },
-		lent: { label: 'Lent out', cls: 'tag-accent' }
+		lent: { label: 'Lent out', cls: 'tag-accent' },
+		on_loan: { label: 'On loan', cls: 'tag-accent-2' },
+		sold: { label: 'Sold', cls: 'tag-outline' },
+		returned: { label: 'Returned', cls: 'tag-outline' },
+		retired: { label: 'Retired', cls: 'tag-outline' }
 	};
 
 	$: shelf = equipment.filter((e) => !inUse.has(e.id)).sort((a, b) => a.name.localeCompare(b.name));

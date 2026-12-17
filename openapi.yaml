@@ -21887,10 +21887,30 @@ components:
           - string
           - 'null'
           description: |-
-            Why this piece is not in a chain — `new`, `spare` or `lent`. Null is the
-            usual state and means nothing has been said. Free text: the UI owns the
-            vocabulary.
+            Where this piece stands, when it is not simply in use: `new`, `spare`,
+            `lent` (ours, with someone else), `on_loan` (borrowed, a review unit),
+            or gone for good — `sold`, `returned`, `retired`. Null is the usual
+            state and means nothing has been said.
           example: ok
+        left_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            *(since v0.140.0)* When it left, unix seconds: set for `sold`,
+            `returned` and `retired` gear when a date was given. A piece that has
+            left keeps every listen and hour.
+          example: 1765520716
+        due_back:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            *(since v0.140.0)* When a loan ends, unix seconds: for `on_loan` (it
+            goes back) and `lent` (it comes home).
+          example: 1
         aliases:
           type: array
           items:
@@ -40167,8 +40187,29 @@ components:
           type:
           - string
           - 'null'
-          description: 'Why it is not in a chain: `new`, `spare`, `lent`. Absent clears it.'
+          description: |-
+            Where it stands: `new`, `spare`, `lent` (ours, with someone else),
+            `on_loan` (borrowed), or gone for good — `sold`, `returned`,
+            `retired`. Absent clears it.
           example: ok
+        left_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            When it left, unix seconds. Kept only with a gone status; **absent
+            leaves the stored date alone**, null clears it.
+          example: 1765520716
+        due_back:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            When the loan ends, unix seconds. Kept only with `on_loan` or `lent`;
+            absent leaves it alone, null clears it.
+          example: 1
         aliases:
           type:
           - array
