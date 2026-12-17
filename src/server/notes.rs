@@ -630,7 +630,7 @@ fn entity_title(e: &EntityRow) -> String {
 
 /// Markdown → HTML with every shortcode resolved against this user's entities
 /// and listening history.
-async fn render(
+pub(super) async fn render(
     db: &Database,
     lyrics: Option<&crate::lyrics::LyricsClient>,
     user_id: i64,

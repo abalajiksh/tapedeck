@@ -2774,6 +2774,104 @@ mod tests {
         assert_eq!((listed[0].id, listed[0].kind.as_str()), (album, "release"));
     }
 
+    /// Same tracks, two chains (#166): the `IN` list, the open span binds
+    /// (`? IS NULL`) and the note lookup, on Postgres.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn ab_comparison_runs_on_postgres() {
+        use crate::db::ab::AbSide;
+        let url = fresh("ab166").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(|e| panic!("Database::new: {}", crate::logging::error_chain(&e)));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let mut chains = Vec::new();
+        for name in ["A", "B"] {
+            let gear = db
+                .upsert_equipment(uid, name, "headphones", None, None, 0.0, None)
+                .await
+                .unwrap_or_else(die("upsert_equipment"));
+            let id = db
+                .create_chain(&crate::models::SignalChain {
+                    id: None,
+                    user_id: uid,
+                    name: name.into(),
+                    description: None,
+                    components: vec![crate::models::ChainComponent {
+                        component_type: crate::models::ComponentType::Transducer,
+                        name: name.into(),
+                        detail: None,
+                        since: None,
+                        equipment_id: Some(gear),
+                        options: None,
+                        slot_name: None,
+                    }],
+                    listening_context: crate::models::ListeningContext::Active,
+                    icon: None,
+                    is_active: true,
+                    shared: false,
+                    total_hours: 0.0,
+                    created_at: 0,
+                })
+                .await
+                .unwrap_or_else(die("create_chain"));
+            chains.push((id, gear));
+        }
+        let t0 = 1_700_000_000i64;
+        for (i, (chain, _)) in chains.iter().enumerate() {
+            let p = crate::models::Play::new(
+                "Same".into(),
+                "Artist".into(),
+                (t0 + i as i64 * 3_600) as u64,
+                format!("pg-ab-{i}"),
+                "test".into(),
+            );
+            db.save_scrobble(
+                uid,
+                &p,
+                None,
+                None,
+                Some(*chain),
+                None,
+                None,
+                None,
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap_or_else(die("save_scrobble"));
+        }
+        let open = db
+            .ab_compare(
+                uid,
+                AbSide::Chain(chains[0].0),
+                AbSide::Gear(chains[1].1),
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap_or_else(die("ab_compare"))
+            .expect("both sides are the caller's");
+        assert_eq!((open.tracks.len(), open.a.listens, open.b.listens), (1, 1, 1));
+        let narrow = db
+            .ab_compare(
+                uid,
+                AbSide::Chain(chains[0].0),
+                AbSide::Chain(chains[1].0),
+                Some(t0 + 1),
+                Some(t0 + 7_200),
+                None,
+            )
+            .await
+            .unwrap_or_else(die("ab_compare with a span"))
+            .unwrap();
+        assert_eq!((narrow.tracks.len(), narrow.a.listens, narrow.b.listens), (0, 0, 1));
+    }
+
     /// #173: the Statistics additions on this dialect — the windowed totals,
     /// the summed CASEs of the trends, `json_each` genres with the credits
     /// joined, and both drill-downs.

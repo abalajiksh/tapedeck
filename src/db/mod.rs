@@ -4045,6 +4045,7 @@ pub use route::RouteSaved;
 mod rooms;
 mod sanitise;
 pub use rooms::{Room, RoomRefusal, ROOM_NAME_MAX};
+pub mod ab;
 mod schema;
 mod sources;
 mod stats;

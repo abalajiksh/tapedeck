@@ -1,3 +1,4 @@
+mod ab;
 mod admin;
 pub mod amai;
 mod artist_aliases;
@@ -222,6 +223,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         delete_last::Api::openapi(),
         feedback::Api::openapi(),
         stats_detail::Api::openapi(),
+        ab::Api::openapi(),
         matching::Api::openapi(),
         sources::Api::openapi(),
         connections::Api::openapi(),
@@ -272,6 +274,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(delete_last::create_delete_last_router())
         .merge(feedback::create_feedback_router())
         .merge(stats_detail::create_stats_detail_router())
+        .merge(ab::create_ab_router())
         .merge(matching::create_matching_router())
         .merge(sessions::create_sessions_router())
         .merge(physical::create_physical_router())

@@ -98,6 +98,26 @@
 	] : []).map((t) => ({ ...t, sub: t.sub ?? '' })) as StatCard[];
 	// Chapters drawn over the sitting's length, by listen index.
 	$: n = stats?.n ?? 0;
+	// Same tracks, two chains (#166). With two chains in the sitting, the
+	// sitting's own span; with one, its whole day, since an A/B across two
+	// sources is cut into several sittings at each device change.
+	$: sittingChains = [...new Set(scrobbles.map((s) => s.chain_id).filter((c): c is number => c != null))];
+	$: compareHref = ((): string | null => {
+		if (!session || !sittingChains.length) return null;
+		const p = new URLSearchParams({ a: `chain:${sittingChains[0]}` });
+		if (sittingChains.length > 1) {
+			p.set('b', `chain:${sittingChains[1]}`);
+			p.set('since', String(session.started_at));
+			p.set('until', String((session.ended_at ?? session.started_at) + 1));
+		} else {
+			const d = new Date(session.started_at * 1000);
+			d.setHours(0, 0, 0, 0);
+			const start = Math.floor(d.getTime() / 1000);
+			p.set('since', String(start));
+			p.set('until', String(start + 86_400));
+		}
+		return `/chains/compare?${p}`;
+	})();
 	$: openFlags = (st?.hygiene ?? []).filter((h) => h.resolved_at == null);
 </script>
 
@@ -120,6 +140,9 @@
 			{#if stats?.joint}· part of a Shared Spool{/if}
 		</p>
 		{#if session.notes}<p class="notes">{session.notes}</p>{/if}
+		{#if compareHref}
+			<p class="meta"><a href={compareHref}>{sittingChains.length > 1 ? 'Compare its two chains on the same tracks' : 'Compare this chain with another on the same tracks'} →</a></p>
+		{/if}
 	</header>
 
 	{#if !st?.ready || !stats}

@@ -16686,3 +16686,128 @@ async fn statistics_compare_trends_genres_and_drill_downs() {
     let all = db.artist_period_tracks(uid, "Bravo", None).await.unwrap();
     assert_eq!(all.iter().map(|t| t.plays).sum::<i64>(), 7, "all time: 1 + 6, no skips");
 }
+
+/// Same tracks, two chains (#166): only tracks played through both are
+/// compared, skips are shown and never counted, a piece of gear follows each
+/// listen's variant, and notes are gathered per side.
+#[tokio::test]
+async fn ab_compares_the_same_tracks_on_two_sides() {
+    use crate::db::ab::AbSide;
+    let db = testdb().await;
+    let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
+    let hd = db.upsert_equipment(uid, "HD 650", "headphones", None, None, 0.0, None).await.unwrap();
+    let arya = db.upsert_equipment(uid, "Arya", "headphones", None, None, 0.0, None).await.unwrap();
+    let iem = db.upsert_equipment(uid, "IEM", "iem", None, None, 0.0, None).await.unwrap();
+    let a = chain_with(&db, uid, "A", vec![step_of(ComponentType::Transducer, "HD 650", hd, None)])
+        .await;
+    let b = chain_with(&db, uid, "B", vec![step_of(ComponentType::Transducer, "Arya", arya, None)])
+        .await;
+    let swap = db
+        .create_variant(
+            uid,
+            a,
+            "IEM",
+            &[VariantOverride { position: 0, equipment_id: Some(iem), name: None }],
+        )
+        .await
+        .unwrap();
+
+    let t0 = 1_700_000_000i64;
+    let listen = |title: &'static str, ts: i64, chain: i64, variant: Option<i64>, skipped: bool| {
+        let db = &db;
+        async move {
+            let mut p = play(title, "Artist", ts as u64);
+            p.duration = Some(240);
+            let q = AudioQuality {
+                codec: Some("flac".into()),
+                bit_depth: Some(24),
+                sample_rate: Some(96_000),
+                is_lossless: Some(true),
+                ..Default::default()
+            };
+            db.save_scrobble(
+                uid,
+                &p,
+                Some(&q),
+                None,
+                Some(chain),
+                variant,
+                None,
+                None,
+                None,
+                ListenDisposition { skipped, ..Default::default() },
+            )
+            .await
+            .unwrap()
+        }
+    };
+    // x on both; y on A only; z skipped on A and played on B (not common).
+    listen("x", t0, a, None, false).await;
+    listen("x", t0 + 3_600, a, None, false).await;
+    listen("y", t0 + 7_200, a, None, false).await;
+    listen("z", t0 + 10_800, a, None, true).await;
+    listen("x", t0 + 14_400, b, None, false).await;
+    listen("x", t0 + 18_000, b, None, true).await;
+    listen("z", t0 + 21_600, b, None, false).await;
+    // x again on A with the IEM swapped in: the HD 650 was not in the path.
+    listen("x", t0 + 25_200, a, Some(swap), false).await;
+    let bx_id = db
+        .get_all_scrobbles(uid)
+        .await
+        .unwrap()
+        .iter()
+        .find(|r| r.timestamp == t0 + 14_400)
+        .unwrap()
+        .id;
+    db.upsert_note(uid, &NoteTarget::Listen(bx_id), "bass tighter on B", "private").await.unwrap();
+
+    let r = db
+        .ab_compare(uid, AbSide::Chain(a), AbSide::Chain(b), None, None, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(r.tracks.len(), 1, "only x was played through both");
+    assert_eq!(
+        (r.tracks[0].a.len(), r.tracks[0].b.len()),
+        (3, 2),
+        "a skip on B is listed beside the plays"
+    );
+    assert!(r.tracks[0].b.iter().any(|l| l.skipped));
+    assert_eq!((r.a.listens, r.a.listens_in_common, r.a.skips), (4, 3, 1));
+    assert_eq!((r.b.listens, r.b.listens_in_common, r.b.skips), (2, 1, 1));
+    assert_eq!((r.b.known, r.b.lossless), (2, 2));
+    assert_eq!(r.b.formats[0].label, "FLAC 24/96");
+    assert_eq!(r.b_notes.len(), 1);
+    assert_eq!(r.b_notes[0].body_md, "bass tighter on B");
+    assert!(r.a_notes.is_empty(), "a note is gathered on its own side only");
+
+    // By gear: the HD 650 had A's listens except the one with the IEM in.
+    let g = db
+        .ab_compare(uid, AbSide::Gear(hd), AbSide::Gear(iem), None, None, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((g.a.listens, g.b.listens), (3, 1));
+    assert_eq!(g.tracks.len(), 1);
+    // A span keeps only what fell in it.
+    let s = db
+        .ab_compare(
+            uid,
+            AbSide::Chain(a),
+            AbSide::Chain(b),
+            Some(t0 + 3_600),
+            Some(t0 + 20_000),
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((s.a.listens, s.b.listens), (2, 1));
+    // Someone else's chain is no side.
+    let other = db.create_user("bo", None, "pw", "user").await.unwrap();
+    assert!(db
+        .ab_compare(other, AbSide::Chain(a), AbSide::Chain(b), None, None, None)
+        .await
+        .unwrap()
+        .is_none());
+}

@@ -363,6 +363,8 @@
 		{#if isFriend}
 			<button class="btn btn-secondary" on:click={() => dispatch('rename')}>Rename</button>
 		{:else}
+			<!-- Same tracks on this chain and another (#166). -->
+			<a class="btn btn-secondary" href="/chains/compare?a=chain:{chain.id}">Compare</a>
 			<button class="btn btn-secondary" on:click={() => dispatch('duplicate')}>Duplicate</button>
 			<button class="btn btn-secondary" on:click={() => dispatch('rename')}>Rename</button>
 			<button class="btn btn-primary" on:click={() => dispatch('edit')}>Edit the route</button>

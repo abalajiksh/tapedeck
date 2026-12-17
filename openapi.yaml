@@ -9890,6 +9890,84 @@ paths:
       - apiToken:
         - read
       - sessionCookie: []
+  /api/v1/compare/chains:
+    get:
+      tags:
+      - Chains
+      summary: Compare two chains, or two pieces of gear, on the same tracks.
+      description: |-
+        Scope: `read` *(since v0.140)*. Lists every track played (not only
+        skipped) through both sides, with each listen's time, how far it got,
+        whether it was skipped and the format it arrived in, and sums each side:
+        listens, skips, lossless share and formats. A piece of gear counts a
+        listen when the gear was in that listen's path, its chain's variant
+        applied. Sittings play no part. Liner notes on each side's listens are
+        gathered per side. Nothing here judges which side is better.
+      operationId: compare_chains
+      parameters:
+      - name: a
+        in: query
+        description: 'Side A: `chain:<id>` or `gear:<id>`.'
+        required: true
+        schema:
+          type: string
+          pattern: ^(chain|gear):[0-9]+$
+        example: chain:3
+      - name: b
+        in: query
+        description: Side B, the same way.
+        required: true
+        schema:
+          type: string
+          pattern: ^(chain|gear):[0-9]+$
+        example: gear:12
+      - name: since
+        in: query
+        description: Only listens at or after this, unix seconds.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          example: 1765520716
+      - name: until
+        in: query
+        description: Only listens before this, unix seconds.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          example: 1765524316
+      - name: playlist
+        in: query
+        description: Only the tracks of this saved playlist.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          example: 1
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AbCompare'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: A side, or the playlist, is not yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
   /api/v1/sanitize/match-reviews:
     get:
       tags:
@@ -16462,6 +16540,234 @@ paths:
       - sessionCookie: []
 components:
   schemas:
+    AbCompare:
+      type: object
+      description: The two sides laid out; no verdict.
+      required:
+      - tracks
+      - truncated
+      - a
+      - b
+      properties:
+        tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/AbTrack'
+          description: Tracks played through both sides, most recently compared first.
+        truncated:
+          type: boolean
+          description: More tracks were in common than the 500 listed.
+          example: false
+        a:
+          $ref: '#/components/schemas/AbSideOut'
+        b:
+          $ref: '#/components/schemas/AbSideOut'
+    AbFormat:
+      type: object
+      required:
+      - label
+      - listens
+      properties:
+        label:
+          type: string
+          example: Living room
+        listens:
+          type: integer
+          format: int64
+          example: 128
+    AbListen:
+      type: object
+      description: One listen of a compared track.
+      required:
+      - id
+      - timestamp
+      - skipped
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        timestamp:
+          type: integer
+          format: int64
+          example: 1765520716
+        duration:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The track's length, seconds.
+          example: 245
+        listened_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: How far it got, milliseconds, when the source said.
+          example: 245000
+        skipped:
+          type: boolean
+          description: 'Shown, never counted: a skip is a fact about the listen, not a play.'
+          example: false
+        format_type:
+          type:
+          - string
+          - 'null'
+          example: FLAC
+        codec:
+          type:
+          - string
+          - 'null'
+          example: FLAC
+        sample_rate:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 44100
+        bit_depth:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 16
+        dsd_rate:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 2822400
+        is_lossless:
+          type:
+          - boolean
+          - 'null'
+          example: true
+        note_html:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The liner note on this listen, rendered, when there is one. Filled by
+            the handler.
+          example: Note html
+    AbNote:
+      type: object
+      description: A liner note written on one side's listen.
+      required:
+      - scrobble_id
+      - title
+      - artist
+      - timestamp
+      - body_html
+      properties:
+        scrobble_id:
+          type: integer
+          format: int64
+          example: 7
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        timestamp:
+          type: integer
+          format: int64
+          example: 1765520716
+        body_html:
+          type: string
+          example: <p>Played this one on the new amp.</p>
+    AbSideOut:
+      allOf:
+      - $ref: '#/components/schemas/AbSummary'
+      - type: object
+        required:
+        - notes
+        properties:
+          notes:
+            type: array
+            items:
+              $ref: '#/components/schemas/AbNote'
+            description: Notes written on this side's listens in the span, oldest first.
+      description: One side, summed, with its liner notes.
+    AbSummary:
+      type: object
+      description: What one side received, over every listen of it in the span.
+      required:
+      - listens
+      - listens_in_common
+      - skips
+      - known
+      - lossless
+      - formats
+      properties:
+        listens:
+          type: integer
+          format: int64
+          description: Played listens (skips are not among them).
+          example: 128
+        listens_in_common:
+          type: integer
+          format: int64
+          description: Played listens of the tracks in common.
+          example: 1
+        skips:
+          type: integer
+          format: int64
+          example: 128
+        known:
+          type: integer
+          format: int64
+          description: Listens whose format is known, the population of `lossless`.
+          example: 1
+        lossless:
+          type: integer
+          format: int64
+          description: Lossless or DSD, of `known`.
+          example: 1
+        formats:
+          type: array
+          items:
+            $ref: '#/components/schemas/AbFormat'
+          description: 'What arrived, most listens first: "FLAC 24/96", "DSD128", "AAC".'
+    AbTrack:
+      type: object
+      description: A track played (not only skipped) through both sides.
+      required:
+      - title
+      - artist
+      - album_artist
+      - a
+      - b
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        artist_credit:
+          type:
+          - string
+          - 'null'
+          example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        album_artist:
+          type: string
+          example: Nina Simone
+        a:
+          type: array
+          items:
+            $ref: '#/components/schemas/AbListen'
+          description: Oldest first, skips included and marked.
+        b:
+          type: array
+          items:
+            $ref: '#/components/schemas/AbListen'
     Absence:
       type: object
       required:

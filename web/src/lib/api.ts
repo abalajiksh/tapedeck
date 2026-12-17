@@ -1434,6 +1434,59 @@ export interface FederationSwitch {
 	frozen_at: number | null;
 }
 
+/** One listen in a "Same tracks, two chains" comparison (#166). */
+export interface AbListen {
+	id: number;
+	timestamp: number;
+	duration: number | null;
+	listened_ms: number | null;
+	/** Shown, never counted. */
+	skipped: boolean;
+	format_type: string | null;
+	codec: string | null;
+	sample_rate: number | null;
+	bit_depth: number | null;
+	dsd_rate: number | null;
+	is_lossless: boolean | null;
+	/** The liner note on this listen, rendered on the server. */
+	note_html: string | null;
+}
+
+export interface AbTrack {
+	title: string;
+	artist: string;
+	artist_credit: string | null;
+	album: string | null;
+	album_artist: string;
+	a: AbListen[];
+	b: AbListen[];
+}
+
+export interface AbNote {
+	scrobble_id: number;
+	title: string;
+	artist: string;
+	timestamp: number;
+	body_html: string;
+}
+
+export interface AbSideSummary {
+	listens: number;
+	listens_in_common: number;
+	skips: number;
+	known: number;
+	lossless: number;
+	formats: { label: string; listens: number }[];
+	notes: AbNote[];
+}
+
+export interface AbCompare {
+	tracks: AbTrack[];
+	truncated: boolean;
+	a: AbSideSummary;
+	b: AbSideSummary;
+}
+
 export interface EquipmentInput {
 	name: string;
 	type: string;
@@ -3467,6 +3520,21 @@ class TapedeckAPI {
 		of: { artist: string } | { album: string; album_artist: string }
 	): Promise<{ tracks: StatsPeriodTrack[] }> {
 		return this.get(`/api/v1/stats/tracks?${new URLSearchParams({ range, ...of })}`);
+	}
+
+	/** Same tracks, two chains (#166). A side is `chain:<id>` or `gear:<id>`. */
+	async getChainCompare(q: {
+		a: string;
+		b: string;
+		since?: number | null;
+		until?: number | null;
+		playlist?: number | null;
+	}): Promise<AbCompare> {
+		const p = new URLSearchParams({ a: q.a, b: q.b });
+		if (q.since != null) p.set('since', String(q.since));
+		if (q.until != null) p.set('until', String(q.until));
+		if (q.playlist != null) p.set('playlist', String(q.playlist));
+		return this.get(`/api/v1/compare/chains?${p}`);
 	}
 
 	/** Period reports, newest first. */
