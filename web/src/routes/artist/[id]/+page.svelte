@@ -16,6 +16,7 @@
 	import BioCard from '#lib/components/BioCard.svelte';
 	import BarChart from '#lib/components/BarChart.svelte';
 	import ArtistDossier from '#lib/components/ArtistDossier.svelte';
+	import ArtistOtherNames from '#lib/components/ArtistOtherNames.svelte';
 	import AlbumCard from '#lib/components/AlbumCard.svelte';
 	import AlbumSpread from '#lib/components/charts/AlbumSpread.svelte';
 
@@ -233,6 +234,9 @@
 				{artist.album_count} album{artist.album_count === 1 ? '' : 's'} ·
 				{artist.track_count} track{artist.track_count === 1 ? '' : 's'} in your history
 			</p>
+			<!-- Its other names (#172): moving one changes what this page
+			     counts, so the page reads itself again. -->
+			<ArtistOtherNames artist={artist.name} on:changed={load} />
 			{#if artist.anniversaries?.length}
 				<div class="anniv">
 					{#each artist.anniversaries as a}<span>{a}</span>{/each}

@@ -15697,6 +15697,54 @@ async fn recording_feedback_loves_hates_clears_and_reconciles() {
     );
 }
 
+/// #171: an album can be "not for me" too. It takes back the album's love,
+/// a love takes it back, it is listed beside a track's, and the reconciler
+/// never gives it a recording MBID — even when a track shares its title.
+#[tokio::test]
+async fn an_album_can_be_not_for_me() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let other = db.create_user("other", None, "x", "user").await.unwrap();
+    // The title track: a recording named as the album is, with an MBID.
+    let mut p = play("Golden Hour", "Kacey Musgraves", 1_700_000_000);
+    p.album = Some("Golden Hour".into());
+    p.mbid_recording = Some("22222222-2222-4222-8222-222222222222".into());
+    db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+        .await
+        .unwrap();
+
+    let album = db.upsert_entity("release", "Golden Hour", "Kacey Musgraves", None).await.unwrap();
+    db.set_love(uid, album, true).await.unwrap();
+    let a = db.apply_feedback(uid, Some(album), None, None, -1, "web").await.unwrap();
+    assert_eq!(a.love_changed, Some(false), "the mark takes the love back");
+    assert_eq!(db.feedback_score(uid, album).await.unwrap(), -1);
+
+    let track = db.upsert_entity("recording", "Slow Burn", "Kacey Musgraves", None).await.unwrap();
+    db.apply_feedback(uid, Some(track), None, None, -1, "web").await.unwrap();
+    let listed = db.not_for_me(uid).await.unwrap();
+    let kinds: Vec<_> = listed.iter().map(|n| (n.kind.as_str(), n.name.as_str())).collect();
+    assert_eq!(kinds.len(), 2);
+    assert!(
+        kinds.contains(&("release", "Golden Hour")) && kinds.contains(&("recording", "Slow Burn"))
+    );
+    assert!(db.not_for_me(other).await.unwrap().is_empty(), "scoped to the user");
+
+    sqlx::query("UPDATE recording_feedback SET checked_at = NULL").execute(&db.pool).await.unwrap();
+    db.reconcile_feedback().await.unwrap();
+    let mbid: Option<String> =
+        sqlx::query_scalar("SELECT recording_mbid FROM recording_feedback WHERE entity_id = ?")
+            .bind(album)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(mbid, None, "an album has no recording MBID");
+    assert_eq!(db.get_entity(album).await.unwrap().unwrap().mbid, None);
+
+    db.set_love(uid, album, true).await.unwrap();
+    assert_eq!(db.feedback_score(uid, album).await.unwrap(), 1, "a love takes the mark back");
+    assert_eq!(db.not_for_me(uid).await.unwrap().len(), 1);
+}
+
 async fn retag_save(db: &Database, uid: i64, title: &str, ts: u64) {
     db.save_scrobble(
         uid,
@@ -16193,6 +16241,28 @@ async fn artist_aliases_fold_by_mbid_suggest_the_rest_and_undo() {
         db.confirm_artist_alias(uid, "이문세", "이문세").await.unwrap(),
         Err(crate::db::aliases::AliasRefusal::Same)
     );
+
+    // #172: the artist page lists the names counted under it, by whichever
+    // of them it was opened, and nobody else's.
+    let names = |v: Vec<crate::db::aliases::ArtistAliasRow>| {
+        let mut n: Vec<String> = v.into_iter().map(|a| a.alias).collect();
+        n.sort();
+        n
+    };
+    let by_canonical = names(db.aliases_of(uid, "이문세").await.unwrap());
+    assert!(
+        by_canonical.contains(&"Lee Moon Sae".to_string())
+            && by_canonical.contains(&"Moon Sae Lee".to_string()),
+        "{by_canonical:?}"
+    );
+    assert_eq!(names(db.aliases_of(uid, "lee moon sae").await.unwrap()), by_canonical);
+    assert!(db
+        .aliases_of(uid, "Yuja Wang")
+        .await
+        .unwrap()
+        .iter()
+        .all(|a| a.canonical == "Yuja Wang"));
+    assert!(db.aliases_of(uid + 1, "이문세").await.unwrap().is_empty());
 
     // Undo: what the source sent comes back, and the pair stays apart.
     assert_eq!(db.remove_artist_alias(uid, "Moon Sae Lee").await.unwrap(), Some(1));

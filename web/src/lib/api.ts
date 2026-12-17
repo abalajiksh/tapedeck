@@ -5,6 +5,15 @@ export { ApiError } from './errors.js';
 
 const BASE = '';
 
+/** A track or album marked "not for me" (#171). */
+export interface NotForMe {
+	id: number;
+	kind: 'recording' | 'release';
+	name: string;
+	artist_name: string;
+	marked_at: number;
+}
+
 export interface Scrobble {
 	id: number;
 	title: string;
@@ -5187,8 +5196,11 @@ class TapedeckAPI {
 	// ── Bulk chain reassignment (History) ──
 	/** Chain rules (#155): a player or service files new listens under a chain. */
 	/** Artist aliases and suggestions (#154). */
-	async artistAliases(): Promise<{ aliases: ArtistAlias[]; suggestions: AliasSuggestion[] }> {
-		return this.get('/api/v1/artist-aliases');
+	async artistAliases(
+		artist?: string
+	): Promise<{ aliases: ArtistAlias[]; suggestions: AliasSuggestion[] }> {
+		const q = artist ? `?${new URLSearchParams({ artist })}` : '';
+		return this.get(`/api/v1/artist-aliases${q}`);
 	}
 	async confirmArtistAlias(alias: string, canonical: string): Promise<{ moved: number }> {
 		return this.post('/api/v1/artist-aliases', { alias, canonical });
@@ -5288,6 +5300,17 @@ class TapedeckAPI {
 	}
 	async setLove(target: NoteTarget, loved: boolean): Promise<{ entity: Entity; loved: boolean }> {
 		return this.post('/api/v1/loves', { ...target, loved });
+	}
+	/** Tracks and albums marked "not for me" (#171), newest first. */
+	async getNotForMe(): Promise<{ items: NotForMe[] }> {
+		return this.get('/api/v1/not-for-me');
+	}
+	/** Mark a track or album "not for me", or take it back. Marking takes back a love. */
+	async setNotForMe(
+		target: NoteTarget,
+		notForMe: boolean
+	): Promise<{ entity_id: number; not_for_me: boolean; unloved: boolean }> {
+		return this.post('/api/v1/not-for-me', { ...target, not_for_me: notForMe });
 	}
 	async getEntity(id: number): Promise<{ entity: Entity; loved: boolean; note: Note | null }> {
 		return this.get(`/api/v1/entities/${id}`);

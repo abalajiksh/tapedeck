@@ -9,7 +9,7 @@
 	import { openArtist } from '#lib/entities.js';
 	import OriginLink from '#lib/components/OriginLink.svelte';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
-	import { lovedKeys, isLovedNamed, toggleLoveByName, toggleEntityLove } from '#lib/loves.js';
+	import { lovedKeys, isLovedNamed, toggleLoveByName, toggleEntityLove, loadLoves } from '#lib/loves.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
 	import StatStrip from '#lib/components/StatStrip.svelte';
 	import BioCard from '#lib/components/BioCard.svelte';
@@ -20,6 +20,10 @@
 	let loading = true;
 	let error = '';
 	let loveBusy = false;
+	/** Marked "not for me" (#171): kept, and nothing else. */
+	let notForMe = false;
+	let nfmBusy = false;
+	let nfmFor: number | null = null;
 
 	// Same override the artist page offers for a portrait. An album otherwise
 	// wears whatever artwork the newest listen of it carries — right most of the
@@ -310,7 +314,39 @@
 		loveBusy = true;
 		// Every key the heart can be lit by, not only the exact one (#100).
 		await toggleEntityLove(album.id, 'album', album.artist, album.title);
+		// A love takes the mark back, on the server as here.
+		if (isLovedNamed($lovedKeys, 'album', album.artist, album.title)) notForMe = false;
 		loveBusy = false;
+	}
+
+	// Read once per album; the list is short, and a failure just leaves the
+	// button unlit rather than blocking the page.
+	$: if (album && album.id !== nfmFor) readMark(album.id);
+	async function readMark(entityId: number) {
+		nfmFor = entityId;
+		notForMe = false;
+		try {
+			const { items } = await api.getNotForMe();
+			if (nfmFor === entityId) notForMe = items.some((i) => i.id === entityId);
+		} catch {
+			/* unlit */
+		}
+	}
+
+	async function toggleNotForMe() {
+		if (!album || nfmBusy) return;
+		nfmBusy = true;
+		const wanted = !notForMe;
+		notForMe = wanted;
+		try {
+			const res = await api.setNotForMe({ entity_id: album.id }, wanted);
+			// Marking takes back the love; refresh the hearts that showed it.
+			if (res.unloved) await loadLoves(true);
+		} catch (e) {
+			notForMe = !wanted;
+			showError(e);
+		}
+		nfmBusy = false;
 	}
 
 	async function load() {
@@ -390,6 +426,13 @@
 					aria-pressed={loved} aria-label={loved ? 'Remove love' : 'Love this album'}>
 					<svg viewBox="0 0 24 24" width="16" fill={loved ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>
 					{loved ? 'Loved' : 'Love'}
+				</button>
+				<button class="love nfm" class:on={notForMe} on:click={toggleNotForMe} disabled={nfmBusy}
+					aria-pressed={notForMe}
+					title={notForMe ? 'Not for you — kept, and nothing else' : 'Not for me'}
+					aria-label={notForMe ? 'Take back “not for me”' : 'Not for me'}>
+					<svg viewBox="0 0 24 24" width="15" fill={notForMe ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.7a2 2 0 0 0-2 1.7l-1.4 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h2.7A2.3 2.3 0 0 1 22 4.3v7A2.3 2.3 0 0 1 19.7 13H17"/></svg>
+					Not for me
 				</button>
 				<a class="btn btn-secondary" style="font-size:12.5px;text-decoration:none;"
 					href={`/notes?entity=${album.id}`}>Liner notes</a>
@@ -628,6 +671,9 @@
 	}
 	.love:hover { color: #b2622d; }
 	.love.on { color: #b2622d; }
+	/* Muted, as the deck's thumbs-down is: a mark, not a verdict on show. */
+	.love.nfm:hover, .love.nfm.on { color: var(--td-muted); }
+	.love.nfm.on { border-color: var(--td-muted-2); }
 	.sec-head {
 		display: flex; align-items: center; justify-content: space-between;
 		gap: 12px; margin-bottom: 12px;

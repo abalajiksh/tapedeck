@@ -498,6 +498,37 @@ impl Database {
         .await
     }
 
+    /// The key an artist's listens are counted under: its own, or the
+    /// artist it is an alias of.
+    pub async fn counted_artist_key(
+        &self,
+        user_id: i64,
+        name: &str,
+    ) -> Result<String, sqlx::Error> {
+        let key = Database::artist_key(name);
+        Ok(self.canonical_artist(user_id, &key).await?.map(|(k, _)| k).unwrap_or(key))
+    }
+
+    /// The names counted under one artist (#172, the artist page), whichever
+    /// of its names the page was opened by.
+    pub async fn aliases_of(
+        &self,
+        user_id: i64,
+        artist: &str,
+    ) -> Result<Vec<ArtistAliasRow>, sqlx::Error> {
+        let key = self.counted_artist_key(user_id, artist).await?;
+        sqlx::query_as(&crate::sql!(
+            "SELECT alias_name AS alias, canonical_name AS canonical, source, mbid, created_at
+               FROM artist_aliases
+              WHERE user_id = ? AND canonical_key = ? AND status = 'active'
+              ORDER BY LOWER(alias_name)"
+        ))
+        .bind(user_id)
+        .bind(&key)
+        .fetch_all(&self.pool)
+        .await
+    }
+
     pub async fn artist_aliases(&self, user_id: i64) -> Result<Vec<ArtistAliasRow>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
             "SELECT alias_name AS alias, canonical_name AS canonical, source, mbid, created_at

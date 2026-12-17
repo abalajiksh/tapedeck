@@ -9311,8 +9311,19 @@ paths:
         Session-only. Spellings that share a MusicBrainz artist ID are folded
         automatically — but only spellings MusicBrainz lists as one of that
         artist's names. A spelling with no ID is folded only once you confirm it.
-        Which name is shown is the `artist_names` preference.
+        Which name is shown is the `artist_names` preference. With `artist`,
+        only that artist's names and suggestions.
       operationId: list_artist_aliases
+      parameters:
+      - name: artist
+        in: query
+        description: |-
+          Only the names counted under this artist, and suggestions for it
+          (the artist page, #172). Any of its names will do.
+        required: false
+        schema:
+          type: string
+          example: Nina Simone
       responses:
         '200':
           description: OK.
@@ -9320,6 +9331,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ArtistAliases'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
     post:
@@ -9632,6 +9645,73 @@ paths:
       - apiToken:
         - write
       - sessionCookie: []
+  /api/v1/not-for-me:
+    get:
+      tags:
+      - Loves
+      summary: Every track and album marked "not for me".
+      description: |-
+        Scope: `read` *(since v0.140)*. Newest first. A mark is stored and does
+        nothing else: nothing is hidden, ranked down or forwarded.
+      operationId: list_not_for_me
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotForMeList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+    post:
+      tags:
+      - Loves
+      summary: Mark a track or an album "not for me", or take the mark back.
+      description: |-
+        Scope: `write` *(since v0.140)*. The same mark as the deck's thumbs-down,
+        for an album as well as a track. One standing answer: marking something
+        takes back its love (mirrored outward for a track, as un-loving is), and
+        loving it later takes the mark back. Artists can't be marked.
+      operationId: set_not_for_me
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotForMeRequest'
+        required: true
+      responses:
+        '200':
+          description: Stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotForMeSet'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No such entity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
   /api/v1/sanitize/match-reviews:
     get:
       tags:
@@ -28202,6 +28282,77 @@ components:
           type: integer
           format: int64
           example: 128
+    NotForMe:
+      type: object
+      description: A track or album marked "not for me".
+      required:
+      - id
+      - kind
+      - name
+      - artist_name
+      - marked_at
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: 'The entity: open it, or take the mark back, by this id.'
+          example: 42
+        kind:
+          type: string
+          description: '`recording` or `release`.'
+          example: album
+        name:
+          type: string
+          example: Desk setup
+        artist_name:
+          type: string
+          example: Nina Simone
+        marked_at:
+          type: integer
+          format: int64
+          description: Unix seconds.
+          example: 1765520716
+    NotForMeList:
+      type: object
+      description: The tracks and albums marked "not for me".
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/NotForMe'
+    NotForMeRequest:
+      allOf:
+      - $ref: '#/components/schemas/TargetSpec'
+      - type: object
+        properties:
+          not_for_me:
+            type:
+            - boolean
+            - 'null'
+            description: Omitted means "mark it"; `false` takes the mark back.
+            example: true
+      description: Mark a track or an album "not for me", or take the mark back.
+    NotForMeSet:
+      type: object
+      description: What a mark did.
+      required:
+      - entity_id
+      - not_for_me
+      - unloved
+      properties:
+        entity_id:
+          type: integer
+          format: int64
+          example: 7
+        not_for_me:
+          type: boolean
+          example: true
+        unloved:
+          type: boolean
+          description: The love it took back, when there was one.
+          example: true
     Note:
       type: object
       description: |-

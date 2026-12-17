@@ -18,18 +18,22 @@
 	 * Everything else follows the design: search, the four-way sort with its
 	 * grouped dividers, the stat strip, and the note snippet on the row.
 	 *
+	 * "Not for me" (#171) sits here as one more chip: the other answer you can
+	 * give a track or a record, listed so it can be taken back. It is its own
+	 * list (no plays, sort or stats), read alongside the loves.
+	 *
 	 * Filtering and sorting are client-side. Loves are inherently a small set —
 	 * a few hundred at the very most — so one request beats a query parameter
 	 * for every control on the page.
 	 */
 	import { onMount } from 'svelte';
-	import { api, type LovedRow } from '#lib/api.js';
+	import { api, type LovedRow, type NotForMe } from '#lib/api.js';
 	import { openAlbum, openArtist } from '#lib/entities.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
 	import ToTop from '#lib/components/ToTop.svelte';
 
 	type Sort = 'recent' | 'plays' | 'title' | 'artist';
-	type Filter = 'all' | 'recording' | 'release' | 'artist' | 'notes';
+	type Filter = 'all' | 'recording' | 'release' | 'artist' | 'notes' | 'nfm';
 
 	const SORTS: { k: Sort; label: string }[] = [
 		{ k: 'recent', label: 'Recently loved' },
@@ -42,7 +46,8 @@
 		{ k: 'recording', label: 'Tracks' },
 		{ k: 'release', label: 'Albums' },
 		{ k: 'artist', label: 'Artists' },
-		{ k: 'notes', label: 'With notes' }
+		{ k: 'notes', label: 'With notes' },
+		{ k: 'nfm', label: 'Not for me' }
 	];
 
 	let rows: LovedRow[] = [];
@@ -53,13 +58,20 @@
 	let filter: Filter = 'all';
 	/** Optimistic removals, so un-loving a row doesn't refetch the page. */
 	let removed = new Set<number>();
+	let nfm: NotForMe[] = [];
 
 	const nf = (n: number) => n.toLocaleString();
 
 	async function load() {
 		loading = true;
 		try {
-			rows = (await api.getLoves()).loves;
+			const [loves, marks] = await Promise.all([
+				api.getLoves(),
+				// A failed read of the marks costs that chip, never the loves.
+				api.getNotForMe().catch(() => ({ items: [] as NotForMe[] }))
+			]);
+			rows = loves.loves;
+			nfm = marks.items;
 			error = '';
 		} catch (e) {
 			error = String(e).replace(/^API \d+: /, '');
@@ -77,6 +89,27 @@
 			removed = back;
 		}
 	}
+
+	async function takeBack(m: NotForMe) {
+		const before = nfm;
+		nfm = nfm.filter((x) => x.id !== m.id);
+		try {
+			await api.setNotForMe({ entity_id: m.id }, false);
+		} catch {
+			nfm = before;
+		}
+	}
+
+	function openMark(m: NotForMe) {
+		if (m.kind === 'release') return openAlbum(m.artist_name, m.name);
+		return openArtist(m.artist_name);
+	}
+
+	$: marks = (() => {
+		const needle = q.trim().toLowerCase();
+		if (!needle) return nfm;
+		return nfm.filter((m) => `${m.name} ${m.artist_name}`.toLowerCase().includes(needle));
+	})();
 
 	/** A love opens the thing itself: a record for a track or an album, the
 	 *  artist otherwise. Mirrors the "a track row always opens the record it's
@@ -204,7 +237,7 @@
 	<div class="panel" style="border-radius:22px;padding:24px;">
 		<p style="font-size:13.5px;color:var(--td-muted);margin:0;">{error}</p>
 	</div>
-{:else if !live.length}
+{:else if !live.length && !nfm.length}
 	<div class="empty">
 		Nothing loved yet. The heart on a listen, an album or an artist puts it here —
 		and loves you already have on Last.fm or ListenBrainz can be pulled in from
@@ -221,7 +254,7 @@
 	</div>
 
 	<div class="controls">
-		<div class="seg">
+		<div class="seg" class:hide={filter === 'nfm'}>
 			{#each SORTS as s}
 				<button class="seg-btn" class:on={sort === s.k} on:click={() => (sort = s.k)}>{s.label}</button>
 			{/each}
@@ -233,71 +266,102 @@
 		</div>
 	</div>
 
-	{#if !items.length}
-		<div class="empty">
-			{q ? `Nothing loved matching “${q}”.` : 'Nothing here with this filter.'}
-		</div>
-	{/if}
-
-	{#each groups as g (g.label)}
-		<div class="divider">
-			<span class="divider-l">{g.label}</span>
-			<span class="rule"></span>
-			<span class="divider-n">{g.items.length} {g.items.length === 1 ? 'item' : 'items'}</span>
-		</div>
-		<div class="panel list">
-			{#each g.items as r, i (r.entity.id)}
-				<div class="row" class:first={i === 0}>
-					<div class="art" class:round={r.entity.kind === 'artist'}>
-						<CoverArt
-							url={r.artwork_url}
-							caaId={r.caa_id}
-							releaseMbid={r.caa_release_mbid}
-							seed={`${r.entity.artist_name} ${r.entity.name}`}
-							size={40}
-							radius={r.entity.kind === 'artist' ? 999 : 9}
-						/>
+	{#if filter === 'nfm'}
+		{#if !marks.length}
+			<div class="empty">
+				{q
+					? `Nothing marked “not for me” matching “${q}”.`
+					: 'Nothing marked “not for me”. The thumbs-down on the deck or on an album puts it here — kept, and nothing else.'}
+			</div>
+		{:else}
+			<div class="panel list">
+				{#each marks as m, i (m.id)}
+					<div class="row" class:first={i === 0}>
+						<div class="art">
+							<CoverArt url={null} seed={`${m.artist_name} ${m.name}`} size={40} radius={9} />
+						</div>
+						<button class="main" on:click={() => openMark(m)}>
+							<span class="t">{m.name}</span>
+							<span class="a">{m.artist_name}</span>
+						</button>
+						<span class="kind">{KIND_LABEL[m.kind] ?? m.kind}</span>
+						<span class="plays"></span>
+						<span class="when" title={new Date(m.marked_at * 1000).toLocaleString()}>{ago(m.marked_at)}</span>
+						<button class="act unlove" on:click={() => takeBack(m)} title="Take back “not for me”" aria-label="Take back “not for me”">
+							<svg viewBox="0 0 24 24" width="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
+						</button>
 					</div>
-					<button class="main" on:click={() => open(r)}>
-						<span class="t">{r.entity.name}</span>
-						<span class="a">
-							{#if r.entity.kind === 'artist'}
-								Artist
-							{:else}
-								{r.entity.artist_name}{r.album && r.album !== r.entity.name ? ` — ${r.album}` : ''}
-							{/if}
-						</span>
-						{#if r.note_excerpt}
-							<span class="note">
-								<svg viewBox="0 0 24 24" width="13" fill="currentColor" aria-hidden="true"><path d="M7 7h5v5c0 2.5-1.7 4.3-4.3 5l-.5-1.4C8.8 15.1 10 14 10 12.5H7z"/><path d="M15 7h5v5c0 2.5-1.7 4.3-4.3 5l-.5-1.4c1.6-.5 2.8-1.6 2.8-3.1H15z"/></svg>
-								<span class="note-t">{r.note_excerpt}</span>
+				{/each}
+			</div>
+		{/if}
+	{:else}
+		{#if !items.length}
+			<div class="empty">
+				{q ? `Nothing loved matching “${q}”.` : 'Nothing here with this filter.'}
+			</div>
+		{/if}
+
+		{#each groups as g (g.label)}
+			<div class="divider">
+				<span class="divider-l">{g.label}</span>
+				<span class="rule"></span>
+				<span class="divider-n">{g.items.length} {g.items.length === 1 ? 'item' : 'items'}</span>
+			</div>
+			<div class="panel list">
+				{#each g.items as r, i (r.entity.id)}
+					<div class="row" class:first={i === 0}>
+						<div class="art" class:round={r.entity.kind === 'artist'}>
+							<CoverArt
+								url={r.artwork_url}
+								caaId={r.caa_id}
+								releaseMbid={r.caa_release_mbid}
+								seed={`${r.entity.artist_name} ${r.entity.name}`}
+								size={40}
+								radius={r.entity.kind === 'artist' ? 999 : 9}
+							/>
+						</div>
+						<button class="main" on:click={() => open(r)}>
+							<span class="t">{r.entity.name}</span>
+							<span class="a">
+								{#if r.entity.kind === 'artist'}
+									Artist
+								{:else}
+									{r.entity.artist_name}{r.album && r.album !== r.entity.name ? ` — ${r.album}` : ''}
+								{/if}
 							</span>
-						{/if}
-					</button>
-					<span class="kind">{KIND_LABEL[r.entity.kind] ?? r.entity.kind}</span>
-					<span class="plays">{r.plays ? `${nf(r.plays)} ${r.plays === 1 ? 'play' : 'plays'}` : '—'}</span>
-					<span class="when" title={new Date(r.loved_at * 1000).toLocaleString()}>{ago(r.loved_at)}</span>
-					<a
-						class="act"
-						class:has={r.note_id}
-						href={`/notes?entity=${r.entity.id}`}
-						title={r.note_id ? 'Edit liner notes' : 'Add liner notes'}
-						aria-label="Liner notes"
-					>
-						<svg viewBox="0 0 24 24" width="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16"/><path d="M4 10h16"/><path d="M4 15h8"/><path d="M15.5 19.5l4.5-4.5-2-2-4.5 4.5-.6 2.6z"/></svg>
-					</a>
-					<button class="act unlove" on:click={() => unlove(r)} title="Remove from loved" aria-label="Remove from loved">
-						<svg viewBox="0 0 24 24" width="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20l-1.3-1.2C6 14.6 3 12 3 8.9 3 6.4 5 4.4 7.5 4.4c1.4 0 2.8.7 3.6 1.8"/><path d="M14 5.2a4.3 4.3 0 0 1 2.5-.8C19 4.4 21 6.4 21 8.9c0 1.6-.8 3.1-2.2 4.7"/><path d="M3 3l18 18"/></svg>
-					</button>
-				</div>
-			{/each}
-		</div>
-	{/each}
+							{#if r.note_excerpt}
+								<span class="note">
+									<svg viewBox="0 0 24 24" width="13" fill="currentColor" aria-hidden="true"><path d="M7 7h5v5c0 2.5-1.7 4.3-4.3 5l-.5-1.4C8.8 15.1 10 14 10 12.5H7z"/><path d="M15 7h5v5c0 2.5-1.7 4.3-4.3 5l-.5-1.4c1.6-.5 2.8-1.6 2.8-3.1H15z"/></svg>
+									<span class="note-t">{r.note_excerpt}</span>
+								</span>
+							{/if}
+						</button>
+						<span class="kind">{KIND_LABEL[r.entity.kind] ?? r.entity.kind}</span>
+						<span class="plays">{r.plays ? `${nf(r.plays)} ${r.plays === 1 ? 'play' : 'plays'}` : '—'}</span>
+						<span class="when" title={new Date(r.loved_at * 1000).toLocaleString()}>{ago(r.loved_at)}</span>
+						<a
+							class="act"
+							class:has={r.note_id}
+							href={`/notes?entity=${r.entity.id}`}
+							title={r.note_id ? 'Edit liner notes' : 'Add liner notes'}
+							aria-label="Liner notes"
+						>
+							<svg viewBox="0 0 24 24" width="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16"/><path d="M4 10h16"/><path d="M4 15h8"/><path d="M15.5 19.5l4.5-4.5-2-2-4.5 4.5-.6 2.6z"/></svg>
+						</a>
+						<button class="act unlove" on:click={() => unlove(r)} title="Remove from loved" aria-label="Remove from loved">
+							<svg viewBox="0 0 24 24" width="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20l-1.3-1.2C6 14.6 3 12 3 8.9 3 6.4 5 4.4 7.5 4.4c1.4 0 2.8.7 3.6 1.8"/><path d="M14 5.2a4.3 4.3 0 0 1 2.5-.8C19 4.4 21 6.4 21 8.9c0 1.6-.8 3.1-2.2 4.7"/><path d="M3 3l18 18"/></svg>
+						</button>
+					</div>
+				{/each}
+			</div>
+		{/each}
+	{/if}
 
 	<ToTop />
 {/if}
 
 <style>
+	.seg.hide { visibility: hidden; }
 	.spin {
 		width: 22px; height: 22px; border: 2px solid var(--td-track);
 		border-top-color: var(--td-accent); border-radius: 50%;

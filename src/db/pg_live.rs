@@ -2718,6 +2718,20 @@ mod tests {
             .await
             .unwrap_or_else(die("apply_feedback clear"));
         assert_eq!(db.feedback_score(uid, entity).await.unwrap_or_else(die("score")), 0);
+
+        // #171: an album marked not for me is listed (a grouped read) and the
+        // reconciler's kind filter runs on this dialect.
+        let album = db
+            .upsert_entity("release", "Golden Hour", "Kacey Musgraves", None)
+            .await
+            .unwrap_or_else(die("upsert release"));
+        db.apply_feedback(uid, Some(album), None, None, -1, "web")
+            .await
+            .unwrap_or_else(die("apply_feedback album"));
+        db.reconcile_feedback().await.unwrap_or_else(die("reconcile with an album"));
+        let listed = db.not_for_me(uid).await.unwrap_or_else(die("not_for_me"));
+        assert_eq!(listed.len(), 1);
+        assert_eq!((listed[0].id, listed[0].kind.as_str()), (album, "release"));
     }
 
     #[tokio::test]

@@ -3984,6 +3984,7 @@ pub(crate) mod chain_rules;
 pub(crate) mod deck;
 pub mod dialect;
 pub(crate) mod feedback;
+pub use feedback::NotForMe;
 mod gear;
 #[cfg(test)]
 pub(crate) mod guards;

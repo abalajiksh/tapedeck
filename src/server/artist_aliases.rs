@@ -50,6 +50,14 @@ pub struct AliasMoved {
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
+pub struct AliasListQuery {
+    /// Only the names counted under this artist, and suggestions for it
+    /// (the artist page, #172). Any of its names will do.
+    pub artist: Option<String>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct AliasQuery {
     /// The alias to undo, as listed.
     pub alias: String,
@@ -60,25 +68,43 @@ pub struct AliasQuery {
 /// Session-only. Spellings that share a MusicBrainz artist ID are folded
 /// automatically — but only spellings MusicBrainz lists as one of that
 /// artist's names. A spelling with no ID is folded only once you confirm it.
-/// Which name is shown is the `artist_names` preference.
+/// Which name is shown is the `artist_names` preference. With `artist`,
+/// only that artist's names and suggestions.
 #[utoipa::path(
     get,
     path = "/api/v1/artist-aliases",
     tag = "Maintenance",
+    params(AliasListQuery),
     responses(
         (status = 200, description = "OK.", body = ArtistAliases),
         (status = 401, response = Unauthorized),
     )
 )]
-pub async fn list_artist_aliases(State(state): State<Arc<AppState>>, user: AuthUser) -> Response {
-    let aliases = match state.db.artist_aliases(user.user_id).await {
+pub async fn list_artist_aliases(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Query(q): Query<AliasListQuery>,
+) -> Response {
+    let artist = q.artist.as_deref().map(str::trim).filter(|a| !a.is_empty());
+    let aliases = match artist {
+        Some(a) => state.db.aliases_of(user.user_id, a).await,
+        None => state.db.artist_aliases(user.user_id).await,
+    };
+    let aliases = match aliases {
         Ok(a) => a,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
-    let suggestions = match state.db.artist_alias_suggestions(user.user_id).await {
+    let mut suggestions = match state.db.artist_alias_suggestions(user.user_id).await {
         Ok(s) => s,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
+    if let Some(a) = artist {
+        let key = match state.db.counted_artist_key(user.user_id, a).await {
+            Ok(k) => k,
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        };
+        suggestions.retain(|s| crate::db::Database::artist_key(&s.canonical) == key);
+    }
     Json(ArtistAliases { aliases, suggestions }).into_response()
 }
 

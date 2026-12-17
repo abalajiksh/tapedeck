@@ -255,13 +255,139 @@ pub async fn set_deck_feedback(
     }
 }
 
+/// The tracks and albums marked "not for me".
+#[derive(Serialize, ToSchema)]
+pub struct NotForMeList {
+    pub items: Vec<crate::db::NotForMe>,
+}
+
+/// Mark a track or an album "not for me", or take the mark back.
+#[derive(Deserialize, ToSchema)]
+pub struct NotForMeRequest {
+    #[serde(flatten)]
+    pub target: super::notes::TargetSpec,
+    /// Omitted means "mark it"; `false` takes the mark back.
+    pub not_for_me: Option<bool>,
+}
+
+/// What a mark did.
+#[derive(Serialize, ToSchema)]
+pub struct NotForMeSet {
+    pub entity_id: i64,
+    pub not_for_me: bool,
+    /// The love it took back, when there was one.
+    pub unloved: bool,
+}
+
+/// Every track and album marked "not for me".
+///
+/// Scope: `read` *(since v0.140)*. Newest first. A mark is stored and does
+/// nothing else: nothing is hidden, ranked down or forwarded.
+#[utoipa::path(
+    get,
+    path = "/api/v1/not-for-me",
+    tag = "Loves",
+    security(("sessionCookie" = []), ("apiToken" = ["read"])),
+    responses(
+        (status = 200, description = "OK.", body = NotForMeList),
+        (status = 401, response = crate::openapi::Unauthorized),
+        (status = 403, response = crate::openapi::Forbidden),
+    )
+)]
+pub async fn list_not_for_me(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+) -> Response {
+    match state.db.not_for_me(user.user_id).await {
+        Ok(items) => Json(NotForMeList { items }).into_response(),
+        Err(e) => super::read_failed("what you marked not for me", &e).into_response(),
+    }
+}
+
+/// Mark a track or an album "not for me", or take the mark back.
+///
+/// Scope: `write` *(since v0.140)*. The same mark as the deck's thumbs-down,
+/// for an album as well as a track. One standing answer: marking something
+/// takes back its love (mirrored outward for a track, as un-loving is), and
+/// loving it later takes the mark back. Artists can't be marked.
+#[utoipa::path(
+    post,
+    path = "/api/v1/not-for-me",
+    tag = "Loves",
+    security(("sessionCookie" = []), ("apiToken" = ["write"])),
+    request_body = NotForMeRequest,
+    responses(
+        (status = 200, description = "Stored.", body = NotForMeSet),
+        (status = 400, response = crate::openapi::BadRequest),
+        (status = 401, response = crate::openapi::Unauthorized),
+        (status = 403, response = crate::openapi::Forbidden),
+        (status = 404, description = "No such entity.", body = ErrorResponse),
+    )
+)]
+pub async fn set_not_for_me(
+    State(state): State<Arc<AppState>>,
+    WriteAuth { user }: WriteAuth,
+    JsonObject(body): JsonObject<NotForMeRequest>,
+) -> Response {
+    let entity_id = match super::notes::resolve_target(&state.db, user.user_id, &body.target).await
+    {
+        Ok(crate::db::NoteTarget::Entity(id)) => id,
+        Ok(_) => return err(StatusCode::BAD_REQUEST, "Mark a track or an album"),
+        Err(msg) => return super::notes::target_refused(msg),
+    };
+    let kind = match state.db.get_entity(entity_id).await {
+        Ok(Some(e)) => e.kind,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "No such entity"),
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    if kind != "recording" && kind != "release" {
+        return err(StatusCode::BAD_REQUEST, "Only a track or an album can be not for you");
+    }
+    let mark = body.not_for_me.unwrap_or(true);
+    // Taking a mark back must not take a love with it: 0 clears both, so
+    // clear only when it is the mark that stands.
+    if !mark {
+        match state.db.feedback_score(user.user_id, entity_id).await {
+            Ok(-1) => {}
+            Ok(_) => {
+                return Json(NotForMeSet { entity_id, not_for_me: false, unloved: false })
+                    .into_response()
+            }
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        }
+    }
+    match state
+        .db
+        .apply_feedback(user.user_id, Some(entity_id), None, None, if mark { -1 } else { 0 }, "web")
+        .await
+    {
+        Ok(applied) => {
+            let unloved = applied.love_changed == Some(false);
+            if unloved {
+                mirror_love(&state, user.user_id, entity_id, false);
+            }
+            Json(NotForMeSet { entity_id, not_for_me: mark, unloved }).into_response()
+        }
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(recording_feedback, deck_feedback, set_deck_feedback))]
+#[openapi(paths(
+    recording_feedback,
+    deck_feedback,
+    set_deck_feedback,
+    list_not_for_me,
+    set_not_for_me
+))]
 pub struct Api;
 
 pub fn create_feedback_router() -> Router<Arc<AppState>> {
-    Router::new().route("/1/feedback/recording-feedback", post(recording_feedback)).route(
-        "/api/v1/now-playing/feedback",
-        axum::routing::get(deck_feedback).post(set_deck_feedback),
-    )
+    Router::new()
+        .route("/1/feedback/recording-feedback", post(recording_feedback))
+        .route(
+            "/api/v1/now-playing/feedback",
+            axum::routing::get(deck_feedback).post(set_deck_feedback),
+        )
+        .route("/api/v1/not-for-me", axum::routing::get(list_not_for_me).post(set_not_for_me))
 }
