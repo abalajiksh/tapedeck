@@ -26,7 +26,45 @@ not re-parsed, but still have to stream past).
 Sampling reads every listen, so it takes hours. Run it in `tmux` or
 `systemd-run --user`.
 
-## Run it
+## Overnight, unattended
+
+```bash
+systemd-run --user --unit lb-bench --same-dir \
+  tools/lb-bench/overnight.sh ~/Projects/lbdump/listenbrainz-listens-dump-*-full.tar.zst
+tail -F ~/lb-bench/overnight.log
+```
+
+Builds the binary, samples at `RATE=0.05` (about 65 GB of shards), runs
+`USERS=60` histories of `MIN_LISTENS=2000`+ through Tapedeck (about 5 GB),
+then `analyze.py`. The grouping figures are drawn from every sampled history
+straight from the shards; the Tapedeck run is the subset that checks the
+settler against the spec and feeds k-means. It stops before a step if the
+disk is short. It holds a sleep inhibitor, and every
+step is skipped when its output already exists, so a rerun after a crash
+carries on; a Tapedeck run that was stopped part-way is settled and
+reported with the histories it has, not started over. Measured on the
+2026-11-15 dump: sampling reads about 24 MB/s of the compressed file (about
+2 h at `RATE=0.05`, 5,170 histories, 60 GB). Submitting starts at about
+1,800 listens/s with `RUST_LOG=warn` (300/s at the default `info`, which
+also logs every track name) but **does not stay there**: histories of
+2000+ listens average about 49,000 (the tail is long; the largest in the
+sample was 340,000), and as the database grows past a few GB the inserts
+queue behind the enrichment backfills and the statistics worker for
+SQLite's one writer. A run asking for 1,000 managed 64 histories (3.1M
+listens, 5.3 GB) in 20 hours, ending near 15 listens/s. `USERS=60` is
+roughly a night. The statistics worker does about 200 sittings/s, but starts
+45 s late and sleeps 5 minutes between passes, so its waits dominate small runs.
+
+`analyze.py` (needs numpy and matplotlib) writes `WORK/graphs/*.svg|png` and
+`WORK/analysis.json`: the grouping rules reimplemented from the spec and
+checked against what the settler wrote, the silence landscape and
+`suggest`'s verdict per history, sittings and fragile breaks as the gap
+moves, single linkage's chaining, and k-means against a shuffled null, with
+the k it picks, balance, seed stability and which feature block drives it.
+
+The dump's listens carry `timestamp`, not `listened_at`; the sampler maps it.
+
+## Run it step by step
 
 ```bash
 # 1. a Tapedeck binary: v0.139.0 or later (statistics version 4). The UI is not needed.
