@@ -48,6 +48,8 @@ pub const SETTLE_BATCH: usize = 200;
 /// transactions. SQLite's busy handler sleeps at most 100 ms between tries, so
 /// anyone waiting gets a turn. The figure #87 measured for the rebuild.
 pub const SETTLE_PAUSE: Duration = Duration::from_millis(120);
+/// The pause between batches while a bulk import is writing (#177).
+const SETTLE_PAUSE_DURING_IMPORT: Duration = Duration::from_secs(2);
 /// How long the settler waits for a burst of writes to finish before it runs.
 const SETTLE_DEBOUNCE: Duration = Duration::from_millis(800);
 /// …but never longer than this, so a steady stream still settles.
@@ -1090,7 +1092,15 @@ pub fn spawn_settler(
                 }
                 users = still;
                 if !users.is_empty() {
-                    tokio::time::sleep(SETTLE_PAUSE).await;
+                    // While an import writes, settle in slower steps rather
+                    // than stopping (#177): live listens still find their
+                    // sittings, and the import gets the write lock between.
+                    let pause = if crate::engine::bulk::recent() {
+                        SETTLE_PAUSE_DURING_IMPORT
+                    } else {
+                        SETTLE_PAUSE
+                    };
+                    tokio::time::sleep(pause).await;
                 }
             }
             if moved_total > 0 {

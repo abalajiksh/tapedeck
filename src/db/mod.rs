@@ -3881,6 +3881,11 @@ pub struct GearHours {
     pub hours: f64,
 }
 
+/// One track in the language queue, before its running time is looked up:
+/// `(grouping key, title, artist, album, plays)`, every spelling as SQLite
+/// folded and picked it.
+pub type LanguageQueueRow = (String, String, String, Option<String>, i64);
+
 /// A track still wanting a language, and what is known about it.
 ///
 /// `key` is the grouping key **as SQLite computed it** — carried rather than

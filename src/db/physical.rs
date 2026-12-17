@@ -1408,8 +1408,25 @@ impl Database {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<LanguageCandidate>, sqlx::Error> {
+        let rows = self.language_queue_page(limit, offset).await?;
+        self.language_candidates(rows).await
+    }
+
+    /// The whole language queue, newest first, without running times: the
+    /// lyrics backfill reads it to find the tracks LRCLIB has not been asked
+    /// about yet, which needs the lyrics cache's keys (a Rust fold, in another
+    /// database) and so cannot be a SQL join (#150).
+    pub async fn language_queue(&self) -> Result<Vec<LanguageQueueRow>, sqlx::Error> {
+        self.language_queue_page(i64::MAX, 0).await
+    }
+
+    async fn language_queue_page(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<LanguageQueueRow>, sqlx::Error> {
         // Pass one: the candidates. One scan, no subquery.
-        let rows: Vec<(String, String, String, Option<String>, i64)> =
+        let rows: Vec<LanguageQueueRow> =
             sqlx::query_as(&crate::sql!(&format!(
                 // MAX: one spelling of the group, as `notes` takes it. A bare
                 // column outside the GROUP BY is SQLite's leniency; Postgres
@@ -1427,6 +1444,14 @@ impl Database {
             .bind(offset.max(0))
             .fetch_all(&self.pool)
             .await?;
+        Ok(rows)
+    }
+
+    /// Pass two for chosen queue rows: their modal running times.
+    pub async fn language_candidates(
+        &self,
+        rows: Vec<LanguageQueueRow>,
+    ) -> Result<Vec<LanguageCandidate>, sqlx::Error> {
         if rows.is_empty() {
             return Ok(Vec::new());
         }
@@ -2158,6 +2183,32 @@ impl Database {
             .execute(&self.pool)
             .await?;
         Ok(r.rows_affected())
+    }
+    /// Forget every settled "no cover" (`''`) once, under `marker`: the
+    /// release lookups and the listens' tombstones both, so the backfill asks
+    /// again. `None` when it had already run. One-off repairs only (#150),
+    /// since it also forgets the genuine misses, which cost one more ask each.
+    pub async fn forget_artwork_tombstones_once(
+        &self,
+        marker: &str,
+    ) -> Result<Option<u64>, sqlx::Error> {
+        let key = format!("repair:{marker}");
+        if self.get_app_setting(&key).await?.is_some() {
+            return Ok(None);
+        }
+        let mut tx = crate::db::begin_write(&self.pool).await?;
+        sqlx::query(&crate::sql!("DELETE FROM artwork_lookups WHERE url = ''"))
+            .execute(&mut *tx)
+            .await?;
+        let n = sqlx::query(&crate::sql!(
+            "UPDATE scrobbles SET artwork_url = NULL WHERE artwork_url = ''"
+        ))
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        self.set_app_setting(&key, &Self::now_secs().to_string()).await?;
+        Ok(Some(n))
     }
     /// Record artwork for a listen. Pass `""` to tombstone a row whose artwork
     /// could not be found anywhere, so later passes skip it instead of re-asking

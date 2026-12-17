@@ -4,7 +4,7 @@
 	// preview says, title by title, what each listen would get; Apply writes
 	// it to your listens only; Undo puts every one back exactly.
 	import { createEventDispatcher } from 'svelte';
-	import { api, type AlbumIdsPreview, type LookupStage, type MatchCandidate } from '#lib/api.js';
+	import { api, type AlbumIdsPreview, type LookupStage, type MatchCandidate, type TrackPair } from '#lib/api.js';
 	import { ApiError } from '#lib/errors.js';
 
 	/** The album as the Sanitiser lists it. */
@@ -22,6 +22,9 @@
 	let done: { batch: string; set: number; left: number } | null = null;
 	let undone = '';
 	let error = '';
+	// Titles paired with a release track by hand (#174), for the ones the
+	// title match can't place: kept across re-previews of the same release.
+	let pairs: TrackPair[] = [];
 
 	const say = (e: unknown) => (e instanceof ApiError && e.reason ? e.reason : String(e));
 	const pct = (n: number) => `${Math.round(n * 100)}%`;
@@ -54,14 +57,19 @@
 		release = c.mbid;
 		showPreview();
 	}
-	async function showPreview() {
+	function pair(title: string, recording: string) {
+		pairs = [...pairs.filter((p) => p.title !== title), ...(recording ? [{ title, recording }] : [])];
+		showPreview(true);
+	}
+	async function showPreview(keepPairs = false) {
 		if (!release.trim()) return;
+		if (!keepPairs) pairs = [];
 		previewing = true;
 		error = '';
-		preview = null;
+		if (!keepPairs) preview = null;
 		done = null;
 		try {
-			preview = await api.previewAlbumIds(artist, album, release.trim());
+			preview = await api.previewAlbumIds(artist, album, release.trim(), pairs);
 		} catch (e) {
 			error = say(e);
 		}
@@ -72,7 +80,7 @@
 		applying = true;
 		error = '';
 		try {
-			done = await api.setAlbumIds(artist, album, preview.release.mbid);
+			done = await api.setAlbumIds(artist, album, preview.release.mbid, pairs);
 			dispatch('applied', { batch: done.batch, set: done.set });
 		} catch (e) {
 			error = say(e);
@@ -99,7 +107,7 @@
 			placeholder="Release MBID or musicbrainz.org/release/… link"
 			aria-label={`MusicBrainz release for ${album}`}
 			on:keydown={(e) => e.key === 'Enter' && showPreview()}>
-		<button class="btn btn-secondary" on:click={showPreview} disabled={!release.trim() || previewing}>
+		<button class="btn btn-secondary" on:click={() => showPreview()} disabled={!release.trim() || previewing}>
 			{previewing ? 'Reading…' : 'Preview'}
 		</button>
 		<button class="btn btn-ghost" on:click={() => lookUp('as_sent')} disabled={looking}>{looking ? 'Looking…' : 'Look up'}</button>
@@ -150,11 +158,22 @@
 						<span class="t">{t.title}</span>
 						<span class="s">
 							{t.plays} play{t.plays === 1 ? '' : 's'} ·
-							{#if !t.recording}not on this release, left as it is
+							{#if !t.recording}not matched on this release, left as it is
+							{:else if t.paired}paired by hand
 							{:else if t.current_recording === t.recording}already right
 							{:else if t.current_recording}gets another recording
 							{:else}gets its recording{/if}
 						</span>
+						{#if !t.recording || t.paired}
+							<select class="input pairsel" aria-label={`The track on this release that “${t.title}” is`}
+								value={pairs.find((p) => p.title === t.title)?.recording ?? ''}
+								on:change={(e) => pair(t.title, e.currentTarget.value)} disabled={previewing}>
+								<option value="">{t.paired ? 'Unpair' : 'It’s this track…'}</option>
+								{#each preview.release_tracks as rt, i (rt.recording + i)}
+									<option value={rt.recording}>{i + 1}. {rt.title}</option>
+								{/each}
+							</select>
+						{/if}
 					</li>
 				{/each}
 			</ul>
@@ -193,6 +212,7 @@
 	.head { display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; font-weight: 600; }
 	.plan li { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 	.plan li.miss .t { color: var(--td-muted); font-weight: 400; }
+	.pairsel { flex-basis: 100%; max-width: 24rem; font-size: 12.5px; padding: 4px 8px; }
 	.note { font-size: 12.5px; color: var(--td-muted); margin: 0; }
 	.ok { font-size: 13px; color: var(--td-good-fg); margin: 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 	.bad { font-size: 13px; color: var(--td-bad-fg); background: var(--td-bad-bg); padding: 8px 10px; border-radius: 10px; margin: 0; }

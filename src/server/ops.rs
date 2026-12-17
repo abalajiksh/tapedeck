@@ -328,7 +328,8 @@ async fn ops(State(state): State<Arc<AppState>>, user: AuthUser) -> Response {
     // and it is the page somebody opens because the instance is struggling.
     if crate::heartbeat::queues_stale() {
         let db = state.db.clone();
-        tokio::spawn(async move { crate::heartbeat::recount(&db).await });
+        let lyrics = state.lyrics.clone();
+        tokio::spawn(async move { crate::heartbeat::recount(&db, lyrics.as_deref()).await });
     }
     let artwork_lookups = artwork_lookups_view(&state).await;
     let mut heartbeats = crate::heartbeat::snapshot();

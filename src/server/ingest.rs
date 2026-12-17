@@ -373,6 +373,11 @@ pub async fn submit_listens(
             .into_response();
     }
 
+    // A batch this size is an import: the backfills pause for it (#177).
+    if !dry_run {
+        crate::engine::bulk::note_batch(listen_count);
+    }
+
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
     let mut accepted = 0u32;
     let mut duplicate = 0u32;
@@ -960,35 +965,21 @@ pub async fn submit_listens(
                             );
                         }
 
-                        // Where it came from, so a listen that found no chain can
-                        // be asked about from the inbox, grouped with others from
-                        // the same token, output and device. A note about the
-                        // listen like the one below: losing it must not fail the
-                        // submission.
+                        // Where it came from (so a listen that found no chain
+                        // can be asked about from the inbox, grouped with others
+                        // from the same token, output and device), what the
+                        // client saw of the playing, and what it said about
+                        // where it was played. One transaction, not three
+                        // statements each queueing for the write lock behind an
+                        // import (#177); `set_listen_playback` says why these
+                        // aren't more arguments on `save_scrobble`. Notes about
+                        // the listen: losing them costs the notes, never the
+                        // listen, and must not have the client resend it.
                         let origin = crate::db::ListenOrigin {
                             token_id,
                             output: output_dev.map(|s| s.as_str()),
                             chain_source,
                         };
-                        if let Err(e) = state
-                            .db
-                            .set_listen_origin(
-                                user.user_id,
-                                &play.source_id,
-                                &play.source_name,
-                                &origin,
-                            )
-                            .await
-                        {
-                            debug!("Could not record where a listen came from: {}", e);
-                        }
-
-                        // What the client saw of the playing itself. Written
-                        // separately, and skipped entirely when the client said
-                        // none of it — which is every client until one is built
-                        // for this — so it costs no statement per listen in the
-                        // ordinary case. See `set_listen_playback` for why it is
-                        // not three more arguments on `save_scrobble`.
                         let session_info = info_ref.and_then(|ai| ai.tapedeck_session.as_ref());
                         let report = PlaybackReport {
                             listened_ms: info_ref.and_then(|ai| ai.listened_ms),
@@ -1000,36 +991,17 @@ pub async fn submit_listens(
                         };
                         if let Err(e) = state
                             .db
-                            .set_listen_playback(
+                            .set_listen_notes(
                                 user.user_id,
                                 &play.source_id,
                                 &play.source_name,
+                                &origin,
                                 &report,
+                                info_ref.map(|ai| &ai.report),
                             )
                             .await
                         {
-                            // The listen is stored and correct; this is a note
-                            // about it. Losing the note must not fail the
-                            // submission and have the client resend a listen we
-                            // already hold.
-                            debug!("Could not record playback detail: {}", e);
-                        }
-                        // What the client said about where it was played, and
-                        // the bag as sent. Another note: losing it costs the
-                        // note, never the listen.
-                        if let Some(report) = info_ref.map(|ai| &ai.report) {
-                            if let Err(e) = state
-                                .db
-                                .set_listen_client(
-                                    user.user_id,
-                                    &play.source_id,
-                                    &play.source_name,
-                                    report,
-                                )
-                                .await
-                            {
-                                debug!("Could not record the client's additional_info: {}", e);
-                            }
+                            debug!("Could not record the notes about a listen: {}", e);
                         }
 
                         // Its sitting is the settler's business (#102): the

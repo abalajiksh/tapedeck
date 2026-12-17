@@ -1,3 +1,4 @@
+pub mod bulk;
 pub mod enrichment;
 pub mod health;
 pub mod live;

@@ -321,25 +321,36 @@ impl Database {
         source_name: &str,
         report: &PlaybackReport,
     ) -> Result<(), sqlx::Error> {
+        Self::playback_on(&self.pool, user_id, source_id, source_name, report).await
+    }
+
+    async fn playback_on<'e, E: sqlx::Executor<'e, Database = Db>>(
+        ex: E,
+        user_id: i64,
+        source_id: &str,
+        source_name: &str,
+        report: &PlaybackReport,
+    ) -> Result<(), sqlx::Error> {
         if report.is_empty() {
             return Ok(());
         }
         // COALESCE so a client that sends one field does not blank the others.
-        sqlx::query(&crate::sql!(
+        let stmt = crate::sql!(
             "UPDATE scrobbles SET
                 listened_ms  = COALESCE(?, listened_ms),
                 is_shuffle   = COALESCE(?, is_shuffle),
                 queue_source = COALESCE(?, queue_source)
              WHERE user_id = ? AND source_id = ? AND source_name = ?"
-        ))
-        .bind(report.listened_ms)
-        .bind(report.is_shuffle)
-        .bind(report.queue_source.as_deref())
-        .bind(user_id)
-        .bind(source_id)
-        .bind(source_name)
-        .execute(&self.pool)
-        .await?;
+        );
+        sqlx::query(&stmt)
+            .bind(report.listened_ms)
+            .bind(report.is_shuffle)
+            .bind(report.queue_source.as_deref())
+            .bind(user_id)
+            .bind(source_id)
+            .bind(source_name)
+            .execute(ex)
+            .await?;
         Ok(())
     }
     /// Record what the client said about where a listen was played
@@ -358,10 +369,43 @@ impl Database {
         source_name: &str,
         report: &crate::models::ClientReport,
     ) -> Result<(), sqlx::Error> {
+        Self::client_on(&self.pool, user_id, source_id, source_name, report).await
+    }
+
+    /// Every note ingest writes about a listen it just saved, in **one write
+    /// transaction** (#177): where it came from, what the client saw of the
+    /// playing, and what it said about where it was played. They were three
+    /// statements, each waiting for SQLite's one write lock again, behind an
+    /// import's next insert.
+    pub async fn set_listen_notes(
+        &self,
+        user_id: i64,
+        source_id: &str,
+        source_name: &str,
+        origin: &crate::db::ListenOrigin<'_>,
+        playback: &PlaybackReport,
+        client: Option<&crate::models::ClientReport>,
+    ) -> Result<(), sqlx::Error> {
+        let mut tx = crate::db::begin_write(&self.pool).await?;
+        Self::origin_on(&mut *tx, user_id, source_id, source_name, origin).await?;
+        Self::playback_on(&mut *tx, user_id, source_id, source_name, playback).await?;
+        if let Some(client) = client {
+            Self::client_on(&mut *tx, user_id, source_id, source_name, client).await?;
+        }
+        tx.commit().await
+    }
+
+    async fn client_on<'e, E: sqlx::Executor<'e, Database = Db>>(
+        ex: E,
+        user_id: i64,
+        source_id: &str,
+        source_name: &str,
+        report: &crate::models::ClientReport,
+    ) -> Result<(), sqlx::Error> {
         if report.is_empty() {
             return Ok(());
         }
-        sqlx::query(&crate::sql!(
+        let stmt = crate::sql!(
             "UPDATE scrobbles SET
                 music_service             = COALESCE(music_service, ?),
                 music_service_name        = COALESCE(music_service_name, ?),
@@ -371,19 +415,20 @@ impl Database {
                 submission_client_version = COALESCE(submission_client_version, ?),
                 additional_info           = COALESCE(additional_info, ?)
              WHERE user_id = ? AND source_id = ? AND source_name = ?"
-        ))
-        .bind(report.music_service.as_deref())
-        .bind(report.music_service_name.as_deref())
-        .bind(report.origin_url.as_deref())
-        .bind(report.media_player.as_deref())
-        .bind(report.media_player_version.as_deref())
-        .bind(report.submission_client_version.as_deref())
-        .bind(report.additional_info.as_deref())
-        .bind(user_id)
-        .bind(source_id)
-        .bind(source_name)
-        .execute(&self.pool)
-        .await?;
+        );
+        sqlx::query(&stmt)
+            .bind(report.music_service.as_deref())
+            .bind(report.music_service_name.as_deref())
+            .bind(report.origin_url.as_deref())
+            .bind(report.media_player.as_deref())
+            .bind(report.media_player_version.as_deref())
+            .bind(report.submission_client_version.as_deref())
+            .bind(report.additional_info.as_deref())
+            .bind(user_id)
+            .bind(source_id)
+            .bind(source_name)
+            .execute(ex)
+            .await?;
         Ok(())
     }
     /// Record every artist credited on a listen, primary first.

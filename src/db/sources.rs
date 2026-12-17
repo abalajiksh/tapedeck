@@ -441,6 +441,15 @@ impl Database {
     }
     /// On startup, any import still marked `running` died with the previous
     /// process — mark it interrupted so history is accurate and nothing lingers.
+    /// Whether any import job is running now, for anyone (#177).
+    pub async fn import_running(&self) -> Result<bool, sqlx::Error> {
+        let row: Option<(i64,)> = sqlx::query_as(&crate::sql!(
+            "SELECT 1 FROM import_jobs WHERE state = 'running' LIMIT 1"
+        ))
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.is_some())
+    }
     pub async fn mark_running_imports_interrupted(&self) -> Result<u64, sqlx::Error> {
         let res = sqlx::query(&crate::sql!("UPDATE import_jobs SET state = 'interrupted', status = 'interrupted by shutdown' WHERE state = 'running'")).execute(&self.pool).await?;
         Ok(res.rows_affected())

@@ -164,7 +164,7 @@ async fn accept_review(
         let album = review.album.as_deref().unwrap_or_default();
         return match state
             .db
-            .set_album_ids(user.user_id, &review.artist, album, &release, &label, true)
+            .set_album_ids(user.user_id, &review.artist, album, &release, &label, true, &[])
             .await
         {
             Ok((batch, set, left)) => Json(IdsSet { batch, set, left }).into_response(),
@@ -426,6 +426,46 @@ pub struct AlbumIds {
     /// link to a recording, release group or artist is refused.
     #[schema(example = "https://musicbrainz.org/release/79457e73-1ea6-4dc4-bdf5-3a0f2bcd6f1e")]
     pub release: String,
+    /// Titles paired with a track of the release by hand, for a title the
+    /// match can't place ("(From …)" tails, translations). Each `recording`
+    /// must be one of the release's tracks, or the request is refused.
+    #[serde(default)]
+    pub pairs: Vec<TrackPair>,
+}
+
+/// One title paired with one of the release's tracks.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct TrackPair {
+    pub title: String,
+    /// The recording MBID of the release track it is.
+    pub recording: String,
+}
+
+/// One track of the chosen release, for pairing by hand.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReleaseTrackChoice {
+    pub title: String,
+    pub recording: String,
+}
+
+/// The pairs as the database takes them, every recording checked against
+/// the release: a pairing can't put a recording the release doesn't have.
+fn hand_pairs(
+    pairs: &[TrackPair],
+    release: &crate::musicbrainz::ReleaseTracks,
+) -> Result<Vec<(String, String)>, String> {
+    pairs
+        .iter()
+        .map(|p| {
+            if p.title.trim().is_empty() {
+                return Err("pairs: a title is empty".to_string());
+            }
+            if !release.tracks.iter().any(|t| t.recording == p.recording) {
+                return Err(format!("pairs: {} is not a track of this release", p.recording));
+            }
+            Ok((p.title.clone(), p.recording.clone()))
+        })
+        .collect()
 }
 
 /// The release as MusicBrainz names it.
@@ -446,6 +486,8 @@ pub struct AlbumIdsPreview {
     /// Each title of the album, most played first, with the recording it
     /// would get (absent: not on this release, left alone).
     pub tracks: Vec<TrackPlan>,
+    /// The release's own tracklist, for pairing a title by hand.
+    pub release_tracks: Vec<ReleaseTrackChoice>,
     /// Listens that would get IDs.
     pub would_set: i64,
     /// Listens left as they are.
@@ -491,11 +533,18 @@ async fn preview_album_ids(
         Ok(r) => r,
         Err(resp) => return resp,
     };
-    let tracks =
-        match state.db.plan_album_ids(user.user_id, &body.artist, &body.album, &release).await {
-            Ok(t) => t,
-            Err(e) => return server_error(e),
-        };
+    let pairs = match hand_pairs(&body.pairs, &release) {
+        Ok(p) => p,
+        Err(why) => return err(StatusCode::BAD_REQUEST, why),
+    };
+    let tracks = match state
+        .db
+        .plan_album_ids(user.user_id, &body.artist, &body.album, &release, &pairs)
+        .await
+    {
+        Ok(t) => t,
+        Err(e) => return server_error(e),
+    };
     let would_set = tracks.iter().filter(|t| t.recording.is_some()).map(|t| t.plays).sum();
     let would_leave = tracks.iter().filter(|t| t.recording.is_none()).map(|t| t.plays).sum();
     Json(AlbumIdsPreview {
@@ -507,6 +556,11 @@ async fn preview_album_ids(
             release_group: release.info.release_group.clone(),
         },
         tracks,
+        release_tracks: release
+            .tracks
+            .iter()
+            .map(|t| ReleaseTrackChoice { title: t.title.clone(), recording: t.recording.clone() })
+            .collect(),
         would_set,
         would_leave,
     })
@@ -542,10 +596,14 @@ async fn set_album_ids(
         Ok(r) => r,
         Err(resp) => return resp,
     };
+    let pairs = match hand_pairs(&body.pairs, &release) {
+        Ok(p) => p,
+        Err(why) => return err(StatusCode::BAD_REQUEST, why),
+    };
     let label = format!("Fix IDs: {}", body.album.trim());
     match state
         .db
-        .set_album_ids(user.user_id, &body.artist, &body.album, &release, &label, false)
+        .set_album_ids(user.user_id, &body.artist, &body.album, &release, &label, false, &pairs)
         .await
     {
         Ok((batch, set, left)) => Json(IdsSet { batch, set, left }).into_response(),

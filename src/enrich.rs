@@ -71,7 +71,7 @@ pub async fn backfill_languages(
 /// What one lyrics pass did. The engine logs it, and the tests read it.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct LyricsPass {
-    /// Candidates read from the queue, across both windows.
+    /// Candidates read from the queue.
     pub considered: usize,
     /// Candidates the cache already had an answer for, so no request was made.
     pub answered: usize,
@@ -83,17 +83,11 @@ pub struct LyricsPass {
     pub unreachable: usize,
     /// LRCLIB asked us to wait, and the pass stopped there.
     pub rate_limited: bool,
-    /// Where the backlog window started this pass. Zero when the newest
-    /// tracks used up the budget and the backlog was not read at all.
-    pub backlog_from: i64,
-}
-
-/// Whether a window ended because the pass has to stop.
-enum WindowEnd {
-    /// Read to the end, and the pass may go on.
-    Exhausted,
-    /// Stopped after this many candidates: out of budget, or asked to wait.
-    StoppedAfter(usize),
+    /// Tracks LRCLIB has not been asked about yet, before this pass.
+    pub waiting: i64,
+    /// Tracks asked and answered without a language (Latin-script words, or
+    /// a miss still believed): done, not waiting.
+    pub settled: i64,
 }
 
 /// Ask LRCLIB about tracks whose language is still unresolved, and take the
@@ -136,60 +130,48 @@ enum WindowEnd {
 /// has cues. A person's own correction beats both, which `remember_library`
 /// and `remember` both enforce by refusing a row holding `edited`.
 ///
-/// ## Newest first, then the backlog from where it stopped (#150)
+/// ## Only what has not been asked yet, newest first (#150)
 ///
 /// The queue is ordered by each track's **latest** listen, newest first, so a
 /// track somebody has just played is looked up within a pass or two instead
-/// of waiting behind the whole history. It was most-played first, which put a
-/// track played once behind tens of thousands of others, and that is the
-/// track a liner note is most often about.
+/// of waiting behind the whole history.
 ///
-/// A pass reads two windows. The first is the newest tracks. The second is
-/// the backlog, starting at `backlog`, which is where the last pass stopped.
-/// Without the second, the pass stalled: a track whose lyric is in Latin
-/// script, and one LRCLIB does not have, stay in the queue (neither gets a
-/// language), so once a window's worth of them sat at its head every pass
-/// re-read the same answered tracks and never asked about another. A window
-/// that comes back short means the end of the queue, and the backlog starts
-/// again from the top, where a miss whose 30 days are up is asked again.
-///
-/// Positions shift as listens arrive, so a resumed window may re-read a track
-/// or step over one. Re-reading costs nothing (it is answered), and a track
-/// stepped over is reached on the next lap.
+/// **Answered tracks are left out before the window is cut.** A lyric in
+/// Latin script, and a miss, decide no language, so those tracks never leave
+/// the language queue. Until v0.140.0 they filled the window: a pass read 320
+/// tracks it had already asked about to find the one it hadn't, and a
+/// resumable backlog walked the whole history to get past them. Now the
+/// whole queue is read (keys only, one scan), the lyrics cache's answered
+/// keys (one scan of the other database, folded in Rust, so never a SQL join)
+/// are taken away, and the window is cut from what is left. A miss whose 30
+/// days are up is unanswered again and comes back by itself. An answer that
+/// carries a language stays in: re-reading it is free and writes the
+/// language onto listens that arrived after it was asked.
 ///
 /// An error reading the queue is returned rather than read as "nothing to
 /// do": that reading is what hid the Postgres failure in #147 for a release.
+/// An unreadable *cache* only loses the filter: every candidate is still
+/// checked against it one by one, as before.
 pub async fn backfill_lyrics(
     db: &Database,
     lyrics: &crate::lyrics::LyricsClient,
     budget: i64,
-    backlog: &mut i64,
 ) -> Result<LyricsPass, sqlx::Error> {
-    // More candidates than budget, because much of a window is already
-    // answered — a miss is remembered, and re-reading it costs no request.
-    let window = budget.max(1) * 20;
+    // More candidates than budget: a library hit costs no request, and an
+    // answer carrying a language is re-read for nothing.
+    let window = (budget.max(1) * 20) as usize;
     let mut pass = LyricsPass::default();
     let mut servers = LibraryClients::default();
     let mut spent = 0i64;
 
-    let newest = db.tracks_wanting_language(window, 0).await?;
-    let end = lyrics_window(db, lyrics, &mut servers, newest, budget, &mut spent, &mut pass).await;
-    if matches!(end, WindowEnd::StoppedAfter(_)) || spent >= budget {
-        return Ok(pass);
-    }
-
-    // The newest window already covered the first `window` places.
-    let from = (*backlog).max(window);
-    pass.backlog_from = from;
-    let rows = db.tracks_wanting_language(window, from).await?;
-    let read = rows.len() as i64;
-    *backlog =
-        match lyrics_window(db, lyrics, &mut servers, rows, budget, &mut spent, &mut pass).await {
-            WindowEnd::StoppedAfter(n) => from + n as i64,
-            // Short: that was the end of the queue, so the next lap starts over.
-            WindowEnd::Exhausted if read < window => 0,
-            WindowEnd::Exhausted => from + read,
-        };
+    let queue = db.language_queue().await?;
+    let answered = lyrics.answered().await.unwrap_or_default();
+    let (waiting, settled) = crate::lyrics::LyricsClient::split_queue(queue, &answered);
+    pass.waiting = waiting.len() as i64;
+    pass.settled = settled;
+    let rows: Vec<_> = waiting.into_iter().take(window).collect();
+    let candidates = db.language_candidates(rows).await?;
+    lyrics_window(db, lyrics, &mut servers, candidates, budget, &mut spent, &mut pass).await;
     Ok(pass)
 }
 
@@ -203,7 +185,7 @@ async fn lyrics_window(
     budget: i64,
     spent: &mut i64,
     pass: &mut LyricsPass,
-) -> WindowEnd {
+) {
     pass.considered += candidates.len();
 
     // Where each of them sits in the user's own servers: one bounded scan for
@@ -215,7 +197,7 @@ async fn lyrics_window(
         .or_warn("backfill_lyrics: library_refs_for_tracks")
         .unwrap_or_default();
 
-    for (i, cand) in candidates.into_iter().enumerate() {
+    for cand in candidates {
         let crate::db::LanguageCandidate { key, title, artist, album, duration, .. } = cand;
 
         // Already answered — for or against — costs nothing to re-read.
@@ -247,9 +229,6 @@ async fn lyrics_window(
             *spent < budget,
         )
         .await;
-        // This candidate is finished once LRCLIB has been asked about it,
-        // whatever came back; a resumed window starts after it.
-        let done = if out.asked { i + 1 } else { i };
         if out.asked {
             *spent += 1;
             pass.asked += 1;
@@ -265,21 +244,20 @@ async fn lyrics_window(
                     "🎤 LRCLIB asked us to wait {secs}s — pausing lyrics until the next pass"
                 );
                 pass.rate_limited = true;
-                return WindowEnd::StoppedAfter(i);
+                return;
             }
             Resolved::Unreachable => {
                 pass.unreachable += 1;
                 if *spent >= budget {
-                    return WindowEnd::StoppedAfter(done);
+                    return;
                 }
             }
             // Nothing from the library and no budget left to ask LRCLIB: every
             // candidate after this one is in the same position, so stop.
-            Resolved::Nothing if *spent >= budget => return WindowEnd::StoppedAfter(done),
+            Resolved::Nothing if *spent >= budget => return,
             _ => {}
         }
     }
-    WindowEnd::Exhausted
 }
 
 /// What one track's lyric lookup concluded.
@@ -1039,7 +1017,36 @@ pub async fn backfill_artwork(
         budget -= 1;
 
         match mb.fetch_metadata(&row.title, &row.artist, row.album.as_deref()).await {
-            Ok(meta) => {
+            Ok(mut meta) => {
+                // A release identified without the Cover Art Archive being
+                // asked: the local MusicBrainz database never asks it, and the
+                // API path swallows a failed ask. Ask now, and a failure is a
+                // failure, never "no cover" (#150: with the local database on,
+                // every release Deezer lacked was tombstoned unasked).
+                if meta.caa_id.is_none() {
+                    if let Some(release) = meta.album_mbid.clone() {
+                        match mb.cover_art(&release).await {
+                            Ok(Some((cid, mbid))) => {
+                                meta.caa_id = Some(cid);
+                                meta.caa_release_mbid = Some(mbid);
+                            }
+                            Ok(None) => {}
+                            Err(e) => {
+                                tracing::debug!(
+                                    "Cover Art Archive not asked about {} – {}: {e}",
+                                    row.artist,
+                                    row.title
+                                );
+                                let memo = ArtworkLookup {
+                                    musicbrainz_after: Some(now + MUSICBRAINZ_FAILURE_RETRY_SECS),
+                                    ..Default::default()
+                                };
+                                let _ = db.remember_artwork(ak, rk, &memo).await;
+                                continue;
+                            }
+                        }
+                    }
+                }
                 if let (Some(cid), Some(mbid)) =
                     (meta.caa_id.filter(|c| *c > 0), meta.caa_release_mbid.as_deref())
                 {
@@ -1149,7 +1156,7 @@ pub(crate) mod lyrics_queue_check {
         (format!("http://{addr}"), asked)
     }
 
-    /// Newest first, and a pass that gets past the answered tracks at the head.
+    /// Newest first, and a pass that never re-reads what it has asked about.
     ///
     /// Thirty tracks played once, newest last, and an old favourite played
     /// five times before all of them. The twenty newest are already answered
@@ -1198,36 +1205,38 @@ pub(crate) mod lyrics_queue_check {
             lyrics.remember_miss("Lyrics Queue", &format!("Track {i:02}")).await;
         }
 
-        // Budget 1, so a window is twenty tracks: exactly the answered ones.
-        let mut backlog = 0i64;
-        let first = backfill_lyrics(db, &lyrics, 1, &mut backlog).await.unwrap();
-        assert_eq!(first.answered, 20, "{first:?}");
-        assert_eq!(first.asked, 1, "the pass gets past the answered head: {first:?}");
-        assert_eq!(first.backlog_from, 20, "{first:?}");
-        assert_eq!(backlog, 21, "it resumes after the track it asked about");
+        // Budget 1, so a window is twenty tracks. The twenty answered ones
+        // are left out before it is cut, so the first pass goes straight to
+        // Track 09 and reads nothing it has asked about (#150).
+        let first = backfill_lyrics(db, &lyrics, 1).await.unwrap();
+        assert_eq!((first.waiting, first.settled), (11, 20), "{first:?}");
+        assert_eq!(first.answered, 0, "no answered track is re-read: {first:?}");
+        assert_eq!(first.asked, 1, "{first:?}");
         assert!(lyrics.cached("Lyrics Queue", "Track 09").await.is_some(), "Track 09 was asked");
 
-        let second = backfill_lyrics(db, &lyrics, 1, &mut backlog).await.unwrap();
-        assert_eq!((second.asked, second.backlog_from, backlog), (1, 21, 22), "{second:?}");
+        let second = backfill_lyrics(db, &lyrics, 1).await.unwrap();
+        assert_eq!((second.asked, second.waiting, second.settled), (1, 10, 21), "{second:?}");
         assert!(lyrics.cached("Lyrics Queue", "Track 08").await.is_some(), "then Track 08");
 
-        // Nine more passes reach the old favourite at the end, and the short
-        // window sends the backlog back to the top.
+        // Nine more passes reach the old favourite at the end.
         for _ in 0..9 {
-            backfill_lyrics(db, &lyrics, 1, &mut backlog).await.unwrap();
+            backfill_lyrics(db, &lyrics, 1).await.unwrap();
         }
         assert!(lyrics.cached("Lyrics Queue", "Old Favourite").await.is_some());
         assert_eq!(asked.load(Ordering::SeqCst), 11, "each unanswered track asked once");
-        assert_eq!(backlog, 0, "the end of the queue starts the next lap");
 
-        // Everything is answered now: a pass reads both windows and asks nothing.
-        let idle = backfill_lyrics(db, &lyrics, 1, &mut backlog).await.unwrap();
-        assert_eq!((idle.asked, idle.answered, idle.considered), (0, 31, 31), "{idle:?}");
+        // Everything is answered now: a pass reads nothing and asks nothing.
+        let idle = backfill_lyrics(db, &lyrics, 1).await.unwrap();
+        assert_eq!(
+            (idle.asked, idle.considered, idle.waiting, idle.settled),
+            (0, 0, 0, 31),
+            "{idle:?}"
+        );
         assert_eq!(asked.load(Ordering::SeqCst), 11);
 
         // A new listen goes to the head and is asked about on the next pass.
         save("Just Played".into(), 1_800_000_000, 999).await;
-        let fresh = backfill_lyrics(db, &lyrics, 1, &mut backlog).await.unwrap();
+        let fresh = backfill_lyrics(db, &lyrics, 1).await.unwrap();
         assert_eq!(fresh.asked, 1, "{fresh:?}");
         assert!(lyrics.cached("Lyrics Queue", "Just Played").await.is_some());
     }

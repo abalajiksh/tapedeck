@@ -53,7 +53,7 @@ fn decoration_re() -> &'static Regex {
         // A bracketed or dashed tail that says which *edition* this is,
         // never what the music is. Words, not shapes: "(Part 2)" and
         // "- Interlude" are titles, not decoration.
-        let words = r"original(?:\s+(?:motion\s+picture|television|series|film|game|video\s+game|broadway|cast))?(?:\s+(?:soundtrack|score|cast\s+recording|recording))|soundtrack|ost|deluxe(?:\s+(?:version|edition))?|expanded(?:\s+edition)?|special\s+edition|anniversary(?:\s+edition)?|\d+(?:st|nd|rd|th)\s+anniversary(?:\s+edition)?|remaster(?:ed)?(?:\s+\d{4})?|\d{4}\s+remaster(?:ed)?|bonus\s+track(?:\s+version)?|explicit|clean|radio\s+edit|single\s+version|album\s+version|mono|stereo|live(?:\s+(?:at|from|in)\s+[^)\]]+)?|from\s+[^)\]]*(?:soundtrack|motion\s+picture|series|film)[^)\]]*";
+        let words = r"original(?:\s+(?:motion\s+picture|television|series|film|game|video\s+game|broadway|cast))?(?:\s+(?:soundtrack|score|cast\s+recording|recording))|soundtrack|ost|deluxe(?:\s+(?:version|edition))?|expanded(?:\s+edition)?|special\s+edition|anniversary(?:\s+edition)?|\d+(?:st|nd|rd|th)\s+anniversary(?:\s+edition)?|remaster(?:ed)?(?:\s+\d{4})?|\d{4}\s+remaster(?:ed)?|bonus\s+track(?:\s+version)?|explicit|clean|radio\s+edit|single\s+version|album\s+version|mono|stereo|live(?:\s+(?:at|from|in)\s+[^)\]]+)?|from\s+[^)\]]*(?:soundtrack|motion\s+picture|series|film)[^)\]]*|from\s+[\x22“”„'‘’][^)\]]+[\x22“”'‘’]";
         Regex::new(&format!(
             r"(?ix)
             \s*(?:
@@ -63,6 +63,30 @@ fn decoration_re() -> &'static Regex {
         ))
         .expect("decoration regex")
     })
+}
+
+/// An unquoted `(From X)` / `[From X]` tail, with X captured. Not decoration
+/// by itself ("(From the Inside)" is a title), only when X is the release it
+/// sits on: see [`strip_from_release`].
+fn from_tail_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\s*[(\[]\s*from\s+([^)\]]+?)\s*[)\]]\s*$").expect("from-tail regex")
+    })
+}
+
+/// `title` without a trailing `(From X)` when X names the release
+/// (`"Theme (From Avengers: Doomsday)"` on *Avengers: Doomsday (Original
+/// Motion Picture Soundtrack)*), #174. `None` when there is no such tail or X
+/// isn't in the release title, so "(From the Inside)" stays a title.
+pub fn strip_from_release(title: &str, release_title: &str) -> Option<String> {
+    let caps = from_tail_re().captures(title)?;
+    let what = key(caps.get(1)?.as_str());
+    if what.is_empty() || !key(release_title).contains(&what) {
+        return None;
+    }
+    let core = title[..caps.get(0)?.start()].trim();
+    (!core.is_empty()).then(|| core.to_string())
 }
 
 fn featuring_re() -> &'static Regex {

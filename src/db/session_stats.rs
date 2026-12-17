@@ -952,6 +952,16 @@ pub fn spawn_stats_worker(
         }
         info!("📐 Session statistics worker running");
         loop {
+            // Statistics can wait out an import (#177): they're derived,
+            // nothing is lost by computing them a few minutes later, and each
+            // pass writes per sitting while the import writes per listen.
+            if crate::engine::bulk::recent() {
+                tokio::select! {
+                    _ = tokio::time::sleep(STATS_TICK) => {}
+                    _ = shutdown.changed() => return,
+                }
+                continue;
+            }
             let mut users = db.users_with_stale_session_stats().await.unwrap_or_else(|e| {
                 warn!("📐 Could not read the sittings due for statistics: {e}");
                 Vec::new()

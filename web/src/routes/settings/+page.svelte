@@ -4475,7 +4475,7 @@
 									{/if}
 									<dl class="beatfacts">
 										<div><dt>Last pass</dt><dd>{h.last_tick == null ? '—' : ago(h.last_tick, nowSec)}</dd>{#if h.last_tick != null}<dd class="opssub">took {dur(h.last_tick_ms)}</dd>{/if}</div>
-										<div><dt>Waiting</dt><dd>{h.queue == null ? 'counting…' : h.queue.toLocaleString()}</dd></div>
+										<div><dt>Waiting</dt><dd>{h.queue == null ? 'counting…' : h.queue.toLocaleString()}</dd>{#if h.queue_settled != null}<dd class="opssub" title="Looked up already: the words are in Latin script, or LRCLIB has none yet, so they decide no language">{h.queue_settled.toLocaleString()} looked up, no language</dd>{/if}</div>
 										<div><dt>Last hour</dt><dd>{h.hits_hour.toLocaleString()} found</dd><dd class="opssub">{h.misses_hour.toLocaleString()} nothing</dd></div>
 									</dl>
 									{#if h.rate_limit_note && h.rate_limited_at && (h.rate_limited || nowSec - h.rate_limited_at < 3600)}

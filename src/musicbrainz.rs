@@ -367,13 +367,24 @@ impl MusicBrainzClient {
 
         // Tier 2: Check PostgreSQL dump (if enabled)
         if self.postgres_pool.is_some() {
-            if let Some(pg_data) =
-                self.get_from_postgres(track_title, artist_name, album_name).await?
-            {
-                tracing::debug!("Cache hit (PostgreSQL) for: {} - {}", artist_name, track_title);
-                // Store in SQLite for faster future access
-                self.store_in_sqlite(&pg_data, (track_title, artist_name, album_name)).await?;
-                return Ok(pg_data);
+            // An error here (the mirror down, a query it refuses) is a miss,
+            // not the lookup's answer: with `?` it stopped tier 3 too, so a
+            // mirror outage stopped all name-based enrichment.
+            match self.get_from_postgres(track_title, artist_name, album_name).await {
+                Ok(Some(pg_data)) => {
+                    tracing::debug!(
+                        "Cache hit (PostgreSQL) for: {} - {}",
+                        artist_name,
+                        track_title
+                    );
+                    // Store in SQLite for faster future access
+                    self.store_in_sqlite(&pg_data, (track_title, artist_name, album_name)).await?;
+                    return Ok(pg_data);
+                }
+                Ok(None) => {}
+                Err(e) => tracing::warn!(
+                    "local MusicBrainz database failed for {artist_name} – {track_title}, asking the API: {e}"
+                ),
             }
         }
 
@@ -826,12 +837,26 @@ impl MusicBrainzClient {
         &self,
         release_mbid: &str,
     ) -> Result<(Option<i64>, Option<String>)> {
+        Ok(match self.cover_art(release_mbid).await? {
+            Some((id, mbid)) => (Some(id), Some(mbid)),
+            None => (None, None),
+        })
+    }
+
+    /// The Cover Art Archive's front image for a release: `Ok(None)` only
+    /// when the archive *answered* that it has none (404, or no images).
+    /// Anything else that isn't an answer (a 5xx, a rate limit, a refusal) is
+    /// an error, so the caller can tell "no cover" from "could not ask".
+    pub async fn cover_art(&self, release_mbid: &str) -> Result<Option<(i64, String)>> {
         let url = format!("https://coverartarchive.org/release/{}", release_mbid);
 
         let response = self.api_get(&url).await?;
 
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
         if !response.status().is_success() {
-            return Ok((None, None));
+            return Err(anyhow!("Cover Art Archive answered {}", response.status()));
         }
 
         let caa_response: CAAResponse = response.json().await?;
@@ -842,12 +867,7 @@ impl MusicBrainzClient {
             .find(|img| img.front)
             .or_else(|| caa_response.images.first());
 
-        if let Some(image) = front_image {
-            let release_mbid_clean = Self::extract_mbid_from_url(&caa_response.release);
-            Ok((Some(image.id), Some(release_mbid_clean)))
-        } else {
-            Ok((None, None))
-        }
+        Ok(front_image.map(|image| (image.id, Self::extract_mbid_from_url(&caa_response.release))))
     }
 
     fn extract_mbid_from_url(url_or_mbid: &str) -> String {

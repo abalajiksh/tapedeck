@@ -114,6 +114,7 @@ impl Beat {
         w: Worker,
         now: i64,
         queue: Option<i64>,
+        queue_settled: Option<i64>,
         queue_counted_at: Option<i64>,
     ) -> Heartbeat {
         self.prune(now);
@@ -125,6 +126,7 @@ impl Beat {
             last_tick_ms: self.last_tick_ms,
             ticks: self.ticks,
             queue,
+            queue_settled,
             queue_counted_at,
             hits_hour: hits,
             misses_hour: self.events.len() as u32 - hits,
@@ -139,9 +141,15 @@ impl Beat {
     }
 }
 
+/// When the queues were counted, the three counts, and the lyrics tracks
+/// asked and answered without a language.
+type Counted = (Instant, [Option<i64>; 3], Option<i64>);
+
 struct Registry {
     beats: Mutex<[Beat; 3]>,
-    queues: Mutex<Option<(Instant, [Option<i64>; 3])>>,
+    /// The three queue counts, then the lyrics tracks asked and answered
+    /// without a language (#150).
+    queues: Mutex<Option<Counted>>,
     counting: tokio::sync::Mutex<()>,
 }
 
@@ -206,9 +214,14 @@ pub struct Heartbeat {
     /// Passes since the process started.
     pub ticks: u64,
     /// What is waiting, as last counted (at most five minutes old). Lyrics:
-    /// tracks whose language is unresolved. MusicBrainz: listens without a
-    /// recording ID. Cover art: listens whose artwork was never looked up.
+    /// tracks LRCLIB has not been asked about yet (#150; until v0.140.0 every
+    /// track without a language, which a Latin-script library never empties).
+    /// MusicBrainz: listens without a recording ID. Cover art: listens whose
+    /// artwork was never looked up.
     pub queue: Option<i64>,
+    /// Lyrics only: tracks already looked up whose answer decides no language
+    /// (Latin-script words, or a miss still believed). Done, not waiting.
+    pub queue_settled: Option<i64>,
     pub queue_counted_at: Option<i64>,
     /// Answers in the last hour that had what was asked for…
     pub hits_hour: u32,
@@ -229,12 +242,19 @@ pub struct Heartbeat {
 pub fn snapshot() -> Vec<Heartbeat> {
     let t = now();
     let queues = *registry().queues.lock().unwrap_or_else(|p| p.into_inner());
-    let counted_at = queues.map(|(at, _)| t - at.elapsed().as_secs() as i64);
+    let counted_at = queues.map(|(at, _, _)| t - at.elapsed().as_secs() as i64);
     let mut beats = registry().beats.lock().unwrap_or_else(|p| p.into_inner());
     Worker::ALL
         .iter()
         .map(|&w| {
-            beats[w.index()].heartbeat(w, t, queues.and_then(|(_, q)| q[w.index()]), counted_at)
+            let settled = queues.and_then(|(_, _, s)| s).filter(|_| w == Worker::Lyrics);
+            beats[w.index()].heartbeat(
+                w,
+                t,
+                queues.and_then(|(_, q, _)| q[w.index()]),
+                settled,
+                counted_at,
+            )
         })
         .collect()
 }
@@ -245,20 +265,45 @@ pub fn queues_stale() -> bool {
         .queues
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .is_none_or(|(at, _)| at.elapsed() >= QUEUE_TTL)
+        .is_none_or(|(at, _, _)| at.elapsed() >= QUEUE_TTL)
 }
 
 /// Count the queues again, unless a count is already running. Called off the
 /// request path, so the page never waits on a `COUNT(*)`.
-pub async fn recount(db: &crate::db::Database) {
+///
+/// The lyrics queue is split the way the pass reads it (#150): the queue's
+/// keys from the listening database, the answered ones from the lyrics cache,
+/// folded in Rust. Without a lyrics cache there is nothing to split, and the
+/// count is the plain language queue.
+pub async fn recount(
+    db: &crate::db::Database,
+    lyrics_client: Option<&crate::lyrics::LyricsClient>,
+) {
     let Ok(_guard) = registry().counting.try_lock() else { return };
     if !queues_stale() {
         return;
     }
-    let lyrics = crate::logging::OrWarn::or_warn(
-        db.count_tracks_wanting_language().await,
-        "heartbeat: could not count the lyrics queue",
-    );
+    let (lyrics, settled) = match lyrics_client {
+        Some(client) => match (db.language_queue().await, client.answered().await) {
+            (Ok(queue), Some(answered)) => {
+                let (waiting, settled) = crate::lyrics::LyricsClient::split_queue(queue, &answered);
+                (Some(waiting.len() as i64), Some(settled))
+            }
+            (Err(e), _) => {
+                tracing::warn!("heartbeat: could not count the lyrics queue: {e}");
+                (None, None)
+            }
+            // The cache could not be read: "unknown", never "nothing answered".
+            (Ok(_), None) => (None, None),
+        },
+        None => (
+            crate::logging::OrWarn::or_warn(
+                db.count_tracks_wanting_language().await,
+                "heartbeat: could not count the lyrics queue",
+            ),
+            None,
+        ),
+    };
     let (mb, art) = match db.enrichment_queues().await {
         Ok((m, a)) => (Some(m), Some(a)),
         Err(e) => {
@@ -267,7 +312,7 @@ pub async fn recount(db: &crate::db::Database) {
         }
     };
     *registry().queues.lock().unwrap_or_else(|p| p.into_inner()) =
-        Some((Instant::now(), [lyrics, mb, art]));
+        Some((Instant::now(), [lyrics, mb, art], settled));
 }
 
 #[cfg(test)]
@@ -287,7 +332,7 @@ mod tests {
         art.event(now, false);
         art.error(now, "Deezer returned 500");
         art.rate_limited(now, "Deezer quota".into(), Some(30));
-        let h = art.heartbeat(Worker::Artwork, now, Some(7), Some(now));
+        let h = art.heartbeat(Worker::Artwork, now, Some(7), None, Some(now));
         assert_eq!((h.worker, h.last_tick_ms, h.ticks), ("artwork", 1234, 1));
         assert_eq!((h.hits_hour, h.misses_hour), (2, 1));
         assert_eq!(h.last_error.as_deref(), Some("Deezer returned 500"));
@@ -296,22 +341,24 @@ mod tests {
         assert_eq!(h.rate_limited_until.unwrap() - h.rate_limited_at.unwrap(), 30);
 
         // The wait ends when it said it would.
-        assert!(!art.heartbeat(Worker::Artwork, now + 30, None, None).rate_limited);
+        assert!(!art.heartbeat(Worker::Artwork, now + 30, None, None, None).rate_limited);
         // A slow-down with no wait named is shown for the default stretch.
         let mut lyr = Beat::default();
         lyr.rate_limited(now, "LRCLIB 429".into(), None);
         assert!(
-            lyr.heartbeat(Worker::Lyrics, now + RATE_LIMIT_SHOWN_SECS - 1, None, None).rate_limited
+            lyr.heartbeat(Worker::Lyrics, now + RATE_LIMIT_SHOWN_SECS - 1, None, None, None)
+                .rate_limited
         );
         assert!(
-            !lyr.heartbeat(Worker::Lyrics, now + RATE_LIMIT_SHOWN_SECS, None, None).rate_limited
+            !lyr.heartbeat(Worker::Lyrics, now + RATE_LIMIT_SHOWN_SECS, None, None, None)
+                .rate_limited
         );
 
         // An hour-old answer leaves the window; one exactly an hour old stays.
         let mut mb = Beat::default();
         mb.event(now - WINDOW_SECS - 1, true);
         mb.event(now - WINDOW_SECS, false);
-        let h = mb.heartbeat(Worker::MusicBrainz, now, None, None);
+        let h = mb.heartbeat(Worker::MusicBrainz, now, None, None, None);
         assert_eq!((h.hits_hour, h.misses_hour), (0, 1));
     }
 

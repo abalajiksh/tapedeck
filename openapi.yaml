@@ -16706,12 +16706,21 @@ components:
             The release: a MusicBrainz id, or a musicbrainz.org release link. A
             link to a recording, release group or artist is refused.
           example: https://musicbrainz.org/release/79457e73-1ea6-4dc4-bdf5-3a0f2bcd6f1e
+        pairs:
+          type: array
+          items:
+            $ref: '#/components/schemas/TrackPair'
+          description: |-
+            Titles paired with a track of the release by hand, for a title the
+            match can't place ("(From …)" tails, translations). Each `recording`
+            must be one of the release's tracks, or the request is refused.
     AlbumIdsPreview:
       type: object
       description: What Fix IDs would do. Nothing has changed yet.
       required:
       - release
       - tracks
+      - release_tracks
       - would_set
       - would_leave
       properties:
@@ -16724,6 +16733,11 @@ components:
           description: |-
             Each title of the album, most played first, with the recording it
             would get (absent: not on this release, left alone).
+        release_tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReleaseTrackChoice'
+          description: The release's own tracklist, for pairing a title by hand.
         would_set:
           type: integer
           format: int64
@@ -23293,8 +23307,19 @@ components:
           format: int64
           description: |-
             What is waiting, as last counted (at most five minutes old). Lyrics:
-            tracks whose language is unresolved. MusicBrainz: listens without a
-            recording ID. Cover art: listens whose artwork was never looked up.
+            tracks LRCLIB has not been asked about yet (#150; until v0.140.0 every
+            track without a language, which a Latin-script library never empties).
+            MusicBrainz: listens without a recording ID. Cover art: listens whose
+            artwork was never looked up.
+          example: 1
+        queue_settled:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            Lyrics only: tracks already looked up whose answer decides no language
+            (Latin-script words, or a miss still believed). Done, not waiting.
           example: 1
         queue_counted_at:
           type:
@@ -32600,6 +32625,19 @@ components:
           - string
           - 'null'
           example: Release group
+    ReleaseTrackChoice:
+      type: object
+      description: One track of the chosen release, for pairing by hand.
+      required:
+      - title
+      - recording
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        recording:
+          type: string
+          example: Feeling Good
     Remember:
       type: object
       required:
@@ -39112,6 +39150,20 @@ components:
             Skipped rather than heard. Stored, but excluded from every count and
             never forwarded.
           example: false
+    TrackPair:
+      type: object
+      description: One title paired with one of the release's tracks.
+      required:
+      - title
+      - recording
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        recording:
+          type: string
+          description: The recording MBID of the release track it is.
+          example: Feeling Good
     TrackPlan:
       type: object
       description: One title of an album as Fix IDs would leave it.
@@ -39145,6 +39197,10 @@ components:
           - string
           - 'null'
           example: Current release
+        paired:
+          type: boolean
+          description: The recording was picked by hand (#174), not matched by title.
+          example: true
     TrackRef:
       type: object
       required:

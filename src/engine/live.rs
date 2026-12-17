@@ -65,7 +65,8 @@ pub fn apply(registry: &NowPlayingRegistry, reading: LiveReading) -> Vec<Play> {
         return Vec::new();
     }
     let mut changed = Vec::new();
-    for entry in entries {
+    let shown = registry.get(user_id).map(|(np, _)| np);
+    for entry in settle(entries, shown.as_ref()) {
         let mut np =
             NowPlaying::from_play(&entry.play, label, entry.quality.as_ref(), entry.progress);
         np.paused = entry.paused;
@@ -78,6 +79,44 @@ pub fn apply(registry: &NowPlayingRegistry, reading: LiveReading) -> Vec<Play> {
         }
     }
     changed
+}
+
+/// Settle one reading as a whole: which of its entries the deck should hear.
+///
+/// **The deck has one slot per user, and a reading can carry several sessions**
+/// (#170: Sonora playing on one machine, Plexamp paused on another, both on the
+/// same Plex account). Handed over one by one, the paused one reached the
+/// registry's polled-pause rule, which clears the deck when its track has
+/// changed, and so wiped the session that was playing. What won depended on
+/// the order Plex listed them in.
+///
+/// So: **playing beats paused**, whatever the order. Among several playing,
+/// the one already on the deck stays (no flapping between two players), else
+/// the newest-started. Only when every entry is paused does a paused one go
+/// through, and then the deck's own track if it is among them, so the pause
+/// rule fires only for the session the deck was showing.
+fn settle(entries: Vec<LiveEntry>, shown: Option<&NowPlaying>) -> Vec<LiveEntry> {
+    if entries.len() < 2 {
+        return entries;
+    }
+    let on_deck = |e: &LiveEntry| {
+        shown.is_some_and(|np| {
+            np.title == e.play.title && np.artist == e.play.artist && np.album == e.play.album
+        })
+    };
+    let (playing, paused): (Vec<_>, Vec<_>) = entries.into_iter().partition(|e| !e.paused);
+    let pool = if playing.is_empty() { paused } else { playing };
+    let pick = match pool.iter().position(on_deck) {
+        Some(i) => i,
+        // Newest-started; ties keep the reading's own order.
+        None => pool
+            .iter()
+            .enumerate()
+            .max_by_key(|(i, e)| (e.play.timestamp, std::cmp::Reverse(*i)))
+            .map(|(i, _)| i)
+            .unwrap_or(0),
+    };
+    pool.into_iter().nth(pick).into_iter().collect()
 }
 
 /// Run every read at once and hand each result to `on_ready` the moment it
@@ -141,6 +180,70 @@ mod tests {
 
     fn deck(r: &NowPlayingRegistry) -> Option<NowPlaying> {
         r.get(USER).map(|(np, _)| np)
+    }
+
+    fn started(title: &str, at_ms: u64, paused: bool, started: u64) -> LiveEntry {
+        let mut e = entry(title, at_ms, paused);
+        e.play.timestamp = started;
+        e
+    }
+
+    // #170: one Plex account, Sonora playing A, Plexamp paused on B.
+    #[test]
+    fn a_paused_second_session_never_clears_the_one_that_is_playing() {
+        for order in [false, true] {
+            let r = NowPlayingRegistry::default();
+            let t = base();
+            let mut forwarded = 0;
+            for tick in 0..4 {
+                let (a, b) = (entry("A", 10_000 + tick * 5_000, false), entry("B", 3_000, true));
+                let entries = if order { vec![b, a] } else { vec![a, b] };
+                forwarded += apply(&r, reading(t + tick as i64 * 5_000, entries)).len();
+                let np = deck(&r).expect("the playing session is on the deck");
+                assert_eq!(np.title, "A", "order {order}, tick {tick}");
+                assert!(!np.paused);
+            }
+            assert_eq!(forwarded, 1, "A's start is forwarded once, not every tick");
+        }
+    }
+
+    #[test]
+    fn of_two_playing_sessions_the_one_on_the_deck_stays() {
+        let r = NowPlayingRegistry::default();
+        let t = base();
+        apply(&r, reading(t, vec![started("A", 10_000, false, 100)]));
+        // B started later, but A is already showing: no flapping.
+        apply(
+            &r,
+            reading(
+                t + 5_000,
+                vec![started("B", 1_000, false, 200), started("A", 15_000, false, 100)],
+            ),
+        );
+        assert_eq!(deck(&r).unwrap().title, "A");
+    }
+
+    #[test]
+    fn with_nothing_on_the_deck_the_newest_started_wins() {
+        let r = NowPlayingRegistry::default();
+        let t = base();
+        apply(
+            &r,
+            reading(t, vec![started("A", 10_000, false, 100), started("B", 1_000, false, 200)]),
+        );
+        assert_eq!(deck(&r).unwrap().title, "B");
+    }
+
+    #[test]
+    fn when_every_session_is_paused_the_decks_own_track_is_the_one_paused() {
+        let r = NowPlayingRegistry::default();
+        let t = base();
+        apply(&r, reading(t, vec![entry("A", 10_000, false)]));
+        // A pauses; B was already paused elsewhere and is listed first.
+        apply(&r, reading(t + 5_000, vec![entry("B", 3_000, true), entry("A", 15_000, true)]));
+        let np = deck(&r).expect("A is held, paused");
+        assert_eq!(np.title, "A");
+        assert!(np.paused);
     }
 
     #[test]

@@ -2789,7 +2789,7 @@ mod tests {
         assert_eq!(listed.len(), 1);
 
         let (batch, set, _) = db
-            .set_album_ids(uid, "Victorious Cast", album, &release, "Review", true)
+            .set_album_ids(uid, "Victorious Cast", album, &release, "Review", true, &[])
             .await
             .unwrap_or_else(die("set_album_ids"));
         assert_eq!(set, 1);

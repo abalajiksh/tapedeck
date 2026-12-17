@@ -164,6 +164,21 @@ pub async fn build(
         _ => {}
     }
 
+    // Before v0.140.0 a release the local MusicBrainz database identified was
+    // tombstoned "no cover" without the Cover Art Archive being asked (#150).
+    // Those marks can't be told from real ones, so an instance with the local
+    // database on forgets every "none anywhere" once and asks again.
+    if config.musicbrainz.enable_postgres {
+        match db.forget_artwork_tombstones_once("v0.140.0-mirror-cover-art").await {
+            Ok(Some(n)) if n > 0 => info!(
+                "🖼️ Forgot {n} \"no cover\" marks made while the local MusicBrainz database \
+                 skipped the Cover Art Archive; they will be looked up again"
+            ),
+            Ok(_) => {}
+            Err(e) => warn!("could not clear the old \"no cover\" marks: {e}"),
+        }
+    }
+
     // ── First-run setup ──
     if !db.has_users().await? {
         info!("🔑 First run — creating admin user (password not set yet)");

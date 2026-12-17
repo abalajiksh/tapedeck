@@ -376,8 +376,10 @@ export interface Heartbeat {
 	last_tick: number | null;
 	last_tick_ms: number;
 	ticks: number;
-	/** What is waiting, counted at most five minutes ago. */
+	/** What is waiting, counted at most five minutes ago. Lyrics: tracks not yet asked. */
 	queue: number | null;
+	/** Lyrics only: looked up, but the answer decides no language. Done, not waiting. */
+	queue_settled: number | null;
 	queue_counted_at: number | null;
 	hits_hour: number;
 	misses_hour: number;
@@ -3019,11 +3021,21 @@ export interface TrackPlan {
 	recording?: string;
 	current_recording?: string;
 	current_release?: string;
+	/** Picked by hand in Fix IDs (#174), not matched by title. */
+	paired?: boolean;
+}
+
+/** A title paired with one of the release's tracks by hand (#174). */
+export interface TrackPair {
+	title: string;
+	recording: string;
 }
 
 export interface AlbumIdsPreview {
 	release: { mbid: string; title: string; artist: string; tracks: number; release_group?: string };
 	tracks: TrackPlan[];
+	/** The release's own tracklist, for pairing a title by hand. */
+	release_tracks: { title: string; recording: string }[];
 	would_set: number;
 	would_leave: number;
 }
@@ -4271,11 +4283,11 @@ class TapedeckAPI {
 		return this.get(`/api/v1/sanitize/release-candidates?${q}`);
 	}
 	/** `release` is an MBID or a musicbrainz.org release link. */
-	async previewAlbumIds(artist: string, album: string, release: string): Promise<AlbumIdsPreview> {
-		return this.post('/api/v1/sanitize/album-ids/preview', { artist, album, release });
+	async previewAlbumIds(artist: string, album: string, release: string, pairs: TrackPair[] = []): Promise<AlbumIdsPreview> {
+		return this.post('/api/v1/sanitize/album-ids/preview', { artist, album, release, pairs });
 	}
-	async setAlbumIds(artist: string, album: string, release: string): Promise<IdsSet> {
-		return this.post('/api/v1/sanitize/album-ids', { artist, album, release });
+	async setAlbumIds(artist: string, album: string, release: string, pairs: TrackPair[] = []): Promise<IdsSet> {
+		return this.post('/api/v1/sanitize/album-ids', { artist, album, release, pairs });
 	}
 	async mbidEdits(): Promise<{ batches: MbidEditBatch[] }> {
 		return this.get('/api/v1/mbid-edits');

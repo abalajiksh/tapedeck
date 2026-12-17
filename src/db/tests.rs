@@ -15243,6 +15243,37 @@ async fn a_miss_is_remembered_and_a_refusal_is_not_a_tombstone() {
     assert_eq!(asked.load(Ordering::SeqCst), 2);
 }
 
+/// #150: the "no cover" marks made while the local MusicBrainz database
+/// skipped the Cover Art Archive are forgotten once, and only once.
+#[tokio::test]
+async fn old_no_cover_marks_are_forgotten_once() {
+    let (db, uid, _mb) = art_setup().await;
+    listen_on(&db, uid, "Seven Nation Army", "Elephant", 1_700_000_000).await;
+    listen_on(&db, uid, "Ball and Biscuit", "Elephant", 1_700_000_300).await;
+    let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM scrobbles ORDER BY id")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    db.set_scrobble_artwork(ids[0], "", None, None).await.unwrap();
+    db.set_scrobble_artwork(ids[1], "https://cdn.example/elephant.jpg", None, None).await.unwrap();
+    let none = crate::db::ArtworkLookup { url: Some(String::new()), ..Default::default() };
+    db.remember_artwork("the white stripes", "elephant", &none).await.unwrap();
+
+    assert_eq!(db.forget_artwork_tombstones_once("test").await.unwrap(), Some(1));
+    assert_eq!(artwork_of(&db, "Seven Nation Army").await, None, "asked again");
+    assert_eq!(
+        artwork_of(&db, "Ball and Biscuit").await.as_deref(),
+        Some("https://cdn.example/elephant.jpg"),
+        "a found cover is kept"
+    );
+    assert!(db.artwork_lookup("the white stripes", "elephant").await.unwrap().is_none());
+
+    // A second start leaves a new "no cover" alone.
+    db.set_scrobble_artwork(ids[0], "", None, None).await.unwrap();
+    assert_eq!(db.forget_artwork_tombstones_once("test").await.unwrap(), None);
+    assert_eq!(artwork_of(&db, "Seven Nation Army").await.as_deref(), Some(""));
+}
+
 /// A provider that failed is asked again within the hour, not in a month.
 #[tokio::test]
 async fn a_failed_provider_is_not_a_miss() {
@@ -15464,14 +15495,14 @@ async fn fix_ids_writes_the_release_and_one_undo_puts_everything_back() {
     let give_rec = release.tracks[6].recording.clone();
 
     // The preview names what would happen, title by title, and writes nothing.
-    let plan = db.plan_album_ids(uid, "Victorious Cast", album, &release).await.unwrap();
+    let plan = db.plan_album_ids(uid, "Victorious Cast", album, &release, &[]).await.unwrap();
     let on = plan.iter().find(|t| t.title.starts_with("Give It Up")).unwrap();
     assert_eq!(on.recording.as_deref(), Some(give_rec.as_str()), "the remaster suffix aside");
     assert!(plan.iter().find(|t| t.title == "A Song Not On It").unwrap().recording.is_none());
     assert_eq!(state(&db, uid).await, before);
 
     let (batch, set, left) = db
-        .set_album_ids(uid, "Victorious Cast", album, &release, "Fix IDs: test", false)
+        .set_album_ids(uid, "Victorious Cast", album, &release, "Fix IDs: test", false, &[])
         .await
         .unwrap();
     assert_eq!((set, left), (1, 1));
@@ -15497,6 +15528,23 @@ async fn fix_ids_writes_the_release_and_one_undo_puts_everything_back() {
     assert!(db.undo_mbid_batch(uid, &batch).await.unwrap().is_none(), "once");
     let batches = db.mbid_edit_batches(uid, 10).await.unwrap();
     assert_eq!(batches.len(), 1);
+
+    // #174: a title the match can't place, paired by hand with a release
+    // track. The preview says so, both listens get IDs, and one undo takes
+    // the pairing back with the rest.
+    let shine = release.tracks[0].recording.clone();
+    let pairs = [("A Song Not On It".to_string(), shine.clone())];
+    let plan = db.plan_album_ids(uid, "Victorious Cast", album, &release, &pairs).await.unwrap();
+    let paired = plan.iter().find(|t| t.title == "A Song Not On It").unwrap();
+    assert_eq!((paired.recording.as_deref(), paired.paired), (Some(shine.as_str()), true));
+    let (batch, set, left) = db
+        .set_album_ids(uid, "Victorious Cast", album, &release, "Fix IDs: test", false, &pairs)
+        .await
+        .unwrap();
+    assert_eq!((set, left), (2, 0));
+    assert_eq!(state(&db, uid).await.0[1].4.as_deref(), Some(shine.as_str()));
+    db.undo_mbid_batch(uid, &batch).await.unwrap().unwrap();
+    assert_eq!(state(&db, uid).await, before, "the pairing undoes like the rest");
     assert!(batches[0].undone_at.is_some());
 }
 
@@ -15567,7 +15615,7 @@ async fn an_unsure_album_waits_for_review_and_each_user_decides_their_own() {
     );
 
     let (_, set, _) =
-        db.set_album_ids(a, "Victorious Cast", album, &release, "Review", true).await.unwrap();
+        db.set_album_ids(a, "Victorious Cast", album, &release, "Review", true, &[]).await.unwrap();
     assert_eq!(set, 1);
     assert!(db.match_reviews(a, 0, 25).await.unwrap().is_empty(), "decided");
     assert_eq!(db.match_reviews(b, 0, 25).await.unwrap().len(), 1, "b still decides theirs");
