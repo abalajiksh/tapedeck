@@ -506,6 +506,11 @@
 	let baselineDays = 30;
 	let savedBaselineDays = 30;
 	let keepJoint = false;
+	/** How analog listens are scored (#162). */
+	let countAnalog = false;
+	let vinylW = 0.9;
+	let cassetteW = 0.75;
+	let scoringMsg = '';
 	let pinned: string[] = [];
 	let hidden: string[] = [];
 	let statsMsg = '';
@@ -515,6 +520,10 @@
 			const p = await api.getPreferences();
 			if (typeof p.session_baseline_days === 'number') baselineDays = savedBaselineDays = p.session_baseline_days;
 			keepJoint = p.session_baseline_joint === true;
+			const sc = p.scoring as { count_analog?: boolean; vinyl?: number; cassette?: number } | undefined;
+			countAnalog = sc?.count_analog === true;
+			if (typeof sc?.vinyl === 'number') vinylW = sc.vinyl;
+			if (typeof sc?.cassette === 'number') cassetteW = sc.cassette;
 			const h = p.session_headlines as { pinned?: string[]; hidden?: string[] } | undefined;
 			pinned = h?.pinned ?? [];
 			hidden = h?.hidden ?? [];
@@ -544,6 +553,18 @@
 			statsMsg = 'Saved. Session statistics are recomputed in the background over the next few minutes.';
 		} catch (e) {
 			statsMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
+		}
+	}
+
+	async function saveScoring() {
+		scoringMsg = '';
+		try {
+			await api.putPreferences({
+				scoring: { count_analog: countAnalog, vinyl: vinylW, cassette: cassetteW }
+			});
+			scoringMsg = 'Saved. Your history is re-scored in the background within a minute.';
+		} catch (e) {
+			scoringMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
 		}
 	}
 
@@ -4220,6 +4241,46 @@
 				</div>
 				{#if statsMsg}
 					<p style="font-size:13px;color:{statsMsg.startsWith('Failed') ? 'var(--td-bad-fg)' : 'var(--td-good-fg)'};margin:12px 0 0;">{statsMsg}</p>
+				{/if}
+			</div>
+
+			<!-- #162: the score is delivery, medium first. Vinyl and cassette
+			     have no digital delivery to grade, so they stay out of the
+			     averages unless the listener counts them in. -->
+			<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
+				<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Audio quality</h3>
+				<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;max-width:66ch;">
+					A listen's score is how faithfully it reached you: 100 for lossless at any resolution,
+					less for lossy codecs, with Bluetooth and server transcodes counted as the weakest link.
+					A concert is never scored. Records and tapes have their own <strong>Analog</strong>
+					bucket in the Fidelity Mix, and stay out of the averages unless you count them in.
+				</p>
+				<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:flex-start;gap:8px;margin:0 0 14px;max-width:66ch;">
+					<input type="checkbox" bind:checked={countAnalog} on:change={saveScoring} style="margin-top:3px;">
+					<span>Count vinyl and cassette listens in the averages, at the scores below.</span>
+				</label>
+				{#if countAnalog}
+					<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;">
+						<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:center;gap:8px;">
+							Vinyl
+							<select class="input" style="width:90px;" bind:value={vinylW} on:change={saveScoring} aria-label="Vinyl score">
+								{#each [1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5] as w}
+									<option value={w}>{Math.round(w * 100)}</option>
+								{/each}
+							</select>
+						</label>
+						<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:center;gap:8px;">
+							Cassette
+							<select class="input" style="width:90px;" bind:value={cassetteW} on:change={saveScoring} aria-label="Cassette score">
+								{#each [1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5] as w}
+									<option value={w}>{Math.round(w * 100)}</option>
+								{/each}
+							</select>
+						</label>
+					</div>
+				{/if}
+				{#if scoringMsg}
+					<p style="font-size:13px;color:{scoringMsg.startsWith('Failed') ? 'var(--td-bad-fg)' : 'var(--td-good-fg)'};margin:12px 0 0;">{scoringMsg}</p>
 				{/if}
 			</div>
 

@@ -2213,7 +2213,7 @@ async fn the_dsd_listens_stored_as_lossy_are_re_filed_once() {
     assert_eq!(ft, "dsd");
     assert!(lossless, "a DSD stream is not lossy");
     assert_eq!(mult, Some(64), "352800 is DSD64 quoted in bytes");
-    assert_eq!(score, 92.0);
+    assert_eq!(score, 100.0);
 
     assert_eq!(
         db.reclassify_dsd_listens().await.unwrap(),
@@ -2261,9 +2261,10 @@ async fn mediabrowser_bitrates_in_bits_per_second_are_brought_to_kbps_once() {
     assert_eq!(
         rows,
         vec![
+            // Seeded scores, untouched: only the rescaled row is re-scored.
             ("Dsd".into(), 45158, 98.0),
             ("Lossless".into(), 232, 80.0),
-            ("Lossy".into(), 128, 40.0),
+            ("Lossy".into(), 128, 50.0),
             ("Plex".into(), 232, 80.0),
         ]
     );
@@ -3114,17 +3115,24 @@ async fn a_rebuild_groups_by_the_gap_and_keeps_the_aggregates_honest() {
     // Three listens close together, then a long gap, then two more.
     // Durations and scores are deliberately uneven, and two listens carry
     // no score at all.
-    let listens: [(u64, u64, Option<f64>); 5] = [
-        (1_000, 180, Some(80.0)),
+    // Scores come from formats (#162): MP3 at 192 is 75, at 128 is 50, at
+    // 320 is 90.
+    let listens: [(u64, u64, Option<i32>); 5] = [
+        (1_000, 180, Some(192)),
         (1_200, 180, None),
-        (1_400, 200, Some(60.0)),
+        (1_400, 200, Some(128)),
         (10_000, 240, None),
-        (10_300, 120, Some(90.0)),
+        (10_300, 120, Some(320)),
     ];
-    for (i, (ts, dur, score)) in listens.iter().enumerate() {
+    for (i, (ts, dur, kbps)) in listens.iter().enumerate() {
         let mut p = play(&format!("t{i}"), "A", *ts);
         p.duration = Some(*dur);
-        let quality = AudioQuality { quality_score: *score, ..Default::default() };
+        let quality = AudioQuality {
+            codec: kbps.map(|_| "mp3".into()),
+            bitrate: *kbps,
+            is_lossless: kbps.map(|_| false),
+            ..Default::default()
+        };
         db.save_scrobble(
             uid,
             &p,
@@ -3157,10 +3165,10 @@ async fn a_rebuild_groups_by_the_gap_and_keeps_the_aggregates_honest() {
     assert_eq!(late.track_count, 2);
     assert_eq!(late.total_duration, 360);
 
-    // 80 and 60 averaged over the *two* listens that had a score, not over
+    // 75 and 50 averaged over the *two* listens that had a score, not over
     // all three.
     let early_q = early.avg_quality_score.expect("two of the three were scored");
-    assert!((early_q - 70.0).abs() < 0.001, "expected 70, got {early_q}");
+    assert!((early_q - 62.5).abs() < 0.001, "expected 62.5, got {early_q}");
     let late_q = late.avg_quality_score.expect("one of the two was scored");
     assert!((late_q - 90.0).abs() < 0.001, "expected 90, got {late_q}");
 
@@ -11408,17 +11416,19 @@ async fn a_listen_that_reported_a_codec_and_was_never_classified_gets_scored() {
         assert_eq!(*skipped, 0);
         assert_eq!(fmt.as_deref(), Some("pcm"));
         assert_eq!(*lossless, Some(true), "derived from the codec");
-        assert_eq!(*score, Some(80.0), "16/44.1 lossless, where it was stored as 30");
+        assert_eq!(*score, Some(100.0), "16/44.1 lossless, where it was stored as 30");
 
         let (_, skipped, fmt, _, score) = &rows[1];
         assert_eq!(*skipped, 1, "the skipped one");
         assert_eq!(fmt.as_deref(), Some("pcm"), "a skip's fidelity is a fact too");
-        assert_eq!(*score, Some(80.0));
+        assert_eq!(*score, Some(100.0));
 
         let (title, _, _, lossless, score) = &rows[2];
         assert_eq!(title, "Ageispolis");
         assert_eq!(*lossless, Some(false), "what the client stated is not overruled");
-        assert_eq!(*score, Some(30.0), "and its score follows its own statement");
+        // Lossy by its own statement and no bitrate: since #162 that is not
+        // guessed at, where it used to be the bottom of the MP3 scale.
+        assert_eq!(*score, None, "and its score follows its own statement");
 
         assert_eq!(
             db.get_app_setting("ingest_quality_classified").await.unwrap().as_deref(),
@@ -16877,4 +16887,84 @@ async fn a_spool_somebody_kept_plays_from_cannot_be_undone() {
     let ids: Vec<i64> = db.spool_captures(me).await.unwrap().into_iter().map(|c| c.id).collect();
     db.settle_captures(me, &ids, true).await.unwrap();
     assert!(matches!(db.undo_spool(&spool, them).await, Err(sqlx::Error::Protocol(_))));
+}
+
+/// #162: a listen is filed under its medium and scored by it, and the
+/// re-scorer brings an old score in line, follows the owner's analog
+/// weights, and keeps the sittings' averages in step.
+#[tokio::test]
+async fn listens_are_scored_by_medium_and_re_scored_in_the_background() {
+    use crate::models::AudioQuality;
+    let db = testdb().await;
+    let uid = db.create_user("colin", None, "x", "user").await.unwrap();
+    let save = |title: &'static str,
+                ts: u64,
+                source: &'static str,
+                client: Option<&'static str>,
+                q: Option<AudioQuality>| {
+        let db = &db;
+        async move {
+            let mut p = play(title, "Artist", ts);
+            p.source_name = source.into();
+            db.save_scrobble(
+                uid,
+                &p,
+                q.as_ref(),
+                None,
+                None,
+                None,
+                None,
+                client,
+                None,
+                ListenDisposition::LIVE,
+            )
+            .await
+            .unwrap();
+        }
+    };
+    let mut flac = AudioQuality { codec: Some("flac".into()), ..Default::default() };
+    flac.fill_classification();
+    save("Flac", 1_760_000_000, "test", None, Some(flac)).await;
+    save("Vinyl", 1_760_000_300, "physical", Some("Vinyl"), None).await;
+    save("Cd", 1_760_000_600, "physical", Some("CD"), crate::scoring::shelf_quality("cd")).await;
+
+    let rows = || async {
+        sqlx::query_as::<_, (String, String, Option<f64>, Option<String>)>(
+            "SELECT title, medium, quality_score, format_type FROM scrobbles ORDER BY timestamp",
+        )
+        .fetch_all(&db.pool)
+        .await
+        .unwrap()
+    };
+    let r = rows().await;
+    assert_eq!(r[0], ("Flac".into(), "digital".into(), Some(100.0), Some("pcm".into())));
+    assert_eq!(r[1], ("Vinyl".into(), "vinyl".into(), None, None), "analog is not scored");
+    assert_eq!(r[2], ("Cd".into(), "cd".into(), Some(100.0), Some("pcm".into())), "a known format");
+
+    // A score from the old formula, and a history never scored by this one.
+    sqlx::query("UPDATE scrobbles SET quality_score = 80.0 WHERE title = 'Flac'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(db.stale_scoring_users().await.unwrap(), vec![uid]);
+    assert_eq!(db.rescore_user(uid).await.unwrap(), 1);
+    assert_eq!(rows().await[0].2, Some(100.0));
+    assert!(db.stale_scoring_users().await.unwrap().is_empty());
+    assert_eq!(db.rescore_user(uid).await.unwrap(), 0, "nothing left to change");
+
+    // Counting analog in, at a lower vinyl weight.
+    db.merge_preferences(
+        uid,
+        &serde_json::json!({ "scoring": { "count_analog": true, "vinyl": 0.8 } }),
+    )
+    .await
+    .unwrap();
+    db.mark_scoring_stale(uid).await.unwrap();
+    assert_eq!(db.stale_scoring_users().await.unwrap(), vec![uid]);
+    assert_eq!(db.rescore_user(uid).await.unwrap(), 1);
+    assert_eq!(rows().await[1].2, Some(80.0));
+
+    // A new vinyl listen is scored with the owner's weights at once.
+    save("Vinyl 2", 1_760_000_900, "physical", Some("Vinyl"), None).await;
+    assert_eq!(rows().await[3].2, Some(80.0));
 }

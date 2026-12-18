@@ -761,7 +761,10 @@ pub struct DryRunListen {
     pub album: Option<String>,
     pub timestamp: i64,
     /// What your `tapedeck_audio` fields scored, 0–100 — the main thing worth
-    /// getting right and otherwise invisible.
+    /// getting right and otherwise invisible. The delivery score: 100 for
+    /// lossless at any resolution, 90 / 85 / 75 / 50 for the lossy tiers, and
+    /// a Bluetooth codec or transcode in `delivery_codec` caps it as the
+    /// weakest link.
     // The score `AudioQuality::compute_score` derives from the submitted fields.
     pub quality_score: Option<f64>,
     pub chain_id: Option<i64>,

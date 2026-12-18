@@ -160,6 +160,17 @@ impl utoipa::PartialSchema for Preferences {
                 ),
             )
             .property(
+                "scoring",
+                prop(
+                    Type::Object,
+                    "How analog listens are scored (#162): `{\"count_analog\": false, \
+                     \"vinyl\": 0.9, \"cassette\": 0.75}`. With `count_analog` off (the \
+                     default) vinyl and cassette listens have no score and sit in their own \
+                     Analog bucket; on, they score 100 × their multiplier (0.5–1.0). \
+                     Changing it re-scores your history in the background.",
+                ),
+            )
+            .property(
                 "session_headlines",
                 prop(
                     Type::Object,
@@ -399,6 +410,28 @@ async fn put_preferences(
         };
         restat |= state.db.session_baseline_joint(user.user_id).await != keep;
     }
+    let mut rescore = false;
+    if let Some(v) = body.get(crate::db::SCORING_PREF) {
+        let ok = v.as_object().is_some_and(|o| {
+            o.iter().all(|(k, v)| match k.as_str() {
+                "count_analog" => v.is_boolean(),
+                "vinyl" | "cassette" => v.as_f64().is_some_and(|w| (0.5..=1.0).contains(&w)),
+                _ => false,
+            })
+        });
+        if !ok {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse {
+                    code: 400,
+                    error: "scoring is {\"count_analog\": true|false, \"vinyl\": 0.5–1.0, \"cassette\": 0.5–1.0}".into(),
+                }),
+            )
+                .into_response();
+        }
+        rescore =
+            state.db.scoring_prefs(user.user_id).await != crate::db::scoring_prefs_from(Some(v));
+    }
     if let Some(v) = body.get(crate::db::HEADLINES_PREF) {
         let ok = serde_json::from_value::<crate::session_stats::HeadlinePrefs>(v.clone())
             .ok()
@@ -423,6 +456,10 @@ async fn put_preferences(
     }
     match state.db.merge_preferences(user.user_id, &body).await {
         Ok(prefs) => {
+            if rescore {
+                // The re-scorer picks it up on its next tick.
+                state.db.mark_scoring_stale(user.user_id).await.or_warn("scoring: mark stale");
+            }
             if restat {
                 state
                     .db

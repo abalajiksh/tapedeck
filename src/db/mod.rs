@@ -4052,6 +4052,8 @@ mod sanitise;
 pub use rooms::{Room, RoomRefusal, ROOM_NAME_MAX};
 pub mod ab;
 mod schema;
+mod scoring;
+pub use scoring::{prefs_from as scoring_prefs_from, spawn_rescorer, SCORING_PREF};
 mod sources;
 mod stats;
 pub mod stats_detail;

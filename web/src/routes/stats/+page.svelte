@@ -182,7 +182,10 @@
 		({
 			DSD: 'linear-gradient(90deg,#c67139,#e07a55)',
 			Lossless: 'linear-gradient(90deg,#7a8a5e,#aebf92)',
-			Lossy: 'linear-gradient(90deg,#8a8172,#b3a487)'
+			Lossy: 'linear-gradient(90deg,#8a8172,#b3a487)',
+			// A medium, not a quality (#162): a record or a tape, and a concert.
+			Analog: 'linear-gradient(90deg,var(--td-accent-2),var(--td-accent))',
+			Concert: 'linear-gradient(90deg,var(--td-accent),var(--td-accent-hi))'
 		})[tier] ?? 'linear-gradient(90deg,#645c50,#9a8f7d)';
 
 	/** The eight graphs. Fetched beside the stats, not with them: they are a
@@ -379,11 +382,16 @@
 		     — precisely the misreading the fidelity cards were fixed for. It
 		     shows the same em dash they do. -->
 		<div class="panel stat">
-			<div class="stat-k">Avg Quality</div>
+			<!-- Delivery since #162: how faithfully the bits reached you, where
+			     100 is transparent (a CD rip and a 24/192 file alike). How a
+			     record was mastered isn't measured yet, so it isn't in here. -->
+			<div class="stat-k">Avg Delivery</div>
 			{#if t.quality_known}
 				<div class="h-display stat-v">{t.avg_quality}<span style="font-size:16px;color:var(--td-muted-2);">/100</span></div>
 				<div class="fid-sub">
-					across {t.quality_known.toLocaleString()} of {t.plays.toLocaleString()} listens — the ones whose source reported a format
+					across {t.quality_known.toLocaleString()} of {t.plays.toLocaleString()} listens. 100 is
+					transparent, lossless at any resolution; Bluetooth and transcodes count as the
+					weakest link
 				</div>
 			{:else}
 				<div class="h-display stat-v" style="color:var(--td-muted-2);">—</div>

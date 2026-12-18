@@ -3228,4 +3228,57 @@ mod tests {
         assert_eq!((r.parked_side.as_deref(), r.parked_secs), (Some("B"), Some(1234)));
         drop(db);
     }
+
+    /// #162: the medium column, a shelf listen filed under it, and the
+    /// re-scorer's statements (the sittings' averages, the version upsert) on
+    /// Postgres.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn listens_are_re_scored_on_postgres() {
+        let url = fresh("rescore").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let mut p = crate::models::Play::new(
+            "Side".into(),
+            "Somebody".into(),
+            1_760_000_000,
+            "physical-1-A-1".into(),
+            "physical".into(),
+        );
+        p.duration = Some(200);
+        db.save_scrobble(
+            uid,
+            &p,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("Vinyl"),
+            None,
+            crate::db::ListenDisposition::LIVE,
+        )
+        .await
+        .unwrap_or_else(die("save vinyl"));
+        let (medium, score): (String, Option<f64>) =
+            sqlx::query_as("SELECT medium, quality_score FROM scrobbles WHERE user_id = $1")
+                .bind(uid)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap_or_else(die("read"));
+        assert_eq!((medium.as_str(), score), ("vinyl", None));
+        db.merge_preferences(uid, &serde_json::json!({ "scoring": { "count_analog": true } }))
+            .await
+            .unwrap_or_else(die("prefs"));
+        db.mark_scoring_stale(uid).await.unwrap_or_else(die("stale"));
+        assert_eq!(db.stale_scoring_users().await.unwrap_or_else(die("users")), vec![uid]);
+        assert_eq!(db.rescore_user(uid).await.unwrap_or_else(die("rescore")), 1);
+        assert!(db.stale_scoring_users().await.unwrap_or_else(die("users")).is_empty());
+        drop(db);
+    }
 }

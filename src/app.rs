@@ -314,6 +314,8 @@ impl App {
         // ── Session settler (background) ── keeps every listen in its sitting.
         let settler = crate::db::spawn_settler(db.clone(), shutdown_rx.clone());
         // ── Session statistics (background) ── once a sitting has settled.
+        // ── Re-scoring (background) ── histories behind the scoring rules (#162).
+        let rescorer = crate::db::spawn_rescorer(db.clone(), shutdown_rx.clone());
         let stats = crate::db::spawn_stats_worker(db, Some(everynoise), shutdown_rx.clone());
 
         // ── HTTP server (background task; drains in-flight requests on shutdown) ──
@@ -346,5 +348,6 @@ impl App {
         let _ = server_task.await;
         let _ = settler.await;
         let _ = stats.await;
+        let _ = rescorer.await;
     }
 }

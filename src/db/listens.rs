@@ -175,6 +175,16 @@ impl Database {
         // and `flac` were two grouping keys. Doing it per source is six places
         // to remember and one to forget.
         q.normalise();
+        // Scored here, where both the medium and the owner are known: ingest
+        // scored it as a digital listen with the default weights, and only an
+        // analog listen's score depends on the owner's (#162).
+        let medium = crate::scoring::Medium::for_listen(&play.source_name, submission_client);
+        let prefs = if medium.is_analog() {
+            self.scoring_prefs(user_id).await
+        } else {
+            crate::scoring::Prefs::default()
+        };
+        q.quality_score = crate::scoring::score(&q, medium, &prefs);
 
         // Everyone credited, when the source named more than one. `artist` is
         // the primary — for a film soundtrack the music director, which is how
@@ -205,13 +215,13 @@ impl Database {
                 delivery_codec, delivery_bitrate, delivery_sample_rate, delivery_bit_depth,
                 is_transcoded, transcode_reason, quality_score,
                 device_id, chain_id, chain_variant_id, listening_context, submission_client,
-                track_number, source_ref
+                track_number, source_ref, medium
             ) VALUES (
                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?, ?
+                ?, ?, ?, ?, ?, ?, ?
             )"
         ))
         .bind(user_id)
@@ -264,6 +274,7 @@ impl Database {
         .bind(submission_client)
         .bind(play.track_number)
         .bind(source_ref)
+        .bind(medium.as_str())
         .execute(&self.pool)
         .await?;
 

@@ -2344,6 +2344,7 @@ async fn play_side(
     }
 
     const ASSUMED_SECS: i64 = 180;
+    let shelf_q = crate::scoring::shelf_quality(&release.kind);
     let total: i64 = tracks.iter().map(|t| t.duration_secs.unwrap_or(ASSUMED_SECS)).sum();
     let now = chrono::Utc::now().timestamp();
     let start = body.started_at.unwrap_or(now - total);
@@ -2427,7 +2428,9 @@ async fn play_side(
             .save_scrobble(
                 user.user_id,
                 &play,
-                None,
+                // A CD or SACD is a known format (#162); a record or a tape
+                // has none to report.
+                shelf_q.as_ref(),
                 None,
                 chain_id,
                 // Which cartridge was fitted. The shelf is the one write path that

@@ -542,6 +542,10 @@ pub fn codec_is_lossless(codec: &str) -> bool {
                 | "tak"
                 | "mlp"
                 | "truehd"
+                | "dtshd"
+                | "dts-hd"
+                | "dtshd_ma"
+                | "dts-hd ma"
         )
 }
 
@@ -655,60 +659,21 @@ impl AudioQuality {
         fold(&mut self.delivery_codec);
     }
 
-    /// Note what is deliberately *not* in here: `dsd_to_pcm_converted` and
-    /// `source_quality`. Both are stored and both are worth seeing, but the
-    /// score is written once at ingest and never recomputed, so folding a new
-    /// term in would silently make every listen recorded after the change
-    /// incomparable with every listen before it. If these should count, the
-    /// change is a backfill that rescores the whole history, not a new line
-    /// here.
+    /// The score as a digital listen, by the medium-first rules in
+    /// [`crate::scoring`] with the default weights (#162).
+    ///
+    /// Ingest scores before it knows the listen's medium or its owner's
+    /// weights; `save_scrobble` scores again with both, and a change to the
+    /// rules bumps `scoring::SCORING_VERSION`, which re-scores every history in
+    /// the background. That is what lets the formula change at all: the old
+    /// one was frozen because a new term would have made every listen either
+    /// side of it incomparable.
+    ///
+    /// `dsd_to_pcm_converted` and `source_quality` are stored and shown, and
+    /// still don't enter the score: neither says what reached the ears.
     pub fn compute_score(&mut self) {
-        let base = match self.format_type.as_deref() {
-            Some("dsd") => match self.dsd_multiplier {
-                Some(m) if m >= 256 => 98.0,
-                Some(128) => 95.0,
-                Some(64) => 92.0,
-                _ => 90.0,
-            },
-            Some("pcm") | None => {
-                let sr = self.sample_rate.unwrap_or(0);
-                let bd = self.bit_depth.unwrap_or(0);
-                let lossless = self.is_lossless.unwrap_or(false);
-                if !lossless {
-                    match self.bitrate.unwrap_or(0) {
-                        b if b >= 320 => 60.0,
-                        b if b >= 256 => 55.0,
-                        b if b >= 192 => 50.0,
-                        b if b >= 128 => 40.0,
-                        _ => 30.0,
-                    }
-                } else {
-                    match (bd, sr) {
-                        (24, s) if s >= 192000 => 90.0,
-                        (24, s) if s >= 96000 => 85.0,
-                        (24, _) => 82.0,
-                        (16, 44100) => 80.0,
-                        (16, s) if s >= 48000 => 81.0,
-                        _ => 78.0,
-                    }
-                }
-            }
-            _ => 50.0,
-        };
-        let mut score: f64 = base;
-        if self.is_transcoded.unwrap_or(false) {
-            score -= 10.0;
-        }
-        if self.delivery_codec.is_some() {
-            match self.delivery_codec.as_deref() {
-                Some("ldac") => score -= 3.0,
-                Some("aptx_hd") => score -= 5.0,
-                Some("aac") => score -= 8.0,
-                Some("sbc") => score -= 15.0,
-                _ => score -= 5.0,
-            }
-        }
-        self.quality_score = Some(score.clamp(0.0, 100.0));
+        self.quality_score =
+            crate::scoring::score(self, crate::scoring::Medium::Digital, &Default::default());
     }
 
     pub fn has_data(&self) -> bool {
@@ -1391,7 +1356,7 @@ mod tests {
         assert_eq!(q.is_lossless, Some(true));
         assert_eq!(q.dsd_multiplier, Some(64));
         assert_eq!(q.dsd_rate, Some(2_822_400));
-        assert_eq!(q.quality_score, Some(92.0));
+        assert_eq!(q.quality_score, Some(100.0));
     }
 
     /// The two halves are an OR, and both directions matter: the fraction is

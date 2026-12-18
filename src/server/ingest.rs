@@ -1389,7 +1389,7 @@ mod relay_tests {
             .unwrap(),
         ));
         assert_eq!(q.dsd_multiplier, Some(64), "derived from the rate");
-        assert_eq!(q.quality_score, Some(92.0), "an uppercase format scored down some other arm");
+        assert_eq!(q.quality_score, Some(100.0), "an uppercase format scored down some other arm");
 
         // A codec and nothing else: both derived.
         let q = prepare_quality(Some(

@@ -385,8 +385,15 @@ impl Database {
         // as its own `ELSE`, so this bucket and the shares above are provably
         // the same split of the same rows. Written the other way round they were
         // *almost* the same, which is worse than different.
+        //
+        // The medium comes first (#162): a concert and a vinyl side are not
+        // digital listens with their format missing, so they are not
+        // "Unknown". Every row still lands in exactly one bucket of one
+        // population, so the shares add up to the same total as before.
         let fidelity_rows: Vec<(String, i64)> = sqlx::query_as(&crate::sql!(&format!(
             "SELECT CASE
+                    WHEN medium = 'live' THEN 'Concert'
+                    WHEN medium IN ('vinyl', 'cassette') THEN 'Analog'
                     WHEN NOT {FIDELITY_KNOWN} THEN 'Unknown'
                     WHEN format_type = 'dsd' THEN 'DSD'
                     WHEN is_lossless = TRUE THEN 'Lossless'

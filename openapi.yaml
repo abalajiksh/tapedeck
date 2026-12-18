@@ -21714,7 +21714,10 @@ components:
           format: double
           description: |-
             What your `tapedeck_audio` fields scored, 0–100 — the main thing worth
-            getting right and otherwise invisible.
+            getting right and otherwise invisible. The delivery score: 100 for
+            lossless at any resolution, 90 / 85 / 75 / 50 for the lossy tiers, and
+            a Bluetooth codec or transcode in `delivery_codec` caps it as the
+            weakest link.
           example: 0.5
         chain_id:
           type:
@@ -31499,6 +31502,9 @@ components:
           type: boolean
           description: 'Whether listens from a Shared Spool count in the baselines later sessions are compared with. False when unset: a friend''s picks are not your own drift. Changing it recomputes every session''s statistics in the background.'
           example: true
+        scoring:
+          type: object
+          description: 'How analog listens are scored (#162): `{"count_analog": false, "vinyl": 0.9, "cassette": 0.75}`. With `count_analog` off (the default) vinyl and cassette listens have no score and sit in their own Analog bucket; on, they score 100 × their multiplier (0.5–1.0). Changing it re-scores your history in the background.'
         session_headlines:
           type: object
           description: 'Session headline templates to pin or hide: `{"pinned": ["H4"], "hidden": ["H6"]}`, ids `H1`–`H14`. Pinned ones come first in the order given, hidden ones never show; both apply before the five-headline cut. Unset shows the default order.'

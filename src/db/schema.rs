@@ -464,6 +464,17 @@ impl Database {
             )",
         )
         .await?;
+        // Which version of the scoring rules each history was last scored by
+        // (`scoring::SCORING_VERSION`, #162). 0 asks for a re-score: a change
+        // of the owner's analog weights sets it.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS scoring_versions (
+                user_id INTEGER PRIMARY KEY,
+                version INTEGER NOT NULL,
+                updated_at INTEGER
+            )",
+        )
+        .await?;
         // Which version of the grouping rules each history was last regrouped
         // by (`db::sessions::GROUPING_VERSION`).
         self.ddl(
@@ -567,6 +578,9 @@ impl Database {
                 delivery_codec TEXT, delivery_bitrate INTEGER,
                 delivery_sample_rate INTEGER, delivery_bit_depth INTEGER,
                 is_transcoded BOOLEAN, transcode_reason TEXT, quality_score REAL,
+                -- What kind of listen this is (#162), which decides how it is
+                -- scored: digital, video, cd, sacd, vinyl, cassette, live.
+                medium TEXT NOT NULL DEFAULT 'digital',
                 device_id INTEGER REFERENCES devices(id),
                 chain_id INTEGER REFERENCES signal_chains(id),
                 -- Where the listen came from, recorded at ingest so a play that

@@ -43,6 +43,7 @@ mod report_image;
 mod report_video;
 mod rockbox;
 mod romanize;
+mod scoring;
 mod server;
 mod session_stats;
 mod sinks;

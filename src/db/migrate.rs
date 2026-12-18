@@ -237,6 +237,16 @@ impl Database {
             }
         }
 
+        // v0.140.0: what kind of listen each one is (#162), the Shelf's filed
+        // once as the column arrives.
+        if !has_column(&self.pool, "scrobbles", "medium").await? {
+            info!("⚙️ Migrating: scrobbles.medium...");
+            sqlx::query("ALTER TABLE scrobbles ADD COLUMN medium TEXT NOT NULL DEFAULT 'digital'")
+                .execute(&self.pool)
+                .await?;
+            self.backfill_listen_mediums().await?;
+        }
+
         Ok(())
     }
 
@@ -1970,6 +1980,18 @@ impl Database {
             let _ = sqlx::query("ALTER TABLE scrobbles ADD COLUMN refused_sinks TEXT")
                 .execute(&self.pool)
                 .await;
+        }
+
+        // ── What kind of listen each one is (#162) ──
+        //
+        // Every existing listen is digital except the Shelf's, which are filed
+        // under their medium once, here, as the column arrives.
+        if !has_column(&self.pool, "scrobbles", "medium").await {
+            info!("⚙️ Migrating: filing listens by medium...");
+            sqlx::query("ALTER TABLE scrobbles ADD COLUMN medium TEXT NOT NULL DEFAULT 'digital'")
+                .execute(&self.pool)
+                .await?;
+            self.backfill_listen_mediums().await?;
         }
 
         // ── A corrected capture remembers the play it came from (#130) ──
