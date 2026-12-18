@@ -16811,3 +16811,57 @@ async fn ab_compares_the_same_tracks_on_two_sides() {
         .unwrap()
         .is_none());
 }
+
+/// #164: a Spool started in the past takes the host's plays since then, a
+/// late joiner is offered them, and undo puts everything back.
+#[tokio::test]
+async fn a_spool_started_in_the_past_can_be_undone() {
+    let db = testdb().await;
+    let (me, them, _) = patched_pair(&db).await;
+    let now = Database::now_secs();
+    listen(&db, them, None, "Before", "Talk Talk", (now - 3600) as u64).await;
+    listen(&db, them, None, "Since", "Talk Talk", (now - 1200) as u64).await;
+
+    let spool = db.start_spool_from(them, None, &[me], &[], Some(now - 1800)).await.unwrap();
+    let joint: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT title, joint_session_id FROM scrobbles WHERE user_id = ? ORDER BY timestamp",
+    )
+    .bind(them)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(joint[0].1, None, "a play before the start stays solo");
+    assert_eq!(joint[1].1.as_deref(), Some(spool.as_str()), "a play since is in the room");
+
+    assert_eq!(db.set_spool_membership(&spool, me, true).await.unwrap().map(|j| j.1), Some(1));
+    let offered: Vec<String> =
+        db.spool_captures(me).await.unwrap().into_iter().map(|c| c.title).collect();
+    assert_eq!(offered, ["Since"]);
+
+    assert!(!db.undo_spool(&spool, me).await.unwrap(), "the host's only");
+    assert!(db.undo_spool(&spool, them).await.unwrap());
+    let left: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM scrobbles WHERE joint_session_id IS NOT NULL AND skipped = FALSE",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0, "every listen is solo again");
+    assert!(db.spool_captures(me).await.unwrap().is_empty(), "offers withdrawn");
+    // And the host can start again: the running one is gone.
+    assert!(db.start_spool(them, None, &[me], &[]).await.is_ok());
+}
+
+/// Undo stops at somebody else's history: once a play was kept, refused.
+#[tokio::test]
+async fn a_spool_somebody_kept_plays_from_cannot_be_undone() {
+    let db = testdb().await;
+    let (me, them, _) = patched_pair(&db).await;
+    let now = Database::now_secs();
+    listen(&db, them, None, "Since", "Talk Talk", (now - 600) as u64).await;
+    let spool = db.start_spool_from(them, None, &[me], &[], Some(now - 900)).await.unwrap();
+    db.set_spool_membership(&spool, me, true).await.unwrap();
+    let ids: Vec<i64> = db.spool_captures(me).await.unwrap().into_iter().map(|c| c.id).collect();
+    db.settle_captures(me, &ids, true).await.unwrap();
+    assert!(matches!(db.undo_spool(&spool, them).await, Err(sqlx::Error::Protocol(_))));
+}

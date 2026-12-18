@@ -489,6 +489,7 @@
 	// order pinned; the rest keep the default order.
 	const HEADLINES: { id: string; text: string }[] = [
 		{ id: 'H1', text: 'More unusual than most of your sessions' },
+		{ id: 'H14', text: 'A Shared Spool, with whom and how much of it' },
 		{ id: 'H2', text: 'Much more of something than usual (a language, genre, decade or artist)' },
 		{ id: 'H3', text: 'A stretch in another language or genre' },
 		{ id: 'H4', text: 'A track played again and again' },
@@ -504,6 +505,7 @@
 	let statsLoaded = false;
 	let baselineDays = 30;
 	let savedBaselineDays = 30;
+	let keepJoint = false;
 	let pinned: string[] = [];
 	let hidden: string[] = [];
 	let statsMsg = '';
@@ -512,6 +514,7 @@
 		try {
 			const p = await api.getPreferences();
 			if (typeof p.session_baseline_days === 'number') baselineDays = savedBaselineDays = p.session_baseline_days;
+			keepJoint = p.session_baseline_joint === true;
 			const h = p.session_headlines as { pinned?: string[]; hidden?: string[] } | undefined;
 			pinned = h?.pinned ?? [];
 			hidden = h?.hidden ?? [];
@@ -540,6 +543,16 @@
 			savedBaselineDays = baselineDays;
 			statsMsg = 'Saved. Session statistics are recomputed in the background over the next few minutes.';
 		} catch (e) {
+			statsMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
+		}
+	}
+
+	async function saveKeepJoint() {
+		try {
+			await api.putPreferences({ session_baseline_joint: keepJoint });
+			statsMsg = 'Saved. Session statistics are recomputed in the background over the next few minutes.';
+		} catch (e) {
+			keepJoint = !keepJoint;
 			statsMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
 		}
 	}
@@ -4187,6 +4200,11 @@
 				{#if !baselineValid}
 					<p style="font-size:12px;color:var(--td-bad-fg);margin:-10px 0 12px;">A whole number of days from 7 to 365.</p>
 				{/if}
+				<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:flex-start;gap:8px;margin:0 0 18px;max-width:66ch;">
+					<input type="checkbox" bind:checked={keepJoint} on:change={saveKeepJoint} style="margin-top:3px;">
+					<span>Count Shared Spool listens in what later sessions are compared with. Off, a friend's
+						picks in a Spool don't change what "usual" means for you.</span>
+				</label>
 				<div class="hl-list">
 					{#each HEADLINES as h}
 						<div class="hl-row" class:hl-hidden={hidden.includes(h.id)}>

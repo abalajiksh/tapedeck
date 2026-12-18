@@ -2234,6 +2234,51 @@ mod tests {
         drop(db);
     }
 
+    /// #164: a late start and its undo, on Postgres: the stamp, the stats
+    /// mark and the deletes.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn a_late_spool_starts_and_undoes_on_postgres() {
+        let url = fresh("spool_late").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let now = chrono::Utc::now().timestamp();
+        let play = crate::models::Play::new(
+            "Earlier".into(),
+            "Somebody".into(),
+            (now - 600) as u64,
+            "pg-late-1".into(),
+            "test".into(),
+        );
+        db.save_scrobble(uid, &play, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap_or_else(die("save_scrobble"));
+        let uuid = db
+            .start_spool_from(uid, None, &[], &["Colin".into()], Some(now - 900))
+            .await
+            .unwrap_or_else(die("start_spool_from"));
+        let joint: Option<String> =
+            sqlx::query_scalar("SELECT joint_session_id FROM scrobbles WHERE user_id = $1")
+                .bind(uid)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap_or_else(die("read the stamp"));
+        assert_eq!(joint.as_deref(), Some(uuid.as_str()));
+        assert!(db.undo_spool(&uuid, uid).await.unwrap_or_else(die("undo_spool")));
+        let left: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM scrobbles WHERE joint_session_id IS NOT NULL")
+                .fetch_one(&db.pool)
+                .await
+                .unwrap_or_else(die("count"));
+        assert_eq!(left, 0);
+        drop(db);
+    }
+
     /// The backfill itself, not only its queries: newest first, past a head
     /// of answered tracks, and back to the top at the end (#150). The same
     /// walk the SQLite test takes, with the lyrics cache in this database as

@@ -15477,7 +15477,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/SpoolStarted'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: '`started_at` is in the future or more than 12 hours ago.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -15494,6 +15498,156 @@ paths:
                 $ref: '#/components/schemas/Error'
         '409':
           description: You already have a sitting running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+  /api/v1/patch/spools/{uuid}:
+    get:
+      tags:
+      - Patch
+      summary: One sitting, in full.
+      description: |-
+        The roster with each person's span, the joint timeline, and a count of
+        what is not on it.
+
+        **The timeline is one row per play, not one per listen.** A joint listen
+        is N rows sharing a `joint_session_id`, one per person in the room, so
+        the naive read shows an evening at twice its length as soon as somebody
+        accepts their half. Each row's `standing` is the caller's own relation
+        to that play — `mine`, `accepted`, `declined`, `pending`, or `theirs`
+        for a play from a deck in the room that was never offered to you.
+        Declined and never-answered are told apart deliberately: both mean "not
+        in my history" and they are not the same decision.
+
+        `withheld` counts plays that happened in this sitting and are not shown
+        to you. Since 2026-11-11 everybody in a sitting sees every play of it,
+        whatever chain it ran through, so it is always 0; it stays so a client
+        that reads it keeps working. Stated rather than dropped while it could
+        be non-zero — a document with invisible holes misrepresents the evening.
+      operationId: spool_detail
+      parameters:
+      - name: uuid
+        in: path
+        required: true
+        schema:
+          type: string
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+      responses:
+        '200':
+          description: The sitting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpoolDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No sitting of yours with that id. Same answer as one somebody else was in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - sessionCookie: []
+    delete:
+      tags:
+      - Patch
+      summary: Undo a Shared Spool. **The host's only.**
+      description: |-
+        For a late start that was wrong, an evening rebuilt by mistake, or a
+        sitting started by accident. Every listen it marked as shared goes back to
+        being your own, offers nobody answered are withdrawn, and the sitting is
+        gone. Refused with 409 once somebody kept a play from it: that copy is in
+        their history now.
+      operationId: undo_spool
+      parameters:
+      - name: uuid
+        in: path
+        required: true
+        schema:
+          type: string
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+      responses:
+        '200':
+          description: Undone.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatchSaved'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No sitting of yours with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Somebody already kept plays from it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - sessionCookie: []
+    patch:
+      tags:
+      - Patch
+      summary: Name a sitting, write about it, or say who else was there.
+      description: |-
+        **The host's, and editable after the fact on purpose.** `title` used to
+        be settable once, at the start — which is the moment you know least
+        about an evening.
+
+        Every field distinguishes absent from null: an absent field is left
+        alone and an explicit null clears it (for `guests`, the same as `[]`).
+        A body naming none of the three is a 400 rather than a no-op reported
+        as success.
+
+        Changing `guests` does **not** rewrite the company on plays already
+        fanned out. Those snapshots were accurate when they were taken.
+      operationId: edit_spool
+      parameters:
+      - name: uuid
+        in: path
+        required: true
+        schema:
+          type: string
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SpoolEdit'
+        required: true
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatchSaved'
+        '400':
+          description: No field named.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No sitting of yours with that id.
           content:
             application/json:
               schema:
@@ -15643,113 +15797,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-      security:
-      - sessionCookie: []
-  /api/v1/patch/spools/{uuid}:
-    get:
-      tags:
-      - Patch
-      summary: One sitting, in full.
-      description: |-
-        The roster with each person's span, the joint timeline, and a count of
-        what is not on it.
-
-        **The timeline is one row per play, not one per listen.** A joint listen
-        is N rows sharing a `joint_session_id`, one per person in the room, so
-        the naive read shows an evening at twice its length as soon as somebody
-        accepts their half. Each row's `standing` is the caller's own relation
-        to that play — `mine`, `accepted`, `declined`, `pending`, or `theirs`
-        for a play from a deck in the room that was never offered to you.
-        Declined and never-answered are told apart deliberately: both mean "not
-        in my history" and they are not the same decision.
-
-        `withheld` counts plays that happened in this sitting and are not shown
-        to you. Since 2026-11-11 everybody in a sitting sees every play of it,
-        whatever chain it ran through, so it is always 0; it stays so a client
-        that reads it keeps working. Stated rather than dropped while it could
-        be non-zero — a document with invisible holes misrepresents the evening.
-      operationId: spool_detail
-      parameters:
-      - name: uuid
-        in: path
-        required: true
-        schema:
-          type: string
-          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
-      responses:
-        '200':
-          description: The sitting.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SpoolDetail'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          description: No sitting of yours with that id. Same answer as one somebody else was in.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-      security:
-      - sessionCookie: []
-    patch:
-      tags:
-      - Patch
-      summary: Name a sitting, write about it, or say who else was there.
-      description: |-
-        **The host's, and editable after the fact on purpose.** `title` used to
-        be settable once, at the start — which is the moment you know least
-        about an evening.
-
-        Every field distinguishes absent from null: an absent field is left
-        alone and an explicit null clears it (for `guests`, the same as `[]`).
-        A body naming none of the three is a 400 rather than a no-op reported
-        as success.
-
-        Changing `guests` does **not** rewrite the company on plays already
-        fanned out. Those snapshots were accurate when they were taken.
-      operationId: edit_spool
-      parameters:
-      - name: uuid
-        in: path
-        required: true
-        schema:
-          type: string
-          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SpoolEdit'
-        required: true
-      responses:
-        '200':
-          description: Saved.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PatchSaved'
-        '400':
-          description: No field named.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          description: No sitting of yours with that id.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
       security:
       - sessionCookie: []
   /api/v1/patch/spools/{uuid}/image:
@@ -28814,6 +28861,17 @@ components:
           description: Names of people in the room with no account on this instance.
           example:
           - alex
+        started_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            *(since v0.140.0)* Start it in the past: unix seconds, at most 12
+            hours ago. Your listens since then become the sitting's first plays,
+            offered to whoever joins. An older evening is handed over instead
+            (`POST /api/v1/patch/sittings` with `kind: "spool"`).
+          example: 1765520716
     NewWebStationBody:
       type: object
       required:
@@ -31392,9 +31450,13 @@ components:
           type: integer
           description: Days of history before a session that its statistics compare it with (the trailing window), 7–365. 30 when unset. Changing it recomputes every session's statistics in the background.
           example: 30
+        session_baseline_joint:
+          type: boolean
+          description: 'Whether listens from a Shared Spool count in the baselines later sessions are compared with. False when unset: a friend''s picks are not your own drift. Changing it recomputes every session''s statistics in the background.'
+          example: true
         session_headlines:
           type: object
-          description: 'Session headline templates to pin or hide: `{"pinned": ["H4"], "hidden": ["H6"]}`, ids `H1`–`H13`. Pinned ones come first in the order given, hidden ones never show; both apply before the five-headline cut. Unset shows the default order.'
+          description: 'Session headline templates to pin or hide: `{"pinned": ["H4"], "hidden": ["H6"]}`, ids `H1`–`H14`. Pinned ones come first in the order given, hidden ones never show; both apply before the five-headline cut. Unset shows the default order.'
         theme:
           type: string
           description: '`light`, `dark` or `system`. The web UI''s.'
@@ -35285,8 +35347,18 @@ components:
           minimum: 0
         joint:
           type: boolean
-          description: Some listen was part of a Shared Spool. Kept in the baselines.
+          description: |-
+            Some listen was part of a Shared Spool. Whether such listens count in
+            later baselines is the reader's setting (left out by default, #164).
           example: true
+        spool:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SpoolChapter'
+            description: |-
+              *(since v0.140.0)* The Shared Spool stretch of the sitting, as a
+              chapter: when, with whom, its share, and how it differed from the solo
+              stretch. Null when no listen was part of one.
         mode:
           type:
           - string
@@ -37660,6 +37732,63 @@ components:
             A chain of yours, or `null` to file accepted plays under nothing.
             **Required** — an absent key is a 400, never a clear.
           example: 3
+    SpoolChapter:
+      type: object
+      description: |-
+        The template headlines that need nothing but this sitting and its
+        baseline. H1 and H10 depend on every sitting and are added at read time
+        ([`with_population`]); H12 needs signal analysis Tapedeck does not do.
+        The Shared Spool stretch of a sitting (#164). The sitting stays one
+        sitting (no grouping change); the Spool is a chapter of it.
+      required:
+      - uuid
+      - started_at
+      - ended_at
+      - listens
+      - share
+      - company
+      - together
+      properties:
+        uuid:
+          type: string
+          description: |-
+            The sitting's page is `/spool/{uuid}`: the one most of its joint
+            listens belong to.
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        started_at:
+          type: integer
+          format: int64
+          description: First and last joint listen, unix seconds.
+          example: 1765520716
+        ended_at:
+          type: integer
+          format: int64
+          example: 1765524316
+        listens:
+          type: integer
+          format: int32
+          description: Joint listens, and their share of the sitting.
+          example: 128
+          minimum: 0
+        share:
+          type: number
+          format: double
+          example: 0.42
+        company:
+          type: array
+          items:
+            type: string
+            example: Acme Audio
+          description: Everyone named as company on its listens, in first-heard order.
+          example:
+          - Acme Audio
+        together:
+          $ref: '#/components/schemas/Stretch'
+        solo:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Stretch'
+            description: The rest of the sitting; null when every listen was joint.
     SpoolDetail:
       type: object
       description: A sitting, in full.
@@ -38716,6 +38845,41 @@ components:
           format: int32
           description: kbit/s.
           example: 1411
+          minimum: 0
+    Stretch:
+      type: object
+      description: One stretch of a sitting, for the together-against-solo comparison.
+      required:
+      - listens
+      - artists
+      - first_listens
+      properties:
+        listens:
+          type: integer
+          format: int32
+          example: 128
+          minimum: 0
+        artists:
+          type: integer
+          format: int32
+          description: Distinct artists (primary credit).
+          example: 128
+          minimum: 0
+        main_artist:
+          type:
+          - string
+          - 'null'
+          example: Main artist
+        main_genre:
+          type:
+          - string
+          - 'null'
+          example: Main genre
+        first_listens:
+          type: integer
+          format: int32
+          description: Tracks with no listen before this sitting.
+          example: 128
           minimum: 0
     SubmitListen:
       type: object

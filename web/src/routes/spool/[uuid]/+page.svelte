@@ -11,6 +11,7 @@
 	// it ran through (since 2026-11-11), so `withheld` is always 0 now; the
 	// line that reports it stays for a server that still counts some.
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { page } from '#lib/page.js';
 	import { api, humanError } from '#lib/api.js';
 	import type { SpoolDetail, SpoolMember, SpoolPlay } from '#lib/api.js';
@@ -233,6 +234,22 @@
 	$: notOffered = (sitting?.plays ?? []).filter((p) => p.standing === 'theirs').length;
 	$: inTheRoom = me?.state === 'joined' || me?.state === 'left';
 
+	// #164: a late start that was wrong, an evening rebuilt by mistake. The
+	// server refuses once somebody kept a play, and says so.
+	async function undo() {
+		if (!sitting) return;
+		if (!confirm('Undo this Spool? Its listens go back to being yours alone, and offers nobody has answered are withdrawn.')) return;
+		busy = 'undo';
+		try {
+			await api.undoSpool(sitting.uuid);
+			await goto('/patch?tab=sittings');
+		} catch (e) {
+			error = humanError(e);
+		} finally {
+			busy = '';
+		}
+	}
+
 	async function handOverAgain() {
 		if (!sitting) return;
 		busy = 'reoffer';
@@ -278,6 +295,7 @@
 			{#if sitting.hosting}
 				<button class="btn btn-secondary" on:click={openEdit}>Name it</button>
 				<button class="btn btn-secondary" on:click={() => (adding = true)}>Add somebody</button>
+				<button class="btn btn-danger" disabled={busy === 'undo'} on:click={undo}>Undo this Spool</button>
 			{/if}
 		</div>
 	</header>

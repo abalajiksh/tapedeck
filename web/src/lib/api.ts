@@ -2633,10 +2633,20 @@ export interface SessionChapter {
 	label_feature: string; label_value: string; label: string; n: number; share_of_session: number;
 }
 export interface SessionLift { feature: string; value: string; count: number; k: number; lift_a: number; lift_w: number | null }
+export interface SpoolStretch {
+	listens: number; artists: number; main_artist: string | null;
+	main_genre: string | null; first_listens: number;
+}
+/** The Shared Spool stretch of a sitting (#164). */
+export interface SpoolChapter {
+	uuid: string; started_at: number; ended_at: number; listens: number; share: number;
+	company: string[]; together: SpoolStretch; solo: SpoolStretch | null;
+}
 export interface SessionStats {
 	version: number;
 	n: number;
 	joint: boolean;
+	spool?: SpoolChapter | null;
 	mode: 'loop' | 'album' | 'artist' | 'mix' | null;
 	shape: {
 		wall_time_s: number; play_time_s: Stat; continuity: Stat; tracks_per_hour: Stat;
@@ -3894,8 +3904,17 @@ class TapedeckAPI {
 		title?: string | null;
 		with: string[];
 		guests?: string[];
+		/** Start it in the past (unix seconds, up to 12 hours back). */
+		started_at?: number | null;
 	}): Promise<{ uuid: string }> {
 		return this.request('POST', '/api/v1/patch/spool', body);
+	}
+
+	/** Undo a Shared Spool you host: its listens go back to being yours
+	 *  alone and unanswered offers are withdrawn. 409 once somebody kept a
+	 *  play from it. */
+	async undoSpool(uuid: string): Promise<{ saved: boolean }> {
+		return this.request('DELETE', `/api/v1/patch/spools/${encodeURIComponent(uuid)}`);
 	}
 
 	/** Every sitting you were in, newest first.

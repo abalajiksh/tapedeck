@@ -150,11 +150,21 @@ impl utoipa::PartialSchema for Preferences {
                 ),
             )
             .property(
+                "session_baseline_joint",
+                prop(
+                    Type::Boolean,
+                    "Whether listens from a Shared Spool count in the baselines later \
+                     sessions are compared with. False when unset: a friend's picks are not \
+                     your own drift. Changing it recomputes every session's statistics in \
+                     the background.",
+                ),
+            )
+            .property(
                 "session_headlines",
                 prop(
                     Type::Object,
                     "Session headline templates to pin or hide: `{\"pinned\": [\"H4\"], \
-                     \"hidden\": [\"H6\"]}`, ids `H1`–`H13`. Pinned ones come first in the \
+                     \"hidden\": [\"H6\"]}`, ids `H1`–`H14`. Pinned ones come first in the \
                      order given, hidden ones never show; both apply before the five-headline \
                      cut. Unset shows the default order.",
                 ),
@@ -376,6 +386,19 @@ async fn put_preferences(
         };
         restat = state.db.session_baseline_days(user.user_id).await != d;
     }
+    if let Some(v) = body.get(crate::db::BASELINE_JOINT_PREF) {
+        let Some(keep) = v.as_bool() else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse {
+                    code: 400,
+                    error: "session_baseline_joint is true or false".into(),
+                }),
+            )
+                .into_response();
+        };
+        restat |= state.db.session_baseline_joint(user.user_id).await != keep;
+    }
     if let Some(v) = body.get(crate::db::HEADLINES_PREF) {
         let ok = serde_json::from_value::<crate::session_stats::HeadlinePrefs>(v.clone())
             .ok()
@@ -392,7 +415,7 @@ async fn put_preferences(
                 StatusCode::BAD_REQUEST,
                 Json(ErrorResponse {
                     code: 400,
-                    error: "session_headlines is {\"pinned\": [...], \"hidden\": [...]} with ids H1–H13".into(),
+                    error: "session_headlines is {\"pinned\": [...], \"hidden\": [...]} with ids H1–H14".into(),
                 }),
             )
                 .into_response();

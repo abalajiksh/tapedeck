@@ -22,7 +22,9 @@ use utoipa::ToSchema;
 
 /// Bumped whenever a statistic's definition changes: every stored row with
 /// an older version is recomputed by the worker.
-pub const STATS_VERSION: i64 = 4;
+// 5 (v0.140.0, #164): the Shared Spool chapter, and joint listens left out
+// of the baselines unless the reader keeps them.
+pub const STATS_VERSION: i64 = 5;
 /// Skips this close outside a sitting still belong to it.
 const SKIP_EPSILON: i64 = 120;
 /// Distribution statistics need this many listens.
@@ -65,6 +67,10 @@ pub struct Listen {
     pub transcode_reason: Option<String>,
     pub quality_score: Option<f64>,
     pub joint: bool,
+    /// The Shared Spool it was part of (`joint_session_id`).
+    pub spool: Option<String>,
+    /// Who else was in the room, as the listen stored it (comma-joined).
+    pub company: Option<String>,
 }
 
 impl Listen {
@@ -465,8 +471,14 @@ pub struct Headline {
 pub struct SessionStats {
     pub version: i64,
     pub n: u32,
-    /// Some listen was part of a Shared Spool. Kept in the baselines.
+    /// Some listen was part of a Shared Spool. Whether such listens count in
+    /// later baselines is the reader's setting (left out by default, #164).
     pub joint: bool,
+    /// *(since v0.140.0)* The Shared Spool stretch of the sitting, as a
+    /// chapter: when, with whom, its share, and how it differed from the solo
+    /// stretch. Null when no listen was part of one.
+    #[serde(default)]
+    pub spool: Option<SpoolChapter>,
     /// How the sitting was played: `loop`, `album`, `artist` or `mix`;
     /// ordering-based, null under 5 listens.
     #[schema(example = "mix")]
@@ -1420,6 +1432,7 @@ pub fn compute(ctx: &SessionCtx) -> Computed {
         contrast,
         fidelity,
         hygiene,
+        spool: spool_chapter(ls, ctx.base),
         headlines: Vec::new(),
     };
     stats.headlines = headlines(&stats, tz, ls);
@@ -1668,6 +1681,101 @@ pub fn feature_vec(ls: &[Listen], tz: chrono_tz::Tz) -> Vec<f32> {
 /// The template headlines that need nothing but this sitting and its
 /// baseline. H1 and H10 depend on every sitting and are added at read time
 /// ([`with_population`]); H12 needs signal analysis Tapedeck does not do.
+/// The Shared Spool stretch of a sitting (#164). The sitting stays one
+/// sitting (no grouping change); the Spool is a chapter of it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq)]
+pub struct SpoolChapter {
+    /// The sitting's page is `/spool/{uuid}`: the one most of its joint
+    /// listens belong to.
+    pub uuid: String,
+    /// First and last joint listen, unix seconds.
+    pub started_at: i64,
+    pub ended_at: i64,
+    /// Joint listens, and their share of the sitting.
+    pub listens: u32,
+    pub share: f64,
+    /// Everyone named as company on its listens, in first-heard order.
+    pub company: Vec<String>,
+    pub together: Stretch,
+    /// The rest of the sitting; null when every listen was joint.
+    pub solo: Option<Stretch>,
+}
+
+/// One stretch of a sitting, for the together-against-solo comparison.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq)]
+pub struct Stretch {
+    pub listens: u32,
+    /// Distinct artists (primary credit).
+    pub artists: u32,
+    pub main_artist: Option<String>,
+    pub main_genre: Option<String>,
+    /// Tracks with no listen before this sitting.
+    pub first_listens: u32,
+}
+
+fn stretch(ls: &[&Listen], base: &Baseline) -> Stretch {
+    let mut artists: HashMap<&str, usize> = HashMap::new();
+    let mut genres: HashMap<&str, usize> = HashMap::new();
+    for l in ls {
+        *artists.entry(l.artist.as_str()).or_insert(0) += 1;
+        for g in &l.genres {
+            *genres.entry(g.as_str()).or_insert(0) += 1;
+        }
+    }
+    let top = |m: &HashMap<&str, usize>| {
+        m.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|(k, _)| k.to_string())
+    };
+    Stretch {
+        listens: ls.len() as u32,
+        artists: artists.len() as u32,
+        main_artist: top(&artists),
+        main_genre: top(&genres),
+        first_listens: ls.iter().filter(|l| !base.track.contains_key(&l.track_key())).count()
+            as u32,
+    }
+}
+
+fn spool_chapter(ls: &[Listen], base: &Baseline) -> Option<SpoolChapter> {
+    let (together, solo): (Vec<&Listen>, Vec<&Listen>) = ls.iter().partition(|l| l.joint);
+    if together.is_empty() {
+        return None;
+    }
+    let mut uuids: HashMap<&str, usize> = HashMap::new();
+    for l in &together {
+        if let Some(u) = l.spool.as_deref() {
+            *uuids.entry(u).or_insert(0) += 1;
+        }
+    }
+    let uuid = uuids.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0)))?.0.to_string();
+    let mut company: Vec<String> = Vec::new();
+    for l in &together {
+        for name in l.company.as_deref().unwrap_or("").split(',').map(str::trim) {
+            if !name.is_empty() && !company.iter().any(|c| c == name) {
+                company.push(name.to_string());
+            }
+        }
+    }
+    Some(SpoolChapter {
+        uuid,
+        started_at: together.iter().map(|l| l.ts).min().unwrap_or(0),
+        ended_at: together.iter().map(|l| l.ts).max().unwrap_or(0),
+        listens: together.len() as u32,
+        share: together.len() as f64 / ls.len().max(1) as f64,
+        company,
+        together: stretch(&together, base),
+        solo: (!solo.is_empty()).then(|| stretch(&solo, base)),
+    })
+}
+
+/// "Colin", "Colin and Priya", "Colin, Priya and Sam".
+fn names_list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 fn headlines(s: &SessionStats, tz: chrono_tz::Tz, ls: &[Listen]) -> Vec<Headline> {
     let mut out = Vec::new();
     let h = |id: &str, text: String, params: serde_json::Value| Headline {
@@ -1675,6 +1783,25 @@ fn headlines(s: &SessionStats, tz: chrono_tz::Tz, ls: &[Listen]) -> Vec<Headline
         text,
         params,
     };
+    if let Some(sp) = &s.spool {
+        // Who was there and how much of the sitting it was. Never whose picks
+        // they were: the Spool does not record who queued a track.
+        let with = if sp.company.is_empty() {
+            "A Shared Spool".to_string()
+        } else {
+            format!("A Shared Spool with {}", names_list(&sp.company))
+        };
+        let text = if sp.share >= 0.995 {
+            format!("{with}, start to finish.")
+        } else {
+            format!("{with}: {:.0}% of the sitting.", sp.share * 100.0)
+        };
+        out.push(h(
+            "H14",
+            text,
+            serde_json::json!({"share": sp.share, "company": sp.company, "uuid": sp.uuid}),
+        ));
+    }
     if let Some(l) = s.contrast.lifts.iter().find(|l| l.lift_a >= 3.0 && l.count >= 5.0) {
         let what = if l.feature == "decade" {
             format!("music from the {}", l.value)
@@ -1796,8 +1923,8 @@ fn headlines(s: &SessionStats, tz: chrono_tz::Tz, ls: &[Listen]) -> Vec<Headline
 }
 
 /// The order headlines are shown in.
-pub const PRIORITY: [&str; 13] =
-    ["H1", "H2", "H3", "H4", "H5", "H11", "H6", "H9", "H7", "H8", "H10", "H12", "H13"];
+pub const PRIORITY: [&str; 14] =
+    ["H1", "H14", "H2", "H3", "H4", "H5", "H11", "H6", "H9", "H7", "H8", "H10", "H12", "H13"];
 
 /// What the reader's own choices do to the list (item 25): hidden templates
 /// go, pinned ones come first in the order given, the rest keep [`PRIORITY`].
