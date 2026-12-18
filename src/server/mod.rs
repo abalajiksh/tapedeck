@@ -2,6 +2,7 @@ mod ab;
 mod admin;
 pub mod amai;
 mod artist_aliases;
+pub mod artist_map;
 pub(crate) mod artwork;
 pub mod auth;
 pub mod chains;
@@ -230,6 +231,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         import::Api::openapi(),
         playlists::Api::openapi(),
         everynoise::Api::openapi(),
+        artist_map::Api::openapi(),
         mcp::Api::openapi(),
         oauth::Api::openapi(),
         physical::Api::openapi(),
@@ -284,6 +286,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(playlists::create_playlists_router())
         .merge(playlist_lab::create_playlist_lab_router())
         .merge(everynoise::create_everynoise_router())
+        .merge(artist_map::create_artist_map_router())
         .merge(pairing::create_pairing_router())
         .merge(patch::create_patch_router())
         .merge(reports::create_reports_router())

@@ -10,6 +10,7 @@
 mod amai;
 mod analytics;
 mod app;
+mod artist_map;
 mod classify;
 mod config;
 mod crypto;

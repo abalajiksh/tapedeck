@@ -3229,6 +3229,77 @@ mod tests {
         drop(db);
     }
 
+    /// The Artist Map's cache (#160) on Postgres: the history read (with
+    /// `json_each` over the genres), the whole-map replace and the reads the
+    /// endpoints make.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn the_artist_map_cache_on_postgres() {
+        let url = fresh("artistmap").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        for (i, artist) in ["Alizée", "Alizée", "Zaz"].into_iter().enumerate() {
+            let p = crate::models::Play::new(
+                format!("t{i}"),
+                artist.into(),
+                1_760_000_000 + i as u64 * 600,
+                format!("src-{i}"),
+                "test".into(),
+            );
+            db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+                .await
+                .unwrap_or_else(die("save"));
+        }
+        sqlx::query(
+            "UPDATE scrobbles SET genres = '[\"french pop\",\"chanson\"]' WHERE user_id = $1",
+        )
+        .bind(uid)
+        .execute(&db.pool)
+        .await
+        .unwrap_or_else(die("tag"));
+        let history = db.artist_map_history(uid).await.unwrap_or_else(die("history"));
+        let alizee = history.iter().find(|a| a.key == "alizée").expect("Alizée is there");
+        assert_eq!(alizee.plays, 2);
+        assert_eq!(alizee.tags.len(), 2);
+        let fp = db.artist_map_fingerprint(uid).await.unwrap_or_else(die("fingerprint"));
+        assert!(fp.starts_with("3:3:"), "{fp}");
+
+        let placed = vec![crate::artist_map::Placed {
+            key: "alizée".into(),
+            name: "Alizée".into(),
+            plays: 2,
+            x: 400.0,
+            y: 8800.0,
+            genres: vec!["frenchpop".into()],
+        }];
+        let links = vec![crate::artist_map::Link {
+            from: "alizée".into(),
+            to: "x:fishbach".into(),
+            to_name: "Fishbach".into(),
+            in_history: false,
+            score: 0.64,
+            shared: vec!["french pop".into()],
+            x: 405.0,
+            y: 8760.0,
+        }];
+        for _ in 0..2 {
+            db.put_artist_map(uid, &fp, 2, &placed, &links).await.unwrap_or_else(die("put"));
+        }
+        let state = db.artist_map_state(uid).await.unwrap_or_else(die("state")).unwrap();
+        assert_eq!((state.artists, state.placed), (2, 1));
+        assert_eq!(db.artist_map_top(uid, 10).await.unwrap_or_else(die("top")).len(), 1);
+        let got =
+            db.artist_similar_from(uid, &["alizée".into()]).await.unwrap_or_else(die("links"));
+        assert_eq!(got.len(), 1);
+        assert!(!got[0].in_history);
+        assert!(db.artist_map_users().await.unwrap_or_else(die("users")).contains(&uid));
+    }
+
     /// #162: the medium column, a shelf listen filed under it, and the
     /// re-scorer's statements (the sittings' averages, the version upsert) on
     /// Postgres.

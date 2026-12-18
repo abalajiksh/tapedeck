@@ -475,6 +475,55 @@ impl Database {
             )",
         )
         .await?;
+        // The Artist Map's cache (#160), per user because "in your history"
+        // differs per deck: where each artist sits, who is similar to whom,
+        // and what the last pass was computed from. Rebuilt whole by
+        // `artist_map::spawn_worker`; `source` leaves room for sonic
+        // similarity beside today's `genre`.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS artist_map_nodes (
+                user_id INTEGER NOT NULL,
+                artist_key TEXT NOT NULL,
+                name TEXT NOT NULL,
+                plays INTEGER NOT NULL,
+                x REAL NOT NULL,
+                y REAL NOT NULL,
+                genres TEXT NOT NULL,
+                PRIMARY KEY (user_id, artist_key)
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE INDEX IF NOT EXISTS idx_artist_map_nodes_plays
+                 ON artist_map_nodes(user_id, plays)",
+        )
+        .await?;
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS artist_similar (
+                user_id INTEGER NOT NULL,
+                artist_key TEXT NOT NULL,
+                other_key TEXT NOT NULL,
+                other_name TEXT NOT NULL,
+                in_history BOOLEAN NOT NULL,
+                score REAL NOT NULL,
+                shared TEXT NOT NULL,
+                x REAL NOT NULL,
+                y REAL NOT NULL,
+                source TEXT NOT NULL DEFAULT 'genre',
+                PRIMARY KEY (user_id, artist_key, other_key)
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS artist_map_state (
+                user_id INTEGER PRIMARY KEY,
+                fingerprint TEXT NOT NULL,
+                computed_at INTEGER NOT NULL,
+                artists INTEGER NOT NULL,
+                placed INTEGER NOT NULL
+            )",
+        )
+        .await?;
         // Which version of the grouping rules each history was last regrouped
         // by (`db::sessions::GROUPING_VERSION`).
         self.ddl(

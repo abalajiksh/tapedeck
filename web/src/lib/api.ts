@@ -1811,6 +1811,49 @@ export type UserSourceUpdate = Partial<
 	plex_account?: string;
 };
 
+// ── Artist Map and similar artists (#160) ──
+
+/** Why a map is empty: `no_map` (no Every Noise map yet), `pending` (the
+ *  background pass hasn't reached this history), `no_genres`, `unplaced`. */
+export type ArtistMapStatus = 'ready' | 'no_map' | 'pending' | 'no_genres' | 'unplaced';
+
+export interface ArtistMapNode {
+	/** `a:<key>` for your artists, `x:<key>` for an Every Noise exemplar. */
+	id: string;
+	name: string;
+	plays: number;
+	/** True Every Noise coordinates; artist-level, never finer. */
+	x: number;
+	y: number;
+	/** False: "New to you", music that isn't in your history. */
+	in_history: boolean;
+	shared?: string[];
+	/** Neighbourhood view only: 0 the centre, 1 or 2 hops out. */
+	hop?: number;
+}
+
+export interface ArtistMapData {
+	status: ArtistMapStatus;
+	nodes: ArtistMapNode[];
+	edges: { from: string; to: string; score: number }[];
+	center: string | null;
+	width: number;
+	height: number;
+	artists: number;
+	placed: number;
+	exemplars_available: boolean;
+	computed_at: number | null;
+}
+
+export interface SimilarArtist {
+	name: string;
+	plays: number;
+	/** False: an Every Noise exemplar, shown as "New to you". */
+	in_history: boolean;
+	shared: string[];
+	score: number;
+}
+
 // ── Liner notes (Phase 7) ──
 
 /** Something a note or a love can point at. */
@@ -5272,6 +5315,19 @@ class TapedeckAPI {
 	// ── Album & artist pages ──
 	async getAlbum(id: number): Promise<AlbumView> { return this.get(`/api/v1/albums/${id}`); }
 	async getArtist(id: number): Promise<ArtistView> { return this.get(`/api/v1/artists/${id}`); }
+	/** Similar artists by genre (#160): yours first, then up to four "New to you". */
+	async getSimilarArtists(id: number, limit = 12): Promise<{ status: ArtistMapStatus; similar: SimilarArtist[]; exemplars_available: boolean }> {
+		return this.get(`/api/v1/artists/${id}/similar?limit=${limit}`);
+	}
+	/** The Artist Map, or with `center` and `hops` one artist's neighbourhood. */
+	async getArtistMap(q: { scope?: 'mine' | 'near' | 'all'; center?: string | null; hops?: 1 | 2; limit?: number } = {}): Promise<ArtistMapData> {
+		const p = new URLSearchParams();
+		if (q.scope) p.set('scope', q.scope);
+		if (q.center) p.set('center', q.center);
+		if (q.hops) p.set('hops', String(q.hops));
+		if (q.limit) p.set('limit', String(q.limit));
+		return this.get(`/api/v1/artist-map?${p}`);
+	}
 	async getArtistDossier(id: number): Promise<ArtistDossier> {
 		return this.get(`/api/v1/artists/${id}/dossier`);
 	}

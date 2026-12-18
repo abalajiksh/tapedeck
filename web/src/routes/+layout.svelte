@@ -55,7 +55,8 @@
 				{ href: '/rediscover', label: 'Rediscovery' },
 				{ href: '/playlists/saved', label: 'Playlists' },
 				{ href: '/playlists', label: 'Playlist Lab' },
-				{ href: '/map', label: 'Genre Map' }
+				{ href: '/map', label: 'Genre Map' },
+				{ href: '/artist-map', label: 'Artist Map' }
 			]
 		}
 	];

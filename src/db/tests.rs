@@ -16968,3 +16968,118 @@ async fn listens_are_scored_by_medium_and_re_scored_in_the_background() {
     save("Vinyl 2", 1_760_000_900, "physical", Some("Vinyl"), None).await;
     assert_eq!(rows().await[3].2, Some(80.0));
 }
+
+/// The Artist Map's pass (#160) over a real history and a real Every Noise
+/// store: placement, similar artists, "New to you" that never names someone
+/// in the history, and skips that never count.
+#[tokio::test]
+async fn the_artist_map_pass_places_artists_and_finds_their_neighbours() {
+    use crate::everynoise::parse::{Artist as EnArtist, Genre};
+    let db = testdb().await;
+    let me = db.setup_admin("tester", None, "x").await.unwrap();
+    let mut ts = 1_750_000_000u64;
+    for (artist, n, genres) in [
+        ("Alizée", 3, r#"["french pop","chanson"]"#),
+        ("Cœur de pirate", 2, r#"["French Pop","chanson"]"#),
+        ("Cannibal Corpse", 2, r#"["death metal"]"#),
+    ] {
+        for i in 0..n {
+            ts += 600;
+            db.save_scrobble(
+                me,
+                &play(&format!("{artist} {i}"), artist, ts),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            sqlx::query("UPDATE scrobbles SET genres = ? WHERE source_id = ?")
+                .bind(genres)
+                .bind(format!("src-{ts}"))
+                .execute(&db.pool)
+                .await
+                .unwrap();
+        }
+    }
+    // A skip of Alizée: stored, never counted.
+    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE source_id = ?")
+        .bind(format!("src-{}", 1_750_000_000u64 + 600))
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let path = std::env::temp_dir().join(format!("td-en-map-{}.db", std::process::id()));
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+    }
+    let store =
+        crate::everynoise::store::EveryNoiseStore::open(&format!("sqlite:{}", path.display()), "")
+            .await
+            .unwrap();
+    let g = |slug: &str, name: &str, x: f64, y: f64| Genre {
+        name: name.into(),
+        slug: slug.into(),
+        x,
+        y,
+        color: "#abcdef".into(),
+        font_size: 100.0,
+        preview_track_id: None,
+        example_title: None,
+    };
+    store
+        .put_genres(&[
+            g("frenchpop", "french pop", 400.0, 8800.0),
+            g("chanson", "chanson", 420.0, 8900.0),
+            g("frenchindiepop", "french indie pop", 405.0, 8760.0),
+            g("deathmetal", "death metal", 1300.0, 2000.0),
+        ])
+        .await
+        .unwrap();
+    let a = |name: &str| EnArtist {
+        name: name.into(),
+        spotify_id: None,
+        x: 0.0,
+        y: 0.0,
+        color: "#fff".into(),
+        font_size: 100.0,
+    };
+    store.put_genre_page("frenchpop", &[a("Fishbach"), a("Alizée")], &[]).await.unwrap();
+    store.put_genre_page("frenchindiepop", &[a("Fishbach")], &[]).await.unwrap();
+
+    let fp = crate::artist_map::fingerprint(&db, &store, me).await.unwrap();
+    let (placed, _) = crate::artist_map::recompute(&db, &store, me, &fp).await.unwrap().unwrap();
+    assert_eq!(placed, 3);
+    let state = db.artist_map_state(me).await.unwrap().unwrap();
+    assert_eq!((state.artists, state.placed, state.fingerprint.as_str()), (3, 3, fp.as_str()));
+
+    let top = db.artist_map_top(me, 10).await.unwrap();
+    let alizee = top.iter().find(|n| n.artist_key == "alizée").unwrap();
+    assert_eq!(alizee.plays, 2, "the skip doesn't count");
+
+    let links = db.artist_similar_from(me, &["alizée".to_string()]).await.unwrap();
+    let yours: Vec<_> = links.iter().filter(|l| l.in_history).collect();
+    assert_eq!(yours.len(), 1);
+    assert_eq!(yours[0].other_name, "Cœur de pirate");
+    let new: Vec<_> = links.iter().filter(|l| !l.in_history).collect();
+    assert_eq!(new.len(), 1, "Alizée is in the history, so only Fishbach is new");
+    assert_eq!((new[0].other_name.as_str(), new[0].other_key.as_str()), ("Fishbach", "x:fishbach"));
+    assert!(db
+        .artist_similar_from(me, &["cannibal corpse".to_string()])
+        .await
+        .unwrap()
+        .iter()
+        .all(|l| !l.in_history));
+
+    // Again, from the same history: the same map, not a second copy.
+    crate::artist_map::recompute(&db, &store, me, &fp).await.unwrap();
+    assert_eq!(
+        db.artist_similar_from(me, &["alizée".to_string()]).await.unwrap().len(),
+        links.len()
+    );
+}

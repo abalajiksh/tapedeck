@@ -11732,6 +11732,131 @@ paths:
       - apiToken:
         - read
       - sessionCookie: []
+  /api/v1/artist-map:
+    get:
+      tags:
+      - Genre map
+      summary: Your artists on a map of genres, and who is similar to whom.
+      description: |-
+        Scope: `read` *(since v0.140.0)*. Each of your artists sits at the
+        play-weighted centroid of their genres in Every Noise space, so a position
+        is **artist-level**, never finer. Similarity is
+        `0.6 · jaccard(genres) + 0.4 · (1 − min(1, d / 1500))`; edges are the top
+        four links of 0.4 or more per artist.
+
+        Nodes with `in_history: false` are Every Noise exemplars, music that
+        isn't yours ("New to you"); they appear only for `scope=near|all` and only
+        once an admin has run the deep scrape. With `center` and `hops`, the
+        answer is that artist's neighbourhood instead, as artist pages embed it.
+
+        Computed in the background from your history: `status` says why a map is
+        empty (`no_map`, `pending`, `no_genres`, `unplaced`).
+      operationId: artist_map
+      parameters:
+      - name: scope
+        in: query
+        description: |-
+          `mine` (your artists, the default), `near` (plus up to two unplayed
+          neighbours each), or `all` (plus your 2-hop neighbours and more
+          unplayed ones).
+        required: false
+        schema:
+          type: string
+          example: read
+      - name: center
+        in: query
+        description: An artist's name, to select (full map) or centre on (with `hops`).
+        required: false
+        schema:
+          type: string
+          example: Center
+      - name: hops
+        in: query
+        description: '1 or 2: the neighbourhood of `center` only, as the artist page embeds.'
+        required: false
+        schema:
+          type: integer
+          format: int32
+          example: 12
+          minimum: 0
+      - name: limit
+        in: query
+        description: |-
+          How many of your most-played artists the full map starts from:
+          default 300, at most 600.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          example: 50
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtistMap'
+        '400':
+          description: An unknown scope, or hops other than 1 or 2.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/artists/{id}/similar:
+    get:
+      tags:
+      - Genre map
+      summary: Artists similar to this one, by genre.
+      description: |-
+        Scope: `read` *(since v0.140.0)*. Your artists first, by similarity and
+        then your plays, then up to four Every Noise exemplars with
+        `in_history: false` — music that isn't yours, to be shown as such. Same
+        measure and the same background cache as `GET /api/v1/artist-map`.
+      operationId: similar_artists
+      parameters:
+      - name: id
+        in: path
+        description: The artist's entity id, from `GET /api/v1/resolve`.
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      - name: limit
+        in: query
+        description: 'How many of your own artists: default 12, at most 24.'
+        required: false
+        schema:
+          type: integer
+          example: 50
+          minimum: 0
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimilarArtists'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such entity, or it is not an artist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
   /mcp:
     get:
       tags:
@@ -18455,6 +18580,137 @@ components:
             at your own library through the proxy. Empty clears it.
           example: https://example.org/
           pattern: ^\s*$|^\s*(https?://|/)
+    ArtistMap:
+      type: object
+      description: The Artist Map, or a neighbourhood of it.
+      required:
+      - status
+      - nodes
+      - edges
+      - width
+      - height
+      - artists
+      - placed
+      - exemplars_available
+      properties:
+        status:
+          $ref: '#/components/schemas/MapStatus'
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArtistMapNode'
+        edges:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArtistMapEdge'
+        center:
+          type:
+          - string
+          - 'null'
+          description: The node `center` named, when it is on the map.
+          example: Center
+        width:
+          type: number
+          format: double
+          description: The genre map's extent, in true coordinates.
+          example: 0.5
+        height:
+          type: number
+          format: double
+          example: 0.5
+        artists:
+          type: integer
+          format: int64
+          description: Artists in your history, and how many of them have a place.
+          example: 128
+        placed:
+          type: integer
+          format: int64
+          example: 1
+        exemplars_available:
+          type: boolean
+          description: '"New to you" needs the deep scrape; false until it has run.'
+          example: true
+        computed_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When the cache was last computed, Unix seconds.
+          example: 1765520716
+    ArtistMapEdge:
+      type: object
+      required:
+      - from
+      - to
+      - score
+      properties:
+        from:
+          type: string
+          example: From
+        to:
+          type: string
+          example: To
+        score:
+          type: number
+          format: double
+          example: 0.87
+    ArtistMapNode:
+      type: object
+      description: One artist on the map.
+      required:
+      - id
+      - name
+      - plays
+      - x
+      - y
+      - in_history
+      properties:
+        id:
+          type: string
+          description: |-
+            `a:<artist key>` for your artists, `x:<name key>` for an Every Noise
+            exemplar.
+          example: 4f1c2a9e
+        name:
+          type: string
+          example: Nina Simone
+        plays:
+          type: integer
+          format: int64
+          description: Your counted plays; 0 for an exemplar.
+          example: 128
+        x:
+          type: number
+          format: double
+          description: |-
+            True Every Noise coordinates (1500 × ~22,648). Artist-level: the
+            play-weighted centroid of their genres, plus a small fixed jitter.
+          example: 0.25
+        y:
+          type: number
+          format: double
+          example: 0.75
+        in_history:
+          type: boolean
+          description: 'False for "New to you": music that isn''t in your history.'
+          example: true
+        shared:
+          type: array
+          items:
+            type: string
+            example: Shared
+          description: 'For a node reached from `center`: the genres they share.'
+          example:
+          - Shared
+        hop:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: 'On the neighbourhood view: 0 the centre, 1 or 2 hops out.'
+          example: 1
+          minimum: 0
     ArtistPage:
       type: object
       description: 'An artist page: your listening of one artist.'
@@ -27349,6 +27605,16 @@ components:
             maxItems: 4
             minItems: 4
           description: '`[name, x, y, colour]` per genre — positional to keep ~6,300 rows small.'
+    MapStatus:
+      type: string
+      description: Where the map stands, so the page can say why it is empty.
+      enum:
+      - ready
+      - no_map
+      - pending
+      - no_genres
+      - unplaced
+      example: ready
     MatchReview:
       type: object
       description: A match waiting for this user.
@@ -36586,6 +36852,61 @@ components:
         is_admin:
           type: boolean
           example: false
+    SimilarArtist:
+      type: object
+      description: One similar artist, for the artist page.
+      required:
+      - name
+      - plays
+      - in_history
+      - shared
+      - score
+      properties:
+        name:
+          type: string
+          example: Nina Simone
+        plays:
+          type: integer
+          format: int64
+          description: Your plays; 0 for "New to you".
+          example: 128
+        in_history:
+          type: boolean
+          description: |-
+            False for an Every Noise exemplar: music that isn't in your history,
+            shown as "New to you" and never as part of it.
+          example: true
+        shared:
+          type: array
+          items:
+            type: string
+            example: Shared
+          description: Up to three genres the two share.
+          example:
+          - Shared
+        score:
+          type: number
+          format: double
+          example: 0.87
+    SimilarArtists:
+      type: object
+      required:
+      - status
+      - similar
+      - exemplars_available
+      properties:
+        status:
+          $ref: '#/components/schemas/MapStatus'
+        similar:
+          type: array
+          items:
+            $ref: '#/components/schemas/SimilarArtist'
+          description: |-
+            Your artists first, by similarity then your plays; then up to four
+            "New to you".
+        exemplars_available:
+          type: boolean
+          example: true
     SinkView:
       type: object
       description: One forwarding service's circuit breaker.

@@ -376,6 +376,11 @@ impl Database {
             "web_sessions",
             "user_connections",
             "artist_pictures",
+            // Derived caches, rebuilt from the history.
+            "artist_similar",
+            "artist_map_nodes",
+            "artist_map_state",
+            "scoring_versions",
         ] {
             sqlx::query(&crate::sql!(&format!("DELETE FROM {} WHERE user_id = ?", table)))
                 .bind(id)

@@ -544,6 +544,83 @@ impl EveryNoiseStore {
         Ok(out)
     }
 
+    /// Every genre with its slug, display name, `loose_key` and position: the
+    /// Artist Map's vocabulary (#160). ~6,300 rows.
+    pub async fn genre_index(
+        &self,
+    ) -> Result<Vec<(String, String, String, f64, f64)>, sqlx::Error> {
+        sqlx::query_as(&crate::sql!("SELECT slug, name, loose_key, x, y FROM genres"))
+            .fetch_all(&self.pool)
+            .await
+    }
+
+    /// Exemplar artists for a set of genres, most prominent first, with the
+    /// store's identity for each (`norm_name`, `db::normalise_artist`). Same
+    /// caveat as [`Self::exemplars_for`]: not the caller's music, and labelled
+    /// so wherever it is shown.
+    pub async fn exemplar_names(
+        &self,
+        slugs: &[String],
+        per_genre: usize,
+    ) -> Result<Vec<(String, String)>, sqlx::Error> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for chunk in slugs.chunks(400) {
+            if chunk.is_empty() {
+                continue;
+            }
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT genre_slug, name, norm_name FROM genre_artists
+                  WHERE genre_slug IN ({})
+                  ORDER BY genre_slug, font_size DESC, name",
+                placeholders
+            );
+            let stmt = crate::sql!(&sql);
+            let mut q = sqlx::query_as::<_, (String, String, String)>(&stmt);
+            for s in chunk {
+                q = q.bind(s);
+            }
+            let mut per: std::collections::HashMap<String, usize> = Default::default();
+            for (slug, name, norm) in q.fetch_all(&self.pool).await? {
+                let n = per.entry(slug).or_default();
+                if *n >= per_genre {
+                    continue;
+                }
+                *n += 1;
+                if seen.insert(norm.clone()) {
+                    out.push((name, norm));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Every genre page an artist is listed on, by `norm_name`.
+    pub async fn slugs_of_artists(
+        &self,
+        norms: &[String],
+    ) -> Result<Vec<(String, String)>, sqlx::Error> {
+        let mut out = Vec::new();
+        for chunk in norms.chunks(400) {
+            if chunk.is_empty() {
+                continue;
+            }
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT norm_name, genre_slug FROM genre_artists WHERE norm_name IN ({})",
+                placeholders
+            );
+            let stmt = crate::sql!(&sql);
+            let mut q = sqlx::query_as::<_, (String, String)>(&stmt);
+            for n in chunk {
+                q = q.bind(n);
+            }
+            out.extend(q.fetch_all(&self.pool).await?);
+        }
+        Ok(out)
+    }
+
     /// The map's own spread: the RMS distance of every genre from the map's
     /// centre. It is the denominator that makes "reach" scale-free — a raw
     /// distance in map units means nothing to anyone.

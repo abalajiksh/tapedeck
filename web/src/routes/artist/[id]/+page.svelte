@@ -19,6 +19,7 @@
 	import ArtistOtherNames from '#lib/components/ArtistOtherNames.svelte';
 	import AlbumCard from '#lib/components/AlbumCard.svelte';
 	import AlbumSpread from '#lib/components/charts/AlbumSpread.svelte';
+	import ArtistNeighbours from '#lib/components/ArtistNeighbours.svelte';
 
 	let artist: ArtistView | null = null;
 	let picsOpen = false;
@@ -265,6 +266,8 @@
 				</button>
 				<a class="btn btn-secondary" style="font-size:12.5px;text-decoration:none;"
 					href={`/notes?entity=${artist.id}`}>Liner notes</a>
+				<a class="btn btn-secondary" style="font-size:12.5px;text-decoration:none;"
+					href={`/artist-map?center=${encodeURIComponent(artist.name)}`}>Explore in Artist Map</a>
 				<!-- Passing a record to somebody. The endpoint has existed since
 				     v0.80.0 with nothing calling it, so dubs could be received and
 				     never sent. -->
@@ -304,6 +307,8 @@
 	<StatStrip stats={artist.stats} />
 
 	<BioCard bio={artist.bio} heading="About this artist" />
+
+	<ArtistNeighbours id={artist.id} name={artist.name} />
 
 	{#if artist.trend.length > 1}
 		<h3 class="h-display" style="font-size:20px;margin:0 0 12px;">Plays by year</h3>

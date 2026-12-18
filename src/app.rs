@@ -316,6 +316,9 @@ impl App {
         // ── Session statistics (background) ── once a sitting has settled.
         // ── Re-scoring (background) ── histories behind the scoring rules (#162).
         let rescorer = crate::db::spawn_rescorer(db.clone(), shutdown_rx.clone());
+        // ── Artist Map (background) ── similar artists from genres (#160).
+        let artist_map =
+            crate::artist_map::spawn_worker(db.clone(), everynoise.clone(), shutdown_rx.clone());
         let stats = crate::db::spawn_stats_worker(db, Some(everynoise), shutdown_rx.clone());
 
         // ── HTTP server (background task; drains in-flight requests on shutdown) ──
@@ -349,5 +352,6 @@ impl App {
         let _ = settler.await;
         let _ = stats.await;
         let _ = rescorer.await;
+        let _ = artist_map.await;
     }
 }
