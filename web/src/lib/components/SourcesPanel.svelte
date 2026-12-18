@@ -65,6 +65,8 @@
 		 *  impossible for a Jellyfin API key — hence the picker. */
 		plexAccount: string;
 		filters: { libraries_allow: string; libraries_block: string; devices_allow: string; devices_block: string };
+		/** Plex: count concerts by chapter, and music videos (#161). */
+		musicVideos: boolean;
 		/** Navidrome: listens come from the Tapedeck plugin, not from polling. */
 		usePlugin: boolean;
 		/** The plugin's token may also send lyrics (`write`). */
@@ -85,6 +87,7 @@
 		id: null, kind, label: '', url: '', enabled: true,
 		secret: '', username: '', hasSecret: false, plexAccount: '',
 		filters: { libraries_allow: '', libraries_block: '', devices_allow: '', devices_block: '' },
+		musicVideos: false,
 		usePlugin: false, lyrics: false, saved: { usePlugin: false, lyrics: false }
 	});
 
@@ -107,6 +110,7 @@
 				devices_allow: (s.devices_allow ?? []).join(', '),
 				devices_block: (s.devices_block ?? []).join(', ')
 			},
+			musicVideos: s.music_videos ?? false,
 			usePlugin: !!s.plugin,
 			lyrics: s.plugin?.lyrics ?? false,
 			saved: { usePlugin: !!s.plugin, lyrics: s.plugin?.lyrics ?? false }
@@ -161,7 +165,8 @@
 			libraries_allow: split(d.filters.libraries_allow),
 			libraries_block: split(d.filters.libraries_block),
 			devices_allow: split(d.filters.devices_allow),
-			devices_block: split(d.filters.devices_block)
+			devices_block: split(d.filters.devices_block),
+			...(d.kind === 'plex' ? { music_videos: d.musicVideos } : {})
 		};
 		try {
 			if (d.id == null) {
@@ -424,6 +429,17 @@
 			{/if}
 
 			{#if draft.kind === 'plex'}
+				<label style="display:flex;gap:10px;align-items:flex-start;margin-top:14px;cursor:pointer;">
+					<input type="checkbox" bind:checked={draft.musicVideos} style="width:16px;height:16px;margin-top:2px;accent-color:var(--td-accent);cursor:pointer;">
+					<span>
+						<span style="font-size:14px;">Count music videos</span>
+						<span style="display:block;font-size:12.5px;color:var(--td-muted-2);margin-top:2px;">
+							A concert film named "Artist - Title" counts like a record: each named chapter is a
+							song, judged by your scrobble settings. A music video counts as one song, filed under
+							the folder it sits in. Concerts with unnamed chapters aren't counted yet.
+						</span>
+					</span>
+				</label>
 				<button class="btn btn-ghost" style="margin-top:12px;font-size:13px;" on:click={() => (advanced = !advanced)}>
 					{advanced ? '− Hide' : '+ Show'} filters
 				</button>

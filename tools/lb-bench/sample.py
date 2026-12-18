@@ -29,6 +29,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -59,6 +60,21 @@ class Counting:
         return True
 
 
+class ZstdPos:
+    """How far zstd has read its stdin, for progress."""
+
+    def __init__(self, pid):
+        self.path = f"/proc/{pid}/fdinfo/0"
+
+    @property
+    def n(self):
+        try:
+            with open(self.path) as f:
+                return int(f.readline().split()[1])
+        except (OSError, IndexError, ValueError):
+            return 0
+
+
 def open_stream(src):
     """The decompressed tar stream, the compressed byte counter, and the total
     size if it is known."""
@@ -71,6 +87,11 @@ def open_stream(src):
         raw, total = sys.stdin.buffer, None
     else:
         raw, total = open(src, "rb"), os.path.getsize(src)
+    if total is not None and shutil.which("zstd"):
+        # A file: let zstd read it itself, in its own process, beside Python's parsing.
+        z = subprocess.Popen(["zstd", "-dc", "--long=31"], stdin=raw, stdout=subprocess.PIPE, bufsize=1 << 20)
+        raw.close()
+        return z.stdout, ZstdPos(z.pid), total, [z]
     counted = Counting(raw)
     try:
         from compression import zstd  # Python 3.14+
@@ -184,7 +205,8 @@ def main():
                     d = json.loads(line)
                 except ValueError:
                     continue
-                keep = {"listened_at": d.get("listened_at"), "track_metadata": d.get("track_metadata")}
+                # The full dump calls it `timestamp`; the API and older dumps `listened_at`.
+                keep = {"listened_at": d.get("listened_at") or d.get("timestamp"), "track_metadata": d.get("track_metadata")}
                 if not keep["listened_at"] or not keep["track_metadata"]:
                     continue
                 b = (json.dumps(keep, ensure_ascii=False, separators=(",", ":")) + "\n").encode()

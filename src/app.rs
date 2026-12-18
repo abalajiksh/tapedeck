@@ -58,11 +58,28 @@ pub fn init_process(config: &Config) -> Result<LogLevelHandle, Box<dyn std::erro
         config.lastfm.api_key.clone(),
         config.lastfm.api_secret.clone(),
     );
+    for notice in &config.notices {
+        warn!("⚠️ Configuration: {notice}");
+    }
+    // One line per deprecated file in use (#142), naming what it supplied.
+    for d in &config.deprecations {
+        warn!(
+            "⚠️ Settings were read from {} ({}), which is deprecated and stops being read in {}. \
+             Convert it in Settings → Operations, or run `tapedeck config migrate`.",
+            d.file,
+            if d.settings.is_empty() {
+                "nothing this version uses".into()
+            } else {
+                d.settings.join(", ")
+            },
+            crate::config::DEPRECATED_UNTIL,
+        );
+    }
     if config.lastfm.custom {
-        info!("🎵 Last.fm: using this instance's own application key (LASTFM_API_KEY)");
+        info!("🎵 Last.fm: using this instance's own application key");
     } else if config.lastfm.half_given {
         warn!(
-            "⚠️ Only one of LASTFM_API_KEY and LASTFM_API_SECRET is set; using the built-in \
+            "⚠️ Only one of the Last.fm API key and secret is set; using the built-in \
              Last.fm application instead. Set both to use your own."
         );
     }
@@ -140,7 +157,10 @@ pub async fn build(
     // ── Credential encryption ──
     // Deliberately a separate file from the database: `GET /api/v1/backup` hands
     // out a whole-DB snapshot, and a key stored inside it would ride along.
-    let secrets = Arc::new(crypto::SecretBox::load(std::path::Path::new(&config.secret_key_path))?);
+    let secrets = Arc::new(crypto::SecretBox::load(
+        std::path::Path::new(&config.secret_key_path),
+        config.secret_key.as_deref(),
+    )?);
 
     // ── Scrobble database ──
     info!("📦 Initializing scrobble database at {}", config.database.scrobble_db_url);
@@ -162,6 +182,21 @@ pub async fn build(
     match db.mark_running_imports_interrupted().await {
         Ok(n) if n > 0 => info!("⚠️ Marked {} interrupted import(s) from a previous run", n),
         _ => {}
+    }
+
+    // Before v0.140.0 a release the local MusicBrainz database identified was
+    // tombstoned "no cover" without the Cover Art Archive being asked (#150).
+    // Those marks can't be told from real ones, so an instance with the local
+    // database on forgets every "none anywhere" once and asks again.
+    if config.musicbrainz.enable_postgres {
+        match db.forget_artwork_tombstones_once("v0.140.0-mirror-cover-art").await {
+            Ok(Some(n)) if n > 0 => info!(
+                "🖼️ Forgot {n} \"no cover\" marks made while the local MusicBrainz database \
+                 skipped the Cover Art Archive; they will be looked up again"
+            ),
+            Ok(_) => {}
+            Err(e) => warn!("could not clear the old \"no cover\" marks: {e}"),
+        }
     }
 
     // ── First-run setup ──
@@ -299,6 +334,11 @@ impl App {
         // ── Session settler (background) ── keeps every listen in its sitting.
         let settler = crate::db::spawn_settler(db.clone(), shutdown_rx.clone());
         // ── Session statistics (background) ── once a sitting has settled.
+        // ── Re-scoring (background) ── histories behind the scoring rules (#162).
+        let rescorer = crate::db::spawn_rescorer(db.clone(), shutdown_rx.clone());
+        // ── Artist Map (background) ── similar artists from genres (#160).
+        let artist_map =
+            crate::artist_map::spawn_worker(db.clone(), everynoise.clone(), shutdown_rx.clone());
         let stats = crate::db::spawn_stats_worker(db, Some(everynoise), shutdown_rx.clone());
 
         // ── HTTP server (background task; drains in-flight requests on shutdown) ──
@@ -331,5 +371,7 @@ impl App {
         let _ = server_task.await;
         let _ = settler.await;
         let _ = stats.await;
+        let _ = rescorer.await;
+        let _ = artist_map.await;
     }
 }

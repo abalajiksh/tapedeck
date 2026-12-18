@@ -1424,7 +1424,7 @@ async fn profile(state: &Arc<AppState>, auth: &McpAuth) -> Result<ToolOutcome, T
             "quality_score": {
                 "listens": cov.with_quality,
                 "percent": pct(cov.with_quality),
-                "why": "Scored at ingest only — imported listens never have one."
+                "why": "The delivery score: 100 is transparent (lossless at any resolution), lower for lossy codecs, Bluetooth and transcodes as the weakest link. Only listens whose format was reported have one; vinyl and cassette only if the listener counts analog in, and a concert never."
             },
             "genre_tags": {
                 "artists_tagged": artists_tagged,

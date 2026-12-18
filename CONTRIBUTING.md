@@ -60,7 +60,7 @@ cd web && bun run dev     # UI on :5173, proxies /api /1 /admin /health
 ### Running a throwaway instance safely
 
 **Never run the binary bare inside your checkout.** With no configuration it uses
-`./scrobbles.db`, `./tapedeck.db`, `./logs`, `./.env` and `./tapedeck.toml` relative
+`./scrobbles.db`, `./tapedeck.db`, `./logs`, `./tapedeck.kdl`, `./.env` and `./tapedeck.toml` relative
 to the current directory, and it migrates whatever database it finds there. Give it
 a scratch directory and replica mode, which forwards nothing to Last.fm or
 ListenBrainz, asks MusicBrainz nothing, and publishes no ActivityPub actor:
@@ -367,7 +367,7 @@ src/
 ├── main.rs                  The binary: allocator, `tapedeck openapi`, signals, exit codes
 ├── lib.rs                   The library main.rs and tests/ build on (private modules)
 ├── app.rs                   build(): open, run startup in order, wire; App::run(): serve, drain
-├── config.rs                Infrastructure config (env > .env > tapedeck.toml)
+├── config/                  Instance settings: fields.rs is the one table; env > .env > tapedeck.kdl > tapedeck.toml
 ├── models.rs                Play, AudioQuality, SignalChain, Device, Session
 ├── db/                      Storage: schema, migrations, every query
 │   ├── schema.rs            Every CREATE TABLE / INDEX — the current shape
@@ -540,7 +540,8 @@ often trips on:
   `chore: vX.Y.Z` commit, touching `Cargo.toml`, `Cargo.lock` and `openapi.yaml`.
   `info.version` there follows the crate, so regenerate it with
   `TAPEDECK_BLESS_OPENAPI=1 cargo test openapi`. Also sweep the version strings in
-  `README.md`, `.env.example` and `tapedeck.toml.example`.
+  `README.md`, `.env.example` and `tapedeck.toml.example` (`tapedeck.kdl.example` is
+  generated: `TAPEDECK_BLESS_CONFIG_EXAMPLE=1 cargo test --lib config::`).
 - The guard reminds you (without blocking) when code changed and the version did not.
 
 ### Releases

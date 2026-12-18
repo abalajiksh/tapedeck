@@ -109,6 +109,7 @@ impl Database {
         role: &str,
     ) -> Result<i64, sqlx::Error> {
         let now = Self::now_secs();
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         let result = sqlx::query_as::<_, (i64,)>(&crate::sql!(
             "INSERT INTO users (username, display_name, password_hash, role, created_at, \
                                 share_all_with_patched) VALUES (?, ?, ?, ?, ?, 1) RETURNING id",
@@ -118,9 +119,24 @@ impl Database {
         .bind(password_hash)
         .bind(role)
         .bind(now)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *tx)
         .await?;
-        result.first().map(|r| r.0).ok_or(sqlx::Error::RowNotFound)
+        let id = result.first().map(|r| r.0).ok_or(sqlx::Error::RowNotFound)?;
+        // A new account's listens are grouped by the current rules from the
+        // first one (the triggers mark every insert), so its history is already
+        // on `GROUPING_VERSION`. Without this row, `adopt_session_grouping`
+        // took it for a history never regrouped and marked the whole of it at
+        // every account's first restart.
+        sqlx::query(&crate::sql!(
+            "INSERT INTO session_grouping (user_id, version, updated_at) VALUES (?, ?, ?)"
+        ))
+        .bind(id)
+        .bind(super::sessions::GROUPING_VERSION)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
     }
     /// Returns (role, disabled) for a user, if they exist.
     pub async fn get_user_role_disabled(
@@ -360,6 +376,11 @@ impl Database {
             "web_sessions",
             "user_connections",
             "artist_pictures",
+            // Derived caches, rebuilt from the history.
+            "artist_similar",
+            "artist_map_nodes",
+            "artist_map_state",
+            "scoring_versions",
         ] {
             sqlx::query(&crate::sql!(&format!("DELETE FROM {} WHERE user_id = ?", table)))
                 .bind(id)

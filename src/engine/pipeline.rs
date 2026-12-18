@@ -176,10 +176,6 @@ pub struct ScrobbleEngine {
     next_backfill_at: i64,
     /// Which pass the next round starts from. See [`Self::run_backfills`].
     backfill_cursor: usize,
-    /// Where the lyrics pass resumes in its backlog. See
-    /// [`crate::enrich::backfill_lyrics`]. In memory only: after a restart the
-    /// backlog starts from the top, and answered tracks cost no request.
-    lyrics_backlog: i64,
     /// When each backfill pass last said at WARN that it is slow.
     slow_pass_warned_at: [i64; BACKFILL_PASS_NAMES.len()],
     /// Next wall-clock second the per-user scrobble thresholds are re-read.
@@ -469,16 +465,13 @@ fn log_lyrics_pass(p: &crate::enrich::LyricsPass) {
         );
     }
     debug!(
-        "🎤 lyrics pass: {} considered, {} already answered, {} asked, {} languages set{}{}",
+        "🎤 lyrics pass: {} not yet asked, {} answered without a language; {} considered, {} already answered, {} asked, {} languages set{}",
+        p.waiting,
+        p.settled,
         p.considered,
         p.answered,
         p.asked,
         p.languages,
-        if p.backlog_from > 0 {
-            format!(", backlog from {}", p.backlog_from)
-        } else {
-            String::new()
-        },
         if p.rate_limited { ", stopped by a rate limit" } else { "" },
     );
 }
@@ -547,7 +540,6 @@ impl ScrobbleEngine {
             poll_interval: Duration::from_secs(5),
             next_backfill_at: 0,
             backfill_cursor: 0,
-            lyrics_backlog: 0,
             slow_pass_warned_at: [0; BACKFILL_PASS_NAMES.len()],
             // Zero so the first tick reads them, rather than every source
             // running a minute on the default before the owner's setting lands.
@@ -760,6 +752,7 @@ impl ScrobbleEngine {
                     libraries_block: cfg.option_list("libraries_block"),
                     devices_allow: cfg.option_list("devices_allow"),
                     devices_block: cfg.option_list("devices_block"),
+                    music_videos: cfg.option_bool("music_videos"),
                 };
                 let mut plex = PlexSource::with_filters(cfg.url.clone(), token, filters, egress);
                 plex.initialize().await?;
@@ -1729,6 +1722,21 @@ impl ScrobbleEngine {
     /// Deezer, portraits from the user's own library — keep running through the
     /// outage. Before, they were the first thing to be starved by it.
     async fn run_backfills(&mut self) {
+        // **Not on a replica** (#177): every lookup there is refused, so a
+        // pass can only scan and write "not found", taking the one write lock
+        // from the imports a replica exists to receive.
+        if crate::replica::is_replica() {
+            return;
+        }
+        // **Not while an import writes** (#177): the backfills run forever and
+        // can wait; an import competing with them for SQLite's one writer
+        // fell from ~1,800 listens/s to ~15/s on the bench.
+        let job =
+            self.db.import_running().await.or_warn("backfills: import_running").unwrap_or(false);
+        if job || crate::engine::bulk::recent() {
+            debug!("⏸️ backfills paused while an import writes");
+            return;
+        }
         let deadline = Instant::now() + self.backfill_budget();
 
         // Named so a skipped round can say what it skipped. The order is the
@@ -1818,10 +1826,7 @@ impl ScrobbleEngine {
                                 "🎤 lyrics backfill disabled by TAPEDECK_DISABLE_LYRICS_BACKFILL"
                             );
                         } else if let Some(lyrics) = self.lyrics.clone() {
-                            let backlog = &mut self.lyrics_backlog;
-                            match crate::enrich::backfill_lyrics(&self.db, &lyrics, 8, backlog)
-                                .await
-                            {
+                            match crate::enrich::backfill_lyrics(&self.db, &lyrics, 8).await {
                                 Ok(pass) => log_lyrics_pass(&pass),
                                 // Never "nothing to do": that reading hid #147
                                 // for a release, and this pass for longer (#150).

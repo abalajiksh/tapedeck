@@ -1,0 +1,365 @@
+{
+ "MediaContainer": {
+  "size": 1,
+  "allowSync": true,
+  "identifier": "com.plexapp.plugins.library",
+  "librarySectionID": 4,
+  "librarySectionTitle": "Music Videos",
+  "mediaTagPrefix": "/system/bundle/media/flags/",
+  "mediaTagVersion": 1786914632,
+  "Metadata": [
+   {
+    "ratingKey": "247288",
+    "key": "/library/metadata/247288",
+    "guid": "tv.plex.agents.none://247288",
+    "type": "movie",
+    "title": "Queen - Live at Wembley Stadium (1986) {edition-Disc 1}",
+    "librarySectionTitle": "Music Videos",
+    "librarySectionID": 4,
+    "librarySectionKey": "/library/sections/4",
+    "subtype": "clip",
+    "summary": "",
+    "year": 2026,
+    "duration": 6663390,
+    "originallyAvailableAt": "2026-12-16",
+    "addedAt": 1797420519,
+    "updatedAt": 1797441415,
+    "chapterSource": "media",
+    "createdAtAccuracy": "epoch,local",
+    "createdAtTZOffset": "0",
+    "loudnessAnalysisVersion": "0.02",
+    "Media": [
+     {
+      "duration": 6663390,
+      "bitrate": 8791,
+      "width": 720,
+      "height": 480,
+      "aspectRatio": 1.33,
+      "audioChannels": 6,
+      "audioCodec": "dca",
+      "videoCodec": "mpeg2video",
+      "videoResolution": "480",
+      "container": "mkv",
+      "videoFrameRate": "NTSC",
+      "audioProfile": "dts",
+      "videoProfile": "main",
+      "hasVoiceActivity": false,
+      "Part": [
+       {
+        "key": "/library/parts/226708/1797420519/file.mkv",
+        "duration": 6663390,
+        "file": "/media/videos/Queen - Live at Wembley Stadium (1986)/Queen - Live at Wembley Stadium (1986) {edition-Disc 1}.mkv",
+        "size": 7326940834,
+        "audioProfile": "dts",
+        "container": "mkv",
+        "indexes": "sd",
+        "videoProfile": "main",
+        "Stream": [
+         {
+          "streamType": 1,
+          "default": true,
+          "codec": "mpeg2video",
+          "index": 0,
+          "bitrate": 5744,
+          "language": "English",
+          "languageTag": "en",
+          "languageCode": "eng",
+          "anamorphic": true,
+          "bitDepth": 8,
+          "chromaLocation": "left",
+          "chromaSubsampling": "4:2:0",
+          "codedHeight": 480,
+          "codedWidth": 720,
+          "colorRange": "tv",
+          "frameRate": 29.97,
+          "height": 480,
+          "level": 8,
+          "pixelAspectRatio": "8:9",
+          "profile": "main",
+          "refFrames": 1,
+          "scanType": "interlaced",
+          "width": 720,
+          "displayTitle": "480i",
+          "extendedDisplayTitle": "480i (MPEG2VIDEO)"
+         },
+         {
+          "streamType": 2,
+          "canNormalizeLoudness": true,
+          "selected": true,
+          "default": true,
+          "codec": "pcm",
+          "index": 1,
+          "channels": 2,
+          "bitrate": 1536,
+          "language": "English",
+          "languageTag": "en",
+          "languageCode": "eng",
+          "gainOffset": "0.15",
+          "loudness": "-9.46",
+          "loudnessAnalysisVersion": "0.02",
+          "lra": "9.50",
+          "peak": "0.44",
+          "profile": "pcm_s16le",
+          "samplingRate": 48000,
+          "threshold": "-19.79",
+          "title": "LPCM Stereo 16-bit",
+          "displayTitle": "English (PCM Stereo)",
+          "extendedDisplayTitle": "LPCM Stereo 16-bit (English PCM)"
+         },
+         {
+          "streamType": 2,
+          "canNormalizeLoudness": true,
+          "codec": "dca",
+          "index": 2,
+          "channels": 6,
+          "bitrate": 1510,
+          "language": "English",
+          "languageTag": "en",
+          "languageCode": "eng",
+          "audioChannelLayout": "5.1(side)",
+          "gainOffset": "0.15",
+          "loudness": "-7.25",
+          "loudnessAnalysisVersion": "0.02",
+          "lra": "8.80",
+          "peak": "0.11",
+          "profile": "dts",
+          "samplingRate": 48000,
+          "threshold": "-17.55",
+          "title": "DTS 5.1",
+          "displayTitle": "English (DTS 5.1)",
+          "extendedDisplayTitle": "DTS 5.1 (English)"
+         },
+         {
+          "streamType": 3,
+          "canAutoSync": false,
+          "codec": "vobsub",
+          "index": 3,
+          "bitrate": 0,
+          "language": "English",
+          "languageTag": "en",
+          "languageCode": "eng",
+          "title": "English",
+          "displayTitle": "English",
+          "extendedDisplayTitle": "English (VOBSUB)"
+         },
+         {
+          "streamType": 3,
+          "canAutoSync": false,
+          "codec": "vobsub",
+          "index": 4,
+          "bitrate": 0,
+          "language": "Français",
+          "languageTag": "fr",
+          "languageCode": "fra",
+          "title": "Français",
+          "displayTitle": "Français",
+          "extendedDisplayTitle": "Français (VOBSUB)"
+         },
+         {
+          "streamType": 3,
+          "canAutoSync": false,
+          "codec": "vobsub",
+          "index": 5,
+          "bitrate": 0,
+          "language": "Deutsch",
+          "languageTag": "de",
+          "languageCode": "deu",
+          "title": "Deutsch",
+          "displayTitle": "Deutsch",
+          "extendedDisplayTitle": "Deutsch (VOBSUB)"
+         },
+         {
+          "streamType": 3,
+          "canAutoSync": false,
+          "codec": "vobsub",
+          "index": 6,
+          "bitrate": 0,
+          "language": "Italiano",
+          "languageTag": "it",
+          "languageCode": "ita",
+          "title": "Italiano",
+          "displayTitle": "Italiano",
+          "extendedDisplayTitle": "Italiano (VOBSUB)"
+         },
+         {
+          "streamType": 3,
+          "canAutoSync": false,
+          "codec": "vobsub",
+          "index": 7,
+          "bitrate": 0,
+          "language": "Português",
+          "languageTag": "pt",
+          "languageCode": "por",
+          "title": "Português",
+          "displayTitle": "Português",
+          "extendedDisplayTitle": "Português (VOBSUB)"
+         },
+         {
+          "streamType": 3,
+          "canAutoSync": false,
+          "codec": "vobsub",
+          "index": 8,
+          "bitrate": 0,
+          "language": "Español",
+          "languageTag": "es",
+          "languageCode": "spa",
+          "title": "Español",
+          "displayTitle": "Español",
+          "extendedDisplayTitle": "Español (VOBSUB)"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "Chapter": [
+     {
+      "index": 1,
+      "startTimeOffset": 0,
+      "endTimeOffset": 349500
+     },
+     {
+      "index": 2,
+      "startTimeOffset": 349500,
+      "endTimeOffset": 595767
+     },
+     {
+      "index": 3,
+      "startTimeOffset": 595767,
+      "endTimeOffset": 745501
+     },
+     {
+      "index": 4,
+      "startTimeOffset": 745501,
+      "endTimeOffset": 820302
+     },
+     {
+      "index": 5,
+      "startTimeOffset": 820302,
+      "endTimeOffset": 962070
+     },
+     {
+      "index": 6,
+      "startTimeOffset": 962070,
+      "endTimeOffset": 1475540
+     },
+     {
+      "index": 7,
+      "startTimeOffset": 1475540,
+      "endTimeOffset": 1704900
+     },
+     {
+      "index": 8,
+      "startTimeOffset": 1704900,
+      "endTimeOffset": 2059239
+     },
+     {
+      "index": 9,
+      "startTimeOffset": 2059239,
+      "endTimeOffset": 2306510
+     },
+     {
+      "index": 10,
+      "startTimeOffset": 2306510,
+      "endTimeOffset": 2522640
+     },
+     {
+      "index": 11,
+      "startTimeOffset": 2522640,
+      "endTimeOffset": 2696110
+     },
+     {
+      "index": 12,
+      "startTimeOffset": 2696110,
+      "endTimeOffset": 3246270
+     },
+     {
+      "index": 13,
+      "startTimeOffset": 3246270,
+      "endTimeOffset": 3670510
+     },
+     {
+      "index": 14,
+      "startTimeOffset": 3670510,
+      "endTimeOffset": 3916140
+     },
+     {
+      "index": 15,
+      "startTimeOffset": 3916140,
+      "endTimeOffset": 4094040
+     },
+     {
+      "index": 16,
+      "startTimeOffset": 4094040,
+      "endTimeOffset": 4189140
+     },
+     {
+      "index": 17,
+      "startTimeOffset": 4189140,
+      "endTimeOffset": 4300210
+     },
+     {
+      "index": 18,
+      "startTimeOffset": 4300210,
+      "endTimeOffset": 4505770
+     },
+     {
+      "index": 19,
+      "startTimeOffset": 4505770,
+      "endTimeOffset": 4559770
+     },
+     {
+      "index": 20,
+      "startTimeOffset": 4559770,
+      "endTimeOffset": 4909110
+     },
+     {
+      "index": 21,
+      "startTimeOffset": 4909110,
+      "endTimeOffset": 5271210
+     },
+     {
+      "index": 22,
+      "startTimeOffset": 5271210,
+      "endTimeOffset": 5604410
+     },
+     {
+      "index": 23,
+      "startTimeOffset": 5604410,
+      "endTimeOffset": 5671880
+     },
+     {
+      "index": 24,
+      "startTimeOffset": 5671880,
+      "endTimeOffset": 6034010
+     },
+     {
+      "index": 25,
+      "startTimeOffset": 6034010,
+      "endTimeOffset": 6200580
+     },
+     {
+      "index": 26,
+      "startTimeOffset": 6200580,
+      "endTimeOffset": 6328280
+     },
+     {
+      "index": 27,
+      "startTimeOffset": 6328280,
+      "endTimeOffset": 6569380
+     },
+     {
+      "index": 28,
+      "startTimeOffset": 6569380,
+      "endTimeOffset": 6656250
+     },
+     {
+      "index": 29,
+      "startTimeOffset": 6656250,
+      "endTimeOffset": 6663390
+     }
+    ]
+   }
+  ]
+ }
+}

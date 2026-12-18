@@ -246,6 +246,9 @@
 	let openedSitting: HandedSittingDetail | null = null;
 	let spoolPicked: Record<string, boolean> = {};
 	let spoolTitle = '';
+	// #164: start it in the past, at one of your plays from the last 12 hours.
+	let spoolSince = 0;
+	let spoolRecent: { ts: number; label: string }[] = [];
 	// The people in the room with no deck here. They get no captures and no
 	// inbox — there is nobody to offer anything to — and they are named in the
 	// company of every play the sitting fans out, which is the whole reason a
@@ -970,7 +973,24 @@
 		spoolTitle = '';
 		spoolGuests = '';
 		spoolPicked = {};
+		spoolSince = 0;
+		spoolRecent = [];
 		showSpoolDialog = true;
+		const after = Math.floor(Date.now() / 1000) - 12 * 3600;
+		api.getScrobbles({ limit: 40, after })
+			.then((r) => {
+				// One choice per start time: two listens begun in the same second
+				// are the same moment to start from, and a repeated key throws in
+				// the {#each} below, which took the whole dialog with it.
+				const seen = new Set<number>();
+				spoolRecent = r.scrobbles
+					.filter((x) => !seen.has(x.timestamp) && (seen.add(x.timestamp), true))
+					.map((x) => ({
+						ts: x.timestamp,
+						label: `${new Date(x.timestamp * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${x.artist} – ${x.title}`
+					}));
+			})
+			.catch(() => (spoolRecent = []));
 	}
 
 	// `now` is a **parameter**, and that is load-bearing. A Svelte template
@@ -1031,7 +1051,8 @@
 				guests: spoolGuests
 					.split(',')
 					.map((g) => g.trim())
-					.filter(Boolean)
+					.filter(Boolean),
+				started_at: spoolSince || null
 			});
 			showSpoolDialog = false;
 			spoolTitle = '';
@@ -2612,6 +2633,22 @@
 						maxlength="80"
 					/>
 				</div>
+
+				{#if spoolRecent.length}
+					<div class="field" style="margin-bottom:14px;">
+						<label for="sp-since">Started</label>
+						<select id="sp-since" class="input" bind:value={spoolSince}>
+							<option value={0}>Now</option>
+							{#each spoolRecent as r (r.ts)}
+								<option value={r.ts}>At {r.label}</option>
+							{/each}
+						</select>
+						<p class="fhint">
+							Already listening together? Pick the track it began at. Your plays since then are
+							offered to whoever joins, and you can undo it from the Spool's page.
+						</p>
+					</div>
+				{/if}
 
 				<div class="field">
 					<label for="sp-guests">Anyone else in the room</label>

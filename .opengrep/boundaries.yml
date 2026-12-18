@@ -142,12 +142,12 @@ rules:
     severity: WARNING
     message: >-
       A setting read from the environment outside config.rs. Infrastructure
-      settings belong in Config (env > .env > tapedeck.toml > default, decided
-      in Config::resolve), so the app builds from a Config alone and a test can
+      settings belong in Config (env > .env > tapedeck.kdl > tapedeck.toml >
+      default, decided in Config::from_layers from config::fields), so the app builds from a Config alone and a test can
       set it without touching the process environment. User-facing settings
       belong in the UI and the database, not here at all.
     paths:
-      exclude: ["src/config.rs"]
+      exclude: ["src/config/**"]
     patterns:
       - pattern-either:
           - pattern: std::env::var(...)

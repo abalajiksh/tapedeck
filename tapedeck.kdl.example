@@ -1,0 +1,156 @@
+// tapedeck.kdl: this instance's settings. https://docs.tapedeck.cc/reference/configuration/
+//
+// Tapedeck rewrites values here when an admin saves them in Settings, and keeps
+// your comments. An environment variable still wins over anything in this file.
+// Settings that belong to one person are kept in the database, not here.
+//
+// An example. `tapedeck init-config` writes a file like this one with a fresh
+// credential key; copy this one instead and the key file is created at the first start.
+
+// The key every stored service credential is encrypted with. Keep a copy somewhere
+// safe and never inside the database backup: without it, people reconnect their
+// services. Never change it on a running instance.
+// secret-key "…"   tapedeck init-config writes a fresh one here
+
+server {
+    // Listen address. The address to listen on. 0.0.0.0 is every interface.
+    // Environment: HOST. Takes effect after a restart.
+    // host "0.0.0.0"
+
+    // Port. The port to listen on.
+    // Environment: PORT or ADMIN_PORT. Takes effect after a restart.
+    // port 8080
+
+    // Public address. Where people reach this instance, when it isn't what the server
+    // sees, such as https://tapedeck.example.com behind a reverse proxy. Published to AI
+    // connectors, so a wrong one breaks them. Empty: worked out from each request.
+    // Environment: PUBLIC_URL. Takes effect after a restart.
+    // public-url ""
+
+    // Behind a reverse proxy. Believe X-Forwarded-For and X-Forwarded-Proto. Only on when
+    // a proxy you run sets them.
+    // Environment: TRUST_PROXY. Takes effect after a restart.
+    // trust-proxy #false
+
+    // Proxies in front. How many reverse proxies sit in front of Tapedeck.
+    // Environment: TAPEDECK_TRUSTED_PROXY_HOPS. Takes effect after a restart.
+    // trusted-proxy-hops 1
+}
+
+database {
+    // Database. The listening database: a SQLite file, or a Postgres address in a Postgres
+    // build.
+    // Environment: DATABASE_URL. Takes effect after a restart.
+    // url "sqlite:scrobbles.db?mode=rwc"
+
+    // Settings database. The SQLite settings file.
+    // Environment: SQLITE_DB_PATH. Takes effect after a restart.
+    // sqlite-path "./tapedeck.db"
+
+    // Genre map database. The Every Noise genre map, kept apart because it can be fetched
+    // again.
+    // Environment: EVERYNOISE_DB_PATH. Takes effect after a restart.
+    // everynoise-path "sqlite:everynoise.db?mode=rwc"
+
+    // Uploads. Sleeve and booklet scans. Not in database backups: the Shelf export carries
+    // them.
+    // Environment: TAPEDECK_UPLOADS_DIR. Takes effect after a restart.
+    // uploads-dir "./uploads"
+}
+
+logging {
+    // Log level. trace, debug, info, warn or error, or a filter such as
+    // tapedeck::lyrics=debug,info.
+    // Environment: RUST_LOG. Used as soon as it's saved in Settings.
+    // level "info"
+
+    // Write log files. Needed for the log viewer in Operations.
+    // Environment: ENABLE_FILE_LOGGING. Takes effect after a restart.
+    // file #true
+
+    // Log to the console.
+    // Environment: ENABLE_CONSOLE_LOGGING. Takes effect after a restart.
+    // console #true
+
+    // Log folder.
+    // Environment: LOG_DIR. Takes effect after a restart.
+    // dir "./logs"
+}
+
+musicbrainz {
+    // Contact. An email address or URL MetaBrainz can reach you at. Without one,
+    // MusicBrainz and Cover Art Archive lookups stay off: they block clients that don't
+    // say who they are.
+    // Environment: MUSICBRAINZ_CONTACT. Takes effect after a restart.
+    // contact ""
+
+    // Web service. Point it at your own MusicBrainz mirror.
+    // Environment: MUSICBRAINZ_API_URL. Takes effect after a restart.
+    // api-url "https://musicbrainz.org/ws/2"
+
+    // User-Agent. A full override. Empty builds one from the version and the contact,
+    // which is better.
+    // Environment: MUSICBRAINZ_USER_AGENT. Takes effect after a restart.
+    // user-agent ""
+
+    // Requests a second. MusicBrainz allows one. Raise it only for your own mirror.
+    // Environment: MUSICBRAINZ_RATE_LIMIT. Takes effect after a restart.
+    // rate-limit 1
+
+    // Use a local MusicBrainz database. A Postgres copy of the MusicBrainz dump, read
+    // first.
+    // Environment: MUSICBRAINZ_POSTGRES_ENABLED. Takes effect after a restart.
+    // postgres #false
+
+    // Local MusicBrainz database. postgres://user:password@host/musicbrainz
+    // Environment: MUSICBRAINZ_POSTGRES_URL. Takes effect after a restart.
+    // postgres-url ""
+}
+
+listenbrainz {
+    // ListenBrainz server. Change it to forward to a self-hosted ListenBrainz.
+    // Environment: LISTENBRAINZ_URL. Takes effect after a restart.
+    // url "https://api.listenbrainz.org"
+}
+
+lastfm {
+    // Last.fm API key. This instance's own Last.fm application, from
+    // last.fm/api/account/create. Set the key and the secret together; with neither, the
+    // built-in application is used, and reading from Last.fm with it needs Last.fm Pro.
+    // Environment: LASTFM_API_KEY. Used as soon as it's saved in Settings.
+    // api-key ""
+
+    // Last.fm shared secret.
+    // Environment: LASTFM_API_SECRET. Used as soon as it's saved in Settings.
+    // api-secret ""
+}
+
+sources {
+    // Networks members' sources may reach. Private networks, such as 192.168.178.0/24, a
+    // member's media server may be on. Admins' sources reach anywhere; members' reach only
+    // the internet and these.
+    // Environment: TAPEDECK_SOURCE_NETWORKS. Takes effect after a restart.
+    // networks "192.168.178.0/24"
+}
+
+artwork {
+    // Artwork lookups allowed. Off keeps every picture lookup off, whatever the Artwork
+    // lookups switch in Settings → Operations says. That switch is the everyday one;
+    // this is for an instance that must never ask.
+    // Environment: TAPEDECK_ARTWORK_LOOKUPS. Takes effect after a restart.
+    // lookups #true
+}
+
+bio {
+    // TheAudioDB key. For artist descriptions from TheAudioDB.
+    // Environment: TAPEDECK_AUDIODB_KEY. Takes effect after a restart.
+    // audiodb-key ""
+
+    // Apple Music developer token. For artist descriptions from Apple Music.
+    // Environment: TAPEDECK_APPLE_MUSIC_TOKEN. Takes effect after a restart.
+    // apple-music-token ""
+
+    // Apple Music storefront. A country code, such as de or us.
+    // Environment: TAPEDECK_APPLE_MUSIC_STOREFRONT. Takes effect after a restart.
+    // apple-music-storefront ""
+}

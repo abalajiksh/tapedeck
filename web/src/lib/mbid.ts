@@ -21,3 +21,11 @@ export function mbidFromInput(input: string, kind: MbidKind): { mbid?: string; e
 	}
 	return { error: `not a MusicBrainz ${kind} id or link` };
 }
+
+/** A musicbrainz.org link of the right kind becomes its bare id, so the field
+ *  shows what will be stored (#173); anything else is left as typed. */
+export function tidyMbid(input: string, kind: MbidKind): string {
+	if (UUID.test(input.trim())) return input;
+	const r = mbidFromInput(input, kind);
+	return r.mbid ?? input;
+}

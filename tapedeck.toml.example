@@ -1,3 +1,7 @@
+# DEPRECATED (#142): use tapedeck.kdl (see tapedeck.kdl.example, or run
+# `tapedeck init-config`). This file is still read, under tapedeck.kdl, until the
+# release that turns on federation. `tapedeck config migrate` converts it.
+#
 # Tapedeck — infrastructure settings only.
 #
 # Everything user-facing lives in the web UI and the database: scrobble
@@ -5,7 +9,7 @@
 # Settings → Scrobble Connections, and Plex is under Settings → Plex (admin).
 # Nothing in this file can move there — it's needed before the UI can be served.
 #
-# Precedence: environment > .env > this file > built-in default.
+# Precedence: environment > .env > tapedeck.kdl > this file > built-in default.
 # Every key has a matching env var, e.g. [server] port -> PORT.
 
 [server]

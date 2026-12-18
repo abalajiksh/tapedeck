@@ -5,6 +5,15 @@ export { ApiError } from './errors.js';
 
 const BASE = '';
 
+/** A track or album marked "not for me" (#171). */
+export interface NotForMe {
+	id: number;
+	kind: 'recording' | 'release';
+	name: string;
+	artist_name: string;
+	marked_at: number;
+}
+
 export interface Scrobble {
 	id: number;
 	title: string;
@@ -367,6 +376,11 @@ export interface DeckFeedback {
 	entity_id: number | null;
 	title: string | null;
 	artist: string | null;
+	/** The album it's from, and who it's filed under (v0.140). */
+	album: string | null;
+	album_artist: string | null;
+	album_score: -1 | 0 | 1;
+	album_entity_id: number | null;
 }
 
 /** One enrichment worker on the Operations page (v0.139.0). Times are Unix seconds. */
@@ -376,8 +390,10 @@ export interface Heartbeat {
 	last_tick: number | null;
 	last_tick_ms: number;
 	ticks: number;
-	/** What is waiting, counted at most five minutes ago. */
+	/** What is waiting, counted at most five minutes ago. Lyrics: tracks not yet asked. */
 	queue: number | null;
+	/** Lyrics only: looked up, but the answer decides no language. Done, not waiting. */
+	queue_settled: number | null;
 	queue_counted_at: number | null;
 	hits_hour: number;
 	misses_hour: number;
@@ -473,6 +489,33 @@ export interface DashboardStats {
 }
 
 export type StatsRange = 'week' | 'month' | 'last30' | 'year' | 'all';
+
+/** One window's headline counts, defined as the Statistics cards define them. */
+export interface WindowTotals { plays: number; hours: number; artists: number; albums: number; tracks: number }
+export interface TrackLength {
+	title: string; artist: string; artist_credit?: string | null;
+	album?: string | null; album_artist?: string | null; seconds: number;
+}
+export interface ArtistTrend {
+	name: string; current: number; previous: number;
+	/** Absent when there was nothing before: new in this period. */
+	change_pct?: number | null;
+}
+export interface StatsCompare {
+	current: WindowTotals;
+	/** Absent for `all`. */
+	previous?: WindowTotals | null;
+	longest?: TrackLength | null;
+	/** Leaves out anything under 30 s. */
+	shortest?: TrackLength | null;
+	rising: ArtistTrend[];
+	falling: ArtistTrend[];
+}
+export interface GenreDetail { name: string; mentions: number; pct: number; artists: number }
+export interface StatsPeriodTrack {
+	title: string; artist: string; artist_credit?: string | null;
+	album?: string | null; album_artist?: string | null; plays: number; last_played: number;
+}
 
 export interface RangedStats {
 	totals: {
@@ -1396,6 +1439,59 @@ export interface FederationSwitch {
 	frozen_at: number | null;
 }
 
+/** One listen in a "Same tracks, two chains" comparison (#166). */
+export interface AbListen {
+	id: number;
+	timestamp: number;
+	duration: number | null;
+	listened_ms: number | null;
+	/** Shown, never counted. */
+	skipped: boolean;
+	format_type: string | null;
+	codec: string | null;
+	sample_rate: number | null;
+	bit_depth: number | null;
+	dsd_rate: number | null;
+	is_lossless: boolean | null;
+	/** The liner note on this listen, rendered on the server. */
+	note_html: string | null;
+}
+
+export interface AbTrack {
+	title: string;
+	artist: string;
+	artist_credit: string | null;
+	album: string | null;
+	album_artist: string;
+	a: AbListen[];
+	b: AbListen[];
+}
+
+export interface AbNote {
+	scrobble_id: number;
+	title: string;
+	artist: string;
+	timestamp: number;
+	body_html: string;
+}
+
+export interface AbSideSummary {
+	listens: number;
+	listens_in_common: number;
+	skips: number;
+	known: number;
+	lossless: number;
+	formats: { label: string; listens: number }[];
+	notes: AbNote[];
+}
+
+export interface AbCompare {
+	tracks: AbTrack[];
+	truncated: boolean;
+	a: AbSideSummary;
+	b: AbSideSummary;
+}
+
 export interface EquipmentInput {
 	name: string;
 	type: string;
@@ -1405,13 +1501,19 @@ export interface EquipmentInput {
 	/** When it was bought, unix seconds. Distinct from `first_used`, which is
 	 *  when Tapedeck first saw it. */
 	purchased_at?: number | null;
-	/** Why it is not in a chain — `new`, `spare` or `lent`. Accepted on update
-	 *  only; the create endpoint has no field for it, since gear is tagged from
-	 *  the "Not in a chain yet" table once it exists.
+	/** Where it stands — `new`, `spare`, `lent`, `on_loan`, `sold`,
+	 *  `returned`, `retired` (see `#lib/gear.ts`). Accepted on update only; the
+	 *  create endpoint has no field for it.
 	 *
 	 *  Note the update endpoint is a whole-record replace, so every caller has
 	 *  to send this back or tagging a spare clears it. */
 	status?: string | null;
+	/** When it left, unix seconds; kept only with a gone status. Absent leaves
+	 *  the stored date alone, null clears it. */
+	left_at?: number | null;
+	/** When a loan ends, unix seconds; kept only with `on_loan` or `lent`.
+	 *  Absent leaves it alone. */
+	due_back?: number | null;
 	/** Other names this box reports as. Absent leaves them alone: the one
 	 *  field the whole-record replace does not clear. */
 	aliases?: string[];
@@ -1609,9 +1711,13 @@ export interface Equipment {
 	last_used: number | null;
 	notes: string | null;
 	purchased_at: number | null;
-	/** `new`, `spare` or `lent`, or null when nothing has been said. Only ever
-	 *  meaningful for gear no chain names. */
+	/** Where it stands (see `#lib/gear.ts`), or null when nothing has been
+	 *  said. */
 	status: string | null;
+	/** When it left for good, unix seconds (sold, returned, retired). */
+	left_at: number | null;
+	/** When a loan ends, unix seconds (on loan, lent out). */
+	due_back: number | null;
 	/** Which chains and variants `total_hours` is made of, largest first. Empty
 	 *  for gear nothing has logged time through. */
 	sources: GearHours[];
@@ -1689,6 +1795,8 @@ export interface UserSource {
 	libraries_block: string[];
 	devices_allow: string[];
 	devices_block: string[];
+	/** Plex: concerts with named chapters (a listen per song) and music videos count. */
+	music_videos: boolean;
 	last_polled_at: number | null;
 	last_error: string | null;
 	updated_at: number;
@@ -1707,6 +1815,94 @@ export type UserSourceUpdate = Partial<
 	 *  on a household server where one admin holds it. */
 	plex_account?: string;
 };
+
+// ── Instance configuration, tapedeck.kdl (#142) ──
+
+export type ConfigOrigin = 'file' | 'toml' | 'dotenv' | 'environment' | 'default';
+export type ConfigKind = 'text' | 'int' | 'bool' | 'list' | 'path' | 'url' | 'secret' | 'secret_url';
+export type ConfigValue = string | number | boolean | string[];
+
+export interface ConfigField {
+	key: string;
+	group: string;
+	label: string;
+	help: string;
+	kind: ConfigKind;
+	/** Never present for a secret. */
+	value?: ConfigValue | null;
+	is_set: boolean;
+	origin: ConfigOrigin;
+	variable?: string | null;
+	env: string[];
+	applies: 'now' | 'restart';
+	editable: boolean;
+	locked_reason?: string | null;
+	restart_pending: boolean;
+}
+
+export interface ConfigDeprecation {
+	file: string;
+	kind: 'toml' | 'dotenv';
+	settings: string[];
+}
+
+export interface InstanceConfigView {
+	file: { path: string; exists: boolean; writable: boolean; read_only_reason?: string | null; parse_error?: string | null };
+	deprecations: ConfigDeprecation[];
+	deprecated_until: string;
+	fields: ConfigField[];
+	restart_needed: boolean;
+}
+
+export interface ConfigMigration {
+	written: string[];
+	renamed: string[];
+	skipped: { what: string; why: string }[];
+	kept: { what: string; why: string }[];
+}
+
+// ── Artist Map and similar artists (#160) ──
+
+/** Why a map is empty: `no_map` (no Every Noise map yet), `pending` (the
+ *  background pass hasn't reached this history), `no_genres`, `unplaced`. */
+export type ArtistMapStatus = 'ready' | 'no_map' | 'pending' | 'no_genres' | 'unplaced';
+
+export interface ArtistMapNode {
+	/** `a:<key>` for your artists, `x:<key>` for an Every Noise exemplar. */
+	id: string;
+	name: string;
+	plays: number;
+	/** True Every Noise coordinates; artist-level, never finer. */
+	x: number;
+	y: number;
+	/** False: "New to you", music that isn't in your history. */
+	in_history: boolean;
+	shared?: string[];
+	/** Neighbourhood view only: 0 the centre, 1 or 2 hops out. */
+	hop?: number;
+}
+
+export interface ArtistMapData {
+	status: ArtistMapStatus;
+	nodes: ArtistMapNode[];
+	edges: { from: string; to: string; score: number }[];
+	center: string | null;
+	width: number;
+	height: number;
+	artists: number;
+	placed: number;
+	exemplars_available: boolean;
+	computed_at: number | null;
+}
+
+export interface SimilarArtist {
+	name: string;
+	plays: number;
+	/** False: an Every Noise exemplar, shown as "New to you". */
+	in_history: boolean;
+	shared: string[];
+	score: number;
+}
 
 // ── Liner notes (Phase 7) ──
 
@@ -2532,10 +2728,20 @@ export interface SessionChapter {
 	label_feature: string; label_value: string; label: string; n: number; share_of_session: number;
 }
 export interface SessionLift { feature: string; value: string; count: number; k: number; lift_a: number; lift_w: number | null }
+export interface SpoolStretch {
+	listens: number; artists: number; main_artist: string | null;
+	main_genre: string | null; first_listens: number;
+}
+/** The Shared Spool stretch of a sitting (#164). */
+export interface SpoolChapter {
+	uuid: string; started_at: number; ended_at: number; listens: number; share: number;
+	company: string[]; together: SpoolStretch; solo: SpoolStretch | null;
+}
 export interface SessionStats {
 	version: number;
 	n: number;
 	joint: boolean;
+	spool?: SpoolChapter | null;
 	mode: 'loop' | 'album' | 'artist' | 'mix' | null;
 	shape: {
 		wall_time_s: number; play_time_s: Stat; continuity: Stat; tracks_per_hour: Stat;
@@ -2836,6 +3042,9 @@ export interface PhysicalRelease {
 	 *  state to remember, so these stay null for every other medium. */
 	parked_side: string | null;
 	parked_secs: number | null;
+	/** A cassette's C-number in minutes (60 for a C60, 30 a side). Null when
+	 *  nobody said; the longer side's running time stands in. */
+	tape_minutes?: number | null;
 	play_count: number;
 	played_secs: number;
 	last_played: number | null;
@@ -3019,11 +3228,21 @@ export interface TrackPlan {
 	recording?: string;
 	current_recording?: string;
 	current_release?: string;
+	/** Picked by hand in Fix IDs (#174), not matched by title. */
+	paired?: boolean;
+}
+
+/** A title paired with one of the release's tracks by hand (#174). */
+export interface TrackPair {
+	title: string;
+	recording: string;
 }
 
 export interface AlbumIdsPreview {
 	release: { mbid: string; title: string; artist: string; tracks: number; release_group?: string };
 	tracks: TrackPlan[];
+	/** The release's own tracklist, for pairing a title by hand. */
+	release_tracks: { title: string; recording: string }[];
 	would_set: number;
 	would_leave: number;
 }
@@ -3319,6 +3538,10 @@ class TapedeckAPI {
 	async setDeckFeedback(score: -1 | 0 | 1): Promise<DeckFeedback> {
 		return this.post('/api/v1/now-playing/feedback', { score });
 	}
+	/** The same for the album the track is from; kept in Tapedeck, never forwarded (#171). */
+	async setDeckAlbumFeedback(album_score: -1 | 0 | 1): Promise<DeckFeedback> {
+		return this.post('/api/v1/now-playing/feedback', { album_score });
+	}
 
 	// ── Sources (per user) ──
 	async getSources(): Promise<{ sources: UserSource[]; kinds: string[] }> {
@@ -3391,6 +3614,39 @@ class TapedeckAPI {
 	 *  the browser would only reorder the top 50 by plays. */
 	async getRangedStats(range: StatsRange = 'all', metric: 'plays' | 'hours' = 'plays'): Promise<RangedStats> {
 		return this.get(`/api/v1/stats?range=${range}&metric=${metric}`);
+	}
+	/** The range against the equal period before it, track lengths, rising and falling artists (#173). */
+	async getStatsCompare(range: StatsRange): Promise<StatsCompare> {
+		return this.get(`/api/v1/stats/compare?range=${range}`);
+	}
+	/** Genres with their artist counts (#173). `pct` is of tag mentions, not listens. */
+	async getStatsGenres(range: StatsRange): Promise<{ genres: GenreDetail[] }> {
+		return this.get(`/api/v1/stats/genres?range=${range}`);
+	}
+	async getStatsGenreArtists(range: StatsRange, genre: string): Promise<{ artists: { name: string; plays: number }[] }> {
+		return this.get(`/api/v1/stats/genre-artists?${new URLSearchParams({ range, genre })}`);
+	}
+	/** The tracks behind one top artist, or one album, in the range (#173). */
+	async getStatsTracks(
+		range: StatsRange,
+		of: { artist: string } | { album: string; album_artist: string }
+	): Promise<{ tracks: StatsPeriodTrack[] }> {
+		return this.get(`/api/v1/stats/tracks?${new URLSearchParams({ range, ...of })}`);
+	}
+
+	/** Same tracks, two chains (#166). A side is `chain:<id>` or `gear:<id>`. */
+	async getChainCompare(q: {
+		a: string;
+		b: string;
+		since?: number | null;
+		until?: number | null;
+		playlist?: number | null;
+	}): Promise<AbCompare> {
+		const p = new URLSearchParams({ a: q.a, b: q.b });
+		if (q.since != null) p.set('since', String(q.since));
+		if (q.until != null) p.set('until', String(q.until));
+		if (q.playlist != null) p.set('playlist', String(q.playlist));
+		return this.get(`/api/v1/compare/chains?${p}`);
 	}
 
 	/** Period reports, newest first. */
@@ -3750,8 +4006,17 @@ class TapedeckAPI {
 		title?: string | null;
 		with: string[];
 		guests?: string[];
+		/** Start it in the past (unix seconds, up to 12 hours back). */
+		started_at?: number | null;
 	}): Promise<{ uuid: string }> {
 		return this.request('POST', '/api/v1/patch/spool', body);
+	}
+
+	/** Undo a Shared Spool you host: its listens go back to being yours
+	 *  alone and unanswered offers are withdrawn. 409 once somebody kept a
+	 *  play from it. */
+	async undoSpool(uuid: string): Promise<{ saved: boolean }> {
+		return this.request('DELETE', `/api/v1/patch/spools/${encodeURIComponent(uuid)}`);
 	}
 
 	/** Every sitting you were in, newest first.
@@ -4271,11 +4536,11 @@ class TapedeckAPI {
 		return this.get(`/api/v1/sanitize/release-candidates?${q}`);
 	}
 	/** `release` is an MBID or a musicbrainz.org release link. */
-	async previewAlbumIds(artist: string, album: string, release: string): Promise<AlbumIdsPreview> {
-		return this.post('/api/v1/sanitize/album-ids/preview', { artist, album, release });
+	async previewAlbumIds(artist: string, album: string, release: string, pairs: TrackPair[] = []): Promise<AlbumIdsPreview> {
+		return this.post('/api/v1/sanitize/album-ids/preview', { artist, album, release, pairs });
 	}
-	async setAlbumIds(artist: string, album: string, release: string): Promise<IdsSet> {
-		return this.post('/api/v1/sanitize/album-ids', { artist, album, release });
+	async setAlbumIds(artist: string, album: string, release: string, pairs: TrackPair[] = []): Promise<IdsSet> {
+		return this.post('/api/v1/sanitize/album-ids', { artist, album, release, pairs });
 	}
 	async mbidEdits(): Promise<{ batches: MbidEditBatch[] }> {
 		return this.get('/api/v1/mbid-edits');
@@ -4495,6 +4760,8 @@ class TapedeckAPI {
 			 *  which label. All clearable. */
 			location?: string | null;
 			edition?: string | null;
+			/** A cassette's C-number in minutes. Cassettes only, 1–240. */
+			tape_minutes?: number | null;
 			country?: string | null;
 			label?: string | null;
 		}
@@ -4559,6 +4826,12 @@ class TapedeckAPI {
 		}
 	): Promise<PlayResult> {
 		return this.post(`/api/v1/physical/${id}/play`, body);
+	}
+	/** Save where a cassette's tape is: on pause, on cancel, on start over.
+	 *  One position per tape; the other side reads it mirrored. */
+	async parkTape(id: number, side: string, secs: number) {
+		return this.put<{ status: string; side: string; secs: number; side_secs: number }>(
+			`/api/v1/physical/${id}/tape`, { side, secs: Math.max(0, Math.round(secs)) });
 	}
 	async equipmentWear(id: number): Promise<{ hours: number; sides_played: number }> {
 		return this.get(`/api/v1/physical/equipment/${id}/wear`);
@@ -4842,6 +5115,24 @@ class TapedeckAPI {
 		return `/admin/logs/download${file ? `?file=${encodeURIComponent(file)}` : ''}`;
 	}
 	/** 409 while `TAPEDECK_ARTWORK_LOOKUPS=off` keeps them off on the server. */
+	/** Instance settings and where each came from (admin, session only). */
+	async getInstanceConfig(): Promise<InstanceConfigView> {
+		return this.get('/admin/config');
+	}
+	/** Save settings to tapedeck.kdl; `null` or `""` takes one out of the file. */
+	async saveInstanceConfig(values: Record<string, ConfigValue | null>): Promise<InstanceConfigView> {
+		return this.put('/admin/config', { values });
+	}
+	/** The settings in force as KDL, secrets redacted. */
+	async getRedactedConfig(): Promise<string> {
+		const res = await fetch(`${BASE}/admin/config/redacted`, { credentials: 'same-origin' });
+		if (!res.ok) throw await ApiError.from(res);
+		return res.text();
+	}
+	/** Carry tapedeck.toml and .env into tapedeck.kdl. */
+	async migrateConfig(): Promise<{ migration: ConfigMigration; config: InstanceConfigView }> {
+		return this.post('/admin/config/migrate');
+	}
 	async setArtworkLookups(enabled: boolean): Promise<ArtworkLookups> {
 		return this.put('/admin/ops/artwork-lookups', { enabled });
 	}
@@ -5096,6 +5387,19 @@ class TapedeckAPI {
 	// ── Album & artist pages ──
 	async getAlbum(id: number): Promise<AlbumView> { return this.get(`/api/v1/albums/${id}`); }
 	async getArtist(id: number): Promise<ArtistView> { return this.get(`/api/v1/artists/${id}`); }
+	/** Similar artists by genre (#160): yours first, then up to four "New to you". */
+	async getSimilarArtists(id: number, limit = 12): Promise<{ status: ArtistMapStatus; similar: SimilarArtist[]; exemplars_available: boolean }> {
+		return this.get(`/api/v1/artists/${id}/similar?limit=${limit}`);
+	}
+	/** The Artist Map, or with `center` and `hops` one artist's neighbourhood. */
+	async getArtistMap(q: { scope?: 'mine' | 'near' | 'all'; center?: string | null; hops?: 1 | 2; limit?: number } = {}): Promise<ArtistMapData> {
+		const p = new URLSearchParams();
+		if (q.scope) p.set('scope', q.scope);
+		if (q.center) p.set('center', q.center);
+		if (q.hops) p.set('hops', String(q.hops));
+		if (q.limit) p.set('limit', String(q.limit));
+		return this.get(`/api/v1/artist-map?${p}`);
+	}
 	async getArtistDossier(id: number): Promise<ArtistDossier> {
 		return this.get(`/api/v1/artists/${id}/dossier`);
 	}
@@ -5175,8 +5479,11 @@ class TapedeckAPI {
 	// ── Bulk chain reassignment (History) ──
 	/** Chain rules (#155): a player or service files new listens under a chain. */
 	/** Artist aliases and suggestions (#154). */
-	async artistAliases(): Promise<{ aliases: ArtistAlias[]; suggestions: AliasSuggestion[] }> {
-		return this.get('/api/v1/artist-aliases');
+	async artistAliases(
+		artist?: string
+	): Promise<{ aliases: ArtistAlias[]; suggestions: AliasSuggestion[] }> {
+		const q = artist ? `?${new URLSearchParams({ artist })}` : '';
+		return this.get(`/api/v1/artist-aliases${q}`);
 	}
 	async confirmArtistAlias(alias: string, canonical: string): Promise<{ moved: number }> {
 		return this.post('/api/v1/artist-aliases', { alias, canonical });
@@ -5276,6 +5583,17 @@ class TapedeckAPI {
 	}
 	async setLove(target: NoteTarget, loved: boolean): Promise<{ entity: Entity; loved: boolean }> {
 		return this.post('/api/v1/loves', { ...target, loved });
+	}
+	/** Tracks and albums marked "not for me" (#171), newest first. */
+	async getNotForMe(): Promise<{ items: NotForMe[] }> {
+		return this.get('/api/v1/not-for-me');
+	}
+	/** Mark a track or album "not for me", or take it back. Marking takes back a love. */
+	async setNotForMe(
+		target: NoteTarget,
+		notForMe: boolean
+	): Promise<{ entity_id: number; not_for_me: boolean; unloved: boolean }> {
+		return this.post('/api/v1/not-for-me', { ...target, not_for_me: notForMe });
 	}
 	async getEntity(id: number): Promise<{ entity: Entity; loved: boolean; note: Note | null }> {
 		return this.get(`/api/v1/entities/${id}`);

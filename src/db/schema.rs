@@ -391,6 +391,12 @@ impl Database {
                 -- constraint here would mean a rebuild to add a word. NULL is
                 -- the usual state and means nothing has been said.
                 status TEXT,
+                -- When it left for good (sold, returned, retired), unix
+                -- seconds; and when a loan ends, either way (on loan to us, or
+                -- lent out). Dates only, never a count: a piece that has left
+                -- keeps every listen and hour it ever had (#165).
+                left_at INTEGER,
+                due_back INTEGER,
                 -- Other names this box reports as, a JSON array of strings: a
                 -- phone's model number (XQ-DQ54), an app's own name for it. Filled
                 -- by answering the inbox, never guessed; a reporter matching one is
@@ -455,6 +461,66 @@ impl Database {
                 hour INTEGER NOT NULL,
                 seq INTEGER NOT NULL DEFAULT 1,
                 PRIMARY KEY (user_id, hour)
+            )",
+        )
+        .await?;
+        // Which version of the scoring rules each history was last scored by
+        // (`scoring::SCORING_VERSION`, #162). 0 asks for a re-score: a change
+        // of the owner's analog weights sets it.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS scoring_versions (
+                user_id INTEGER PRIMARY KEY,
+                version INTEGER NOT NULL,
+                updated_at INTEGER
+            )",
+        )
+        .await?;
+        // The Artist Map's cache (#160), per user because "in your history"
+        // differs per deck: where each artist sits, who is similar to whom,
+        // and what the last pass was computed from. Rebuilt whole by
+        // `artist_map::spawn_worker`; `source` leaves room for sonic
+        // similarity beside today's `genre`.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS artist_map_nodes (
+                user_id INTEGER NOT NULL,
+                artist_key TEXT NOT NULL,
+                name TEXT NOT NULL,
+                plays INTEGER NOT NULL,
+                x REAL NOT NULL,
+                y REAL NOT NULL,
+                genres TEXT NOT NULL,
+                PRIMARY KEY (user_id, artist_key)
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE INDEX IF NOT EXISTS idx_artist_map_nodes_plays
+                 ON artist_map_nodes(user_id, plays)",
+        )
+        .await?;
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS artist_similar (
+                user_id INTEGER NOT NULL,
+                artist_key TEXT NOT NULL,
+                other_key TEXT NOT NULL,
+                other_name TEXT NOT NULL,
+                in_history BOOLEAN NOT NULL,
+                score REAL NOT NULL,
+                shared TEXT NOT NULL,
+                x REAL NOT NULL,
+                y REAL NOT NULL,
+                source TEXT NOT NULL DEFAULT 'genre',
+                PRIMARY KEY (user_id, artist_key, other_key)
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS artist_map_state (
+                user_id INTEGER PRIMARY KEY,
+                fingerprint TEXT NOT NULL,
+                computed_at INTEGER NOT NULL,
+                artists INTEGER NOT NULL,
+                placed INTEGER NOT NULL
             )",
         )
         .await?;
@@ -561,6 +627,9 @@ impl Database {
                 delivery_codec TEXT, delivery_bitrate INTEGER,
                 delivery_sample_rate INTEGER, delivery_bit_depth INTEGER,
                 is_transcoded BOOLEAN, transcode_reason TEXT, quality_score REAL,
+                -- What kind of listen this is (#162), which decides how it is
+                -- scored: digital, video, cd, sacd, vinyl, cassette, live.
+                medium TEXT NOT NULL DEFAULT 'digital',
                 device_id INTEGER REFERENCES devices(id),
                 chain_id INTEGER REFERENCES signal_chains(id),
                 -- Where the listen came from, recorded at ingest so a play that
@@ -719,6 +788,12 @@ impl Database {
                 -- see `park_tape` for why a record deliberately has no memory.
                 parked_side TEXT,
                 parked_secs INTEGER,
+                -- The cassette's length as its C-number says: C60 is 60
+                -- minutes, 30 a side. One strip of tape carries both sides, so
+                -- this is what mirrors a position from one side to the other
+                -- and lets the silence after a short side count. Null means
+                -- unknown, and the longer side's running time stands in.
+                tape_minutes INTEGER,
                 -- Where it lives: a room, a shelf, the car. Free text,
                 -- because a shelf of three hundred records is only useful if
                 -- you can find the one you want on it.

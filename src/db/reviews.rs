@@ -71,6 +71,27 @@ pub struct TrackPlan {
     pub current_recording: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_release: Option<String>,
+    /// The recording was picked by hand (#174), not matched by title.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub paired: bool,
+}
+
+/// Titles a person paired with a release track by hand, in Fix IDs (#174):
+/// `(title, recording)`. A pairing wins over the title match; every
+/// recording has to be on the release, which the handler checks.
+pub type HandPairs = [(String, String)];
+
+/// The recording `title` gets from `release`: a hand pairing first, then the
+/// title match. `true` when it was the hand.
+fn pick<'a>(
+    title: &str,
+    release: &'a ReleaseTracks,
+    pairs: &'a HandPairs,
+) -> Option<(&'a str, bool)> {
+    if let Some((_, rec)) = pairs.iter().find(|(t, _)| key(t) == key(title)) {
+        return Some((rec.as_str(), true));
+    }
+    credits::track_for(title, release).map(|r| (r, false))
 }
 
 /// `(id, kind, artist, album, title, candidates JSON)` — a review row.
@@ -270,6 +291,7 @@ impl Database {
         artist: &str,
         album: &str,
         release: &ReleaseTracks,
+        pairs: &HandPairs,
     ) -> Result<Vec<TrackPlan>, sqlx::Error> {
         let mut conn = self.pool.acquire().await?;
         let rows = self.album_listens(&mut conn, user_id, artist, album, false).await?;
@@ -279,8 +301,10 @@ impl Database {
                 p.plays += 1;
                 continue;
             }
+            let picked = pick(&title, release, pairs);
             by_title.push(TrackPlan {
-                recording: credits::track_for(&title, release).map(str::to_string),
+                recording: picked.map(|(r, _)| r.to_string()),
+                paired: picked.is_some_and(|(_, hand)| hand),
                 title,
                 plays: 1,
                 current_recording: rec.filter(|s| !s.trim().is_empty()),
@@ -295,7 +319,9 @@ impl Database {
     /// listen whose title is on the release gets its release, release group
     /// and recording, **replacing** what it had (this is a person correcting
     /// it), and goes to the credit pass as `album-matched`; a title that is
-    /// not on the release is left exactly as it was. Journaled as one batch.
+    /// not on the release is left exactly as it was, unless a person paired it
+    /// with one of the release's tracks by hand (`pairs`, #174). Journaled as
+    /// one batch, so a pairing is undone like any Fix IDs.
     /// `only_review`: just the listens a review parked. Returns
     /// `(batch, set, left)`.
     pub async fn set_album_ids(
@@ -306,13 +332,14 @@ impl Database {
         release: &ReleaseTracks,
         label: &str,
         only_review: bool,
+        pairs: &HandPairs,
     ) -> Result<(String, u64, u64), sqlx::Error> {
         let batch = mbid_edits::new_batch();
         let mut tx = crate::db::begin_write(&self.pool).await?;
         let rows = self.album_listens(&mut tx, user_id, artist, album, only_review).await?;
         let (mut set, mut left) = (0u64, 0u64);
         for (id, title, rec, rel) in rows {
-            let Some(recording) = credits::track_for(&title, release) else {
+            let Some((recording, _)) = pick(&title, release, pairs) else {
                 if only_review {
                     // Parked for the review, not on the release picked: a miss.
                     sqlx::query(&crate::sql!(

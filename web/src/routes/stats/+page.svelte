@@ -16,6 +16,10 @@
 	import AlbumSpread from '#lib/components/charts/AlbumSpread.svelte';
 	import CompositionChart from '#lib/components/charts/CompositionChart.svelte';
 	import AnchorSongs from '#lib/components/charts/AnchorSongs.svelte';
+	import StatsTrends from '#lib/components/stats/StatsTrends.svelte';
+	import StatsGenres from '#lib/components/stats/StatsGenres.svelte';
+	import StatsDrill from '#lib/components/stats/StatsDrill.svelte';
+	import type { StatsCompare, WindowTotals } from '#lib/api.js';
 
 	const ranges: { v: StatsRange; label: string }[] = [
 		{ v: 'week', label: 'Week' },
@@ -72,6 +76,86 @@
 	};
 	const rangeLabel = (r: StatsRange) => RANGE_WORD[r] ?? 'range';
 
+	// ── #173: against the period before, lengths, peak hour, drill-downs ──
+
+	/** The equal stretch just before the range, as the change badges name it. */
+	const BEFORE_WORD: Record<StatsRange, string> = {
+		week: 'the 7 days before',
+		month: 'the 30 days before',
+		last30: 'the 30 days before',
+		year: 'the year before',
+		all: ''
+	};
+	const WHEN_WORD: Record<StatsRange, string> = {
+		week: 'in the last 7 days',
+		month: 'in the last 30 days',
+		last30: 'in the last 30 days',
+		year: 'in the last year',
+		all: 'in your whole history'
+	};
+	/** Read beside the stats, never blocking them: an optional part of the page. */
+	let compare: StatsCompare | null = null;
+	function loadCompare(r: StatsRange) {
+		// Cleared first, so a badge never shows the last range's change.
+		compare = null;
+		api.getStatsCompare(r)
+			.then((c) => { if (r === range) compare = c; })
+			.catch((e) => { if (r === range) compare = null; console.warn('compare', e); });
+	}
+	/** The change against the period before, from the comparison's own pair of
+	 *  counts (one definition, one moment), or null when there is none.
+	 *  Reactive, not a function declaration, for the reason `chartsHref` gives:
+	 *  the markup would otherwise never see `compare` arrive. */
+	$: delta = (k: keyof WindowTotals): { text: string; up: boolean | null } | null => {
+		const prev = compare?.previous;
+		if (!compare || !prev) return null;
+		const cur = compare.current[k];
+		const was = prev[k];
+		if (!was) return cur ? { text: 'new', up: true } : null;
+		const pct = Math.round(((cur - was) / was) * 100);
+		return { text: `${pct > 0 ? '+' : ''}${pct}%`, up: pct === 0 ? null : pct > 0 };
+	};
+	$: dHours = delta('hours');
+	const CARD_KEY: Record<string, keyof WindowTotals> = {
+		'Total Plays': 'plays',
+		Artists: 'artists',
+		Albums: 'albums',
+		Tracks: 'tracks'
+	};
+
+	/** The hour plays most often fall in, in your own timezone (the heatmap is
+	 *  already local). Null on an empty range. */
+	$: peakHour = (() => {
+		if (!stats) return null;
+		const byHour = Array.from({ length: 24 }, (_, h) => stats!.heatmap.reduce((n, row) => n + (row[h] ?? 0), 0));
+		const best = Math.max(...byHour);
+		return best > 0 ? { hour: byHour.indexOf(best), plays: best } : null;
+	})();
+	const hourLabel = (h: number) =>
+		new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' });
+	function lengthLabel(secs: number): string {
+		const h = Math.floor(secs / 3600);
+		const m = Math.floor((secs % 3600) / 60);
+		const s = secs % 60;
+		return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+	}
+	function openLength(t: { title: string; artist: string; album?: string | null; album_artist?: string | null }) {
+		if (t.album) openAlbum(t.album_artist ?? t.artist, t.album);
+		else openArtist(t.artist);
+	}
+
+	/** The top artist or album opened in place, for the range shown. */
+	let drill: { kind: 'artist'; name: string } | { kind: 'album'; name: string; artist: string } | null = null;
+	let drillEl: HTMLElement;
+	async function openDrill(d: NonNullable<typeof drill>) {
+		const same = drill && drill.kind === d.kind && drill.name === d.name;
+		drill = same ? null : d;
+		if (!same) {
+			await Promise.resolve();
+			drillEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+		}
+	}
+
 	/** Share of *everything played*, so the two counts share a population —
 	 *  `plays` already excludes skips, hence the sum in the denominator. */
 	const skipShare = (skips: number, plays: number) =>
@@ -98,7 +182,10 @@
 		({
 			DSD: 'linear-gradient(90deg,#c67139,#e07a55)',
 			Lossless: 'linear-gradient(90deg,#7a8a5e,#aebf92)',
-			Lossy: 'linear-gradient(90deg,#8a8172,#b3a487)'
+			Lossy: 'linear-gradient(90deg,#8a8172,#b3a487)',
+			// A medium, not a quality (#162): a record or a tape, and a concert.
+			Analog: 'linear-gradient(90deg,var(--td-accent-2),var(--td-accent))',
+			Concert: 'linear-gradient(90deg,var(--td-accent),var(--td-accent-hi))'
 		})[tier] ?? 'linear-gradient(90deg,#645c50,#9a8f7d)';
 
 	/** The eight graphs. Fetched beside the stats, not with them: they are a
@@ -135,6 +222,7 @@
 		loading = true;
 		if (graphsFor !== range) loadGraphs(range);
 		loadComposition(range);
+		loadCompare(range);
 		try {
 			[stats, persona] = await Promise.all([
 				api.getRangedStats(range, metric),
@@ -256,9 +344,13 @@
 	     with the viewport instead. -->
 	<div class="statgrid">
 		{#each [['Total Plays', t.plays], ['Artists', t.artists], ['Albums', t.albums], ['Tracks', t.tracks]] as [label, val]}
+			{@const d = delta(CARD_KEY[label])}
 			<div class="panel stat">
 				<div class="stat-k">{label}</div>
 				<div class="h-display stat-v">{val}</div>
+				{#if d}
+					<div class="delta" class:up={d.up === true} class:down={d.up === false}>{d.text} <span>vs {BEFORE_WORD[range]}</span></div>
+				{/if}
 			</div>
 		{/each}
 	</div>
@@ -266,6 +358,9 @@
 		<div class="panel stat">
 			<div class="stat-k">Hours</div>
 			<div class="h-display stat-v">{t.hours}</div>
+			{#if dHours}
+				<div class="delta" class:up={dHours.up === true} class:down={dHours.up === false}>{dHours.text} <span>vs {BEFORE_WORD[range]}</span></div>
+			{/if}
 			<div class="fid-sub">
 				{#if t.duration_known < t.plays}
 					from the {t.duration_known.toLocaleString()} of {t.plays.toLocaleString()} listens with a known running time — so a floor, not a total
@@ -287,11 +382,16 @@
 		     — precisely the misreading the fidelity cards were fixed for. It
 		     shows the same em dash they do. -->
 		<div class="panel stat">
-			<div class="stat-k">Avg Quality</div>
+			<!-- Delivery since #162: how faithfully the bits reached you, where
+			     100 is transparent (a CD rip and a 24/192 file alike). How a
+			     record was mastered isn't measured yet, so it isn't in here. -->
+			<div class="stat-k">Avg Delivery</div>
 			{#if t.quality_known}
 				<div class="h-display stat-v">{t.avg_quality}<span style="font-size:16px;color:var(--td-muted-2);">/100</span></div>
 				<div class="fid-sub">
-					across {t.quality_known.toLocaleString()} of {t.plays.toLocaleString()} listens — the ones whose source reported a format
+					across {t.quality_known.toLocaleString()} of {t.plays.toLocaleString()} listens. 100 is
+					transparent, lossless at any resolution; Bluetooth and transcodes count as the
+					weakest link
 				</div>
 			{:else}
 				<div class="h-display stat-v" style="color:var(--td-muted-2);">—</div>
@@ -371,6 +471,46 @@
 		</a>
 	</div>
 
+	<!-- #173: four more headline figures. Peak hour and top genre come from
+	     what this page already read; the lengths from the comparison. -->
+	<div class="statgrid" style="margin-bottom:28px;">
+		<div class="panel stat">
+			<div class="stat-k">Peak Hour</div>
+			{#if peakHour}
+				<div class="h-display stat-v" style="font-size:26px;">{hourLabel(peakHour.hour)}</div>
+				<div class="fid-sub">{peakHour.plays.toLocaleString()} plays in that hour across the {rangeLabel(range)}, in your timezone</div>
+			{:else}
+				<div class="h-display stat-v" style="color:var(--td-muted-2);">—</div>
+				<div class="fid-sub">nothing played in this range</div>
+			{/if}
+		</div>
+		<div class="panel stat">
+			<div class="stat-k">Top Genre</div>
+			{#if stats.genres.length}
+				<div class="h-display stat-v clip2" style="font-size:{stats.genres[0].name.length > 12 ? 20 : 26}px;line-height:1.15;" title={stats.genres[0].name}>{stats.genres[0].name}</div>
+				<div class="fid-sub">{stats.genres[0].pct}% of genre tags on what you played</div>
+			{:else}
+				<div class="h-display stat-v" style="color:var(--td-muted-2);">—</div>
+				<div class="fid-sub">genres fill in as listens are enriched</div>
+			{/if}
+		</div>
+		{#each [{ k: 'Longest Track', v: compare?.longest, none: 'no listen here reported a length' }, { k: 'Shortest Track', v: compare?.shortest, none: 'nothing of 30 seconds or more with a known length' }] as L}
+			{#if L.v}
+				<button class="panel stat linkcard lenbtn" on:click={() => L.v && openLength(L.v)} title={`Open ${L.v.album ?? L.v.artist}`}>
+					<div class="stat-k">{L.k}</div>
+					<div class="h-display stat-v" style="font-size:26px;">{lengthLabel(L.v.seconds)}</div>
+					<div class="fid-sub clip2">{L.v.title} — {L.v.artist}{L.k === 'Shortest Track' ? ' · 30 s and up' : ''}</div>
+				</button>
+			{:else}
+				<div class="panel stat">
+					<div class="stat-k">{L.k}</div>
+					<div class="h-display stat-v" style="color:var(--td-muted-2);">—</div>
+					<div class="fid-sub">{compare ? L.none : 'reading…'}</div>
+				</div>
+			{/if}
+		{/each}
+	</div>
+
 	<!-- Top artists / albums / tracks.
 	     Side by side, as the redesign has them: three stacked full-width panels
 	     of six bars each was a lot of vertical space for very little. `auto-fit`
@@ -387,7 +527,8 @@
 				<div class="top-list">
 					{#each stats.top_artists.slice(0, COLLAPSED) as a, i}
 						{@const v = metric === 'plays' ? a.plays : a.hours}
-						<button class="rank-row" on:click={() => openArtist(a.name)} title={`Open ${a.name}`}>
+						<button class="rank-row" class:picked={drill?.kind === 'artist' && drill.name === a.name}
+							on:click={() => openDrill({ kind: 'artist', name: a.name })} title={`Tracks by ${a.name} ${WHEN_WORD[range]}`}>
 							<span class="rank-n">{i + 1}</span>
 							<CoverArt url={a.image_url} seed={a.name} size={30} radius={999} />
 							<div style="flex:1;min-width:0;">
@@ -413,7 +554,8 @@
 				<div class="top-list">
 					{#each stats.top_albums.slice(0, COLLAPSED) as al, i}
 						{@const v = metric === 'plays' ? al.plays : al.hours}
-						<button class="rank-row block" on:click={() => openAlbum(al.artist, al.name)} title={`Open ${al.name}`}>
+						<button class="rank-row block" class:picked={drill?.kind === 'album' && drill.name === al.name && drill.artist === al.artist}
+							on:click={() => openDrill({ kind: 'album', name: al.name, artist: al.artist })} title={`Tracks from ${al.name} ${WHEN_WORD[range]}`}>
 							<div class="rank-line">
 								<span class="rank-label"><span class="rank-n inline">{i + 1}</span><span class="rank-name">{al.name}</span><span class="rank-sub"> — {al.artist}</span></span>
 								<span class="rank-val">{v}{unit}</span>
@@ -449,6 +591,57 @@
 				</div>
 			{:else}
 				<p style="color:var(--td-muted);font-size:14px;margin:0;">No plays in this range yet.</p>
+			{/if}
+		</div>
+	</div>
+
+	<!-- #173: a top artist or album opened in place, for this range. -->
+	<div bind:this={drillEl}>
+		{#if drill}
+			<StatsDrill {range} of={drill} when={WHEN_WORD[range]} on:close={() => (drill = null)} />
+		{/if}
+	</div>
+
+	<!-- #173: rising and falling, against the equal period before. All time
+	     has nothing before it, so it has no trends. -->
+	{#if range !== 'all' && compare && compare.previous}
+		<h3 class="h-display" style="font-size:19px;margin:0 0 12px;">Trends</h3>
+		<div style="margin-bottom:24px;">
+			<StatsTrends rising={compare.rising} falling={compare.falling} before={BEFORE_WORD[range]} />
+		</div>
+	{/if}
+
+	<!-- Moved up from the foot of the page (#173): genres are what people
+	     come looking for after the top lists. -->
+	<!-- Genres and Languages, side by side. Both are short lists of labelled
+	     percentage bars — at full width each bar was a metre of empty panel with
+	     a word at one end. `auto-fit` drops them back to one column under the
+	     same breakpoint the top lists use. -->
+	<div class="breakdowns">
+		<div>
+			<h3 class="h-display" style="font-size:19px;margin:0 0 12px;">Genres</h3>
+			<StatsGenres {range} />
+		</div>
+
+		<div>
+			<h3 class="h-display" style="font-size:19px;margin:0 0 12px;">Languages</h3>
+			{#if stats.languages.length}
+				<div class="panel" style="border-radius:22px;padding:22px;">
+					{#each stats.languages as l}
+						<div style="margin-bottom:12px;">
+							<div style="display:flex;justify-content:space-between;gap:10px;font-size:13px;margin-bottom:5px;"><span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{l.name}</span><span style="color:var(--td-muted-2);flex:none;">{l.pct}%</span></div>
+							<div style="height:10px;border-radius:999px;background:var(--td-track);overflow:hidden;"><div style="width:{l.pct}%;height:100%;background:linear-gradient(90deg,#7a8a5e,#aebf92);border-radius:999px;"></div></div>
+						</div>
+					{/each}
+					<p style="color:var(--td-muted-3);font-size:12px;margin:4px 0 0;">
+						One language per listen, so unlike genres these really are shares of
+						plays. Non-Latin scripts are certain; a Latin-script title is looked up
+						as a work in MusicBrainz and defaults to English when nothing says
+						otherwise.
+					</p>
+				</div>
+			{:else}
+				<p style="color:var(--td-muted-3);font-size:12.5px;margin:0;">Language breakdown fills in as listens are classified (Settings → run enrichment).</p>
 			{/if}
 		</div>
 	</div>
@@ -650,53 +843,6 @@
 		</div>
 	{/if}
 
-	<!-- Genres and Languages, side by side. Both are short lists of labelled
-	     percentage bars — at full width each bar was a metre of empty panel with
-	     a word at one end. `auto-fit` drops them back to one column under the
-	     same breakpoint the top lists use. -->
-	<div class="breakdowns">
-		<div>
-			<h3 class="h-display" style="font-size:19px;margin:24px 0 12px;">Genres</h3>
-			{#if stats.genres.length}
-				<div class="panel" style="border-radius:22px;padding:22px;">
-					{#each stats.genres as g}
-						<div style="margin-bottom:12px;">
-							<div style="display:flex;justify-content:space-between;gap:10px;font-size:13px;margin-bottom:5px;"><span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{g.name}</span><span style="color:var(--td-muted-2);flex:none;">{g.pct}%</span></div>
-							<div style="height:10px;border-radius:999px;background:var(--td-track);overflow:hidden;"><div style="width:{g.pct}%;height:100%;background:linear-gradient(90deg,var(--td-accent-2),var(--td-accent));border-radius:999px;"></div></div>
-						</div>
-					{/each}
-					<p style="color:var(--td-muted-3);font-size:12px;margin:4px 0 0;">
-						A track usually carries several tags, so these are shares of tag mentions
-						rather than of listens — they add up to 100% across tags, not across plays.
-					</p>
-				</div>
-			{:else}
-				<p style="color:var(--td-muted-3);font-size:12.5px;margin:0;">Genres fill in as listens are enriched from MusicBrainz.</p>
-			{/if}
-		</div>
-
-		<div>
-			<h3 class="h-display" style="font-size:19px;margin:24px 0 12px;">Languages</h3>
-			{#if stats.languages.length}
-				<div class="panel" style="border-radius:22px;padding:22px;">
-					{#each stats.languages as l}
-						<div style="margin-bottom:12px;">
-							<div style="display:flex;justify-content:space-between;gap:10px;font-size:13px;margin-bottom:5px;"><span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{l.name}</span><span style="color:var(--td-muted-2);flex:none;">{l.pct}%</span></div>
-							<div style="height:10px;border-radius:999px;background:var(--td-track);overflow:hidden;"><div style="width:{l.pct}%;height:100%;background:linear-gradient(90deg,#7a8a5e,#aebf92);border-radius:999px;"></div></div>
-						</div>
-					{/each}
-					<p style="color:var(--td-muted-3);font-size:12px;margin:4px 0 0;">
-						One language per listen, so unlike genres these really are shares of
-						plays. Non-Latin scripts are certain; a Latin-script title is looked up
-						as a work in MusicBrainz and defaults to English when nothing says
-						otherwise.
-					</p>
-				</div>
-			{:else}
-				<p style="color:var(--td-muted-3);font-size:12.5px;margin:0;">Language breakdown fills in as listens are classified (Settings → run enrichment).</p>
-			{/if}
-		</div>
-	</div>
 {/if}
 
 <style>
@@ -762,6 +908,14 @@
 	.g-two > div { display: flex; flex-direction: column; min-width: 0; }
 	@media (max-width: 900px) { .g-two { grid-template-columns: 1fr; } }
 
+	/* #173 */
+	.delta { font-size: 12px; font-weight: 600; margin-top: 6px; color: var(--td-muted-2); }
+	.delta span { font-weight: 400; color: var(--td-muted-3); }
+	.delta.up { color: var(--td-good-fg); }
+	.delta.down { color: var(--td-bad-fg); }
+	.clip2 { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+	.lenbtn { text-align: left; font: inherit; color: inherit; cursor: pointer; width: 100%; }
+	.rank-row.picked { background: var(--td-track); }
 	.breakdowns {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));

@@ -4,6 +4,7 @@ mod jellyfin;
 pub mod mediabrowser;
 mod navidrome;
 pub mod plex;
+pub mod plex_video;
 pub mod roon;
 
 use crate::models::Play;

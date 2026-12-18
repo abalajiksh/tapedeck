@@ -198,14 +198,23 @@ pub(crate) fn track_for<'a>(
     // Still one title to one track: a decorated title that two tracks share
     // after stripping ("Song" and "Song (Live)") takes neither.
     let want = crate::matcher::key(&crate::matcher::strip_decorations(title).0);
-    let mut found = release
-        .tracks
-        .iter()
-        .filter(|t| crate::matcher::key(&crate::matcher::strip_decorations(&t.title).0) == want);
-    match (found.next(), found.next()) {
-        (Some(t), None) => Some(t.recording.as_str()),
-        _ => None,
+    let unique = |want: &str| {
+        let mut found = release.tracks.iter().filter(|t| {
+            crate::matcher::key(&crate::matcher::strip_decorations(&t.title).0) == want
+        });
+        match (found.next(), found.next()) {
+            (Some(t), None) => Some(t.recording.as_str()),
+            _ => None,
+        }
+    };
+    if let Some(r) = unique(&want) {
+        return Some(r);
     }
+    // Last, an unquoted "(From X)" where X is this release (#174): a
+    // soundtrack's tracks are titled bare on MusicBrainz and sent with the
+    // film's name by streaming services.
+    let bare = crate::matcher::strip_from_release(title, &release.info.title)?;
+    unique(&crate::matcher::key(&crate::matcher::strip_decorations(&bare).0))
 }
 
 /// How many of `titles` are on `release` — how the lookup picks an edition.
@@ -1079,6 +1088,34 @@ mod tests {
             "only a featuring credit is set aside"
         );
         assert_eq!(track_for("Song 2 You", &release), None);
+
+        // #174: the exact listen from the issue, quoted, and the unquoted
+        // form, which counts only when it names the release.
+        let doomsday = ReleaseTracks {
+            id: "avengers".into(),
+            info: crate::musicbrainz::ReleaseInfo {
+                title: "Avengers: Doomsday (Original Motion Picture Soundtrack)".into(),
+                ..Default::default()
+            },
+            tracks: vec![
+                ReleaseTrack { title: "The End of the World".into(), recording: "r-end".into() },
+                ReleaseTrack { title: "From the Inside".into(), recording: "r-inside".into() },
+            ],
+        };
+        assert_eq!(
+            track_for("The End Of The World (From “Avengers: Doomsday”)", &doomsday),
+            Some("r-end")
+        );
+        assert_eq!(
+            track_for("The End Of The World (From Avengers: Doomsday)", &doomsday),
+            Some("r-end")
+        );
+        assert_eq!(
+            track_for("The End Of The World (From Thunderbolts)", &doomsday),
+            None,
+            "an unquoted (From X) on another film is a title"
+        );
+        assert_eq!(track_for("From the Inside", &doomsday), Some("r-inside"));
         assert_eq!(
             strip_featuring("Victorious: Music From The Hit TV Show (feat. Victoria Justice)"),
             "Victorious: Music From The Hit TV Show"

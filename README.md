@@ -93,9 +93,16 @@ custom ListenBrainz server with URL `http://<host>:8080` and your token.
 
 ## Configuration
 
-Almost everything is set in the UI. Files hold only infrastructure: copy
-`.env.example` to `.env` (or use `tapedeck.toml`; environment variables win).
-These are the ones you're likely to touch:
+Almost everything is set in the UI. Instance settings live in `tapedeck.kdl`
+beside the binary: `tapedeck init-config` writes a commented one with a fresh
+credential key, and an admin can change most of them under **Settings →
+Operations → Configuration**, which saves back to the file and keeps its comments.
+Environment variables still win over the file, which is how containers set them.
+`tapedeck.toml` and a `.env` file are still read, but deprecated: they stop being
+read in the release that turns on federation. Convert them in Settings, or with
+`tapedeck config migrate`.
+
+The variables you're likely to touch (each has a `tapedeck.kdl` setting too):
 
 | Variable | What it's for |
 |---|---|
@@ -103,13 +110,14 @@ These are the ones you're likely to touch:
 | `PUBLIC_URL`, `TRUST_PROXY` | Set both behind an HTTPS reverse proxy. |
 | `TAPEDECK_TRUSTED_PROXY_HOPS` | With `TRUST_PROXY`: how many proxies are in front (default 1). Set 2 for two that both append to `X-Forwarded-For`. |
 | `TAPEDECK_SOURCE_NETWORKS` | Private networks a member's media server may live on, e.g. `192.168.1.0/24`. |
-| `LASTFM_API_KEY`, `LASTFM_API_SECRET` | A Last.fm application of your own. Since December 2026 Last.fm refuses reads with the built-in key (error 33), so the Last.fm import, pulling loves and Last.fm descriptions need one; scrobbling works either way. |
+| `LASTFM_API_KEY`, `LASTFM_API_SECRET` | A Last.fm application of your own (or set it in Settings → Operations). Since December 2026 Last.fm refuses reads with the built-in key (error 33), so the Last.fm import, pulling loves and Last.fm descriptions need one; scrobbling works either way. |
 | `TAPEDECK_ARTWORK_LOOKUPS` | `off` stops every lookup for covers and portraits (Deezer, Cover Art Archive, media servers). Admins can also switch them in Settings → Operations. |
 | `DATABASE_URL` | SQLite file (default) or a Postgres URL for a Postgres build. |
 | `PORT`, `HOST` | Default `8080` on `0.0.0.0`. |
 
-Every setting is documented in `.env.example`. Stored credentials are encrypted
-with a key kept outside the database (`tapedeck.key`, or `TAPEDECK_SECRET_KEY`).
+Every setting is documented in `tapedeck.kdl.example`. Stored credentials are
+encrypted with a key kept outside the database (`secret-key` in `tapedeck.kdl`,
+`tapedeck.key`, or `TAPEDECK_SECRET_KEY`).
 Back it up, but not in the same place as your database backups.
 
 ## How it's built

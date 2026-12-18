@@ -47,7 +47,7 @@ fn err(code: StatusCode, msg: impl Into<String>) -> axum::response::Response {
 
 /// A target `resolve_target` could not use. An entity or listen that does not
 /// exist (for you) is a 404; anything else is the request's shape, a 400.
-fn target_refused(msg: String) -> axum::response::Response {
+pub(super) fn target_refused(msg: String) -> axum::response::Response {
     let code = if msg == "No such entity" || msg == "No such listen" {
         StatusCode::NOT_FOUND
     } else {
@@ -113,7 +113,7 @@ fn entity_kind(raw: &str) -> Option<&'static str> {
 /// Turn a spec into a concrete target, creating the entity if that's what was
 /// asked for. Returns a message rather than an id when the spec doesn't name
 /// anything resolvable.
-async fn resolve_target(
+pub(super) async fn resolve_target(
     db: &Database,
     user_id: i64,
     spec: &TargetSpec,
@@ -630,7 +630,7 @@ fn entity_title(e: &EntityRow) -> String {
 
 /// Markdown → HTML with every shortcode resolved against this user's entities
 /// and listening history.
-async fn render(
+pub(super) async fn render(
     db: &Database,
     lyrics: Option<&crate::lyrics::LyricsClient>,
     user_id: i64,

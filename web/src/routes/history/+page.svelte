@@ -214,6 +214,12 @@
 	$: selectedCount = selected.size;
 
 	function toggleSelect(s: Scrobble) {
+		// Every matching listen is ticked while "all matching" stands; unticking
+		// one goes back to ticked rows, this page's all ticked but that one (#173).
+		if (allMatching) {
+			allMatching = false;
+			selected = new Set(scrobbles.map((r) => r.id));
+		}
 		if (selected.has(s.id)) selected.delete(s.id);
 		else selected.add(s.id);
 		selected = selected; // trigger reactivity
@@ -706,11 +712,6 @@
 				{#if fClient && !facets?.submission_client.some((f) => f.value === fClient)}<option value={fClient}>{fClient}</option>{/if}
 			</select>
 		</label>
-		<label>Per page
-			<select class="input" value={String(PAGE)} on:change={(e) => setPer(Number(e.currentTarget.value))}>
-				{#each PER_PAGE as n}<option value={String(n)}>{n}</option>{/each}
-			</select>
-		</label>
 		{#if moreCount}<button class="btn btn-ghost" style="font-size:12.5px;" on:click={clearMore}>Clear these</button>{/if}
 		<span class="matched">{total.toLocaleString()} listen{total === 1 ? '' : 's'} match</span>
 	</div>
@@ -772,10 +773,10 @@
 			placeholder="Kim, and whoever else was there"
 			on:keydown={(e) => e.key === 'Enter' && applyBulkCompany()}
 		/>
-		<button class="btn btn-primary" on:click={() => applyBulkCompany()} disabled={!selectedCount || saving || !bulkCompany.trim()}>
+		<button class="btn btn-primary" on:click={() => applyBulkCompany()} disabled={!selectedCount || allMatching || saving || !bulkCompany.trim()} title={allMatching ? 'Works on ticked listens: choose Just the ticked ones' : undefined}>
 			Mark
 		</button>
-		<button class="btn btn-secondary" on:click={() => applyBulkCompany(true)} disabled={!selectedCount || saving}>
+		<button class="btn btn-secondary" on:click={() => applyBulkCompany(true)} disabled={!selectedCount || allMatching || saving} title={allMatching ? 'Works on ticked listens: choose Just the ticked ones' : undefined}>
 			Unmark
 		</button>
 		<div style="flex-basis:100%;height:0;"></div>
@@ -792,7 +793,7 @@
 			aria-label="How far to move them"
 			on:keydown={(e) => e.key === 'Enter' && applyShift()}
 		/>
-		<button class="btn btn-primary" on:click={applyShift} disabled={!selectedCount || saving || !shiftSecs}>
+		<button class="btn btn-primary" on:click={applyShift} disabled={!selectedCount || allMatching || saving || !shiftSecs} title={allMatching ? 'Works on ticked listens: choose Just the ticked ones' : undefined}>
 			Move
 		</button>
 		{#if timeNotice}
@@ -850,12 +851,12 @@
 		</div>
 		<div class="panel" style="border-radius:22px;overflow:hidden;">
 			{#each g.items as s (s.id)}
-				<ScrobbleRow scrobble={s} chains={chainsById} showMenu selectable={selectMode} selected={selected.has(s.id)}
+				<ScrobbleRow scrobble={s} chains={chainsById} showMenu selectable={selectMode} selected={allMatching || selected.has(s.id)}
 					on:menu={(e) => openMenu(e.detail)} on:toggle={(e) => toggleSelect(e.detail)} />
 			{/each}
 		</div>
 	{/each}
-	<Pager {page} size={PAGE} {total} busy={loading} on:go={(e) => goPage(e.detail)} />
+	<Pager {page} size={PAGE} {total} sizes={PER_PAGE} busy={loading} on:go={(e) => goPage(e.detail)} on:size={(e) => setPer(e.detail)} />
 {:else if loading}
 	<div style="display:flex;justify-content:center;padding:60px;"><div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
 {:else if filter || moreCount}

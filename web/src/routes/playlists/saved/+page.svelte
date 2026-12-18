@@ -149,6 +149,8 @@
 								</button>
 							{/each}
 						{/if}
+						<!-- Played this list through two chains? Lay them side by side (#166). -->
+						<a class="btn btn-ghost" href="/chains/compare?playlist={p.id}" title="The tracks of this playlist, compared on two chains">Compare chains</a>
 						<button class="del" on:click={() => remove(p)}>Delete</button>
 					</div>
 				</div>

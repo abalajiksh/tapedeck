@@ -1,6 +1,8 @@
+mod ab;
 mod admin;
 pub mod amai;
 mod artist_aliases;
+pub mod artist_map;
 pub(crate) mod artwork;
 pub mod auth;
 pub mod chains;
@@ -15,6 +17,7 @@ pub mod forwarded;
 pub mod import;
 pub mod ingest;
 pub mod insights;
+pub mod instance_config;
 mod lb_api;
 pub mod library;
 mod loves_pull;
@@ -39,6 +42,7 @@ pub mod ratelimit;
 mod ratings;
 pub mod rediscovery;
 mod rejections;
+mod stats_detail;
 /// Every JSON request body is read through this, not axum's `Json` (#114).
 pub(crate) use rejections::{speaks_oauth, JsonObject};
 pub mod report_image;
@@ -175,6 +179,9 @@ pub struct AppState {
     /// is telling an admin to go and find it over SSH, which is the situation
     /// that panel exists to end.
     pub log_dir: String,
+    /// Where the settings files are, and each setting's value at start, for
+    /// Settings → Operations → Configuration (#142).
+    pub instance_config: Arc<instance_config::InstanceConfig>,
     /// The station list and every running radio tuner. Tuners live here and
     /// nowhere else, like now-playing: a restart ends them.
     pub radio: crate::radio::Radio,
@@ -216,16 +223,20 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         amai::Api::openapi(),
         crate_shelf::Api::openapi(),
         ops::Api::openapi(),
+        instance_config::Api::openapi(),
         artist_aliases::Api::openapi(),
         deck::Api::openapi(),
         delete_last::Api::openapi(),
         feedback::Api::openapi(),
+        stats_detail::Api::openapi(),
+        ab::Api::openapi(),
         matching::Api::openapi(),
         sources::Api::openapi(),
         connections::Api::openapi(),
         import::Api::openapi(),
         playlists::Api::openapi(),
         everynoise::Api::openapi(),
+        artist_map::Api::openapi(),
         mcp::Api::openapi(),
         oauth::Api::openapi(),
         physical::Api::openapi(),
@@ -236,7 +247,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
 
 /// Build the full Axum application.
 pub fn build_app(state: Arc<AppState>) -> Router {
-    let admin = admin::create_admin_router(state.db.clone());
+    let admin = admin::create_admin_router(state.db.clone(), state.instance_config.sources.clone());
     let auth_router = users::create_auth_router();
     let user_mgmt = users::create_user_management_router();
     let gear = chains::create_gear_router();
@@ -265,10 +276,13 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(ratings::create_ratings_router())
         .merge(metrics::create_metrics_router())
         .merge(ops::create_ops_router())
+        .merge(instance_config::create_instance_config_router())
         .merge(artist_aliases::create_artist_aliases_router())
         .merge(deck::create_deck_router())
         .merge(delete_last::create_delete_last_router())
         .merge(feedback::create_feedback_router())
+        .merge(stats_detail::create_stats_detail_router())
+        .merge(ab::create_ab_router())
         .merge(matching::create_matching_router())
         .merge(sessions::create_sessions_router())
         .merge(physical::create_physical_router())
@@ -278,6 +292,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(playlists::create_playlists_router())
         .merge(playlist_lab::create_playlist_lab_router())
         .merge(everynoise::create_everynoise_router())
+        .merge(artist_map::create_artist_map_router())
         .merge(pairing::create_pairing_router())
         .merge(patch::create_patch_router())
         .merge(reports::create_reports_router())

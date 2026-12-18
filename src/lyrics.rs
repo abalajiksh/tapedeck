@@ -1020,7 +1020,16 @@ impl LyricsClient {
         use crate::heartbeat::{self, Worker};
         let out = self.fetch_uncounted(artist, title, album, duration).await;
         match &out {
-            Ok(Found::Missing) => heartbeat::miss(Worker::Lyrics),
+            Ok(Found::Missing) => {
+                // Logged like a hit (#150): without it a pass of misses left
+                // no trace of what was asked, or with which running time.
+                tracing::debug!(
+                    "📝 Lyrics: \"{artist} – {title}\" not found (album {}, {} s sent)",
+                    album.unwrap_or("none"),
+                    duration.map_or_else(|| "no length".to_string(), |d| d.to_string())
+                );
+                heartbeat::miss(Worker::Lyrics)
+            }
             Ok(_) => heartbeat::hit(Worker::Lyrics),
             Err(LyricsError::RateLimited(s)) => heartbeat::rate_limited(
                 Worker::Lyrics,
@@ -1534,6 +1543,57 @@ impl LyricsClient {
     /// cache would start reporting as an unreadable one, which is precisely
     /// the distinction above collapsing again in the other direction. The
     /// `COALESCE` makes the SQL say what it means and removes the dependency.
+    /// Every track key with an answer still worth believing, and whether that
+    /// answer carries a language. `None` when the cache cannot be read: a
+    /// failed read is never "nothing answered".
+    ///
+    /// The same rule as [`Self::cached`]: a hit is kept, a miss only for
+    /// `MISS_TTL_SECS`. One scan of a table with one row per track asked.
+    pub async fn answered(&self) -> Option<HashMap<String, bool>> {
+        let rows: Vec<(String, i64, i64, Option<String>, i64)> = sqlx::query_as(&crate::sql!(
+            "SELECT track_key, found, instrumental, language, fetched_at FROM lyrics_cache",
+        ))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| tracing::warn!("🎤 Lyrics cache could not be read: {e}"))
+        .ok()?;
+        let now = crate::db::Database::now_secs();
+        Some(
+            rows.into_iter()
+                .filter(|(_, found, _, _, at)| *found != 0 || now - at < MISS_TTL_SECS)
+                .map(|(key, found, instrumental, language, _)| {
+                    let decides = found != 0
+                        && (instrumental != 0 || language.is_some_and(|l| !l.is_empty()));
+                    (key, decides)
+                })
+                .collect(),
+        )
+    }
+
+    /// Split the language queue (#150): the tracks LRCLIB has **not been
+    /// asked about yet**, newest first, and how many were asked and answered
+    /// without deciding a language (Latin-script words, or a miss still
+    /// believed). An answer that *does* carry a language stays with the
+    /// first group: re-reading it costs nothing and writes the language to
+    /// listens that arrived after it was asked.
+    pub fn split_queue(
+        queue: Vec<crate::db::LanguageQueueRow>,
+        answered: &HashMap<String, bool>,
+    ) -> (Vec<crate::db::LanguageQueueRow>, i64) {
+        let mut settled = 0i64;
+        let waiting = queue
+            .into_iter()
+            .filter(|row| match answered.get(&Self::track_key(&row.2, &row.1)) {
+                Some(false) => {
+                    settled += 1;
+                    false
+                }
+                _ => true,
+            })
+            .collect();
+        (waiting, settled)
+    }
+
     pub async fn coverage(&self) -> Option<(i64, i64, i64)> {
         sqlx::query_as(&crate::sql!(
             "SELECT COUNT(*),

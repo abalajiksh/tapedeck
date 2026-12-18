@@ -72,6 +72,10 @@
 	}
 
 	$: stats = st?.stats ?? null;
+	const clockOf = (t: number) =>
+		new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+	const namesList = (n: string[]) =>
+		n.length < 2 ? (n[0] ?? '') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`;
 	$: span = (() => {
 		if (!session) return '';
 		const a = new Date(session.started_at * 1000);
@@ -98,6 +102,26 @@
 	] : []).map((t) => ({ ...t, sub: t.sub ?? '' })) as StatCard[];
 	// Chapters drawn over the sitting's length, by listen index.
 	$: n = stats?.n ?? 0;
+	// Same tracks, two chains (#166). With two chains in the sitting, the
+	// sitting's own span; with one, its whole day, since an A/B across two
+	// sources is cut into several sittings at each device change.
+	$: sittingChains = [...new Set(scrobbles.map((s) => s.chain_id).filter((c): c is number => c != null))];
+	$: compareHref = ((): string | null => {
+		if (!session || !sittingChains.length) return null;
+		const p = new URLSearchParams({ a: `chain:${sittingChains[0]}` });
+		if (sittingChains.length > 1) {
+			p.set('b', `chain:${sittingChains[1]}`);
+			p.set('since', String(session.started_at));
+			p.set('until', String((session.ended_at ?? session.started_at) + 1));
+		} else {
+			const d = new Date(session.started_at * 1000);
+			d.setHours(0, 0, 0, 0);
+			const start = Math.floor(d.getTime() / 1000);
+			p.set('since', String(start));
+			p.set('until', String(start + 86_400));
+		}
+		return `/chains/compare?${p}`;
+	})();
 	$: openFlags = (st?.hygiene ?? []).filter((h) => h.resolved_at == null);
 </script>
 
@@ -117,9 +141,12 @@
 			{session.track_count} track{session.track_count === 1 ? '' : 's'}
 			{#if session.chain_name}· {session.chain_name}{#if session.chain_variant_name} ({session.chain_variant_name}){/if}{/if}
 			{#if session.clients}· {session.clients}{/if}
-			{#if stats?.joint}· part of a Shared Spool{/if}
+			{#if stats?.joint}{#if stats.spool}· <a href={`/spool/${stats.spool.uuid}`}>part of a Shared Spool</a>{:else}· part of a Shared Spool{/if}{/if}
 		</p>
 		{#if session.notes}<p class="notes">{session.notes}</p>{/if}
+		{#if compareHref}
+			<p class="meta"><a href={compareHref}>{sittingChains.length > 1 ? 'Compare its two chains on the same tracks' : 'Compare this chain with another on the same tracks'} →</a></p>
+		{/if}
 	</header>
 
 	{#if !st?.ready || !stats}
@@ -148,6 +175,29 @@
 					{/each}
 				</div>
 				<p class="cap">Runs of five or more tracks in one {stats.flow.chapters[0].label_feature}, one stray track allowed.</p>
+			</section>
+		{/if}
+
+		{#if stats.spool}
+			{@const sp = stats.spool}
+			<section class="panel card spool">
+				<h2>Shared Spool</h2>
+				<p class="sub">
+					{clockOf(sp.started_at)}–{clockOf(sp.ended_at)}{sp.company.length ? ` · with ${namesList(sp.company)}` : ''}
+					· {sp.share >= 0.995 ? 'the whole session' : `${pct(sp.share)} of the session`}
+					· <a href={`/spool/${sp.uuid}`}>the Spool's page →</a>
+				</p>
+				<table>
+					<thead><tr><th></th><th>Together</th>{#if sp.solo}<th>On your own</th>{/if}</tr></thead>
+					<tbody>
+						<tr><td class="dim">Tracks</td><td>{sp.together.listens}</td>{#if sp.solo}<td>{sp.solo.listens}</td>{/if}</tr>
+						<tr><td class="dim">Artists</td><td>{sp.together.artists}</td>{#if sp.solo}<td>{sp.solo.artists}</td>{/if}</tr>
+						<tr><td class="dim">Most played</td><td>{sp.together.main_artist ?? '—'}</td>{#if sp.solo}<td>{sp.solo.main_artist ?? '—'}</td>{/if}</tr>
+						<tr><td class="dim">Top genre</td><td>{sp.together.main_genre ?? '—'}</td>{#if sp.solo}<td>{sp.solo.main_genre ?? '—'}</td>{/if}</tr>
+						<tr><td class="dim">First listens</td><td>{sp.together.first_listens}</td>{#if sp.solo}<td>{sp.solo.first_listens}</td>{/if}</tr>
+					</tbody>
+				</table>
+				<p class="cap">Who queued each track isn't recorded, so nothing here says whose picks they were.</p>
 			</section>
 		{/if}
 
@@ -291,6 +341,7 @@
 	section { margin-bottom: 24px; }
 	.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; margin-bottom: 24px; }
 	.card { border-radius: 22px; padding: 18px 20px; margin: 0; }
+	.spool { margin: 0 0 18px; }
 	.chapters { position: relative; height: 34px; background: var(--td-track); border-radius: 10px; overflow: hidden; }
 	.chap { position: absolute; top: 0; bottom: 0; background: var(--td-accent); opacity: 0.85; display: flex; align-items: center; padding: 0 8px; border-right: 2px solid var(--td-surface); }
 	.chap span { font-size: 12px; color: var(--td-surface); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

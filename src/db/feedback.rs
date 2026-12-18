@@ -12,6 +12,10 @@
 //! listen carries that recording. An MSID never resolves — ListenBrainz
 //! assigns those to listens it received, and Tapedeck has no equivalent — but
 //! it is stored rather than refused, so the client's request still succeeds.
+//!
+//! Since #171 an **album** can be marked "not for me" too: the same row,
+//! with `entity_id` naming a release entity and no recording MBID ever. A
+//! love of the album clears it the way it clears a track's.
 
 use super::Database;
 
@@ -25,6 +29,19 @@ pub struct Applied {
     pub love_changed: Option<bool>,
     /// Kept against its MBID or MSID until a listen names the recording.
     pub pending: bool,
+}
+
+/// A track or album marked "not for me".
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize, utoipa::ToSchema)]
+pub struct NotForMe {
+    /// The entity: open it, or take the mark back, by this id.
+    pub id: i64,
+    /// `recording` or `release`.
+    pub kind: String,
+    pub name: String,
+    pub artist_name: String,
+    /// Unix seconds.
+    pub marked_at: i64,
 }
 
 impl Database {
@@ -134,6 +151,22 @@ impl Database {
         Ok(out)
     }
 
+    /// Every track and album this user marked "not for me", newest first
+    /// (#171). Only marks tied to an entity: one a ListenBrainz client sent
+    /// for a recording never listened to here has nothing to show yet.
+    pub async fn not_for_me(&self, user_id: i64) -> Result<Vec<NotForMe>, sqlx::Error> {
+        sqlx::query_as(&crate::sql!(
+            "SELECT e.id, e.kind, e.name, e.artist_name, MAX(f.created_at) AS marked_at
+               FROM recording_feedback f JOIN entities e ON e.id = f.entity_id
+              WHERE f.user_id = ? AND f.score = -1
+              GROUP BY e.id, e.kind, e.name, e.artist_name
+              ORDER BY marked_at DESC, e.id DESC"
+        ))
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await
+    }
+
     /// 1 loved, -1 hated, 0 neither.
     pub async fn feedback_score(&self, user_id: i64, entity_id: i64) -> Result<i8, sqlx::Error> {
         if self.is_loved(user_id, entity_id).await? {
@@ -169,7 +202,10 @@ impl Database {
         let rows: Vec<Row> = sqlx::query_as(&crate::sql!(
             "SELECT id, user_id, score, recording_mbid, entity_id FROM recording_feedback
               WHERE ((entity_id IS NULL AND recording_mbid IS NOT NULL)
-                     OR (entity_id IS NOT NULL AND recording_mbid IS NULL))
+                     OR (entity_id IS NOT NULL AND recording_mbid IS NULL
+                         -- An album marked not-for-me (#171) has no
+                         -- recording MBID to find, and must not be given one.
+                         AND entity_id IN (SELECT id FROM entities WHERE kind = 'recording')))
                 AND (checked_at IS NULL OR checked_at < ?)
               ORDER BY id LIMIT 25"
         ))

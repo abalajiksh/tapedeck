@@ -127,24 +127,75 @@ pub async fn recording_feedback(
 pub struct DeckFeedback {
     /// Something is playing.
     pub playing: bool,
-    /// 1 loved, -1 hated, 0 neither. 0 when nothing is playing.
+    /// The track: 1 loved, -1 not for me, 0 neither. 0 when nothing is playing.
     pub score: i8,
     /// The recording, once anything has been said about it.
     pub entity_id: Option<i64>,
     pub title: Option<String>,
     pub artist: Option<String>,
+    /// The album it's from, when the player said *(since v0.140)*.
+    pub album: Option<String>,
+    /// Who the album is filed under: its album artist, else the artist
+    /// *(since v0.140)*.
+    pub album_artist: Option<String>,
+    /// The album: 1 loved, -1 not for me, 0 neither *(since v0.140)*.
+    pub album_score: i8,
+    /// The album, once anything has been said about it *(since v0.140)*.
+    pub album_entity_id: Option<i64>,
 }
 
-/// A score for what is playing.
+/// A score for what is playing: the track, or the album it's from. Exactly
+/// one of the two.
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckScore {
-    /// 1 love, 0 clear, -1 hate.
+    /// The track: 1 love, 0 clear, -1 not for me.
     #[schema(minimum = -1, maximum = 1)]
-    pub score: i64,
+    pub score: Option<i64>,
+    /// The album the track is from: 1 love, 0 clear, -1 not for me
+    /// *(since v0.140)*. Albums are kept in Tapedeck only: ListenBrainz has
+    /// no feedback for releases, so nothing is forwarded.
+    #[schema(minimum = -1, maximum = 1)]
+    pub album_score: Option<i64>,
 }
 
-/// What you have said about the track on the deck.
+/// The album on the deck, filed the way album loves are: under its album
+/// artist when the player named one, else the artist.
+fn deck_album(np: &super::now_playing::NowPlaying) -> Option<(String, String)> {
+    let album = np.album.as_deref().map(str::trim).filter(|a| !a.is_empty())?;
+    let by = np
+        .album_artist
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+        .unwrap_or(np.artist.trim());
+    Some((album.to_string(), by.to_string()))
+}
+
+/// The entity already standing for `kind` / `name` by `artist`, if any:
+/// `find_entity` falls back to the name alone, which is someone else's.
+async fn existing(
+    state: &AppState,
+    kind: &str,
+    name: &str,
+    artist: &str,
+) -> Result<Option<i64>, sqlx::Error> {
+    Ok(state
+        .db
+        .find_entity(kind, name, Some(artist))
+        .await?
+        .filter(|e| e.artist_name.trim().eq_ignore_ascii_case(artist.trim()))
+        .map(|e| e.id))
+}
+
+async fn score_or_zero(state: &AppState, user_id: i64, id: Option<i64>) -> Result<i8, sqlx::Error> {
+    match id {
+        Some(id) => state.db.feedback_score(user_id, id).await,
+        None => Ok(0),
+    }
+}
+
+/// What you have said about the track on the deck, and its album.
 ///
 /// Scope: `read`. Reading creates nothing.
 #[utoipa::path(
@@ -169,53 +220,64 @@ pub async fn deck_feedback(
             entity_id: None,
             title: None,
             artist: None,
+            album: None,
+            album_artist: None,
+            album_score: 0,
+            album_entity_id: None,
         })
         .into_response();
     };
-    let entity = state
-        .db
-        .find_entity("recording", &np.title, Some(&np.artist))
-        .await
-        .or_warn("deck_feedback: find_entity")
-        .flatten()
-        // `find_entity` falls back to the name alone; that is someone else's song.
-        .filter(|e| e.artist_name.eq_ignore_ascii_case(np.artist.trim()));
-    // The answer is this score: a failed read is a 500, never "neither".
-    let score = match &entity {
-        Some(e) => match state.db.feedback_score(user.user_id, e.id).await {
-            Ok(s) => s,
-            Err(e) => return super::read_failed("your feedback", &e).into_response(),
-        },
-        None => 0,
+    let album = deck_album(&np);
+    // The answer is these scores: a failed read is a 500, never "neither".
+    let read = async {
+        let track = existing(&state, "recording", &np.title, &np.artist).await?;
+        let rel = match &album {
+            Some((a, by)) => existing(&state, "release", a, by).await?,
+            None => None,
+        };
+        let score = score_or_zero(&state, user.user_id, track).await?;
+        let album_score = score_or_zero(&state, user.user_id, rel).await?;
+        Ok::<_, sqlx::Error>((track, score, rel, album_score))
+    };
+    let (track, score, rel, album_score) = match read.await {
+        Ok(r) => r,
+        Err(e) => return super::read_failed("your feedback", &e).into_response(),
     };
     Json(DeckFeedback {
         playing: true,
         score,
-        entity_id: entity.map(|e| e.id),
+        entity_id: track,
         title: Some(np.title),
         artist: Some(np.artist),
+        album_artist: album.as_ref().map(|(_, by)| by.clone()),
+        album: album.map(|(a, _)| a),
+        album_score,
+        album_entity_id: rel,
     })
     .into_response()
 }
 
-/// Love, hate or clear the track on the deck.
+/// Love, mark "not for me" or clear the track on the deck, or its album.
 ///
-/// Scope: `write`. The same love a heart sets, mirrored outward the same
-/// way; a hate is stored and does nothing else. The deck knows names, not
-/// MusicBrainz ids: the feedback is tied to the recording's MBID once the
-/// listen is enriched. **409** when nothing is playing.
+/// Scope: `write`. Send `score` for the track or `album_score` for the album
+/// it's from, never both. A track's love is the same love a heart sets,
+/// mirrored outward the same way. An album's love or mark is the same one the
+/// album page sets, and stays in Tapedeck. "Not for me" is stored and does
+/// nothing else. The deck knows names, not MusicBrainz ids: the feedback is
+/// tied to MBIDs once the listen is enriched. **409** when nothing is playing,
+/// or for `album_score` when the player didn't say which album.
 #[utoipa::path(
     post,
     path = "/api/v1/now-playing/feedback",
     tag = "Listens",
     security(("apiToken" = ["write"]), ("sessionCookie" = [])),
-    request_body = DeckScore,
+    request_body(content = DeckScore, example = json!({ "album_score": -1 })),
     responses(
         (status = 200, description = "Stored.", body = DeckFeedback),
         (status = 400, response = crate::openapi::BadRequest),
         (status = 401, response = crate::openapi::Unauthorized),
         (status = 403, response = crate::openapi::Forbidden),
-        (status = 409, description = "Nothing is playing.", body = ErrorResponse),
+        (status = 409, description = "Nothing is playing, or it has no album.", body = ErrorResponse),
     )
 )]
 pub async fn set_deck_feedback(
@@ -223,45 +285,216 @@ pub async fn set_deck_feedback(
     WriteAuth { user }: WriteAuth,
     JsonObject(body): JsonObject<DeckScore>,
 ) -> Response {
-    let Some(score) = score_of(body.score) else {
-        return err(StatusCode::BAD_REQUEST, "score must be 1, 0 or -1");
+    let (raw, on_album) = match (body.score, body.album_score) {
+        (Some(s), None) => (s, false),
+        (None, Some(s)) => (s, true),
+        (Some(_), Some(_)) => {
+            return err(StatusCode::BAD_REQUEST, "Send score or album_score, not both")
+        }
+        (None, None) => return err(StatusCode::BAD_REQUEST, "score or album_score is required"),
+    };
+    let Some(score) = score_of(raw) else {
+        let field = if on_album { "album_score" } else { "score" };
+        return err(StatusCode::BAD_REQUEST, format!("{field} must be 1, 0 or -1"));
     };
     let Some((np, _)) = state.now_playing.get(user.user_id) else {
         return err(StatusCode::CONFLICT, "Nothing is playing");
     };
-    let entity = match state.db.upsert_entity("recording", &np.title, &np.artist, None).await {
+    let album = deck_album(&np);
+    let target = if on_album {
+        let Some((name, by)) = &album else {
+            return err(StatusCode::CONFLICT, "The player didn't say which album this is");
+        };
+        state.db.upsert_entity("release", name, by, None).await
+    } else {
+        state.db.upsert_entity("recording", &np.title, &np.artist, None).await
+    };
+    let entity = match target {
         Ok(id) => id,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
-    match state
+    let applied = match state
         .db
         .apply_feedback(user.user_id, Some(entity), None, None, score, "now-playing")
         .await
     {
-        Ok(applied) => {
-            if let Some(loved) = applied.love_changed {
-                mirror_love(&state, user.user_id, entity, loved);
+        Ok(a) => a,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    // A recording's love goes out as a heart's does; `mirror_love` leaves
+    // releases alone.
+    if let Some(loved) = applied.love_changed {
+        mirror_love(&state, user.user_id, entity, loved);
+    }
+    // Answer with both scores as they now stand.
+    let other = async {
+        if on_album {
+            let id = existing(&state, "recording", &np.title, &np.artist).await?;
+            Ok::<_, sqlx::Error>((id, score_or_zero(&state, user.user_id, id).await?))
+        } else {
+            let id = match &album {
+                Some((a, by)) => existing(&state, "release", a, by).await?,
+                None => None,
+            };
+            Ok((id, score_or_zero(&state, user.user_id, id).await?))
+        }
+    };
+    let (other_id, other_score) = match other.await {
+        Ok(r) => r,
+        Err(e) => return super::read_failed("your feedback", &e).into_response(),
+    };
+    let (entity_id, score, album_entity_id, album_score) = if on_album {
+        (other_id, other_score, Some(entity), score)
+    } else {
+        (Some(entity), score, other_id, other_score)
+    };
+    Json(DeckFeedback {
+        playing: true,
+        score,
+        entity_id,
+        title: Some(np.title),
+        artist: Some(np.artist),
+        album_artist: album.as_ref().map(|(_, by)| by.clone()),
+        album: album.map(|(a, _)| a),
+        album_score,
+        album_entity_id,
+    })
+    .into_response()
+}
+
+/// The tracks and albums marked "not for me".
+#[derive(Serialize, ToSchema)]
+pub struct NotForMeList {
+    pub items: Vec<crate::db::NotForMe>,
+}
+
+/// Mark a track or an album "not for me", or take the mark back.
+#[derive(Deserialize, ToSchema)]
+pub struct NotForMeRequest {
+    #[serde(flatten)]
+    pub target: super::notes::TargetSpec,
+    /// Omitted means "mark it"; `false` takes the mark back.
+    pub not_for_me: Option<bool>,
+}
+
+/// What a mark did.
+#[derive(Serialize, ToSchema)]
+pub struct NotForMeSet {
+    pub entity_id: i64,
+    pub not_for_me: bool,
+    /// The love it took back, when there was one.
+    pub unloved: bool,
+}
+
+/// Every track and album marked "not for me".
+///
+/// Scope: `read` *(since v0.140)*. Newest first. A mark is stored and does
+/// nothing else: nothing is hidden, ranked down or forwarded.
+#[utoipa::path(
+    get,
+    path = "/api/v1/not-for-me",
+    tag = "Loves",
+    security(("sessionCookie" = []), ("apiToken" = ["read"])),
+    responses(
+        (status = 200, description = "OK.", body = NotForMeList),
+        (status = 401, response = crate::openapi::Unauthorized),
+        (status = 403, response = crate::openapi::Forbidden),
+    )
+)]
+pub async fn list_not_for_me(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+) -> Response {
+    match state.db.not_for_me(user.user_id).await {
+        Ok(items) => Json(NotForMeList { items }).into_response(),
+        Err(e) => super::read_failed("what you marked not for me", &e).into_response(),
+    }
+}
+
+/// Mark a track or an album "not for me", or take the mark back.
+///
+/// Scope: `write` *(since v0.140)*. The same mark as the deck's thumbs-down,
+/// for an album as well as a track. One standing answer: marking something
+/// takes back its love (mirrored outward for a track, as un-loving is), and
+/// loving it later takes the mark back. Artists can't be marked.
+#[utoipa::path(
+    post,
+    path = "/api/v1/not-for-me",
+    tag = "Loves",
+    security(("sessionCookie" = []), ("apiToken" = ["write"])),
+    request_body = NotForMeRequest,
+    responses(
+        (status = 200, description = "Stored.", body = NotForMeSet),
+        (status = 400, response = crate::openapi::BadRequest),
+        (status = 401, response = crate::openapi::Unauthorized),
+        (status = 403, response = crate::openapi::Forbidden),
+        (status = 404, description = "No such entity.", body = ErrorResponse),
+    )
+)]
+pub async fn set_not_for_me(
+    State(state): State<Arc<AppState>>,
+    WriteAuth { user }: WriteAuth,
+    JsonObject(body): JsonObject<NotForMeRequest>,
+) -> Response {
+    let entity_id = match super::notes::resolve_target(&state.db, user.user_id, &body.target).await
+    {
+        Ok(crate::db::NoteTarget::Entity(id)) => id,
+        Ok(_) => return err(StatusCode::BAD_REQUEST, "Mark a track or an album"),
+        Err(msg) => return super::notes::target_refused(msg),
+    };
+    let kind = match state.db.get_entity(entity_id).await {
+        Ok(Some(e)) => e.kind,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "No such entity"),
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    if kind != "recording" && kind != "release" {
+        return err(StatusCode::BAD_REQUEST, "Only a track or an album can be not for you");
+    }
+    let mark = body.not_for_me.unwrap_or(true);
+    // Taking a mark back must not take a love with it: 0 clears both, so
+    // clear only when it is the mark that stands.
+    if !mark {
+        match state.db.feedback_score(user.user_id, entity_id).await {
+            Ok(-1) => {}
+            Ok(_) => {
+                return Json(NotForMeSet { entity_id, not_for_me: false, unloved: false })
+                    .into_response()
             }
-            Json(DeckFeedback {
-                playing: true,
-                score,
-                entity_id: Some(entity),
-                title: Some(np.title),
-                artist: Some(np.artist),
-            })
-            .into_response()
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        }
+    }
+    match state
+        .db
+        .apply_feedback(user.user_id, Some(entity_id), None, None, if mark { -1 } else { 0 }, "web")
+        .await
+    {
+        Ok(applied) => {
+            let unloved = applied.love_changed == Some(false);
+            if unloved {
+                mirror_love(&state, user.user_id, entity_id, false);
+            }
+            Json(NotForMeSet { entity_id, not_for_me: mark, unloved }).into_response()
         }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(recording_feedback, deck_feedback, set_deck_feedback))]
+#[openapi(paths(
+    recording_feedback,
+    deck_feedback,
+    set_deck_feedback,
+    list_not_for_me,
+    set_not_for_me
+))]
 pub struct Api;
 
 pub fn create_feedback_router() -> Router<Arc<AppState>> {
-    Router::new().route("/1/feedback/recording-feedback", post(recording_feedback)).route(
-        "/api/v1/now-playing/feedback",
-        axum::routing::get(deck_feedback).post(set_deck_feedback),
-    )
+    Router::new()
+        .route("/1/feedback/recording-feedback", post(recording_feedback))
+        .route(
+            "/api/v1/now-playing/feedback",
+            axum::routing::get(deck_feedback).post(set_deck_feedback),
+        )
+        .route("/api/v1/not-for-me", axum::routing::get(list_not_for_me).post(set_not_for_me))
 }

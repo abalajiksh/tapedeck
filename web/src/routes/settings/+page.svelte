@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
+	import InstanceConfig from '#lib/components/InstanceConfig.svelte';
 	import { lifetime } from '#lib/lifetime.js';
 	import { syncUrl } from '#lib/url.js';
 	import type {
@@ -63,6 +64,11 @@
 	function go(id: string) {
 		section = id;
 		syncUrl(`#${id}`);
+	}
+	let focusConfig = false;
+	function reviewConfig() {
+		focusConfig = true;
+		go('ops');
 	}
 
 	// ── The shelf, in and out ──
@@ -489,6 +495,7 @@
 	// order pinned; the rest keep the default order.
 	const HEADLINES: { id: string; text: string }[] = [
 		{ id: 'H1', text: 'More unusual than most of your sessions' },
+		{ id: 'H14', text: 'A Shared Spool, with whom and how much of it' },
 		{ id: 'H2', text: 'Much more of something than usual (a language, genre, decade or artist)' },
 		{ id: 'H3', text: 'A stretch in another language or genre' },
 		{ id: 'H4', text: 'A track played again and again' },
@@ -504,6 +511,12 @@
 	let statsLoaded = false;
 	let baselineDays = 30;
 	let savedBaselineDays = 30;
+	let keepJoint = false;
+	/** How analog listens are scored (#162). */
+	let countAnalog = false;
+	let vinylW = 0.9;
+	let cassetteW = 0.75;
+	let scoringMsg = '';
 	let pinned: string[] = [];
 	let hidden: string[] = [];
 	let statsMsg = '';
@@ -512,6 +525,11 @@
 		try {
 			const p = await api.getPreferences();
 			if (typeof p.session_baseline_days === 'number') baselineDays = savedBaselineDays = p.session_baseline_days;
+			keepJoint = p.session_baseline_joint === true;
+			const sc = p.scoring as { count_analog?: boolean; vinyl?: number; cassette?: number } | undefined;
+			countAnalog = sc?.count_analog === true;
+			if (typeof sc?.vinyl === 'number') vinylW = sc.vinyl;
+			if (typeof sc?.cassette === 'number') cassetteW = sc.cassette;
 			const h = p.session_headlines as { pinned?: string[]; hidden?: string[] } | undefined;
 			pinned = h?.pinned ?? [];
 			hidden = h?.hidden ?? [];
@@ -540,6 +558,28 @@
 			savedBaselineDays = baselineDays;
 			statsMsg = 'Saved. Session statistics are recomputed in the background over the next few minutes.';
 		} catch (e) {
+			statsMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
+		}
+	}
+
+	async function saveScoring() {
+		scoringMsg = '';
+		try {
+			await api.putPreferences({
+				scoring: { count_analog: countAnalog, vinyl: vinylW, cassette: cassetteW }
+			});
+			scoringMsg = 'Saved. Your history is re-scored in the background within a minute.';
+		} catch (e) {
+			scoringMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
+		}
+	}
+
+	async function saveKeepJoint() {
+		try {
+			await api.putPreferences({ session_baseline_joint: keepJoint });
+			statsMsg = 'Saved. Session statistics are recomputed in the background over the next few minutes.';
+		} catch (e) {
+			keepJoint = !keepJoint;
 			statsMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
 		}
 	}
@@ -2271,6 +2311,11 @@
 	</nav>
 
 	<div class="settings-body">
+		{#if isAdmin && section !== 'ops'}
+			<!-- Admins only, and only while tapedeck.toml or .env still supply
+			     settings (#142): the component draws nothing otherwise. -->
+			<InstanceConfig banner on:review={reviewConfig} />
+		{/if}
 		{#if section === 'account'}
 			<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
 				<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Your account</h3>
@@ -4187,6 +4232,11 @@
 				{#if !baselineValid}
 					<p style="font-size:12px;color:var(--td-bad-fg);margin:-10px 0 12px;">A whole number of days from 7 to 365.</p>
 				{/if}
+				<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:flex-start;gap:8px;margin:0 0 18px;max-width:66ch;">
+					<input type="checkbox" bind:checked={keepJoint} on:change={saveKeepJoint} style="margin-top:3px;">
+					<span>Count Shared Spool listens in what later sessions are compared with. Off, a friend's
+						picks in a Spool don't change what "usual" means for you.</span>
+				</label>
 				<div class="hl-list">
 					{#each HEADLINES as h}
 						<div class="hl-row" class:hl-hidden={hidden.includes(h.id)}>
@@ -4202,6 +4252,46 @@
 				</div>
 				{#if statsMsg}
 					<p style="font-size:13px;color:{statsMsg.startsWith('Failed') ? 'var(--td-bad-fg)' : 'var(--td-good-fg)'};margin:12px 0 0;">{statsMsg}</p>
+				{/if}
+			</div>
+
+			<!-- #162: the score is delivery, medium first. Vinyl and cassette
+			     have no digital delivery to grade, so they stay out of the
+			     averages unless the listener counts them in. -->
+			<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
+				<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Audio quality</h3>
+				<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;max-width:66ch;">
+					A listen's score is how faithfully it reached you: 100 for lossless at any resolution,
+					less for lossy codecs, with Bluetooth and server transcodes counted as the weakest link.
+					A concert is never scored. Records and tapes have their own <strong>Analog</strong>
+					bucket in the Fidelity Mix, and stay out of the averages unless you count them in.
+				</p>
+				<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:flex-start;gap:8px;margin:0 0 14px;max-width:66ch;">
+					<input type="checkbox" bind:checked={countAnalog} on:change={saveScoring} style="margin-top:3px;">
+					<span>Count vinyl and cassette listens in the averages, at the scores below.</span>
+				</label>
+				{#if countAnalog}
+					<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;">
+						<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:center;gap:8px;">
+							Vinyl
+							<select class="input" style="width:90px;" bind:value={vinylW} on:change={saveScoring} aria-label="Vinyl score">
+								{#each [1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5] as w}
+									<option value={w}>{Math.round(w * 100)}</option>
+								{/each}
+							</select>
+						</label>
+						<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:center;gap:8px;">
+							Cassette
+							<select class="input" style="width:90px;" bind:value={cassetteW} on:change={saveScoring} aria-label="Cassette score">
+								{#each [1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5] as w}
+									<option value={w}>{Math.round(w * 100)}</option>
+								{/each}
+							</select>
+						</label>
+					</div>
+				{/if}
+				{#if scoringMsg}
+					<p style="font-size:13px;color:{scoringMsg.startsWith('Failed') ? 'var(--td-bad-fg)' : 'var(--td-good-fg)'};margin:12px 0 0;">{scoringMsg}</p>
 				{/if}
 			</div>
 
@@ -4475,7 +4565,7 @@
 									{/if}
 									<dl class="beatfacts">
 										<div><dt>Last pass</dt><dd>{h.last_tick == null ? '—' : ago(h.last_tick, nowSec)}</dd>{#if h.last_tick != null}<dd class="opssub">took {dur(h.last_tick_ms)}</dd>{/if}</div>
-										<div><dt>Waiting</dt><dd>{h.queue == null ? 'counting…' : h.queue.toLocaleString()}</dd></div>
+										<div><dt>Waiting</dt><dd>{h.queue == null ? 'counting…' : h.queue.toLocaleString()}</dd>{#if h.queue_settled != null}<dd class="opssub" title="Looked up already: the words are in Latin script, or LRCLIB has none yet, so they decide no language">{h.queue_settled.toLocaleString()} looked up, no language</dd>{/if}</div>
 										<div><dt>Last hour</dt><dd>{h.hits_hour.toLocaleString()} found</dd><dd class="opssub">{h.misses_hour.toLocaleString()} nothing</dd></div>
 									</dl>
 									{#if h.rate_limit_note && h.rate_limited_at && (h.rate_limited || nowSec - h.rate_limited_at < 3600)}
@@ -4697,6 +4787,8 @@
 					{/if}
 				</div>
 
+				<InstanceConfig focus={focusConfig} />
+
 				<!-- Restart, last and visually apart: it is the destructive one. -->
 				<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
 					<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Restart</h3>
@@ -4831,10 +4923,14 @@
 						     and the UI's is only named when it disagrees. -->
 						<span>Tapedeck v{backendVersion}{#if backendVersion !== '…' && backendVersion !== uiVersion}{` · UI built from v${uiVersion}`}{/if}</span>
 						<span>A self-hosted music listening journal.</span>
-						<a href="https://codeberg.org/abksh/tapedeck" target="_blank" rel="noopener">View on Codeberg →</a>
+						<span style="display:flex;gap:16px;flex-wrap:wrap;">
+							<a href="https://tapedeck.cc" target="_blank" rel="noopener">Website →</a>
+							<a href="https://docs.tapedeck.cc" target="_blank" rel="noopener">Documentation →</a>
+							<a href="https://codeberg.org/abksh/tapedeck" target="_blank" rel="noopener">View on Codeberg →</a>
+						</span>
 					</div>
 				</div>
-				<button class="btn btn-secondary" style="color:#b2622d;" on:click={handleLogout}>Sign out</button>
+				<button class="btn btn-secondary" style="color:var(--td-accent);" on:click={handleLogout}>Sign out</button>
 			</div>
 		{/if}
 	</div>

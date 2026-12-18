@@ -205,6 +205,11 @@ const EXEMPT: &[(&str, &str)] = &[
     ("sparse_columns", "reads the blanks of a listen already matched by identity, to merge into"),
     ("get_all_scrobbles", "the backup: it must carry everything, skips included"),
     (
+        "rescore_user",
+        "re-scores every stored row from its raw fields (#162); a skip's \
+                                fidelity is a stored fact, and the filter belongs on the readers",
+    ),
+    (
         "spotify_held",
         "reads one held Spotify row by id, to settle a second copy of its play onto it: \
                                 a skip or not, it is the same row (#107)",

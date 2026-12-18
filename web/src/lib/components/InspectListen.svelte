@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { api, type Scrobble, type ListenAnnotations } from '#lib/api.js';
-	import { mbidFromInput } from '#lib/mbid.js';
+	import { mbidFromInput, tidyMbid } from '#lib/mbid.js';
 	import { ApiError } from '#lib/errors.js';
 	import { groupListen, highlightJson } from '#lib/listen-shape.js';
 	import { serviceLink, serviceName } from '#lib/service.js';
@@ -100,6 +100,9 @@
 	}
 
 	// A bare id or a musicbrainz.org link of the right kind (#163).
+	// A pasted link shows as the id it stands for (#173).
+	$: editRec = tidyMbid(editRec, 'recording');
+	$: editRel = tidyMbid(editRel, 'release');
 	$: rec = mbidFromInput(editRec, 'recording');
 	$: rel = mbidFromInput(editRel, 'release');
 	$: recValid = !rec.error;

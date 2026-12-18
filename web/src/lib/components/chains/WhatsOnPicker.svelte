@@ -12,6 +12,7 @@
 	import { createEventDispatcher } from 'svelte';
 	import { api, type ChainComponent, type Equipment, type FitOutcome, type SignalChain, type Slot } from '#lib/api.js';
 	import { formatHours } from '#lib/utils.js';
+	import { isGone } from '#lib/gear.js';
 
 	export let chain: SignalChain;
 	export let position: number;
@@ -30,8 +31,9 @@
 	// Offered for adding: your gear of the same kind as what is wired here
 	// first, then everything else, minus what is already an option.
 	$: taken = new Set(slot ? slot.options.map((o) => o.equipment_id) : step?.equipment_id != null ? [step.equipment_id] : []);
+	// Never gear that has left (#165).
 	$: addable = equipment
-		.filter((e) => !taken.has(e.id))
+		.filter((e) => !taken.has(e.id) && !isGone(e))
 		.sort(
 			(a, b) =>
 				Number(b.equipment_type === wiredGear?.equipment_type) - Number(a.equipment_type === wiredGear?.equipment_type) ||

@@ -365,6 +365,7 @@ pub struct ShareAll {
     dubs,
     spool,
     start_spool,
+    undo_spool,
     join_spool,
     end_spool,
     spool_history,
@@ -431,7 +432,7 @@ pub fn create_patch_router() -> Router<Arc<AppState>> {
         // A sitting is a thing you can come back to. `spool` (singular) is
         // what is happening now; these are what happened.
         .route("/api/v1/patch/spools", get(spool_history))
-        .route("/api/v1/patch/spools/:uuid", get(spool_detail).patch(edit_spool))
+        .route("/api/v1/patch/spools/:uuid", get(spool_detail).patch(edit_spool).delete(undo_spool))
         .route("/api/v1/patch/spools/:uuid/image", get(spool_image))
         .route("/api/v1/patch/spools/:uuid/members", post(add_spool_members))
         .route("/api/v1/patch/spools/:uuid/presence", axum::routing::put(set_presence))
@@ -1329,7 +1330,15 @@ struct SpoolBody {
     with: Option<Vec<String>>,
     /// Names of people in the room with no account on this instance.
     guests: Option<Vec<String>>,
+    /// *(since v0.140.0)* Start it in the past: unix seconds, at most 12
+    /// hours ago. Your listens since then become the sitting's first plays,
+    /// offered to whoever joins. An older evening is handed over instead
+    /// (`POST /api/v1/patch/sittings` with `kind: "spool"`).
+    started_at: Option<i64>,
 }
+
+/// How far back a late start reaches: tonight, not last week.
+const LATE_START_SECS: i64 = 12 * 3600;
 
 /// Name a sitting, write about it, or change who else was there. An absent
 /// field is left alone; an explicit `null` clears it.
@@ -2057,6 +2066,7 @@ async fn spool(State(state): State<Arc<AppState>>, user: super::auth::AuthUser) 
     request_body = SpoolBody,
     responses(
         (status = 200, description = "The sitting's uuid.", body = SpoolStarted),
+        (status = 400, description = "`started_at` is in the future or more than 12 hours ago.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 403, description = "One of the named decks is not patched with you. Nothing was started.", body = ErrorResponse),
         (status = 404, description = "One of the named decks does not exist.", body = ErrorResponse),
@@ -2080,8 +2090,22 @@ async fn start_spool(
         }
     }
 
+    let now = chrono::Utc::now().timestamp();
+    if let Some(t) = body.started_at {
+        if t > now + 60 || t < now - LATE_START_SECS {
+            return refused(
+                StatusCode::BAD_REQUEST,
+                "A Spool can start up to 12 hours back; hand an older evening over instead",
+            );
+        }
+    }
     let guests = body.guests.unwrap_or_default();
-    match state.db.start_spool(user.user_id, body.title.as_deref(), &ids, &guests).await {
+    let started = body.started_at.map(|t| t.min(now));
+    match state
+        .db
+        .start_spool_from(user.user_id, body.title.as_deref(), &ids, &guests, started)
+        .await
+    {
         Ok(uuid) => {
             info!("📡 {} started a spool with {} others", user.username, ids.len());
             (StatusCode::OK, Json(SpoolStarted { uuid })).into_response()
@@ -2306,6 +2330,48 @@ async fn spool_detail(
 
 // `PATCH /api/v1/patch/spools/:uuid` — name it, write about it, say who was
 // there. The host's.
+/// Undo a Shared Spool. **The host's only.**
+///
+/// For a late start that was wrong, an evening rebuilt by mistake, or a
+/// sitting started by accident. Every listen it marked as shared goes back to
+/// being your own, offers nobody answered are withdrawn, and the sitting is
+/// gone. Refused with 409 once somebody kept a play from it: that copy is in
+/// their history now.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/patch/spools/{uuid}",
+    tag = "Patch",
+    security(("sessionCookie" = [])),
+    params(("uuid" = String, Path)),
+    responses(
+        (status = 200, description = "Undone.", body = PatchSaved),
+        (status = 401, response = Unauthorized),
+        (status = 404, description = "No sitting of yours with that id.", body = ErrorResponse),
+        (status = 409, description = "Somebody already kept plays from it.", body = ErrorResponse),
+    )
+)]
+async fn undo_spool(
+    State(state): State<Arc<AppState>>,
+    user: super::auth::AuthUser,
+    Path(uuid): Path<String>,
+) -> Response {
+    match state.db.undo_spool(&uuid, user.user_id).await {
+        Ok(true) => {
+            info!("📡 {} undid a spool", user.username);
+            (StatusCode::OK, Json(PatchSaved { saved: true })).into_response()
+        }
+        Ok(false) => refused(StatusCode::NOT_FOUND, "No sitting of yours with that id"),
+        Err(sqlx::Error::Protocol(_)) => refused(
+            StatusCode::CONFLICT,
+            "Somebody already kept plays from this Spool, so it can't be undone",
+        ),
+        Err(e) => {
+            warn!("📡 spool undo: {e}");
+            refused(StatusCode::INTERNAL_SERVER_ERROR, "Could not undo that")
+        }
+    }
+}
+
 /// Name a sitting, write about it, or say who else was there.
 ///
 /// **The host's, and editable after the fact on purpose.** `title` used to

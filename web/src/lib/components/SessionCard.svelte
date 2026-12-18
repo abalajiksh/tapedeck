@@ -195,7 +195,7 @@
 						· {session.chain_name}{#if session.chain_variant_name} ({session.chain_variant_name}){/if}
 					{/if}
 					{#if session.notes}· <span class="hasnote" title={session.notes}>noted</span>{/if}
-					{#if quality}· {quality}/100{/if}
+					{#if quality}<span title="Average delivery: 100 is transparent">· {quality}/100</span>{/if}
 					{#if session.clients}· {session.clients}{:else if session.token_name}· {session.token_name}{/if}
 				</span>
 			</span>

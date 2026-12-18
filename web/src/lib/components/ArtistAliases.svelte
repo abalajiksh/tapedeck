@@ -6,6 +6,7 @@
 	import { onMount } from 'svelte';
 	import { api, type AliasSuggestion, type ArtistAlias } from '#lib/api.js';
 	import { ApiError } from '#lib/errors.js';
+	import ArtistInput from '#lib/components/ArtistInput.svelte';
 
 	const say = (e: unknown) => (e instanceof ApiError && e.reason ? e.reason : String(e));
 	const plays = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'play' : 'plays'}`;
@@ -103,9 +104,9 @@
 
 	<div class="group">Count one name as another</div>
 	<form class="row typed" on:submit|preventDefault={mergeTyped}>
-		<input class="input" aria-label="The name to fold away" placeholder="Lee Moon Sae" bind:value={alias} />
+		<ArtistInput label="The name to fold away" placeholder="Lee Moon Sae" bind:value={alias} />
 		<span class="dim">as</span>
-		<input class="input" aria-label="The artist to count it as" placeholder="이문세" bind:value={canonical} />
+		<ArtistInput label="The artist to count it as" placeholder="이문세" bind:value={canonical} exclude={[alias]} />
 		<button class="btn btn-secondary" type="submit" disabled={!alias.trim() || !canonical.trim() || busy[`m:${alias.trim()}`]}>Count together</button>
 	</form>
 
@@ -132,7 +133,6 @@
 	.group { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--td-muted-2); margin: 16px 0 4px; }
 	.item { padding: 10px 0; border-top: 1px solid var(--td-border); }
 	.row { display: flex; flex-direction: row; gap: 12px; align-items: center; flex-wrap: wrap; }
-	.typed .input { flex: 1; min-width: 140px; }
 	.name { font-size: 14px; font-weight: 600; }
 	.sub { font-size: 12.5px; color: var(--td-muted); }
 	.dim { color: var(--td-muted-2); font-weight: 400; }

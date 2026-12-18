@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Anniversaries from '#lib/components/Anniversaries.svelte';
+	import GearDue from '#lib/components/GearDue.svelte';
 	import { onMount } from 'svelte';
 	import { api } from '#lib/api.js';
 	import type { Scrobble } from '#lib/api.js';
@@ -332,6 +333,7 @@
 	</div>
 
 	<Anniversaries mode="card" />
+	<GearDue />
 
 	<!-- Recent -->
 	<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">

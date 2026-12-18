@@ -216,3 +216,39 @@ fn the_baseline_window_forgets_what_fell_out() {
     // one day at one listen every ten minutes
     assert!((w - 144.0).abs() <= 1.0, "{w}");
 }
+
+/// #164: the Shared Spool stretch of a sitting is a chapter, with who was
+/// there, its share, and the solo stretch beside it; never whose picks.
+#[test]
+fn a_spool_stretch_is_a_chapter_of_the_sitting() {
+    let (mut ls, skips) = golden();
+    for x in ls.iter_mut().skip(30) {
+        x.joint = true;
+        x.spool = Some("sp-1".into());
+        x.company = Some("Colin, Priya".into());
+    }
+    let c = run(&ls, &skips, &history());
+    let sp = c.stats.spool.as_ref().expect("a chapter");
+    assert_eq!(sp.uuid, "sp-1");
+    assert_eq!(sp.listens, 30);
+    assert!((sp.share - 0.5).abs() < 1e-9);
+    assert_eq!(sp.company, ["Colin", "Priya"]);
+    assert_eq!(sp.started_at, ls[30].ts);
+    assert_eq!(sp.together.listens + sp.solo.as_ref().unwrap().listens, 60);
+    let h = c.stats.headlines.iter().find(|h| h.id == "H14").expect("a headline");
+    assert_eq!(h.text, "A Shared Spool with Colin and Priya: 50% of the sitting.");
+
+    // A sitting with no joint listen has no chapter and no headline.
+    let (ls, skips) = golden();
+    let c = run(&ls, &skips, &history());
+    assert!(c.stats.spool.is_none());
+    assert!(!c.stats.headlines.iter().any(|h| h.id == "H14"));
+}
+
+#[test]
+fn names_read_as_a_list() {
+    let n = |v: &[&str]| names_list(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(n(&["Colin"]), "Colin");
+    assert_eq!(n(&["Colin", "Priya"]), "Colin and Priya");
+    assert_eq!(n(&["Colin", "Priya", "Sam"]), "Colin, Priya and Sam");
+}

@@ -98,7 +98,8 @@ COPY --from=build /tapedeck /usr/local/bin/tapedeck
 # landed on the container's own layer, the next container would mint a new one
 # and every stored credential (Plex tokens, Navidrome passwords, Last.fm
 # sessions) would become undecryptable. The working directory is /data too, so
-# anything relative — a .env, tapedeck.toml — is read from the volume.
+# anything relative is read from the volume: tapedeck.kdl, which an admin can
+# save to from Settings, and the deprecated .env and tapedeck.toml.
 #
 # The Postgres build keeps these defaults and needs DATABASE_URL set to a
 # postgres:// URL; handed the SQLite one below it refuses to start and says
@@ -112,7 +113,7 @@ ENV HOST=0.0.0.0 \
     EVERYNOISE_DB_PATH="sqlite:/data/everynoise.db?mode=rwc" \
     TAPEDECK_UPLOADS_DIR=/data/uploads \
     TAPEDECK_SECRET_KEY_PATH=/data/tapedeck.key \
-    TAPEDECK_CONFIG=/data/tapedeck.toml \
+    TAPEDECK_CONFIG=/data/tapedeck.kdl \
     LOG_DIR=/data/logs \
     ENABLE_FILE_LOGGING=false
 

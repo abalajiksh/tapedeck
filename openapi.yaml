@@ -87,7 +87,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.139.0
+  version: 0.140.0
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -126,6 +126,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Health'
               example:
+                config_deprecations: []
                 database: ok
                 replica: false
                 service: tapedeck
@@ -9302,6 +9303,130 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+  /admin/config:
+    get:
+      tags:
+      - Admin
+      summary: The instance's settings and where each came from.
+      description: |-
+        Session-only, admin role. Secrets are reported as set or not, never by
+        value. Each setting says whether it can be saved from here, and if not,
+        why: an environment variable or `.env` line wins over the file, the file
+        is read-only, or it's one only set by hand.
+      operationId: show
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags:
+      - Admin
+      summary: Save instance settings to `tapedeck.kdl`.
+      description: |-
+        Session-only, admin role. `values` maps a setting's key to its new value,
+        or to `null` or `""` to take it out of the file. Comments and layout in
+        the file are kept. A setting set by an environment variable, or in `.env`,
+        can't be saved here (**409**, naming the variable): the variable would win
+        at the next start. Neither can the credential key, the database locations
+        or the artwork switch. A read-only file or mount is a **409** with the
+        reason, never a 500.
+
+        Settings that apply now are used at once; the rest are marked as waiting
+        for a restart. The Last.fm key and secret are set or cleared together.
+      operationId: save
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfigChange'
+            example:
+              values:
+                lastfm.api-key: 0123456789abcdef0123456789abcdef
+                lastfm.api-secret: fedcba9876543210fedcba9876543210
+                musicbrainz.user-agent: null
+                server.public-url: https://tapedeck.example.com
+        required: true
+      responses:
+        '200':
+          description: Saved. The settings now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: 'Can''t be saved: set by the environment, read-only, or the file doesn''t parse.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /admin/config/redacted:
+    get:
+      tags:
+      - Admin
+      summary: The settings in force as KDL, secrets redacted, for a bug report.
+      description: |-
+        Session-only, admin role. Plain text. Every secret that's set reads
+        `"<redacted>"` and one that isn't reads `""`; a password inside an address
+        is replaced and the rest kept. Each line says where its value came from.
+      operationId: redacted
+      responses:
+        '200':
+          description: OK.
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: text
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/config/migrate:
+    post:
+      tags:
+      - Admin
+      summary: Convert `tapedeck.toml` and `.env` into `tapedeck.kdl`.
+      description: |-
+        Session-only, admin role. Writes the settings those files supply (not
+        ones the process environment sets, which keep winning) into
+        `tapedeck.kdl`, then renames each file to `*.migrated`. `.env` stays put,
+        and says why, while it also sets a variable that can't go into the file,
+        such as `TAPEDECK_REPLICA`. The same as `tapedeck config migrate`.
+      operationId: migrate
+      responses:
+        '200':
+          description: Converted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigMigrated'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Couldn't be written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/artist-aliases:
     get:
       tags:
@@ -9311,8 +9436,19 @@ paths:
         Session-only. Spellings that share a MusicBrainz artist ID are folded
         automatically — but only spellings MusicBrainz lists as one of that
         artist's names. A spelling with no ID is folded only once you confirm it.
-        Which name is shown is the `artist_names` preference.
+        Which name is shown is the `artist_names` preference. With `artist`,
+        only that artist's names and suggestions.
       operationId: list_artist_aliases
+      parameters:
+      - name: artist
+        in: query
+        description: |-
+          Only the names counted under this artist, and suggestions for it
+          (the artist page, #172). Any of its names will do.
+        required: false
+        schema:
+          type: string
+          example: Nina Simone
       responses:
         '200':
           description: OK.
@@ -9320,6 +9456,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ArtistAliases'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
     post:
@@ -9571,7 +9709,7 @@ paths:
     get:
       tags:
       - Listens
-      summary: What you have said about the track on the deck.
+      summary: What you have said about the track on the deck, and its album.
       description: 'Scope: `read`. Reading creates nothing.'
       operationId: deck_feedback
       responses:
@@ -9592,18 +9730,23 @@ paths:
     post:
       tags:
       - Listens
-      summary: Love, hate or clear the track on the deck.
+      summary: Love, mark "not for me" or clear the track on the deck, or its album.
       description: |-
-        Scope: `write`. The same love a heart sets, mirrored outward the same
-        way; a hate is stored and does nothing else. The deck knows names, not
-        MusicBrainz ids: the feedback is tied to the recording's MBID once the
-        listen is enriched. **409** when nothing is playing.
+        Scope: `write`. Send `score` for the track or `album_score` for the album
+        it's from, never both. A track's love is the same love a heart sets,
+        mirrored outward the same way. An album's love or mark is the same one the
+        album page sets, and stays in Tapedeck. "Not for me" is stored and does
+        nothing else. The deck knows names, not MusicBrainz ids: the feedback is
+        tied to MBIDs once the listen is enriched. **409** when nothing is playing,
+        or for `album_score` when the player didn't say which album.
       operationId: set_deck_feedback
       requestBody:
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/DeckScore'
+            example:
+              album_score: -1
         required: true
       responses:
         '200':
@@ -9619,7 +9762,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          description: Nothing is playing.
+          description: Nothing is playing, or it has no album.
           content:
             application/json:
               schema:
@@ -9631,6 +9774,329 @@ paths:
       security:
       - apiToken:
         - write
+      - sessionCookie: []
+  /api/v1/not-for-me:
+    get:
+      tags:
+      - Loves
+      summary: Every track and album marked "not for me".
+      description: |-
+        Scope: `read` *(since v0.140)*. Newest first. A mark is stored and does
+        nothing else: nothing is hidden, ranked down or forwarded.
+      operationId: list_not_for_me
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotForMeList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+    post:
+      tags:
+      - Loves
+      summary: Mark a track or an album "not for me", or take the mark back.
+      description: |-
+        Scope: `write` *(since v0.140)*. The same mark as the deck's thumbs-down,
+        for an album as well as a track. One standing answer: marking something
+        takes back its love (mirrored outward for a track, as un-loving is), and
+        loving it later takes the mark back. Artists can't be marked.
+      operationId: set_not_for_me
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotForMeRequest'
+        required: true
+      responses:
+        '200':
+          description: Stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotForMeSet'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No such entity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/stats/compare:
+    get:
+      tags:
+      - Statistics
+      summary: The range against the equal period before it.
+      description: |-
+        Scope: `read` *(since v0.140)*. The headline counts for both (defined as
+        `/api/v1/stats` defines them, so a change compares like with like), the
+        longest and shortest track, and artists rising and falling. Skips are
+        never counted.
+      operationId: stats_compare
+      parameters:
+      - name: range
+        in: query
+        description: |-
+          As `/api/v1/stats`: `today`, `d7` (or `week`), `month` (or `last30`),
+          `year`, or `all`, the default.
+        required: false
+        schema:
+          type: string
+          default: all
+          example: today
+          pattern: ^(today|d7|week|month|last30|year|all)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsCompare'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/genres:
+    get:
+      tags:
+      - Statistics
+      summary: Genres with how many artists each covers.
+      description: |-
+        Scope: `read` *(since v0.140)*. The 30 most-mentioned genres in the range.
+        One listen carries several tags, so the percentages are shares of tag
+        mentions, never of plays.
+      operationId: stats_genres
+      parameters:
+      - name: range
+        in: query
+        description: |-
+          As `/api/v1/stats`: `today`, `d7` (or `week`), `month` (or `last30`),
+          `year`, or `all`, the default.
+        required: false
+        schema:
+          type: string
+          default: all
+          example: today
+          pattern: ^(today|d7|week|month|last30|year|all)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenreDetails'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/genre-artists:
+    get:
+      tags:
+      - Statistics
+      summary: The artists behind one genre.
+      description: |-
+        Scope: `read` *(since v0.140)*. Everyone credited on the listens in the
+        range that carry the genre, most played first, at most 200.
+      operationId: stats_genre_artists
+      parameters:
+      - name: genre
+        in: query
+        description: The genre, as `/api/v1/stats/genres` names it (any case).
+        required: true
+        schema:
+          type: string
+          example: vocal jazz
+      - name: range
+        in: query
+        required: false
+        schema:
+          type: string
+          default: all
+          example: today
+          pattern: ^(today|d7|week|month|last30|year|all)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenreArtists'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/tracks:
+    get:
+      tags:
+      - Statistics
+      summary: The tracks behind one top artist or album, in the range.
+      description: |-
+        Scope: `read` *(since v0.140)*. Give `artist`, or `album` with
+        `album_artist`; anything else is a 400. Counted as Top Artists and Top
+        Albums count, so the plays add up to the row that was opened.
+      operationId: stats_tracks
+      parameters:
+      - name: artist
+        in: query
+        description: 'An artist (any of its names): the tracks crediting them.'
+        required: false
+        schema:
+          type: string
+          example: Nina Simone
+      - name: album
+        in: query
+        description: 'An album, with `album_artist`: its tracks.'
+        required: false
+        schema:
+          type: string
+          example: I Put a Spell on You
+      - name: album_artist
+        in: query
+        description: Who the album is filed under, as Top Albums gives it.
+        required: false
+        schema:
+          type: string
+          example: Nina Simone
+      - name: range
+        in: query
+        required: false
+        schema:
+          type: string
+          default: all
+          example: today
+          pattern: ^(today|d7|week|month|last30|year|all)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PeriodTracks'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/compare/chains:
+    get:
+      tags:
+      - Chains
+      summary: Compare two chains, or two pieces of gear, on the same tracks.
+      description: |-
+        Scope: `read` *(since v0.140)*. Lists every track played (not only
+        skipped) through both sides, with each listen's time, how far it got,
+        whether it was skipped and the format it arrived in, and sums each side:
+        listens, skips, lossless share and formats. A piece of gear counts a
+        listen when the gear was in that listen's path, its chain's variant
+        applied. Sittings play no part. Liner notes on each side's listens are
+        gathered per side. Nothing here judges which side is better.
+      operationId: compare_chains
+      parameters:
+      - name: a
+        in: query
+        description: 'Side A: `chain:<id>` or `gear:<id>`.'
+        required: true
+        schema:
+          type: string
+          pattern: ^(chain|gear):[0-9]+$
+        example: chain:3
+      - name: b
+        in: query
+        description: Side B, the same way.
+        required: true
+        schema:
+          type: string
+          pattern: ^(chain|gear):[0-9]+$
+        example: gear:12
+      - name: since
+        in: query
+        description: Only listens at or after this, unix seconds.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          example: 1765520716
+      - name: until
+        in: query
+        description: Only listens before this, unix seconds.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          example: 1765524316
+      - name: playlist
+        in: query
+        description: Only the tracks of this saved playlist.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          example: 1
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AbCompare'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: A side, or the playlist, is not yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - read
       - sessionCookie: []
   /api/v1/sanitize/match-reviews:
     get:
@@ -11396,6 +11862,135 @@ paths:
       - apiToken:
         - read
       - sessionCookie: []
+  /api/v1/artist-map:
+    get:
+      tags:
+      - Genre map
+      summary: Your artists on a map of genres, and who is similar to whom.
+      description: |-
+        Scope: `read` *(since v0.140.0)*. Each of your artists sits at the
+        play-weighted centroid of their genres in Every Noise space, so a position
+        is **artist-level**, never finer. Similarity is
+        `0.6 · jaccard(genres) + 0.4 · (1 − min(1, d / 1500))`; edges are the top
+        four links of 0.4 or more per artist.
+
+        Nodes with `in_history: false` are Every Noise exemplars, music that
+        isn't yours ("New to you"); they appear only for `scope=near|all` and only
+        once an admin has run the deep scrape. With `center` and `hops`, the
+        answer is that artist's neighbourhood instead, as artist pages embed it.
+
+        Computed in the background from your history: `status` says why a map is
+        empty (`no_map`, `pending`, `no_genres`, `unplaced`).
+      operationId: artist_map
+      parameters:
+      - name: scope
+        in: query
+        description: |-
+          `mine` (your artists, the default), `near` (plus up to two unplayed
+          neighbours each), or `all` (plus your 2-hop neighbours and more
+          unplayed ones).
+        required: false
+        schema:
+          type: string
+          example: read
+      - name: center
+        in: query
+        description: An artist's name, to select (full map) or centre on (with `hops`).
+        required: false
+        schema:
+          type: string
+          example: Center
+      - name: hops
+        in: query
+        description: '1 or 2: the neighbourhood of `center` only, as the artist page embeds.'
+        required: false
+        schema:
+          type: integer
+          format: int32
+          example: 12
+          minimum: 0
+      - name: limit
+        in: query
+        description: |-
+          How many of your most-played artists the full map starts from:
+          default 300, at most 600.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          example: 50
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtistMap'
+        '400':
+          description: An unknown scope, or hops other than 1 or 2.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/artists/{id}/similar:
+    get:
+      tags:
+      - Genre map
+      summary: Artists similar to this one, by genre.
+      description: |-
+        Scope: `read` *(since v0.140.0)*. Your artists first, by similarity and
+        then your plays, then up to four Every Noise exemplars with
+        `in_history: false` — music that isn't yours, to be shown as such. Same
+        measure and the same background cache as `GET /api/v1/artist-map`.
+      operationId: similar_artists
+      parameters:
+      - name: id
+        in: path
+        description: The artist's entity id, from `GET /api/v1/resolve`.
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      - name: limit
+        in: query
+        description: 'How many of your own artists: default 12, at most 24.'
+        required: false
+        schema:
+          type: integer
+          example: 50
+          minimum: 0
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimilarArtists'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No such entity, or it is not an artist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
   /mcp:
     get:
       tags:
@@ -13075,6 +13670,53 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - apiToken:
+        - write
+      - sessionCookie: []
+  /api/v1/physical/{id}/tape:
+    put:
+      tags:
+      - Shelf
+      summary: Save where a cassette's tape is.
+      description: |-
+        Scope: `write` *(since v0.140)*. One position per cassette: the other side
+        reads it mirrored (`side_secs − secs`). Clamped to the tape's length, which
+        is the C-number when `tape_minutes` is set and the longer side otherwise.
+      operationId: park_tape
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TapePosition'
+        required: true
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TapeParked'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '415':
@@ -15141,7 +15783,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/SpoolStarted'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: '`started_at` is in the future or more than 12 hours ago.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -15158,6 +15804,156 @@ paths:
                 $ref: '#/components/schemas/Error'
         '409':
           description: You already have a sitting running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+  /api/v1/patch/spools/{uuid}:
+    get:
+      tags:
+      - Patch
+      summary: One sitting, in full.
+      description: |-
+        The roster with each person's span, the joint timeline, and a count of
+        what is not on it.
+
+        **The timeline is one row per play, not one per listen.** A joint listen
+        is N rows sharing a `joint_session_id`, one per person in the room, so
+        the naive read shows an evening at twice its length as soon as somebody
+        accepts their half. Each row's `standing` is the caller's own relation
+        to that play — `mine`, `accepted`, `declined`, `pending`, or `theirs`
+        for a play from a deck in the room that was never offered to you.
+        Declined and never-answered are told apart deliberately: both mean "not
+        in my history" and they are not the same decision.
+
+        `withheld` counts plays that happened in this sitting and are not shown
+        to you. Since 2026-11-11 everybody in a sitting sees every play of it,
+        whatever chain it ran through, so it is always 0; it stays so a client
+        that reads it keeps working. Stated rather than dropped while it could
+        be non-zero — a document with invisible holes misrepresents the evening.
+      operationId: spool_detail
+      parameters:
+      - name: uuid
+        in: path
+        required: true
+        schema:
+          type: string
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+      responses:
+        '200':
+          description: The sitting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpoolDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No sitting of yours with that id. Same answer as one somebody else was in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - sessionCookie: []
+    delete:
+      tags:
+      - Patch
+      summary: Undo a Shared Spool. **The host's only.**
+      description: |-
+        For a late start that was wrong, an evening rebuilt by mistake, or a
+        sitting started by accident. Every listen it marked as shared goes back to
+        being your own, offers nobody answered are withdrawn, and the sitting is
+        gone. Refused with 409 once somebody kept a play from it: that copy is in
+        their history now.
+      operationId: undo_spool
+      parameters:
+      - name: uuid
+        in: path
+        required: true
+        schema:
+          type: string
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+      responses:
+        '200':
+          description: Undone.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatchSaved'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No sitting of yours with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Somebody already kept plays from it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - sessionCookie: []
+    patch:
+      tags:
+      - Patch
+      summary: Name a sitting, write about it, or say who else was there.
+      description: |-
+        **The host's, and editable after the fact on purpose.** `title` used to
+        be settable once, at the start — which is the moment you know least
+        about an evening.
+
+        Every field distinguishes absent from null: an absent field is left
+        alone and an explicit null clears it (for `guests`, the same as `[]`).
+        A body naming none of the three is a 400 rather than a no-op reported
+        as success.
+
+        Changing `guests` does **not** rewrite the company on plays already
+        fanned out. Those snapshots were accurate when they were taken.
+      operationId: edit_spool
+      parameters:
+      - name: uuid
+        in: path
+        required: true
+        schema:
+          type: string
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SpoolEdit'
+        required: true
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatchSaved'
+        '400':
+          description: No field named.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No sitting of yours with that id.
           content:
             application/json:
               schema:
@@ -15307,113 +16103,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-      security:
-      - sessionCookie: []
-  /api/v1/patch/spools/{uuid}:
-    get:
-      tags:
-      - Patch
-      summary: One sitting, in full.
-      description: |-
-        The roster with each person's span, the joint timeline, and a count of
-        what is not on it.
-
-        **The timeline is one row per play, not one per listen.** A joint listen
-        is N rows sharing a `joint_session_id`, one per person in the room, so
-        the naive read shows an evening at twice its length as soon as somebody
-        accepts their half. Each row's `standing` is the caller's own relation
-        to that play — `mine`, `accepted`, `declined`, `pending`, or `theirs`
-        for a play from a deck in the room that was never offered to you.
-        Declined and never-answered are told apart deliberately: both mean "not
-        in my history" and they are not the same decision.
-
-        `withheld` counts plays that happened in this sitting and are not shown
-        to you. Since 2026-11-11 everybody in a sitting sees every play of it,
-        whatever chain it ran through, so it is always 0; it stays so a client
-        that reads it keeps working. Stated rather than dropped while it could
-        be non-zero — a document with invisible holes misrepresents the evening.
-      operationId: spool_detail
-      parameters:
-      - name: uuid
-        in: path
-        required: true
-        schema:
-          type: string
-          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
-      responses:
-        '200':
-          description: The sitting.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SpoolDetail'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          description: No sitting of yours with that id. Same answer as one somebody else was in.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-      security:
-      - sessionCookie: []
-    patch:
-      tags:
-      - Patch
-      summary: Name a sitting, write about it, or say who else was there.
-      description: |-
-        **The host's, and editable after the fact on purpose.** `title` used to
-        be settable once, at the start — which is the moment you know least
-        about an evening.
-
-        Every field distinguishes absent from null: an absent field is left
-        alone and an explicit null clears it (for `guests`, the same as `[]`).
-        A body naming none of the three is a 400 rather than a no-op reported
-        as success.
-
-        Changing `guests` does **not** rewrite the company on plays already
-        fanned out. Those snapshots were accurate when they were taken.
-      operationId: edit_spool
-      parameters:
-      - name: uuid
-        in: path
-        required: true
-        schema:
-          type: string
-          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SpoolEdit'
-        required: true
-      responses:
-        '200':
-          description: Saved.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PatchSaved'
-        '400':
-          description: No field named.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          description: No sitting of yours with that id.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
       security:
       - sessionCookie: []
   /api/v1/patch/spools/{uuid}/image:
@@ -16204,6 +16893,234 @@ paths:
       - sessionCookie: []
 components:
   schemas:
+    AbCompare:
+      type: object
+      description: The two sides laid out; no verdict.
+      required:
+      - tracks
+      - truncated
+      - a
+      - b
+      properties:
+        tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/AbTrack'
+          description: Tracks played through both sides, most recently compared first.
+        truncated:
+          type: boolean
+          description: More tracks were in common than the 500 listed.
+          example: false
+        a:
+          $ref: '#/components/schemas/AbSideOut'
+        b:
+          $ref: '#/components/schemas/AbSideOut'
+    AbFormat:
+      type: object
+      required:
+      - label
+      - listens
+      properties:
+        label:
+          type: string
+          example: Living room
+        listens:
+          type: integer
+          format: int64
+          example: 128
+    AbListen:
+      type: object
+      description: One listen of a compared track.
+      required:
+      - id
+      - timestamp
+      - skipped
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        timestamp:
+          type: integer
+          format: int64
+          example: 1765520716
+        duration:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The track's length, seconds.
+          example: 245
+        listened_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: How far it got, milliseconds, when the source said.
+          example: 245000
+        skipped:
+          type: boolean
+          description: 'Shown, never counted: a skip is a fact about the listen, not a play.'
+          example: false
+        format_type:
+          type:
+          - string
+          - 'null'
+          example: FLAC
+        codec:
+          type:
+          - string
+          - 'null'
+          example: FLAC
+        sample_rate:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 44100
+        bit_depth:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 16
+        dsd_rate:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 2822400
+        is_lossless:
+          type:
+          - boolean
+          - 'null'
+          example: true
+        note_html:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The liner note on this listen, rendered, when there is one. Filled by
+            the handler.
+          example: Note html
+    AbNote:
+      type: object
+      description: A liner note written on one side's listen.
+      required:
+      - scrobble_id
+      - title
+      - artist
+      - timestamp
+      - body_html
+      properties:
+        scrobble_id:
+          type: integer
+          format: int64
+          example: 7
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        timestamp:
+          type: integer
+          format: int64
+          example: 1765520716
+        body_html:
+          type: string
+          example: <p>Played this one on the new amp.</p>
+    AbSideOut:
+      allOf:
+      - $ref: '#/components/schemas/AbSummary'
+      - type: object
+        required:
+        - notes
+        properties:
+          notes:
+            type: array
+            items:
+              $ref: '#/components/schemas/AbNote'
+            description: Notes written on this side's listens in the span, oldest first.
+      description: One side, summed, with its liner notes.
+    AbSummary:
+      type: object
+      description: What one side received, over every listen of it in the span.
+      required:
+      - listens
+      - listens_in_common
+      - skips
+      - known
+      - lossless
+      - formats
+      properties:
+        listens:
+          type: integer
+          format: int64
+          description: Played listens (skips are not among them).
+          example: 128
+        listens_in_common:
+          type: integer
+          format: int64
+          description: Played listens of the tracks in common.
+          example: 1
+        skips:
+          type: integer
+          format: int64
+          example: 128
+        known:
+          type: integer
+          format: int64
+          description: Listens whose format is known, the population of `lossless`.
+          example: 1
+        lossless:
+          type: integer
+          format: int64
+          description: Lossless or DSD, of `known`.
+          example: 1
+        formats:
+          type: array
+          items:
+            $ref: '#/components/schemas/AbFormat'
+          description: 'What arrived, most listens first: "FLAC 24/96", "DSD128", "AAC".'
+    AbTrack:
+      type: object
+      description: A track played (not only skipped) through both sides.
+      required:
+      - title
+      - artist
+      - album_artist
+      - a
+      - b
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        artist_credit:
+          type:
+          - string
+          - 'null'
+          example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        album_artist:
+          type: string
+          example: Nina Simone
+        a:
+          type: array
+          items:
+            $ref: '#/components/schemas/AbListen'
+          description: Oldest first, skips included and marked.
+        b:
+          type: array
+          items:
+            $ref: '#/components/schemas/AbListen'
     Absence:
       type: object
       required:
@@ -16706,12 +17623,21 @@ components:
             The release: a MusicBrainz id, or a musicbrainz.org release link. A
             link to a recording, release group or artist is refused.
           example: https://musicbrainz.org/release/79457e73-1ea6-4dc4-bdf5-3a0f2bcd6f1e
+        pairs:
+          type: array
+          items:
+            $ref: '#/components/schemas/TrackPair'
+          description: |-
+            Titles paired with a track of the release by hand, for a title the
+            match can't place ("(From …)" tails, translations). Each `recording`
+            must be one of the release's tracks, or the request is refused.
     AlbumIdsPreview:
       type: object
       description: What Fix IDs would do. Nothing has changed yet.
       required:
       - release
       - tracks
+      - release_tracks
       - would_set
       - would_leave
       properties:
@@ -16724,6 +17650,11 @@ components:
           description: |-
             Each title of the album, most played first, with the recording it
             would get (absent: not on this release, left alone).
+        release_tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReleaseTrackChoice'
+          description: The release's own tracklist, for pairing a title by hand.
         would_set:
           type: integer
           format: int64
@@ -17785,6 +18716,137 @@ components:
             at your own library through the proxy. Empty clears it.
           example: https://example.org/
           pattern: ^\s*$|^\s*(https?://|/)
+    ArtistMap:
+      type: object
+      description: The Artist Map, or a neighbourhood of it.
+      required:
+      - status
+      - nodes
+      - edges
+      - width
+      - height
+      - artists
+      - placed
+      - exemplars_available
+      properties:
+        status:
+          $ref: '#/components/schemas/MapStatus'
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArtistMapNode'
+        edges:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArtistMapEdge'
+        center:
+          type:
+          - string
+          - 'null'
+          description: The node `center` named, when it is on the map.
+          example: Center
+        width:
+          type: number
+          format: double
+          description: The genre map's extent, in true coordinates.
+          example: 0.5
+        height:
+          type: number
+          format: double
+          example: 0.5
+        artists:
+          type: integer
+          format: int64
+          description: Artists in your history, and how many of them have a place.
+          example: 128
+        placed:
+          type: integer
+          format: int64
+          example: 1
+        exemplars_available:
+          type: boolean
+          description: '"New to you" needs the deep scrape; false until it has run.'
+          example: true
+        computed_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When the cache was last computed, Unix seconds.
+          example: 1765520716
+    ArtistMapEdge:
+      type: object
+      required:
+      - from
+      - to
+      - score
+      properties:
+        from:
+          type: string
+          example: From
+        to:
+          type: string
+          example: To
+        score:
+          type: number
+          format: double
+          example: 0.87
+    ArtistMapNode:
+      type: object
+      description: One artist on the map.
+      required:
+      - id
+      - name
+      - plays
+      - x
+      - y
+      - in_history
+      properties:
+        id:
+          type: string
+          description: |-
+            `a:<artist key>` for your artists, `x:<name key>` for an Every Noise
+            exemplar.
+          example: 4f1c2a9e
+        name:
+          type: string
+          example: Nina Simone
+        plays:
+          type: integer
+          format: int64
+          description: Your counted plays; 0 for an exemplar.
+          example: 128
+        x:
+          type: number
+          format: double
+          description: |-
+            True Every Noise coordinates (1500 × ~22,648). Artist-level: the
+            play-weighted centroid of their genres, plus a small fixed jitter.
+          example: 0.25
+        y:
+          type: number
+          format: double
+          example: 0.75
+        in_history:
+          type: boolean
+          description: 'False for "New to you": music that isn''t in your history.'
+          example: true
+        shared:
+          type: array
+          items:
+            type: string
+            example: Shared
+          description: 'For a node reached from `center`: the genres they share.'
+          example:
+          - Shared
+        hop:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: 'On the neighbourhood view: 0 the centre, 1 or 2 hops out.'
+          example: 1
+          minimum: 0
     ArtistPage:
       type: object
       description: 'An artist page: your listening of one artist.'
@@ -17953,6 +19015,34 @@ components:
           format: int32
           example: 245
           minimum: 0
+    ArtistTrend:
+      type: object
+      description: An artist's plays in the period and in the one before.
+      required:
+      - name
+      - current
+      - previous
+      properties:
+        name:
+          type: string
+          example: Nina Simone
+        current:
+          type: integer
+          format: int64
+          example: 1
+        previous:
+          type: integer
+          format: int64
+          example: 12
+        change_pct:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            Whole percent against `previous`; absent when there was nothing
+            before (new in this period).
+          example: 42
     ArtworkCoverage:
       type: object
       description: |-
@@ -19482,6 +20572,169 @@ components:
           type: integer
           format: int64
           example: 1
+    ConfigChange:
+      type: object
+      description: |-
+        Changes to save, by key. A value sets it; `null` or `""` takes it out of
+        the file (back to the default). Keys left out are not touched.
+      required:
+      - values
+      properties:
+        values:
+          type: object
+      additionalProperties: false
+    ConfigField:
+      type: object
+      description: One setting.
+      required:
+      - key
+      - group
+      - label
+      - help
+      - kind
+      - is_set
+      - origin
+      - env
+      - applies
+      - editable
+      - restart_pending
+      properties:
+        key:
+          type: string
+          description: 'Its name in `tapedeck.kdl`, dotted: `lastfm.api-key`.'
+          example: nina simone|feeling good
+        group:
+          type: string
+          example: Group
+        label:
+          type: string
+          example: Living room
+        help:
+          type: string
+          example: Help
+        kind:
+          type: string
+          description: '`text`, `int`, `bool`, `list`, `path`, `url`, `secret`, `secret_url`.'
+          example: album
+        value:
+          type:
+          - object
+          - 'null'
+          description: |-
+            The value in force at the next start: a string, number, boolean or
+            list. Never present for a secret.
+        is_set:
+          type: boolean
+          description: Set anywhere, rather than the default. What a secret shows.
+          example: true
+        origin:
+          type: string
+          description: '`file`, `toml`, `dotenv`, `environment` or `default`.'
+          example: https://deck.example
+        variable:
+          type:
+          - string
+          - 'null'
+          description: The variable, when the value comes from the environment or `.env`.
+          example: Variable
+        env:
+          type: array
+          items:
+            type: string
+            example: Env
+          description: The variables that would set it.
+          example:
+          - Env
+        applies:
+          type: string
+          description: '`now` or `restart`.'
+          example: now
+        editable:
+          type: boolean
+          description: It can be saved from here right now.
+          example: true
+        locked_reason:
+          type:
+          - string
+          - 'null'
+          description: Why it can't, when it can't.
+          example: Locked reason
+        restart_pending:
+          type: boolean
+          description: Saved, and waiting for a restart to be used.
+          example: true
+    ConfigFile:
+      type: object
+      description: '`tapedeck.kdl` itself.'
+      required:
+      - path
+      - exists
+      - writable
+      properties:
+        path:
+          type: string
+          example: Nina Simone/I Put a Spell on You/01 Feeling Good.flac
+        exists:
+          type: boolean
+          example: true
+        writable:
+          type: boolean
+          description: Tapedeck may write it.
+          example: true
+        read_only_reason:
+          type:
+          - string
+          - 'null'
+          description: 'Why it can''t, in words: a read-only mount, missing permission.'
+          example: Read only reason
+        parse_error:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The file on disk doesn't parse (a hand edit since the start), and
+            nothing is saved until it does.
+          example: Parse error
+    ConfigMigrated:
+      type: object
+      description: What a conversion did, and the settings after it.
+      required:
+      - migration
+      - config
+      properties:
+        migration:
+          $ref: '#/components/schemas/Migration'
+        config:
+          $ref: '#/components/schemas/ConfigView'
+    ConfigView:
+      type: object
+      description: The instance's settings.
+      required:
+      - file
+      - deprecations
+      - deprecated_until
+      - fields
+      - restart_needed
+      properties:
+        file:
+          $ref: '#/components/schemas/ConfigFile'
+        deprecations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Deprecation'
+          description: '`tapedeck.toml` and `.env` while they supply settings.'
+        deprecated_until:
+          type: string
+          description: When the deprecated files stop being read, in words.
+          example: Deprecated until
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConfigField'
+        restart_needed:
+          type: boolean
+          description: A saved setting waits for a restart.
+          example: true
     Connected:
       type: object
       required:
@@ -20160,6 +21413,7 @@ components:
       required:
       - playing
       - score
+      - album_score
       properties:
         playing:
           type: boolean
@@ -20168,7 +21422,7 @@ components:
         score:
           type: integer
           format: int32
-          description: 1 loved, -1 hated, 0 neither. 0 when nothing is playing.
+          description: 'The track: 1 loved, -1 not for me, 0 neither. 0 when nothing is playing.'
           example: 87
         entity_id:
           type:
@@ -20187,6 +21441,32 @@ components:
           - string
           - 'null'
           example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          description: The album it's from, when the player said *(since v0.140)*.
+          example: I Put a Spell on You
+        album_artist:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Who the album is filed under: its album artist, else the artist
+            *(since v0.140)*.
+          example: Nina Simone
+        album_score:
+          type: integer
+          format: int32
+          description: 'The album: 1 loved, -1 not for me, 0 neither *(since v0.140)*.'
+          example: 1
+        album_entity_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The album, once anything has been said about it *(since v0.140)*.
+          example: 7
     DeckReported:
       type: object
       required:
@@ -20225,14 +21505,28 @@ components:
           minimum: 0
     DeckScore:
       type: object
-      description: A score for what is playing.
-      required:
-      - score
+      description: |-
+        A score for what is playing: the track, or the album it's from. Exactly
+        one of the two.
       properties:
         score:
-          type: integer
+          type:
+          - integer
+          - 'null'
           format: int64
-          description: 1 love, 0 clear, -1 hate.
+          description: 'The track: 1 love, 0 clear, -1 not for me.'
+          example: 1
+          maximum: 1
+          minimum: -1
+        album_score:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            The album the track is from: 1 love, 0 clear, -1 not for me
+            *(since v0.140)*. Albums are kept in Tapedeck only: ListenBrainz has
+            no feedback for releases, so nothing is forwarded.
           example: 1
           maximum: 1
           minimum: -1
@@ -20389,6 +21683,31 @@ components:
         note:
           type: string
           example: Played this one on the new amp — warmer than I remembered.
+    Deprecation:
+      type: object
+      description: A deprecated file that supplied settings at start.
+      required:
+      - file
+      - kind
+      - settings
+      properties:
+        file:
+          type: string
+          example: Nina Simone/I Put a Spell on You/01 Feeling Good.flac
+        kind:
+          type: string
+          description: '`toml` or `dotenv`.'
+          example: album
+        settings:
+          type: array
+          items:
+            type: string
+            example: Setting
+          description: |-
+            The settings it supplied: field keys for `tapedeck.toml`, variable
+            names for `.env`.
+          example:
+          - Setting
     Device:
       type: object
       description: A player that has submitted listens — rung 4 of the chain ladder.
@@ -21016,7 +22335,10 @@ components:
           format: double
           description: |-
             What your `tapedeck_audio` fields scored, 0–100 — the main thing worth
-            getting right and otherwise invisible.
+            getting right and otherwise invisible. The delivery score: 100 for
+            lossless at any resolution, 90 / 85 / 75 / 50 for the lossy tiers, and
+            a Bluetooth codec or transcode in `delivery_codec` caps it as the
+            weakest link.
           example: 0.5
         chain_id:
           type:
@@ -21587,10 +22909,30 @@ components:
           - string
           - 'null'
           description: |-
-            Why this piece is not in a chain — `new`, `spare` or `lent`. Null is the
-            usual state and means nothing has been said. Free text: the UI owns the
-            vocabulary.
+            Where this piece stands, when it is not simply in use: `new`, `spare`,
+            `lent` (ours, with someone else), `on_loan` (borrowed, a review unit),
+            or gone for good — `sold`, `returned`, `retired`. Null is the usual
+            state and means nothing has been said.
           example: ok
+        left_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            *(since v0.140.0)* When it left, unix seconds: set for `sold`,
+            `returned` and `retired` gear when a date was given. A piece that has
+            left keeps every listen and hour.
+          example: 1765520716
+        due_back:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            *(since v0.140.0)* When a loan ends, unix seconds: for `on_loan` (it
+            goes back) and `lent` (it comes home).
+          example: 1
         aliases:
           type: array
           items:
@@ -22676,6 +24018,16 @@ components:
           type: integer
           format: int64
           example: 1
+    GenreArtists:
+      type: object
+      required:
+      - artists
+      properties:
+        artists:
+          type: array
+          items:
+            $ref: '#/components/schemas/NamedPlays'
+          description: Everyone credited on listens carrying the genre, by those listens.
     GenreBands:
       type: object
       description: |-
@@ -22710,6 +24062,47 @@ components:
           description: One row per sub-bucket; each row is the named shares then `other`.
           example:
           - - 0.42
+    GenreDetail:
+      type: object
+      description: A genre with how many artists it covers.
+      required:
+      - name
+      - mentions
+      - pct
+      - artists
+      properties:
+        name:
+          type: string
+          example: vocal jazz
+        mentions:
+          type: integer
+          format: int64
+          description: Listens carrying the tag. One listen carries several tags.
+          example: 12
+        pct:
+          type: integer
+          format: int64
+          description: |-
+            A whole percentage of all tag mentions in the window, **not of
+            listens**.
+          example: 42
+        artists:
+          type: integer
+          format: int64
+          description: Distinct credited artists on listens carrying the tag.
+          example: 128
+    GenreDetails:
+      type: object
+      required:
+      - genres
+      properties:
+        genres:
+          type: array
+          items:
+            $ref: '#/components/schemas/GenreDetail'
+          description: |-
+            The 30 most-mentioned genres. `pct` is a share of **tag mentions, not
+            listens**.
     GenreMap:
       type: object
       description: Everything on the map, and where your listening sits on it.
@@ -23223,6 +24616,7 @@ components:
       - database
       - version
       - replica
+      - config_deprecations
       properties:
         status:
           type: string
@@ -23239,7 +24633,7 @@ components:
         version:
           type: string
           description: The running binary's version.
-          example: 0.139.0
+          example: 0.140.0
         replica:
           type: boolean
           description: |-
@@ -23249,6 +24643,17 @@ components:
             other screen, so this is the only thing that tells them apart. Always
             present; its absence means a binary older than 0.109.0.
           example: true
+        config_deprecations:
+          type: array
+          items:
+            type: string
+            example: tapedeck.toml
+          description: |-
+            The deprecated settings files (`tapedeck.toml`, `.env`) still supplying
+            settings, by path, so monitoring and the e2e suite can see them. Empty
+            once they're converted to `tapedeck.kdl` (#142).
+          example:
+          - tapedeck.toml
     Heartbeat:
       type: object
       description: One worker, as the Operations page shows it. Times are Unix seconds.
@@ -23293,8 +24698,19 @@ components:
           format: int64
           description: |-
             What is waiting, as last counted (at most five minutes old). Lyrics:
-            tracks whose language is unresolved. MusicBrainz: listens without a
-            recording ID. Cover art: listens whose artwork was never looked up.
+            tracks LRCLIB has not been asked about yet (#150; until v0.140.0 every
+            track without a language, which a Latin-script library never empties).
+            MusicBrainz: listens without a recording ID. Cover art: listens whose
+            artwork was never looked up.
+          example: 1
+        queue_settled:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            Lyrics only: tracks already looked up whose answer decides no language
+            (Latin-script words, or a miss still believed). Done, not waiting.
           example: 1
         queue_counted_at:
           type:
@@ -26566,6 +27982,16 @@ components:
             maxItems: 4
             minItems: 4
           description: '`[name, x, y, colour]` per genre — positional to keep ~6,300 rows small.'
+    MapStatus:
+      type: string
+      description: Where the map stands, so the page can say why it is empty.
+      enum:
+      - ready
+      - no_map
+      - pending
+      - no_genres
+      - unplaced
+      example: ready
     MatchReview:
       type: object
       description: A match waiting for this user.
@@ -26955,6 +28381,41 @@ components:
           format: int64
           description: The surviving session.
           example: 42
+    Migration:
+      type: object
+      description: What a conversion did.
+      required:
+      - written
+      - renamed
+      - skipped
+      - kept
+      properties:
+        written:
+          type: array
+          items:
+            type: string
+            example: Written
+          description: Settings written into `tapedeck.kdl`, by key.
+          example:
+          - Written
+        renamed:
+          type: array
+          items:
+            type: string
+            example: Renamed
+          description: Files renamed to `*.migrated`.
+          example:
+          - Renamed
+        skipped:
+          type: array
+          items:
+            $ref: '#/components/schemas/Skipped'
+          description: Settings not carried over, and why.
+        kept:
+          type: array
+          items:
+            $ref: '#/components/schemas/Skipped'
+          description: Files left where they were, and why.
     Miss:
       oneOf:
       - type: object
@@ -27743,6 +29204,20 @@ components:
           type: integer
           format: int64
           example: 128
+    NamedPlays:
+      type: object
+      description: A name and its plays.
+      required:
+      - name
+      - plays
+      properties:
+        name:
+          type: string
+          example: Desk setup
+        plays:
+          type: integer
+          format: int64
+          example: 128
     Nearest:
       type: object
       required:
@@ -28112,6 +29587,17 @@ components:
           description: Names of people in the room with no account on this instance.
           example:
           - alex
+        started_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            *(since v0.140.0)* Start it in the past: unix seconds, at most 12
+            hours ago. Your listens since then become the sitting's first plays,
+            offered to whoever joins. An older evening is handed over instead
+            (`POST /api/v1/patch/sittings` with `kind: "spool"`).
+          example: 1765520716
     NewWebStationBody:
       type: object
       required:
@@ -28177,6 +29663,77 @@ components:
           type: integer
           format: int64
           example: 128
+    NotForMe:
+      type: object
+      description: A track or album marked "not for me".
+      required:
+      - id
+      - kind
+      - name
+      - artist_name
+      - marked_at
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: 'The entity: open it, or take the mark back, by this id.'
+          example: 42
+        kind:
+          type: string
+          description: '`recording` or `release`.'
+          example: album
+        name:
+          type: string
+          example: Desk setup
+        artist_name:
+          type: string
+          example: Nina Simone
+        marked_at:
+          type: integer
+          format: int64
+          description: Unix seconds.
+          example: 1765520716
+    NotForMeList:
+      type: object
+      description: The tracks and albums marked "not for me".
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/NotForMe'
+    NotForMeRequest:
+      allOf:
+      - $ref: '#/components/schemas/TargetSpec'
+      - type: object
+        properties:
+          not_for_me:
+            type:
+            - boolean
+            - 'null'
+            description: Omitted means "mark it"; `false` takes the mark back.
+            example: true
+      description: Mark a track or an album "not for me", or take the mark back.
+    NotForMeSet:
+      type: object
+      description: What a mark did.
+      required:
+      - entity_id
+      - not_for_me
+      - unloved
+      properties:
+        entity_id:
+          type: integer
+          format: int64
+          example: 7
+        not_for_me:
+          type: boolean
+          example: true
+        unloved:
+          type: boolean
+          description: The love it took back, when there was one.
+          example: true
     Note:
       type: object
       description: |-
@@ -28740,7 +30297,7 @@ components:
       properties:
         version:
           type: string
-          example: 0.139.0
+          example: 0.140.0
         uptime_secs:
           type: integer
           format: int64
@@ -29719,6 +31276,16 @@ components:
           type: integer
           format: int64
           example: 128
+    PeriodTracks:
+      type: object
+      required:
+      - tracks
+      properties:
+        tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatsPeriodTrack'
+          description: Most played first, at most 200.
     Person:
       type: object
       required:
@@ -30609,9 +32176,16 @@ components:
           type: integer
           description: Days of history before a session that its statistics compare it with (the trailing window), 7–365. 30 when unset. Changing it recomputes every session's statistics in the background.
           example: 30
+        session_baseline_joint:
+          type: boolean
+          description: 'Whether listens from a Shared Spool count in the baselines later sessions are compared with. False when unset: a friend''s picks are not your own drift. Changing it recomputes every session''s statistics in the background.'
+          example: true
+        scoring:
+          type: object
+          description: 'How analog listens are scored (#162): `{"count_analog": false, "vinyl": 0.9, "cassette": 0.75}`. With `count_analog` off (the default) vinyl and cassette listens have no score and sit in their own Analog bucket; on, they score 100 × their multiplier (0.5–1.0). Changing it re-scores your history in the background.'
         session_headlines:
           type: object
-          description: 'Session headline templates to pin or hide: `{"pinned": ["H4"], "hidden": ["H6"]}`, ids `H1`–`H13`. Pinned ones come first in the order given, hidden ones never show; both apply before the five-headline cut. Unset shows the default order.'
+          description: 'Session headline templates to pin or hide: `{"pinned": ["H4"], "hidden": ["H6"]}`, ids `H1`–`H14`. Pinned ones come first in the order given, hidden ones never show; both apply before the five-headline cut. Unset shows the default order.'
         theme:
           type: string
           description: '`light`, `dark` or `system`. The web UI''s.'
@@ -32600,6 +34174,19 @@ components:
           - string
           - 'null'
           example: Release group
+    ReleaseTrackChoice:
+      type: object
+      description: One track of the chosen release, for pairing by hand.
+      required:
+      - title
+      - recording
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        recording:
+          type: string
+          example: Feeling Good
     Remember:
       type: object
       required:
@@ -34489,8 +36076,18 @@ components:
           minimum: 0
         joint:
           type: boolean
-          description: Some listen was part of a Shared Spool. Kept in the baselines.
+          description: |-
+            Some listen was part of a Shared Spool. Whether such listens count in
+            later baselines is the reader's setting (left out by default, #164).
           example: true
+        spool:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SpoolChapter'
+            description: |-
+              *(since v0.140.0)* The Shared Spool stretch of the sitting, as a
+              chapter: when, with whom, its share, and how it differed from the solo
+              stretch. Null when no listen was part of one.
         mode:
           type:
           - string
@@ -35237,6 +36834,15 @@ components:
           - 'null'
           format: int64
           example: 245
+        tape_minutes:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            The cassette's C-number in minutes (60 for a C60, 30 a side). Null when
+            nobody said; the longer side's running time stands in.
+          example: 12
         location:
           type:
           - string
@@ -35404,6 +37010,17 @@ components:
           - 'null'
           description: The record label.
           example: Living room
+        tape_minutes:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            A cassette's length by its C-number, in minutes for both sides: `60`
+            for a C60. **Cassettes only**, 1–240; `null` clears it.
+          example: 12
+          maximum: 240
+          minimum: 1
     ShelfRow:
       type: object
       required:
@@ -35647,6 +37264,61 @@ components:
         is_admin:
           type: boolean
           example: false
+    SimilarArtist:
+      type: object
+      description: One similar artist, for the artist page.
+      required:
+      - name
+      - plays
+      - in_history
+      - shared
+      - score
+      properties:
+        name:
+          type: string
+          example: Nina Simone
+        plays:
+          type: integer
+          format: int64
+          description: Your plays; 0 for "New to you".
+          example: 128
+        in_history:
+          type: boolean
+          description: |-
+            False for an Every Noise exemplar: music that isn't in your history,
+            shown as "New to you" and never as part of it.
+          example: true
+        shared:
+          type: array
+          items:
+            type: string
+            example: Shared
+          description: Up to three genres the two share.
+          example:
+          - Shared
+        score:
+          type: number
+          format: double
+          example: 0.87
+    SimilarArtists:
+      type: object
+      required:
+      - status
+      - similar
+      - exemplars_available
+      properties:
+        status:
+          $ref: '#/components/schemas/MapStatus'
+        similar:
+          type: array
+          items:
+            $ref: '#/components/schemas/SimilarArtist'
+          description: |-
+            Your artists first, by similarity then your plays; then up to four
+            "New to you".
+        exemplars_available:
+          type: boolean
+          example: true
     SinkView:
       type: object
       description: One forwarding service's circuit breaker.
@@ -35792,6 +37464,18 @@ components:
           - type: 'null'
           - $ref: '#/components/schemas/TrackRef'
             description: The listen after it.
+    Skipped:
+      type: object
+      required:
+      - what
+      - why
+      properties:
+        what:
+          type: string
+          example: What
+        why:
+          type: string
+          example: Nothing new since the last run.
     Skips:
       type: object
       description: Your skips, newest first, and the tracks skipped most.
@@ -35923,6 +37607,7 @@ components:
       - libraries_block
       - devices_allow
       - devices_block
+      - music_videos
       - updated_at
       properties:
         id:
@@ -35994,6 +37679,10 @@ components:
             example: Living room streamer
           example:
           - Living room streamer
+        music_videos:
+          type: boolean
+          description: 'Plex: concerts with named chapters and music videos count as listens.'
+          example: true
         last_polled_at:
           type:
           - integer
@@ -36328,6 +38017,14 @@ components:
             example: Living room streamer
           example:
           - Living room streamer
+        music_videos:
+          type:
+          - boolean
+          - 'null'
+          description: |-
+            Plex: count concerts (one listen per named chapter) and music videos.
+            Omitted keeps what is stored; off on create.
+          example: true
         plex_account:
           type:
           - string
@@ -36864,6 +38561,63 @@ components:
             A chain of yours, or `null` to file accepted plays under nothing.
             **Required** — an absent key is a 400, never a clear.
           example: 3
+    SpoolChapter:
+      type: object
+      description: |-
+        The template headlines that need nothing but this sitting and its
+        baseline. H1 and H10 depend on every sitting and are added at read time
+        ([`with_population`]); H12 needs signal analysis Tapedeck does not do.
+        The Shared Spool stretch of a sitting (#164). The sitting stays one
+        sitting (no grouping change); the Spool is a chapter of it.
+      required:
+      - uuid
+      - started_at
+      - ended_at
+      - listens
+      - share
+      - company
+      - together
+      properties:
+        uuid:
+          type: string
+          description: |-
+            The sitting's page is `/spool/{uuid}`: the one most of its joint
+            listens belong to.
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        started_at:
+          type: integer
+          format: int64
+          description: First and last joint listen, unix seconds.
+          example: 1765520716
+        ended_at:
+          type: integer
+          format: int64
+          example: 1765524316
+        listens:
+          type: integer
+          format: int32
+          description: Joint listens, and their share of the sitting.
+          example: 128
+          minimum: 0
+        share:
+          type: number
+          format: double
+          example: 0.42
+        company:
+          type: array
+          items:
+            type: string
+            example: Acme Audio
+          description: Everyone named as company on its listens, in first-heard order.
+          example:
+          - Acme Audio
+        together:
+          $ref: '#/components/schemas/Stretch'
+        solo:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Stretch'
+            description: The rest of the sitting; null when every listen was joint.
     SpoolDetail:
       type: object
       description: A sitting, in full.
@@ -37703,6 +39457,47 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SpiProgramme'
+    StatsCompare:
+      type: object
+      description: The period against the one before it.
+      required:
+      - current
+      - rising
+      - falling
+      properties:
+        current:
+          $ref: '#/components/schemas/WindowTotals'
+          description: The headline counts for the range.
+        previous:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/WindowTotals'
+            description: |-
+              The same counts for the equal stretch just before. Absent for `all`,
+              which has nothing before it.
+        longest:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/TrackLength'
+            description: The longest track played in the range.
+        shortest:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/TrackLength'
+            description: The shortest, leaving out anything under 30 s.
+        rising:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArtistTrend'
+          description: |-
+            Artists with more plays than in the period before, by how many more.
+            Only artists with at least 5 plays in one of the two periods. Empty
+            for `all`.
+        falling:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArtistTrend'
+          description: Artists with fewer, by how many fewer.
     StatsGraphs:
       type: object
       required:
@@ -37789,6 +39584,45 @@ components:
           items:
             $ref: '#/components/schemas/Anchor'
           description: Artists you mostly play one song from, most anchored first.
+    StatsPeriodTrack:
+      type: object
+      description: One track played in the window.
+      required:
+      - title
+      - artist
+      - plays
+      - last_played
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        artist_credit:
+          type:
+          - string
+          - 'null'
+          example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        album_artist:
+          type:
+          - string
+          - 'null'
+          example: Nina Simone
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        last_played:
+          type: integer
+          format: int64
+          description: Unix seconds.
+          example: 1765520716
     Step:
       type: object
       description: |-
@@ -37840,6 +39674,41 @@ components:
           format: int32
           description: kbit/s.
           example: 1411
+          minimum: 0
+    Stretch:
+      type: object
+      description: One stretch of a sitting, for the together-against-solo comparison.
+      required:
+      - listens
+      - artists
+      - first_listens
+      properties:
+        listens:
+          type: integer
+          format: int32
+          example: 128
+          minimum: 0
+        artists:
+          type: integer
+          format: int32
+          description: Distinct artists (primary credit).
+          example: 128
+          minimum: 0
+        main_artist:
+          type:
+          - string
+          - 'null'
+          example: Main artist
+        main_genre:
+          type:
+          - string
+          - 'null'
+          example: Main genre
+        first_listens:
+          type: integer
+          format: int32
+          description: Tracks with no listen before this sitting.
+          example: 128
           minimum: 0
     SubmitListen:
       type: object
@@ -37991,6 +39860,50 @@ components:
           - string
           - 'null'
           example: Kinds
+    TapeParked:
+      type: object
+      description: Where the tape is now.
+      required:
+      - status
+      - side
+      - secs
+      - side_secs
+      properties:
+        status:
+          type: string
+          description: '`ok`.'
+          example: ok
+        side:
+          type: string
+          example: A
+        secs:
+          type: integer
+          format: int64
+          description: Seconds into `side`, after clamping to the tape's length.
+          example: 245
+        side_secs:
+          type: integer
+          format: int64
+          description: How long a side of this tape runs, in seconds.
+          example: 245
+    TapePosition:
+      type: object
+      description: Where the deck left a tape.
+      required:
+      - side
+      - secs
+      properties:
+        side:
+          type: string
+          description: The side that is up.
+          example: A
+        secs:
+          type: integer
+          format: int64
+          description: |-
+            Seconds into that side. `0` rewinds it to its start, which leaves the
+            other side wound to its end.
+          example: 245
     TapedeckAudio:
       type: object
       description: |-
@@ -38869,7 +40782,7 @@ components:
             So a client shipped against one version can tell which extensions this
             instance understands without parsing this document to find out. Present
             only when `valid`.
-          example: 0.139.0
+          example: 0.140.0
     TopAlbum:
       type: object
       required:
@@ -39058,6 +40971,40 @@ components:
           - boolean
           - 'null'
           example: true
+    TrackLength:
+      type: object
+      description: One track by its length.
+      required:
+      - title
+      - artist
+      - seconds
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        artist_credit:
+          type:
+          - string
+          - 'null'
+          example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        album_artist:
+          type:
+          - string
+          - 'null'
+          description: Who the album is filed under, for opening it.
+          example: Nina Simone
+        seconds:
+          type: integer
+          format: int64
+          example: 245
     TrackMetadata:
       type: object
       required:
@@ -39112,6 +41059,20 @@ components:
             Skipped rather than heard. Stored, but excluded from every count and
             never forwarded.
           example: false
+    TrackPair:
+      type: object
+      description: One title paired with one of the release's tracks.
+      required:
+      - title
+      - recording
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        recording:
+          type: string
+          description: The recording MBID of the release track it is.
+          example: Feeling Good
     TrackPlan:
       type: object
       description: One title of an album as Fix IDs would leave it.
@@ -39145,6 +41106,10 @@ components:
           - string
           - 'null'
           example: Current release
+        paired:
+          type: boolean
+          description: The recording was picked by hand (#174), not matched by title.
+          example: true
     TrackRef:
       type: object
       required:
@@ -39565,8 +41530,29 @@ components:
           type:
           - string
           - 'null'
-          description: 'Why it is not in a chain: `new`, `spare`, `lent`. Absent clears it.'
+          description: |-
+            Where it stands: `new`, `spare`, `lent` (ours, with someone else),
+            `on_loan` (borrowed), or gone for good — `sold`, `returned`,
+            `retired`. Absent clears it.
           example: ok
+        left_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            When it left, unix seconds. Kept only with a gone status; **absent
+            leaves the stored date alone**, null clears it.
+          example: 1765520716
+        due_back:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            When the loan ends, unix seconds. Kept only with `on_loan` or `lent`;
+            absent leaves it alone, null clears it.
+          example: 1
         aliases:
           type:
           - array
@@ -40204,6 +42190,39 @@ components:
           items:
             $ref: '#/components/schemas/ClientShare'
           description: The twelve players with the most listens.
+    WindowTotals:
+      type: object
+      description: |-
+        The headline counts for one window, defined as the page's cards define
+        them.
+      required:
+      - plays
+      - hours
+      - artists
+      - albums
+      - tracks
+      properties:
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        hours:
+          type: number
+          format: double
+          description: Summed over listens with a known length, one decimal place.
+          example: 12.5
+        artists:
+          type: integer
+          format: int64
+          example: 128
+        albums:
+          type: integer
+          format: int64
+          example: 128
+        tracks:
+          type: integer
+          format: int64
+          example: 128
     Word:
       type: object
       description: 'A word: parts written together, words separated by a space.'

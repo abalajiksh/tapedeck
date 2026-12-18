@@ -1230,12 +1230,30 @@ impl Database {
     /// One running spool per host, enforced by a partial unique index rather
     /// than by this function — so a second start is an error from the database
     /// rather than a race between two checks.
+    // Every caller outside the tests goes through `start_spool_from`.
+    #[cfg(test)]
     pub async fn start_spool(
         &self,
         host_user_id: i64,
         title: Option<&str>,
         with: &[i64],
         guests: &[String],
+    ) -> Result<String, sqlx::Error> {
+        self.start_spool_from(host_user_id, title, with, guests, None).await
+    }
+
+    /// [`start_spool`](Self::start_spool), begun at `started_at` rather than
+    /// now (#164: "we've been listening together since that track"). The
+    /// host's own listens since then join the sitting, so an invitee who joins
+    /// is offered them like any other play of the evening. How far back is the
+    /// handler's rule; an older evening is a hand-over, not a late start.
+    pub async fn start_spool_from(
+        &self,
+        host_user_id: i64,
+        title: Option<&str>,
+        with: &[i64],
+        guests: &[String],
+        started_at: Option<i64>,
     ) -> Result<String, sqlx::Error> {
         // **You may only invite a deck you are patched with**, in either
         // direction — the rule `dub` already follows, and for the same reason:
@@ -1263,7 +1281,7 @@ impl Database {
         }
 
         let uuid = new_uuid();
-        let now = Self::now_secs();
+        let now = started_at.unwrap_or_else(Self::now_secs);
         let mut tx = crate::db::begin_write(&self.pool).await?;
 
         sqlx::query(&crate::sql!(
@@ -1307,8 +1325,97 @@ impl Database {
             .await?;
         }
 
+        // A late start: the host's plays since then were in the room. Only
+        // their originals and only ones in no sitting yet, the rule the
+        // rebuild in `hand_over_session` follows. Company is the guests: no
+        // invitee has joined yet, and joining says so on the plays it takes.
+        if let Some(since) = started_at {
+            let stamped = sqlx::query(&crate::sql!(
+                "UPDATE scrobbles SET joint_session_id = ?, company = COALESCE(company, ?)
+                  WHERE user_id = ? AND timestamp >= ? AND joint_session_id IS NULL
+                    AND source_name != 'Shared Spool'"
+            ))
+            .bind(&uuid)
+            .bind(join_names(guests))
+            .bind(host_user_id)
+            .bind(since)
+            .execute(&mut *tx)
+            .await?;
+            if stamped.rows_affected() > 0 {
+                restat_between(&mut tx, host_user_id, since, Self::now_secs()).await?;
+            }
+        }
+
         tx.commit().await?;
         Ok(uuid)
+    }
+
+    /// Undo a Shared Spool: a late start that was wrong, a rebuilt evening
+    /// that was not one, a sitting started by mistake (#164). The host's
+    /// only. Every listen it marked as joint goes back to being a solo
+    /// listen, and offers nobody has answered are withdrawn.
+    ///
+    /// **Refused once somebody kept a play from it** (`Err(Protocol)`): their
+    /// copy is a listen in their history now, and undoing the sitting is not
+    /// standing to edit another deck's record. `Ok(false)` when there is no
+    /// Spool of yours with that id.
+    ///
+    /// Company names written on the host's listens stay: they are free text
+    /// that may have been there before, and the Spool kept no record of which.
+    pub async fn undo_spool(&self, uuid: &str, host_user_id: i64) -> Result<bool, sqlx::Error> {
+        let mut tx = crate::db::begin_write(&self.pool).await?;
+        let Some(spool_id): Option<i64> = sqlx::query_scalar(&crate::sql!(
+            "SELECT id FROM spools WHERE uuid = ? AND host_user_id = ?"
+        ))
+        .bind(uuid)
+        .bind(host_user_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        else {
+            return Ok(false);
+        };
+        let kept: i64 = sqlx::query_scalar(&crate::sql!(
+            "SELECT COUNT(*) FROM spool_captures WHERE spool_id = ? AND state = 'accepted'"
+        ))
+        .bind(spool_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if kept > 0 {
+            return Err(sqlx::Error::Protocol("somebody kept plays from it".into()));
+        }
+        // Whose sittings change, and over what span, before the marks go.
+        // Originals only: there are no accepted copies (checked above).
+        let spans: Vec<(i64, i64, i64)> = sqlx::query_as(&crate::sql!(
+            "SELECT user_id, MIN(timestamp), MAX(timestamp) FROM scrobbles
+              WHERE joint_session_id = ? AND skipped = FALSE
+              GROUP BY user_id"
+        ))
+        .bind(uuid)
+        .fetch_all(&mut *tx)
+        .await?;
+        sqlx::query(&crate::sql!(
+            "UPDATE scrobbles SET joint_session_id = NULL WHERE joint_session_id = ?"
+        ))
+        .bind(uuid)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(&crate::sql!("DELETE FROM spool_captures WHERE spool_id = ?"))
+            .bind(spool_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(&crate::sql!("DELETE FROM spool_members WHERE spool_id = ?"))
+            .bind(spool_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(&crate::sql!("DELETE FROM spools WHERE id = ?"))
+            .bind(spool_id)
+            .execute(&mut *tx)
+            .await?;
+        for (uid, from, until) in spans {
+            restat_between(&mut tx, uid, from, until).await?;
+        }
+        tx.commit().await?;
+        Ok(true)
     }
     /// Join or leave a sitting you were invited to.
     ///
@@ -3709,4 +3816,28 @@ impl Database {
         tx.commit().await?;
         Ok(old_variant_id)
     }
+}
+
+/// Recompute the statistics of `user_id`'s sittings that overlap
+/// `[from, until]`: something changed which of their listens were joint.
+async fn restat_between(
+    tx: &mut sqlx::Transaction<'_, crate::db::Db>,
+    user_id: i64,
+    from: i64,
+    until: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(&crate::sql!(
+        "UPDATE session_stats SET stats_version = 0
+          WHERE user_id = ? AND session_id IN (
+                SELECT id FROM sessions
+                 WHERE user_id = ? AND started_at <= ?
+                   AND COALESCE(ended_at, started_at) >= ?)"
+    ))
+    .bind(user_id)
+    .bind(user_id)
+    .bind(until)
+    .bind(from)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }

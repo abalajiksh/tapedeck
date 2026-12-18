@@ -7,6 +7,7 @@
 	// with a keyboard however the graph is drawn.
 	import { createEventDispatcher } from 'svelte';
 	import type { Equipment, Room, SignalChain } from '#lib/api.js';
+	import { isGone, goneLabel } from '#lib/gear.js';
 	import ChainIcon from '#lib/components/ChainIcon.svelte';
 	import { lastUsedLabel, slotPositions } from './format';
 
@@ -51,6 +52,7 @@
 	{#each g.list as c (`${g.key}:${c.id}`)}
 		{@const slots = slotPositions(c)}
 		{@const steps = (c.components ?? []).filter((s) => s.name.trim())}
+		{@const left = steps.map((s) => equipment.find((e) => e.id === s.equipment_id)).filter((e) => isGone(e))}
 		<button
 			class="place"
 			class:on={selectedId === c.id}
@@ -69,11 +71,16 @@
 						{@const at = (c.components ?? []).indexOf(s)}
 						{#if slots.has(at)}<span class="swap" title="On now; you swap gear at this step"
 								>{equipment.find((e) => e.id === onNow[String(c.id)]?.[String(at)])?.name ?? s.name} ▾</span
-							>{:else}{s.name}{/if}
+							>{:else if isGone(equipment.find((e) => e.id === s.equipment_id))}<span class="leftstep">{s.name}</span>{:else}{s.name}{/if}
 					{:else}
 						<span class="none">{c.id === friendChainId ? 'Someone else’s system · Shared Spool plays' : 'No steps yet'}</span>
 					{/each}
 				</span>
+				{#if left.length}
+					<!-- A chain holding gear that has left says so (#165) rather than
+					     quietly dropping the step. -->
+					<span class="pleft">{left.map((e) => `${e?.name}: ${goneLabel(e ?? { status: null, left_at: null }).toLowerCase()}`).join(' · ')}</span>
+				{/if}
 				<span class="pwhen">{lastUsedLabel(lastUsed[String(c.id)])}</span>
 			</span>
 		</button>
@@ -84,6 +91,8 @@
 </nav>
 
 <style>
+	.leftstep { text-decoration: line-through; text-decoration-color: var(--td-muted-2); }
+	.pleft { display: block; font-size: 11.5px; color: var(--td-bad-fg); }
 	.clist {
 		display: flex;
 		flex-direction: column;

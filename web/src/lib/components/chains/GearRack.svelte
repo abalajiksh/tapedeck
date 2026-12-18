@@ -52,6 +52,7 @@
 	import { formatHours, ownedFor, formatDateTime } from '#lib/utils.js';
 	import { syncUrl } from '#lib/url.js';
 	import GearGlyph from './GearGlyph.svelte';
+	import { isGone, isBorrowed, goneLabel, loanLabel } from '#lib/gear.js';
 
 	export let equipment: Equipment[] = [];
 	/** Chains that name this gear (a step, a slot option or a setup). */
@@ -69,6 +70,11 @@
 	}>();
 
 	type Where = 'all' | 'chains' | 'shelf';
+	// Current, borrowed or past gear (#165). Past gear is hidden by default:
+	// it has left, and the rack is about what you listen on now. Its hours are
+	// still in every total.
+	type Life = 'current' | 'borrowed' | 'past';
+	let life: Life = 'current';
 	type Sort = 'hours' | 'name' | 'newest';
 	let kind: GearKind | 'all' = 'all';
 	let where: Where = 'all';
@@ -82,6 +88,8 @@
 		if (k && KINDS.some((x) => x.k === k)) kind = k as GearKind;
 		const w = q.get('gearwhere');
 		if (w === 'chains' || w === 'shelf') where = w;
+		const l = q.get('gearlife');
+		if (l === 'borrowed' || l === 'past') life = l;
 	});
 
 	function setParam(name: string, value: string | null) {
@@ -94,6 +102,12 @@
 		kind = kind === k ? 'all' : k;
 		setParam('gearkind', kind === 'all' ? null : kind);
 	}
+	function pickLife(l: Life) {
+		life = l;
+		setParam('gearlife', l === 'current' ? null : l);
+	}
+	const inLife = (e: Equipment, l: Life) =>
+		l === 'past' ? isGone(e) : l === 'borrowed' ? isBorrowed(e) : !isGone(e);
 	function pickWhere(w: Where) {
 		where = w;
 		setParam('gearwhere', w === 'all' ? null : w);
@@ -101,12 +115,21 @@
 
 	$: used = new Map(equipment.map((e) => [e.id, chainsUsing(e)]));
 	$: topHours = equipment.reduce((m, e) => Math.max(m, e.total_hours), 0);
-	$: counts = equipment.reduce<Record<string, number>>((acc, e) => {
+	$: lifeN = {
+		current: equipment.filter((e) => inLife(e, 'current')).length,
+		borrowed: equipment.filter((e) => inLife(e, 'borrowed')).length,
+		past: equipment.filter((e) => inLife(e, 'past')).length
+	};
+	// A filter whose button has gone (the last past piece brought back into
+	// use) falls back to current gear rather than showing an empty rack.
+	$: if ((life === 'past' && !lifeN.past) || (life === 'borrowed' && !lifeN.borrowed)) pickLife('current');
+	$: living = equipment.filter((e) => inLife(e, life));
+	$: counts = living.reduce<Record<string, number>>((acc, e) => {
 		const k = kindOf(e.equipment_type);
 		acc[k] = (acc[k] ?? 0) + 1;
 		return acc;
 	}, {});
-	$: onShelf = equipment.filter((e) => !(used.get(e.id)?.length)).length;
+	$: onShelf = living.filter((e) => !(used.get(e.id)?.length)).length;
 
 	function matches(e: Equipment, q: string): boolean {
 		if (!q) return true;
@@ -117,7 +140,7 @@
 		return e.purchased_at ?? e.first_used ?? 0;
 	}
 
-	$: shown = equipment
+	$: shown = living
 		.filter((e) => kind === 'all' || kindOf(e.equipment_type) === kind)
 		.filter((e) => {
 			const n = used.get(e.id)?.length ?? 0;
@@ -153,7 +176,7 @@
 	<div class="filters">
 		<div class="chips" role="group" aria-label="Kind of gear">
 			<button class="chip" class:on={kind === 'all'} aria-pressed={kind === 'all'} on:click={() => pickKind('all')}>
-				All<span class="n">{equipment.length}</span>
+				All<span class="n">{living.length}</span>
 			</button>
 			{#each KINDS as k (k.k)}
 				{#if counts[k.k]}
@@ -167,6 +190,13 @@
 			{/each}
 		</div>
 		<div class="tools">
+			{#if lifeN.borrowed || lifeN.past}
+				<div class="seg" role="group" aria-label="Current, borrowed or past gear">
+					<button class:on={life === 'current'} on:click={() => pickLife('current')}>Current<span class="n">{lifeN.current}</span></button>
+					{#if lifeN.borrowed}<button class:on={life === 'borrowed'} on:click={() => pickLife('borrowed')}>Borrowed<span class="n">{lifeN.borrowed}</span></button>{/if}
+					{#if lifeN.past}<button class:on={life === 'past'} on:click={() => pickLife('past')}>Past<span class="n">{lifeN.past}</span></button>{/if}
+				</div>
+			{/if}
 			<div class="seg" role="group" aria-label="In a chain or not">
 				<button class:on={where === 'all'} on:click={() => pickWhere('all')}>Everything</button>
 				<button class:on={where === 'chains'} on:click={() => pickWhere('chains')}>In chains</button>
@@ -189,8 +219,8 @@
 	{#if !shown.length}
 		<p class="none">
 			Nothing here{query ? ` matching “${query}”` : ''}.
-			{#if kind !== 'all' || where !== 'all' || query}
-				<button class="linkish" on:click={() => { query = ''; pickWhere('all'); if (kind !== 'all') pickKind(kind); }}>Show everything</button>
+			{#if kind !== 'all' || where !== 'all' || life !== 'current' || query}
+				<button class="linkish" on:click={() => { query = ''; pickWhere('all'); pickLife('current'); if (kind !== 'all') pickKind(kind); }}>Show everything</button>
 			{/if}
 		</p>
 	{/if}
@@ -204,7 +234,9 @@
 				{@const chainsOf = used.get(e.id) ?? []}
 				{@const st = status(e.status)}
 				{@const k = kindOf(e.equipment_type)}
-				<article class="card k-{k}" class:shelf={!chainsOf.length} class:highlight={highlight === e.id} id={`gear-${e.id}`}>
+				{@const gone = isGone(e)}
+				{@const loan = loanLabel(e)}
+				<article class="card k-{k}" class:shelf={!chainsOf.length} class:gone class:highlight={highlight === e.id} id={`gear-${e.id}`}>
 					<div class="top">
 						<span class="tile" aria-hidden="true"><GearGlyph kind={k} size={20} /></span>
 						<div class="who">
@@ -242,6 +274,18 @@
 						</div>
 					{/if}
 
+					{#if gone || loan}
+						<div class="life">
+							{#if gone}
+								<span class="tag lifetag">{goneLabel(e)}</span>
+								{#if chainsOf.length}<span class="lifenote">still named by {chainsOf.length === 1 ? 'a chain' : `${chainsOf.length} chains`}</span>{/if}
+							{:else}
+								<span class="tag lifetag" style="color:{st?.colour};border-color:{st?.colour};">{st?.label}</span>
+								<span class="lifenote" class:late={loan?.includes('overdue')}>{loan}</span>
+							{/if}
+						</div>
+					{/if}
+
 					<div class="foot">
 						{#if chainsOf.length}
 							<div class="in">
@@ -250,6 +294,8 @@
 								{/each}
 								{#if chainsOf.length > 3}<span class="more">+{chainsOf.length - 3}</span>{/if}
 							</div>
+						{:else if gone}
+							<button class="linkish" on:click={() => dispatch('edit', e)}>Edit where it stands</button>
 						{:else}
 							<!-- Why it is not in a chain: a select, reachable from a keyboard. -->
 							<select class="tagsel" class:tagged={!!st}
@@ -272,6 +318,13 @@
 
 <style>
 	.rack { margin-bottom: 26px; }
+	/* Gone gear (#165): quieter, never hidden from its own filter. */
+	.card.gone { opacity: 0.72; }
+	.card.gone:hover { opacity: 1; }
+	.life { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 8px; font-size: 12px; }
+	.lifetag { border: 1px solid var(--td-border); color: var(--td-muted); background: transparent; }
+	.lifenote { color: var(--td-muted); }
+	.lifenote.late { color: var(--td-bad-fg); font-weight: 600; }
 	.filters { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
 	.chips { display: flex; flex-wrap: wrap; gap: 6px; }
 	.chip {

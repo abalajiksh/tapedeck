@@ -36,6 +36,9 @@ const STATS_BATCH: i64 = 600;
 const WRITE_CHUNK: usize = 100;
 pub const BASELINE_DAYS_PREF: &str = "session_baseline_days";
 pub const HEADLINES_PREF: &str = "session_headlines";
+/// Whether Shared Spool listens count in the baselines (#164). Unset is
+/// false: a friend's picks in a Spool are not the reader's own drift.
+pub const BASELINE_JOINT_PREF: &str = "session_baseline_joint";
 
 /// A fixable flag on a sitting, as stored.
 #[derive(Debug, Clone, Serialize, ToSchema, PartialEq)]
@@ -87,6 +90,15 @@ impl Database {
             .and_then(|p| p.get(BASELINE_DAYS_PREF).and_then(|v| v.as_i64()))
             .filter(|d| (1..=3650).contains(d))
             .unwrap_or(30)
+    }
+
+    /// Whether Shared Spool listens count in the baselines (#164).
+    pub async fn session_baseline_joint(&self, user_id: i64) -> bool {
+        self.get_preferences(user_id)
+            .await
+            .ok()
+            .and_then(|p| p.get(BASELINE_JOINT_PREF).and_then(|v| v.as_bool()))
+            .unwrap_or(false)
     }
 
     /// The reader's headline pins and hides (item 25).
@@ -191,11 +203,12 @@ impl Database {
             Option<String>,
             Option<f64>,
             Option<String>,
+            Option<String>,
         );
         let gear: Vec<Gear> = sqlx::query_as(&crate::sql!(
             "SELECT id, isrc, chain_id, chain_variant_id, submission_client, music_service,
                     codec, bit_depth, sample_rate, is_lossless, is_transcoded,
-                    transcode_reason, quality_score, joint_session_id
+                    transcode_reason, quality_score, joint_session_id, company
                FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE"
         ))
@@ -255,7 +268,9 @@ impl Database {
                     l.is_transcoded = g.10;
                     l.transcode_reason = nonempty(g.11);
                     l.quality_score = g.12;
-                    l.joint = g.13.is_some_and(|j| !j.is_empty());
+                    l.joint = g.13.as_deref().is_some_and(|j| !j.is_empty());
+                    l.spool = nonempty(g.13);
+                    l.company = nonempty(g.14);
                 }
                 if l.artists.is_empty() {
                     l.artists = vec![(super::normalise_artist(&l.artist), l.artist.clone())];
@@ -568,6 +583,7 @@ impl Database {
                 .unwrap_or_default(),
         );
         let window = self.session_baseline_days(user_id).await;
+        let keep_joint = self.session_baseline_joint(user_id).await;
         let history = self.session_stats_history(user_id).await?;
         let mut past = self.past_vectors(user_id).await?;
         let due_ids: HashSet<i64> = due.iter().map(|d| d.0).collect();
@@ -597,7 +613,7 @@ impl Database {
             }
         }
         let computed = tokio::task::spawn_blocking(move || {
-            walk(&history, &due, tz, window, &positions, &loved, &split, past)
+            walk(&history, &due, tz, window, keep_joint, &positions, &loved, &split, past)
         })
         .await
         .map_err(|e| sqlx::Error::Protocol(format!("session stats worker: {e}")))?;
@@ -615,6 +631,7 @@ fn walk(
     due: &[Due],
     tz: chrono_tz::Tz,
     window_days: i64,
+    keep_joint: bool,
     positions: &Positions,
     loved: &HashSet<String>,
     split: &HashMap<String, (String, i64, String, i64)>,
@@ -627,6 +644,16 @@ fn walk(
             by_session.entry(s).or_default().push(i);
         }
     }
+    // What the baselines are built from: every listen, or (the default)
+    // every listen but the Shared Spool ones (#164). The sitting itself is
+    // always read whole.
+    let solo: Vec<Listen>;
+    let base_listens: &[Listen] = if keep_joint {
+        &h.listens
+    } else {
+        solo = h.listens.iter().filter(|l| !l.joint).cloned().collect();
+        &solo
+    };
     let mut base = Baseline::new(tz, window_days);
     let mut out = Vec::with_capacity(due.len());
     for &d in due {
@@ -634,7 +661,7 @@ fn walk(
         let Some(idx) = by_session.get(&sid) else { continue };
         let listens: Vec<Listen> = idx.iter().map(|i| h.listens[*i].clone()).collect();
         let t0 = listens.first().map(|l| l.ts).unwrap_or(started_at).min(started_at);
-        base.advance(&h.listens, &h.skips, positions, t0);
+        base.advance(base_listens, &h.skips, positions, t0);
         let cut = past.partition_point(|p| p.started_at < started_at);
         let ctx = SessionCtx {
             listens: &listens,
@@ -952,6 +979,16 @@ pub fn spawn_stats_worker(
         }
         info!("📐 Session statistics worker running");
         loop {
+            // Statistics can wait out an import (#177): they're derived,
+            // nothing is lost by computing them a few minutes later, and each
+            // pass writes per sitting while the import writes per listen.
+            if crate::engine::bulk::recent() {
+                tokio::select! {
+                    _ = tokio::time::sleep(STATS_TICK) => {}
+                    _ = shutdown.changed() => return,
+                }
+                continue;
+            }
             let mut users = db.users_with_stale_session_stats().await.unwrap_or_else(|e| {
                 warn!("📐 Could not read the sittings due for statistics: {e}");
                 Vec::new()
@@ -986,4 +1023,46 @@ pub fn spawn_stats_worker(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn joint(id: i64, session: i64, ts: i64) -> Listen {
+        Listen {
+            id,
+            ts,
+            session_id: Some(session),
+            artist: "Talk Talk".into(),
+            title: "Ascension Day".into(),
+            artists: vec![("talk talk".into(), "Talk Talk".into())],
+            joint: true,
+            spool: Some("sp".into()),
+            ..Default::default()
+        }
+    }
+
+    /// #164: Spool listens stay out of later baselines unless kept.
+    #[test]
+    fn joint_listens_leave_the_baseline_unless_kept() {
+        let h = History { listens: vec![joint(1, 1, 1_000), joint(2, 2, 90_000)], skips: vec![] };
+        let due: Vec<Due> = vec![(2, 90_000, 90_000, 0)];
+        let first = |keep: bool| {
+            let out = walk(
+                &h,
+                &due,
+                chrono_tz::Tz::UTC,
+                30,
+                keep,
+                &Positions::default(),
+                &HashSet::new(),
+                &HashMap::new(),
+                Vec::new(),
+            );
+            out[0].1.stats.spool.as_ref().unwrap().together.first_listens
+        };
+        assert_eq!(first(false), 1, "last Spool's play is not your history to compare with");
+        assert_eq!(first(true), 0, "unless you keep it in");
+    }
 }

@@ -796,6 +796,9 @@ pub struct PhysicalRelease {
     /// no state to remember, so these stay null for every other medium.
     pub parked_side: Option<String>,
     pub parked_secs: Option<i64>,
+    /// The cassette's C-number in minutes (60 for a C60, 30 a side). Null when
+    /// nobody said; the longer side's running time stands in.
+    pub tape_minutes: Option<i64>,
     /// Where it lives — a room, a shelf, a box. Free text.
     pub location: Option<String>,
     /// The edition as the sleeve says it: a colour, a weight, "Record Store
@@ -963,6 +966,14 @@ impl UserSource {
     /// Whose network rules this source's traffic follows.
     pub fn egress(&self) -> crate::sources::egress::Egress {
         crate::sources::egress::Egress::for_owner(self.owner_is_admin)
+    }
+
+    /// A yes/no option; absent or unreadable is no.
+    pub fn option_bool(&self, key: &str) -> bool {
+        serde_json::from_str::<serde_json::Value>(&self.options)
+            .ok()
+            .and_then(|v| v.get(key).and_then(|b| b.as_bool()))
+            .unwrap_or(false)
     }
 
     /// A comma-or-array option read as a lowercased list, which is the shape
@@ -3881,6 +3892,11 @@ pub struct GearHours {
     pub hours: f64,
 }
 
+/// One track in the language queue, before its running time is looked up:
+/// `(grouping key, title, artist, album, plays)`, every spelling as SQLite
+/// folded and picked it.
+pub type LanguageQueueRow = (String, String, String, Option<String>, i64);
+
 /// A track still wanting a language, and what is known about it.
 ///
 /// `key` is the grouping key **as SQLite computed it** — carried rather than
@@ -3944,10 +3960,20 @@ pub struct EquipmentRow {
     /// through.
     #[sqlx(skip)]
     pub sources: Vec<GearHours>,
-    /// Why this piece is not in a chain — `new`, `spare` or `lent`. Null is the
-    /// usual state and means nothing has been said. Free text: the UI owns the
-    /// vocabulary.
+    /// Where this piece stands, when it is not simply in use: `new`, `spare`,
+    /// `lent` (ours, with someone else), `on_loan` (borrowed, a review unit),
+    /// or gone for good — `sold`, `returned`, `retired`. Null is the usual
+    /// state and means nothing has been said.
     pub status: Option<String>,
+    /// *(since v0.140.0)* When it left, unix seconds: set for `sold`,
+    /// `returned` and `retired` gear when a date was given. A piece that has
+    /// left keeps every listen and hour.
+    #[sqlx(default)]
+    pub left_at: Option<i64>,
+    /// *(since v0.140.0)* When a loan ends, unix seconds: for `on_loan` (it
+    /// goes back) and `lent` (it comes home).
+    #[sqlx(default)]
+    pub due_back: Option<i64>,
     /// Other names this box reports as (a phone's model number), remembered
     /// from inbox answers or typed in. A reporter matching one is suggested as
     /// this box, never tied to it without asking.
@@ -3979,7 +4005,8 @@ pub(crate) mod chain_rules;
 pub(crate) mod deck;
 pub mod dialect;
 pub(crate) mod feedback;
-mod gear;
+pub use feedback::NotForMe;
+pub mod gear;
 #[cfg(test)]
 pub(crate) mod guards;
 mod import;
@@ -3994,7 +4021,9 @@ pub(crate) mod migrations;
 mod notes;
 mod patch;
 mod session_stats;
-pub use session_stats::{spawn_stats_worker, HygieneRow, BASELINE_DAYS_PREF, HEADLINES_PREF};
+pub use session_stats::{
+    spawn_stats_worker, HygieneRow, BASELINE_DAYS_PREF, BASELINE_JOINT_PREF, HEADLINES_PREF,
+};
 mod sessions;
 pub use sessions::spawn_settler;
 mod physical;
@@ -4029,9 +4058,15 @@ pub use route::RouteSaved;
 mod rooms;
 mod sanitise;
 pub use rooms::{Room, RoomRefusal, ROOM_NAME_MAX};
+pub mod ab;
+mod artist_map;
 mod schema;
+pub use artist_map::{MapNodeRow, SimilarRow};
+mod scoring;
+pub use scoring::{prefs_from as scoring_prefs_from, spawn_rescorer, SCORING_PREF};
 mod sources;
 mod stats;
+pub mod stats_detail;
 pub use physical::{ArtworkLookup, ArtworkQueued, DashboardStats, PressingDetails};
 pub use stats::{GraphRow, RangedStats};
 mod users;

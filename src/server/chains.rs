@@ -1028,8 +1028,20 @@ pub struct UpdateEquipmentRequest {
     pub model: Option<String>,
     pub notes: Option<String>,
     pub purchased_at: Option<i64>,
-    /// Why it is not in a chain: `new`, `spare`, `lent`. Absent clears it.
+    /// Where it stands: `new`, `spare`, `lent` (ours, with someone else),
+    /// `on_loan` (borrowed), or gone for good — `sold`, `returned`,
+    /// `retired`. Absent clears it.
     pub status: Option<String>,
+    /// When it left, unix seconds. Kept only with a gone status; **absent
+    /// leaves the stored date alone**, null clears it.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<i64>)]
+    pub left_at: Option<Option<i64>>,
+    /// When the loan ends, unix seconds. Kept only with `on_loan` or `lent`;
+    /// absent leaves it alone, null clears it.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<i64>)]
+    pub due_back: Option<Option<i64>>,
     /// Other names this box reports as. **The one field absent leaves alone**
     /// rather than clearing: gear editors that predate it send the record
     /// without it, and must not wipe what the inbox remembered.
@@ -1061,6 +1073,16 @@ async fn update_equipment(
     Path(id): Path<i64>,
     JsonObject(body): JsonObject<UpdateEquipmentRequest>,
 ) -> impl IntoResponse {
+    use crate::db::gear::{GearDates, GEAR_STATUSES};
+    if let Some(st) = body.status.as_deref() {
+        if !GEAR_STATUSES.contains(&st) {
+            return super::bad_input(format!(
+                "status must be one of: {}",
+                GEAR_STATUSES.join(", ")
+            ));
+        }
+    }
+    let dates = GearDates { left_at: body.left_at, due_back: body.due_back };
     match state
         .db
         .update_equipment(
@@ -1073,6 +1095,7 @@ async fn update_equipment(
             body.notes.as_deref(),
             body.purchased_at,
             body.status.as_deref(),
+            dates,
         )
         .await
     {
@@ -2305,4 +2328,11 @@ mod tests {
         assert_eq!(bind(r#"{"identifier":"DAC","chain_id":null}"#), Some(None));
         assert_eq!(bind(r#"{"identifier":"DAC"}"#), None);
     }
+}
+
+fn double_option<'de, D>(de: D) -> Result<Option<Option<i64>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<i64>::deserialize(de).map(Some)
 }

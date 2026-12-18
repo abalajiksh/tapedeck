@@ -223,6 +223,11 @@ impl Database {
             ("spool_captures", "original_played_at", "BIGINT"),
             // v0.138.0: the clients a sitting's listens came from (#102).
             ("sessions", "clients", "TEXT"),
+            // v0.140.0: when gear left, and when a loan ends (#165).
+            ("equipment", "left_at", "BIGINT"),
+            ("equipment", "due_back", "BIGINT"),
+            // v0.140.0: a cassette's C-number (#103).
+            ("physical_releases", "tape_minutes", "BIGINT"),
         ] {
             if !has_column(&self.pool, table, column).await? {
                 info!("⚙️ Migrating: {table}.{column}...");
@@ -230,6 +235,16 @@ impl Database {
                     .execute(&self.pool)
                     .await?;
             }
+        }
+
+        // v0.140.0: what kind of listen each one is (#162), the Shelf's filed
+        // once as the column arrives.
+        if !has_column(&self.pool, "scrobbles", "medium").await? {
+            info!("⚙️ Migrating: scrobbles.medium...");
+            sqlx::query("ALTER TABLE scrobbles ADD COLUMN medium TEXT NOT NULL DEFAULT 'digital'")
+                .execute(&self.pool)
+                .await?;
+            self.backfill_listen_mediums().await?;
         }
 
         Ok(())
@@ -1261,6 +1276,14 @@ impl Database {
                     .await;
             }
         }
+        // Migration: how long a cassette is (C46, C60, C90). After the
+        // disc-kinds rebuild for the same reason as `parked_side` above.
+        if !has_column(&self.pool, "physical_releases", "tape_minutes").await {
+            info!("⚙️ Migrating: cassette lengths...");
+            let _ = sqlx::query("ALTER TABLE physical_releases ADD COLUMN tape_minutes INTEGER")
+                .execute(&self.pool)
+                .await;
+        }
         // Migration: which variant of a chain a listen went through.
         //
         // Nullable and never backfilled: a listen recorded before variants
@@ -1959,6 +1982,18 @@ impl Database {
                 .await;
         }
 
+        // ── What kind of listen each one is (#162) ──
+        //
+        // Every existing listen is digital except the Shelf's, which are filed
+        // under their medium once, here, as the column arrives.
+        if !has_column(&self.pool, "scrobbles", "medium").await {
+            info!("⚙️ Migrating: filing listens by medium...");
+            sqlx::query("ALTER TABLE scrobbles ADD COLUMN medium TEXT NOT NULL DEFAULT 'digital'")
+                .execute(&self.pool)
+                .await?;
+            self.backfill_listen_mediums().await?;
+        }
+
         // ── A corrected capture remembers the play it came from (#130) ──
         //
         // NULL on every existing row, which reads as "never corrected": the
@@ -1993,6 +2028,16 @@ impl Database {
             )
             .execute(&self.pool)
             .await;
+        }
+
+        // v0.140.0: when gear left for good, and when a loan ends (#165).
+        for column in ["left_at", "due_back"] {
+            if !has_column(&self.pool, "equipment", column).await {
+                info!("⚙️ Migrating: adding equipment.{column}...");
+                let _ = sqlx::query(&format!("ALTER TABLE equipment ADD COLUMN {column} INTEGER"))
+                    .execute(&self.pool)
+                    .await;
+            }
         }
 
         Ok(())

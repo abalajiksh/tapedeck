@@ -1,0 +1,157 @@
+{
+ "MediaContainer": {
+  "size": 1,
+  "Metadata": [
+   {
+    "addedAt": 1797517238,
+    "duration": 588588,
+    "extraType": 4,
+    "guid": "file:///media/videos/The%20Pineapple%20Thief/The%20Final%20Thing%20On%20My%20Mind-video.mkv",
+    "index": 11,
+    "key": "/library/metadata/247320",
+    "ratingKey": "247320",
+    "sessionKey": "182",
+    "subtype": "musicVideo",
+    "title": "The Final Thing On My Mind",
+    "titleSort": "Final Thing On My Mind",
+    "type": "clip",
+    "updatedAt": 1797517240,
+    "viewOffset": 8000,
+    "Media": [
+     {
+      "audioProfile": "dolby truehd + dolby atmos",
+      "hasVoiceActivity": false,
+      "id": 226736,
+      "videoProfile": "main",
+      "audioChannels": 2,
+      "audioCodec": "aac",
+      "bitrate": 2256,
+      "container": "mp4",
+      "duration": 588588,
+      "height": 480,
+      "optimizedForStreaming": true,
+      "protocol": "dash",
+      "videoCodec": "h264",
+      "videoFrameRate": "NTSC",
+      "videoResolution": "480p",
+      "width": 852,
+      "selected": true,
+      "Part": [
+       {
+        "audioProfile": "dolby truehd + dolby atmos",
+        "id": 226738,
+        "videoProfile": "main",
+        "bitrate": 2256,
+        "container": "mp4",
+        "duration": 588588,
+        "height": 480,
+        "optimizedForStreaming": true,
+        "protocol": "dash",
+        "width": 852,
+        "decision": "transcode",
+        "selected": true,
+        "Stream": [
+         {
+          "bitDepth": 8,
+          "bitrate": 2000,
+          "codec": "h264",
+          "default": 1,
+          "displayTitle": "480p (MPEG2VIDEO)",
+          "extendedDisplayTitle": "480p (MPEG2VIDEO)",
+          "frameRate": "29.969999313354492",
+          "height": 480,
+          "id": 432291,
+          "language": "English",
+          "languageCode": "eng",
+          "languageTag": "en",
+          "streamType": 1,
+          "width": 852,
+          "decision": "transcode",
+          "location": "segments-video"
+         },
+         {
+          "bitrate": 256,
+          "bitrateMode": "cbr",
+          "canNormalizeLoudness": false,
+          "channels": 2,
+          "codec": "aac",
+          "default": 1,
+          "displayTitle": "English (TRUEHD 7.1 + Atmos)",
+          "extendedDisplayTitle": "English (TRUEHD 7.1 + Atmos)",
+          "id": 432292,
+          "language": "English",
+          "languageCode": "eng",
+          "languageTag": "en",
+          "selected": true,
+          "streamType": 2,
+          "decision": "transcode",
+          "location": "segments-audio"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "User": {
+     "id": 1,
+     "title": "listener"
+    },
+    "Player": {
+     "address": "192.0.2.10",
+     "device": "OSX",
+     "machineIdentifier": "player-1",
+     "model": "bundled",
+     "platform": "Chrome",
+     "platformVersion": "156.0",
+     "playbackId": "86f7a368-f367-4433-8910-75f4aca47a68",
+     "playbackSessionId": "821f9e5d-9657-473d-81b9-2d04b8fe820f",
+     "product": "Plex Web",
+     "profile": "Web",
+     "remotePublicAddress": "192.0.2.10",
+     "state": "playing",
+     "title": "Chrome",
+     "version": "4.160.0",
+     "local": true,
+     "relayed": false,
+     "secure": true,
+     "userID": 1
+    },
+    "Session": {
+     "id": "session-1",
+     "bandwidth": 2369,
+     "location": "lan"
+    },
+    "TranscodeSession": {
+     "key": "/transcode/sessions/q6niehqfkpn1tb12brfbhewb",
+     "throttled": false,
+     "complete": false,
+     "progress": "12.800000190734863",
+     "size": -1,
+     "speed": "5.0999999046325684",
+     "error": false,
+     "duration": 588588,
+     "remaining": 100,
+     "context": "streaming",
+     "sourceVideoCodec": "mpeg2video",
+     "sourceAudioCodec": "truehd",
+     "videoDecision": "transcode",
+     "audioDecision": "transcode",
+     "protocol": "dash",
+     "container": "mp4",
+     "videoCodec": "h264",
+     "audioCodec": "aac",
+     "audioChannels": 2,
+     "transcodeHwRequested": true,
+     "transcodeHwDecoding": "vaapi",
+     "transcodeHwEncoding": "vaapi",
+     "transcodeHwDecodingTitle": "Amd (VA API)",
+     "transcodeHwFullPipeline": true,
+     "transcodeHwEncodingTitle": "Amd (VA API)",
+     "timeStamp": "1797523271.3937061",
+     "maxOffsetAvailable": "72.021333333333331",
+     "minOffsetAvailable": 0
+    }
+   }
+  ]
+ }
+}

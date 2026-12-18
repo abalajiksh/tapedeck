@@ -189,18 +189,31 @@ impl Database {
         source_name: &str,
         origin: &ListenOrigin<'_>,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query(&crate::sql!(
+        Self::origin_on(&self.pool, user_id, source_id, source_name, origin).await
+    }
+
+    /// [`Self::set_listen_origin`] on any executor, so ingest can put it in
+    /// one transaction with the other notes about a listen (#177).
+    pub(super) async fn origin_on<'e, E: sqlx::Executor<'e, Database = Db>>(
+        ex: E,
+        user_id: i64,
+        source_id: &str,
+        source_name: &str,
+        origin: &ListenOrigin<'_>,
+    ) -> Result<(), sqlx::Error> {
+        let stmt = crate::sql!(
             "UPDATE scrobbles SET token_id = ?, output_identifier = ?, chain_source = ?
               WHERE user_id = ? AND source_id = ? AND source_name = ?"
-        ))
-        .bind(origin.token_id)
-        .bind(origin.output)
-        .bind(origin.chain_source)
-        .bind(user_id)
-        .bind(source_id)
-        .bind(source_name)
-        .execute(&self.pool)
-        .await?;
+        );
+        sqlx::query(&stmt)
+            .bind(origin.token_id)
+            .bind(origin.output)
+            .bind(origin.chain_source)
+            .bind(user_id)
+            .bind(source_id)
+            .bind(source_name)
+            .execute(ex)
+            .await?;
         Ok(())
     }
 
@@ -492,7 +505,10 @@ impl Database {
         .fetch_all(&self.pool)
         .await?;
         let gear: Vec<GearNames> = sqlx::query_as(&crate::sql!(
-            "SELECT id, name, type, model, aliases FROM equipment WHERE user_id = ?"
+            // Gear that has left (#165) is never suggested as the box a
+            // reporter is: a sold phone's name now belongs to someone else's.
+            "SELECT id, name, type, model, aliases FROM equipment
+              WHERE user_id = ? AND (status IS NULL OR status NOT IN ('sold', 'returned', 'retired'))"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)

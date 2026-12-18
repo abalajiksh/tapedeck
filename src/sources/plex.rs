@@ -1,5 +1,8 @@
 use super::egress::Egress;
 use crate::models::{AudioQuality, Play, ScrobbleThreshold};
+use crate::sources::plex_video::{
+    chapter_at, concert_title, folder_artist, tracklist, video_kind, PlexChapter, VideoKind,
+};
 use crate::sources::MusicSource;
 use async_trait::async_trait;
 use reqwest::Client;
@@ -149,6 +152,11 @@ pub struct PlexTrack {
     /// buffering) when this was read. Live sessions only; the deck holds its
     /// clock while it is set. History rows are never paused.
     pub paused: bool,
+    /// Set when this came off a video (#161): a concert's chapter, or a music
+    /// video. Its listen is filed under `plex-video-…` and scored as video.
+    pub video: Option<VideoKind>,
+    /// A concert chapter's place in its tracklist.
+    pub track_number: Option<i32>,
 }
 
 /// An account on the Plex server — the server owner plus any managed or shared
@@ -231,6 +239,8 @@ impl PlexTrack {
                 })
             }),
             paused: false,
+            video: None,
+            track_number: None,
         })
     }
 
@@ -254,6 +264,8 @@ impl PlexTrack {
             plex_account_id: h.account_id,
             player: None,
             paused: false,
+            video: None,
+            track_number: None,
         })
     }
 
@@ -265,7 +277,12 @@ impl PlexTrack {
             .as_ref()
             .and_then(|parts| parts.first())
             .and_then(|part| part.stream.as_ref())
-            .and_then(|streams| streams.iter().find(|s| s.stream_type == Some(2)));
+            .and_then(|streams| {
+                // A video carries several audio tracks (TrueHD Atmos, AC3,
+                // LPCM …); the one playing is marked `selected`.
+                let mut audio = streams.iter().filter(|s| s.stream_type == Some(2));
+                audio.clone().find(|s| s.is_selected()).or_else(|| audio.next())
+            });
 
         let codec =
             audio_stream.and_then(|s| s.codec.clone()).or_else(|| media.audio_codec.clone());
@@ -277,11 +294,32 @@ impl PlexTrack {
         let channels = audio_stream.and_then(|s| s.channels).or(media.audio_channels);
 
         let container = media.container.clone();
+        let (mut codec, mut bitrate, mut sample_rate, mut bit_depth, mut channels) =
+            (codec, bitrate, sample_rate, bit_depth, channels);
 
         let (is_transcoded, delivery_codec, delivery_bitrate, transcode_reason) =
             if let Some(ref tc) = session.transcode_session {
                 let tc_codec = tc.audio_codec.clone();
-                let is_tc = tc_codec.as_deref() != codec.as_deref();
+                // Plex says what it did with the audio. Older servers don't,
+                // and then a codec that changed is the only sign.
+                let is_tc = match tc.audio_decision.as_deref() {
+                    Some(d) => d == "transcode",
+                    None => tc_codec.as_deref() != codec.as_deref(),
+                };
+                // While it transcodes, the session's stream describes what
+                // comes *out* (Plex Web: AAC 2.0 at 256 kbps from a FLAC or
+                // a TrueHD Atmos track, captures 2026-12-17). That is the
+                // delivery; the source is `sourceAudioCodec`, and its rate and
+                // depth are unknown here until the item itself is read.
+                let describes_output =
+                    is_tc && audio_stream.and_then(|s| s.decision.as_deref()) == Some("transcode");
+                let delivered_bitrate = describes_output.then_some(bitrate).flatten();
+                if describes_output {
+                    codec = tc.source_audio_codec.clone();
+                    (bitrate, sample_rate, bit_depth, channels) = (None, None, None, None);
+                } else if is_tc && tc.source_audio_codec.is_some() {
+                    codec = tc.source_audio_codec.clone();
+                }
                 let reason = if is_tc {
                     tc.transcode_hw_requested
                         .map(|_| "server_transcode".to_string())
@@ -289,7 +327,12 @@ impl PlexTrack {
                 } else {
                     None
                 };
-                (Some(is_tc), if is_tc { tc_codec } else { None }, None, reason)
+                (
+                    Some(is_tc),
+                    if is_tc { tc_codec } else { None },
+                    if is_tc { delivered_bitrate } else { None },
+                    reason,
+                )
             } else {
                 (Some(false), None, None, None)
             };
@@ -317,14 +360,37 @@ impl PlexTrack {
         Some(quality)
     }
 
+    /// A transcoded play's quality with the source filled in from the item's
+    /// own selected stream: what was sent stays, what was played is the file.
+    fn with_source(delivered: Option<AudioQuality>, source: &AudioQuality) -> AudioQuality {
+        let mut q = source.clone();
+        if let Some(d) = delivered {
+            q.is_transcoded = d.is_transcoded;
+            q.delivery_codec = d.delivery_codec;
+            q.delivery_bitrate = d.delivery_bitrate;
+            q.transcode_reason = d.transcode_reason;
+        }
+        q.classify_codec();
+        q.compute_score();
+        q
+    }
+
     pub fn to_play(&self, source_id_suffix: &str) -> Play {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
         let timestamp = self.viewed_at.or(self.started_at).unwrap_or(now);
         // A history row carries Plex's own play-event id, which is stable
         // across walks; a live row has only the caller's suffix.
-        let source_id = match &self.history_key {
-            Some(hk) => format!("{}{}", crate::db::PLEX_HISTORY_PREFIX, hk),
-            None => format!("plex-{}-{}", self.rating_key, source_id_suffix),
+        let source_id = match (&self.history_key, self.video) {
+            (Some(hk), _) => format!("{}{}", crate::db::PLEX_HISTORY_PREFIX, hk),
+            (None, Some(_)) => {
+                format!(
+                    "{}{}-{}",
+                    crate::scoring::VIDEO_SOURCE_PREFIX,
+                    self.rating_key,
+                    source_id_suffix
+                )
+            }
+            (None, None) => format!("plex-{}-{}", self.rating_key, source_id_suffix),
         };
 
         // Plex gives two attributions and they are not the same question.
@@ -407,7 +473,7 @@ impl PlexTrack {
             album: self.album.clone(),
             timestamp,
             duration: self.duration.map(|d| d / 1000),
-            track_number: None,
+            track_number: self.track_number,
             mbid_artist: None,
             mbid_release: None,
             mbid_release_group: None,
@@ -486,6 +552,14 @@ impl PlexMusicBrainz {
 pub struct SessionMetadata {
     #[serde(rename = "type")]
     pub media_type: Option<String>,
+    /// `clip` on an Other Videos item, `musicVideo` on a music video (#161).
+    pub subtype: Option<String>,
+    /// Plex's own id. A music video's is its file URL, whose folder is the
+    /// artist.
+    pub guid: Option<String>,
+    /// Only on an item read with `includeChapters=1`; sessions carry none.
+    #[serde(rename = "Chapter", default)]
+    pub chapters: Vec<PlexChapter>,
     /// Outside ids Plex matched the item to. A file tagged with MusicBrainz
     /// ids lists them as `mbid://<uuid>`: on a **track** that is the
     /// *release-track* id, on an album the release, on an artist the artist
@@ -580,12 +654,33 @@ pub struct PlexStream {
     pub sampling_rate: Option<i32>,
     #[serde(deserialize_with = "deserialize_i32_flexible", default)]
     pub bit_depth: Option<i32>,
+    /// The audio track playing, among a video's several. `true` in JSON, `1`
+    /// in XML: kept loose so an odd spelling costs the field, not the session.
+    #[serde(default)]
+    pub selected: Option<serde_json::Value>,
+    /// `transcode`, `copy` or `directplay`, on a session's stream.
+    pub decision: Option<String>,
+}
+
+impl PlexStream {
+    fn is_selected(&self) -> bool {
+        match &self.selected {
+            Some(serde_json::Value::Bool(b)) => *b,
+            Some(serde_json::Value::Number(n)) => n.as_i64() == Some(1),
+            Some(serde_json::Value::String(s)) => s == "1" || s == "true",
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscodeSession {
     pub audio_codec: Option<String>,
+    /// What the file's audio was before Plex re-encoded it.
+    pub source_audio_codec: Option<String>,
+    /// `transcode` or `copy`.
+    pub audio_decision: Option<String>,
     #[serde(deserialize_with = "deserialize_i32_flexible", default)]
     pub audio_channels: Option<i32>,
     pub transcode_hw_requested: Option<bool>,
@@ -680,6 +775,9 @@ pub struct PlexFilters {
     pub devices_block: Vec<String>,
     pub libraries_allow: Vec<String>,
     pub libraries_block: Vec<String>,
+    /// "Count music videos" (#161): concerts with named chapters and music
+    /// videos become listens. Off unless the owner turns it on.
+    pub music_videos: bool,
 }
 
 /// Does a library, lowercased, pass the allow and block lists? A block always
@@ -776,7 +874,27 @@ pub struct PlexSource {
     last_fetch_ms: (u64, u64),
     /// Per session, for the `playhead` trace only. See [`PlayheadTrace`].
     playhead_trace: HashMap<String, PlayheadTrace>,
+    /// What an item's own metadata says, read once per item: its chapters and
+    /// its source audio. `None` is a read that failed, not retried until the
+    /// cache is next cleared. See [`PlexSource::item_facts`].
+    item_facts: HashMap<String, Option<ItemFacts>>,
+    /// Videos already logged as not countable, so the reason is said once.
+    refused_videos: std::collections::HashSet<String>,
 }
+
+/// What one library item's own metadata says (#161).
+#[derive(Debug, Clone)]
+struct ItemFacts {
+    /// The file's selected audio stream — the source, which a transcoding
+    /// session's `Media` no longer describes.
+    source: Option<AudioQuality>,
+    title: Option<String>,
+    chapters: Vec<PlexChapter>,
+}
+
+/// More items than this and the cache starts over: one household's evening
+/// is a few dozen.
+const ITEM_FACTS_CAP: usize = 256;
 
 /// The `playhead` trace's memory of one session: where the track was when it
 /// was first seen, the last report, and the least stale report so far.
@@ -998,6 +1116,8 @@ impl PlexSource {
             threshold: ScrobbleThreshold::default(),
             last_fetch_ms: (0, 0),
             playhead_trace: HashMap::new(),
+            item_facts: HashMap::new(),
+            refused_videos: std::collections::HashSet::new(),
         }
     }
 
@@ -1823,12 +1943,15 @@ impl PlexSource {
                 let (mut not_mine, mut not_music, mut mine) = (0usize, 0usize, 0usize);
 
                 for session in sessions.media_container.metadata {
-                    if let Some(reason) = self.validate_session(&session) {
+                    let video =
+                        video_kind(session.media_type.as_deref(), session.subtype.as_deref())
+                            .filter(|_| self.filters.music_videos);
+                    if let Some(reason) = self.validate_session(&session, video.is_some()) {
                         debug!("Skipping session: {}", reason);
                         not_mine += 1;
                         continue;
                     }
-                    if session.media_type.as_deref() != Some("track") {
+                    if session.media_type.as_deref() != Some("track") && video.is_none() {
                         not_music += 1;
                         continue;
                     }
@@ -1840,7 +1963,27 @@ impl PlexSource {
                         .map(|p| p.state.as_deref() == Some("playing"))
                         .unwrap_or(false);
 
-                    if let Some(track) = PlexTrack::from_session(session) {
+                    // The item itself is read once when the session can't say
+                    // enough: a video's chapters, or a transcode's source.
+                    let transcoded = session
+                        .transcode_session
+                        .as_ref()
+                        .is_some_and(|tc| tc.audio_decision.as_deref() == Some("transcode"));
+                    let facts = match (&session.rating_key, video.is_some() || transcoded) {
+                        (Some(key), true) => self.item_facts(&key.clone()).await,
+                        _ => None,
+                    };
+                    let track = match video {
+                        Some(kind) => self.video_track(session, kind, facts),
+                        None => PlexTrack::from_session(session).map(|mut t| {
+                            if let Some(src) = facts.as_ref().and_then(|f| f.source.as_ref()) {
+                                t.audio_quality =
+                                    Some(PlexTrack::with_source(t.audio_quality.take(), src));
+                            }
+                            t
+                        }),
+                    };
+                    if let Some(track) = track {
                         if let Some(ref q) = track.audio_quality {
                             debug!(
                                 "Plex quality: {} {} {}/{} score={:.0}{}",
@@ -1937,6 +2080,119 @@ impl PlexSource {
             result.ready_to_scrobble.len()
         );
         Ok(result)
+    }
+
+    /// Read an item's own metadata once: its chapters and its source audio.
+    async fn item_facts(&mut self, key: &str) -> Option<ItemFacts> {
+        if let Some(hit) = self.item_facts.get(key) {
+            return hit.clone();
+        }
+        if self.item_facts.len() >= ITEM_FACTS_CAP {
+            self.item_facts.clear();
+        }
+        let read = self
+            .client
+            .get(format!("{}/library/metadata/{}?includeChapters=1", self.url, key))
+            .header("X-Plex-Token", &self.token)
+            .header("Accept", "application/json")
+            .send()
+            .await;
+        let facts = match read {
+            Ok(r) if r.status().is_success() => match r.json::<SessionsResponse>().await {
+                Ok(parsed) => {
+                    parsed.media_container.metadata.into_iter().next().map(|meta| ItemFacts {
+                        source: PlexTrack::extract_quality(&meta),
+                        title: meta.title.clone(),
+                        chapters: meta.chapters,
+                    })
+                }
+                Err(e) => {
+                    debug!("Plex: metadata for {} did not parse: {}", key, e);
+                    None
+                }
+            },
+            Ok(r) => {
+                debug!("Plex: metadata for {} returned {}", key, r.status());
+                None
+            }
+            Err(e) => {
+                debug!("Plex: metadata for {} failed: {}", key, e);
+                None
+            }
+        };
+        self.item_facts.insert(key.to_string(), facts.clone());
+        facts
+    }
+
+    /// A video session as the track it is playing now (#161): a concert's
+    /// current chapter, or a music video whole. `None` when it can't be
+    /// counted; the reason is logged once per item.
+    fn video_track(
+        &mut self,
+        session: SessionMetadata,
+        kind: VideoKind,
+        facts: Option<ItemFacts>,
+    ) -> Option<PlexTrack> {
+        let key = session.rating_key.clone()?;
+        let guid = session.guid.clone();
+        let mut track = PlexTrack::from_session(session)?;
+        if let Some(src) = facts.as_ref().and_then(|f| f.source.as_ref()) {
+            track.audio_quality = Some(PlexTrack::with_source(track.audio_quality.take(), src));
+        }
+        track.video = Some(kind);
+        // Nothing above a video is an album or an artist in Plex's library,
+        // and the performer credit is whatever the name says.
+        track.parent_rating_key = None;
+        track.grandparent_rating_key = None;
+        track.track_artist = None;
+        let refuse = |me: &mut Self, title: &str, why: &str| {
+            if me.refused_videos.insert(key.clone()) {
+                info!("📼 Plex: not counting '{}': {}", title, why);
+            }
+        };
+        match kind {
+            VideoKind::MusicVideo => {
+                let artist = guid
+                    .as_deref()
+                    .and_then(folder_artist)
+                    .or_else(|| (track.artist != "Unknown").then(|| track.artist.clone()));
+                let Some(artist) = artist else {
+                    refuse(self, &track.title, "its folder names no artist");
+                    return None;
+                };
+                track.artist = artist;
+                track.album = None;
+                Some(track)
+            }
+            VideoKind::Concert => {
+                let Some(facts) = facts else {
+                    refuse(self, &track.title, "Plex did not return its chapters");
+                    return None;
+                };
+                let name = facts.title.clone().unwrap_or_else(|| track.title.clone());
+                let Some((artist, album)) = concert_title(&name) else {
+                    refuse(self, &name, "its name is not \"Artist - Title\"");
+                    return None;
+                };
+                let chapters = match tracklist(&facts.chapters) {
+                    Ok(c) => c,
+                    Err(why) => {
+                        refuse(self, &name, why);
+                        return None;
+                    }
+                };
+                let offset = track.view_offset.unwrap_or(0);
+                let chapter = chapter_at(&chapters, offset)?;
+                track.rating_key = format!("{}:{}", key, chapter.index);
+                track.title = chapter.title.clone();
+                track.artist = artist;
+                track.album = Some(album);
+                track.duration = Some(chapter.end_ms - chapter.start_ms);
+                track.view_offset = Some(offset.saturating_sub(chapter.start_ms));
+                track.track_number = Some(chapter.index as i32);
+                Some(track)
+            }
+        }
     }
 
     /// Is this history row a play the live tracker refused? See `refused_paused`.
@@ -2227,6 +2483,11 @@ impl PlexSource {
     /// so it is stored as that; a wrong recording id is worse than none. A
     /// failed request costs the id, never the listen.
     pub async fn musicbrainz_ids(&self, track: &PlexTrack) -> PlexMusicBrainz {
+        // A video has no album or artist above it, and a concert chapter's key
+        // is not Plex's: MusicBrainz enrichment finds its ids by name.
+        if track.video.is_some() {
+            return PlexMusicBrainz::default();
+        }
         let guids = |key: Option<&String>| {
             let key = key.cloned();
             async move {
@@ -2519,7 +2780,7 @@ impl PlexSource {
             .collect()
     }
 
-    fn validate_session(&self, session: &SessionMetadata) -> Option<String> {
+    fn validate_session(&self, session: &SessionMetadata, video: bool) -> Option<String> {
         let user = session
             .user
             .as_ref()
@@ -2539,7 +2800,13 @@ impl PlexSource {
                 if !library_passes(&self.filters, &lib.to_lowercase()) {
                     return Some(format!("Library filtered out: {}", lib));
                 }
-                if !self.libraries.iter().any(|l| l.title == *lib && l.collection_type == "artist")
+                // A video counted under "Count music videos" comes from a
+                // video library by definition; the lists still apply.
+                if !video
+                    && !self
+                        .libraries
+                        .iter()
+                        .any(|l| l.title == *lib && l.collection_type == "artist")
                 {
                     return Some(format!("Not a music library: {}", lib));
                 }
@@ -2766,6 +3033,8 @@ mod tests {
             history_key: None,
             player: None,
             paused: false,
+            video: None,
+            track_number: None,
         }
     }
 
@@ -2832,44 +3101,44 @@ mod tests {
     #[test]
     fn a_blocked_library_is_not_recorded_live() {
         let plex = filtered(&[("libraries_block", &["Podcasts"])]);
-        assert!(plex.validate_session(&live(Some("Podcasts"), None)).is_some());
-        assert_eq!(plex.validate_session(&live(Some("Music"), None)), None);
+        assert!(plex.validate_session(&live(Some("Podcasts"), None), false).is_some());
+        assert_eq!(plex.validate_session(&live(Some("Music"), None), false), None);
     }
 
     #[test]
     fn a_block_wins_over_an_allow() {
         let plex = filtered(&[("libraries_allow", &["Music"]), ("libraries_block", &["Music"])]);
-        assert!(plex.validate_session(&live(Some("Music"), None)).is_some());
+        assert!(plex.validate_session(&live(Some("Music"), None), false).is_some());
     }
 
     #[test]
     fn a_session_naming_no_library_fails_a_library_filter() {
         let plex = filtered(&[("libraries_block", &["Podcasts"])]);
-        assert!(plex.validate_session(&live(None, None)).is_some());
+        assert!(plex.validate_session(&live(None, None), false).is_some());
         // …and passes when nothing is filtered by library.
-        assert_eq!(filtered(&[]).validate_session(&live(None, None)), None);
+        assert_eq!(filtered(&[]).validate_session(&live(None, None), false), None);
     }
 
     #[test]
     fn a_blocked_device_is_not_recorded_by_any_of_its_names() {
         for name in ["Living Room", "plexamp", "ANDROID", "Shield"] {
             let plex = filtered(&[("devices_block", &[name])]);
-            let why = plex.validate_session(&live(Some("Music"), Some(living_room())));
+            let why = plex.validate_session(&live(Some("Music"), Some(living_room())), false);
             assert!(why.is_some_and(|w| w.contains("block")), "{name}");
         }
         let plex = filtered(&[("devices_block", &["Chrome"])]);
-        assert_eq!(plex.validate_session(&live(Some("Music"), Some(living_room()))), None);
+        assert_eq!(plex.validate_session(&live(Some("Music"), Some(living_room())), false), None);
     }
 
     #[test]
     fn a_device_allow_list_admits_only_its_devices() {
         let plex = filtered(&[("devices_allow", &["Living Room"])]);
-        assert_eq!(plex.validate_session(&live(Some("Music"), Some(living_room()))), None);
+        assert_eq!(plex.validate_session(&live(Some("Music"), Some(living_room())), false), None);
         let web = serde_json::json!({ "title": "Firefox", "product": "Plex Web",
                                       "platform": "Firefox", "machineIdentifier": "m2" });
-        assert!(plex.validate_session(&live(Some("Music"), Some(web))).is_some());
+        assert!(plex.validate_session(&live(Some("Music"), Some(web)), false).is_some());
         // A session that names no player cannot be shown to be on the list.
-        assert!(plex.validate_session(&live(Some("Music"), None)).is_some());
+        assert!(plex.validate_session(&live(Some("Music"), None), false).is_some());
     }
 
     fn hrow_in(section: Option<&str>) -> HistoryTrack {
@@ -3220,6 +3489,159 @@ mod tests {
             "how far in they got, not where the new track is"
         );
         assert!(r.ready_to_scrobble.is_empty());
+    }
+
+    // ---- music on the video side (#161), against real captures ----
+
+    fn fixture_item(json: &str) -> SessionMetadata {
+        serde_json::from_str::<SessionsResponse>(json)
+            .expect("a captured Plex response parses")
+            .media_container
+            .metadata
+            .remove(0)
+    }
+
+    fn facts_of(meta: SessionMetadata) -> ItemFacts {
+        ItemFacts {
+            source: PlexTrack::extract_quality(&meta),
+            title: meta.title.clone(),
+            chapters: meta.chapters,
+        }
+    }
+
+    const CONCERT_SESSION: &str = include_str!("../fixtures/plex/session-concert-transcoded.json");
+    const CONCERT_ITEM: &str = include_str!("../fixtures/plex/metadata-concert-blues-pills.json");
+
+    #[test]
+    fn a_transcoding_session_is_scored_by_its_source_and_what_was_sent() {
+        // Plex Web turned the concert's FLAC into AAC 2.0 at 256 kbps. The
+        // session's own stream says "aac": read alone, that was a plain AAC
+        // play that was never transcoded.
+        let q = PlexTrack::extract_quality(&fixture_item(CONCERT_SESSION)).unwrap();
+        assert_eq!(q.codec.as_deref(), Some("flac"));
+        assert_eq!(q.is_transcoded, Some(true));
+        assert_eq!(q.delivery_codec.as_deref(), Some("aac"));
+        assert_eq!(q.delivery_bitrate, Some(256));
+        assert_eq!(q.bitrate, None, "256 kbps is what was sent, not the file");
+        assert_eq!(q.quality_score, Some(90.0), "AAC 256 is the weakest link");
+    }
+
+    #[test]
+    fn a_concert_plays_as_its_chapters() {
+        let mut src = PlexSource::new("http://plex".into(), "t".into(), Egress::Open);
+        let facts = facts_of(fixture_item(CONCERT_ITEM));
+        assert_eq!(facts.chapters.len(), 9);
+        let src_q = facts.source.clone().unwrap();
+        assert_eq!((src_q.codec.as_deref(), src_q.sample_rate), (Some("flac"), Some(48_000)));
+
+        // Three minutes in: the first song, 4:56 long.
+        let t = src
+            .video_track(fixture_item(CONCERT_SESSION), VideoKind::Concert, Some(facts.clone()))
+            .unwrap();
+        assert_eq!(t.title, "High Class Woman");
+        assert_eq!(t.artist, "Blues Pills");
+        assert_eq!(t.album.as_deref(), Some("Lady in Gold - Live in Paris"));
+        assert_eq!(t.rating_key, "247286:1");
+        assert_eq!((t.duration, t.view_offset), (Some(296_160), Some(180_000)));
+        assert_eq!(t.track_number, Some(1));
+        let q = t.audio_quality.as_ref().unwrap();
+        assert_eq!(q.sample_rate, Some(48_000), "the file's own stream fills the source");
+        assert_eq!(q.delivery_codec.as_deref(), Some("aac"));
+        assert_eq!(q.quality_score, Some(90.0));
+
+        let play = t.to_play("scrobble-1");
+        assert!(play.source_id.starts_with(crate::scoring::VIDEO_SOURCE_PREFIX));
+        assert_eq!(
+            crate::scoring::Medium::for_listen(&play.source_name, &play.source_id, None),
+            crate::scoring::Medium::Video
+        );
+        assert_eq!(play.album_artist.as_deref(), Some("Blues Pills"));
+        assert_eq!(play.track_number, Some(1));
+
+        // Twenty minutes in is the fourth song.
+        let mut later = fixture_item(CONCERT_SESSION);
+        later.view_offset = Some(1_200_000);
+        let t = src.video_track(later, VideoKind::Concert, Some(facts)).unwrap();
+        assert_eq!((t.title.as_str(), t.rating_key.as_str()), ("Dig In", "247286:4"));
+    }
+
+    #[test]
+    fn a_concert_with_unnamed_chapters_counts_nothing() {
+        let mut src = PlexSource::new("http://plex".into(), "t".into(), Egress::Open);
+        let queen = facts_of(fixture_item(include_str!(
+            "../fixtures/plex/metadata-concert-queen-disc2.json"
+        )));
+        assert!(!queen.chapters.is_empty());
+        let mut session = fixture_item(CONCERT_SESSION);
+        session.rating_key = Some("247288".into());
+        assert!(src.video_track(session, VideoKind::Concert, Some(queen)).is_none());
+        assert!(src.refused_videos.contains("247288"), "the reason is logged once");
+    }
+
+    #[test]
+    fn a_music_video_is_one_track_filed_under_its_folder() {
+        let mut src = PlexSource::new("http://plex".into(), "t".into(), Egress::Open);
+        let session =
+            fixture_item(include_str!("../fixtures/plex/session-musicvideo-transcoded.json"));
+        assert_eq!(
+            video_kind(session.media_type.as_deref(), session.subtype.as_deref()),
+            Some(VideoKind::MusicVideo)
+        );
+        let facts = facts_of(fixture_item(include_str!(
+            "../fixtures/plex/metadata-musicvideo-pineapple-thief.json"
+        )));
+        let t = src.video_track(session, VideoKind::MusicVideo, Some(facts)).unwrap();
+        assert_eq!(t.artist, "The Pineapple Thief");
+        assert_eq!(t.title, "The Final Thing On My Mind");
+        assert_eq!(t.album, None);
+        assert_eq!(t.rating_key, "247320");
+        let q = t.audio_quality.unwrap();
+        // TrueHD 7.1 Atmos in the file, AAC 2.0 to the browser.
+        assert_eq!(q.codec.as_deref(), Some("truehd"));
+        assert_eq!(q.channels, Some(8));
+        assert_eq!(q.delivery_codec.as_deref(), Some("aac"));
+    }
+
+    #[test]
+    fn a_counted_video_may_come_from_a_video_library() {
+        let plex = filtered(&[]);
+        let mut s = live(Some("Music Videos"), None);
+        s.media_type = Some("movie".into());
+        assert!(plex.validate_session(&s, false).is_some(), "not a music library");
+        assert_eq!(plex.validate_session(&s, true), None);
+        let blocked = filtered(&[("libraries_block", &["Music Videos"])]);
+        assert!(blocked.validate_session(&s, true).is_some(), "the lists still apply");
+    }
+
+    #[tokio::test]
+    async fn each_song_of_a_concert_is_judged_on_its_own() {
+        let mut src = PlexSource::new("http://plex".into(), "t".into(), Egress::Open);
+        let facts = facts_of(fixture_item(CONCERT_ITEM));
+        let at = |src: &mut PlexSource, ms: u64| {
+            let mut s = fixture_item(CONCERT_SESSION);
+            s.view_offset = Some(ms);
+            src.video_track(s, VideoKind::Concert, Some(facts.clone())).unwrap()
+        };
+
+        // 3:00 of High Class Woman's 4:56: past half, so it counts.
+        let mut r = SessionResult::default();
+        let t = at(&mut src, 180_000);
+        src.process_live_track(t, true, &mut r).await;
+        assert_eq!(r.ready_to_scrobble.len(), 1);
+        assert_eq!(r.ready_to_scrobble[0].title, "High Class Woman");
+
+        // Into Ain't No Change, then a seek to Dig In after ten seconds:
+        // Ain't No Change is a skip, and nothing in between is counted.
+        let mut r = SessionResult::default();
+        let t = at(&mut src, 306_160);
+        src.process_live_track(t, true, &mut r).await;
+        assert!(r.skipped.is_empty() && r.ready_to_scrobble.is_empty());
+        let mut r = SessionResult::default();
+        let t = at(&mut src, 1_200_000);
+        src.process_live_track(t, true, &mut r).await;
+        assert_eq!(r.skipped.len(), 1);
+        assert_eq!(r.skipped[0].title, "Ain't No Change");
+        assert_eq!(r.skipped[0].view_offset, Some(10_000), "how far into that song");
     }
 
     /// A track that crossed the threshold is over, not skipped — otherwise
