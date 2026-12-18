@@ -4923,10 +4923,14 @@
 						     and the UI's is only named when it disagrees. -->
 						<span>Tapedeck v{backendVersion}{#if backendVersion !== '…' && backendVersion !== uiVersion}{` · UI built from v${uiVersion}`}{/if}</span>
 						<span>A self-hosted music listening journal.</span>
-						<a href="https://codeberg.org/abksh/tapedeck" target="_blank" rel="noopener">View on Codeberg →</a>
+						<span style="display:flex;gap:16px;flex-wrap:wrap;">
+							<a href="https://tapedeck.cc" target="_blank" rel="noopener">Website →</a>
+							<a href="https://docs.tapedeck.cc" target="_blank" rel="noopener">Documentation →</a>
+							<a href="https://codeberg.org/abksh/tapedeck" target="_blank" rel="noopener">View on Codeberg →</a>
+						</span>
 					</div>
 				</div>
-				<button class="btn btn-secondary" style="color:#b2622d;" on:click={handleLogout}>Sign out</button>
+				<button class="btn btn-secondary" style="color:var(--td-accent);" on:click={handleLogout}>Sign out</button>
 			</div>
 		{/if}
 	</div>

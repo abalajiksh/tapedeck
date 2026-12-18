@@ -28,6 +28,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     if let Some(result) = cli {
         if let Err(e) = result {
+            // A CLI subcommand's own error, before logging exists.
+            // nosemgrep: opengrep.print-outside-tests
             eprintln!("{e}");
             std::process::exit(2);
         }

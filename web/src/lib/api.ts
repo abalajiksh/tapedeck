@@ -376,6 +376,11 @@ export interface DeckFeedback {
 	entity_id: number | null;
 	title: string | null;
 	artist: string | null;
+	/** The album it's from, and who it's filed under (v0.140). */
+	album: string | null;
+	album_artist: string | null;
+	album_score: -1 | 0 | 1;
+	album_entity_id: number | null;
 }
 
 /** One enrichment worker on the Operations page (v0.139.0). Times are Unix seconds. */
@@ -3532,6 +3537,10 @@ class TapedeckAPI {
 	/** 1 love, 0 clear, -1 hate. A hate is stored and does nothing else. */
 	async setDeckFeedback(score: -1 | 0 | 1): Promise<DeckFeedback> {
 		return this.post('/api/v1/now-playing/feedback', { score });
+	}
+	/** The same for the album the track is from; kept in Tapedeck, never forwarded (#171). */
+	async setDeckAlbumFeedback(album_score: -1 | 0 | 1): Promise<DeckFeedback> {
+		return this.post('/api/v1/now-playing/feedback', { album_score });
 	}
 
 	// ── Sources (per user) ──

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tidyMbid } from '#lib/mbid.js';
 	// Fix IDs (#163): put the right MusicBrainz release on one album's listens.
 	// Paste an MBID or a musicbrainz.org link, or Look up and pick one; the
 	// preview says, title by title, what each listen would get; Apply writes
@@ -14,6 +15,8 @@
 	const dispatch = createEventDispatcher<{ applied: { batch: string; set: number } }>();
 
 	let release = '';
+	// A pasted link shows as the id it stands for (#173).
+	$: release = tidyMbid(release, 'release');
 	let candidates: MatchCandidate[] | null = null;
 	let looking = false;
 	let preview: AlbumIdsPreview | null = null;

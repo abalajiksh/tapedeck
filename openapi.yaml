@@ -87,7 +87,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.139.0
+  version: 0.140.0
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -9709,7 +9709,7 @@ paths:
     get:
       tags:
       - Listens
-      summary: What you have said about the track on the deck.
+      summary: What you have said about the track on the deck, and its album.
       description: 'Scope: `read`. Reading creates nothing.'
       operationId: deck_feedback
       responses:
@@ -9730,18 +9730,23 @@ paths:
     post:
       tags:
       - Listens
-      summary: Love, hate or clear the track on the deck.
+      summary: Love, mark "not for me" or clear the track on the deck, or its album.
       description: |-
-        Scope: `write`. The same love a heart sets, mirrored outward the same
-        way; a hate is stored and does nothing else. The deck knows names, not
-        MusicBrainz ids: the feedback is tied to the recording's MBID once the
-        listen is enriched. **409** when nothing is playing.
+        Scope: `write`. Send `score` for the track or `album_score` for the album
+        it's from, never both. A track's love is the same love a heart sets,
+        mirrored outward the same way. An album's love or mark is the same one the
+        album page sets, and stays in Tapedeck. "Not for me" is stored and does
+        nothing else. The deck knows names, not MusicBrainz ids: the feedback is
+        tied to MBIDs once the listen is enriched. **409** when nothing is playing,
+        or for `album_score` when the player didn't say which album.
       operationId: set_deck_feedback
       requestBody:
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/DeckScore'
+            example:
+              album_score: -1
         required: true
       responses:
         '200':
@@ -9757,7 +9762,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          description: Nothing is playing.
+          description: Nothing is playing, or it has no album.
           content:
             application/json:
               schema:
@@ -21402,6 +21407,7 @@ components:
       required:
       - playing
       - score
+      - album_score
       properties:
         playing:
           type: boolean
@@ -21410,7 +21416,7 @@ components:
         score:
           type: integer
           format: int32
-          description: 1 loved, -1 hated, 0 neither. 0 when nothing is playing.
+          description: 'The track: 1 loved, -1 not for me, 0 neither. 0 when nothing is playing.'
           example: 87
         entity_id:
           type:
@@ -21429,6 +21435,32 @@ components:
           - string
           - 'null'
           example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          description: The album it's from, when the player said *(since v0.140)*.
+          example: I Put a Spell on You
+        album_artist:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Who the album is filed under: its album artist, else the artist
+            *(since v0.140)*.
+          example: Nina Simone
+        album_score:
+          type: integer
+          format: int32
+          description: 'The album: 1 loved, -1 not for me, 0 neither *(since v0.140)*.'
+          example: 1
+        album_entity_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The album, once anything has been said about it *(since v0.140)*.
+          example: 7
     DeckReported:
       type: object
       required:
@@ -21467,14 +21499,28 @@ components:
           minimum: 0
     DeckScore:
       type: object
-      description: A score for what is playing.
-      required:
-      - score
+      description: |-
+        A score for what is playing: the track, or the album it's from. Exactly
+        one of the two.
       properties:
         score:
-          type: integer
+          type:
+          - integer
+          - 'null'
           format: int64
-          description: 1 love, 0 clear, -1 hate.
+          description: 'The track: 1 love, 0 clear, -1 not for me.'
+          example: 1
+          maximum: 1
+          minimum: -1
+        album_score:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            The album the track is from: 1 love, 0 clear, -1 not for me
+            *(since v0.140)*. Albums are kept in Tapedeck only: ListenBrainz has
+            no feedback for releases, so nothing is forwarded.
           example: 1
           maximum: 1
           minimum: -1
@@ -24581,7 +24627,7 @@ components:
         version:
           type: string
           description: The running binary's version.
-          example: 0.139.0
+          example: 0.140.0
         replica:
           type: boolean
           description: |-
@@ -30245,7 +30291,7 @@ components:
       properties:
         version:
           type: string
-          example: 0.139.0
+          example: 0.140.0
         uptime_secs:
           type: integer
           format: int64
@@ -40730,7 +40776,7 @@ components:
             So a client shipped against one version can tell which extensions this
             instance understands without parsing this document to find out. Present
             only when `valid`.
-          example: 0.139.0
+          example: 0.140.0
     TopAlbum:
       type: object
       required:
