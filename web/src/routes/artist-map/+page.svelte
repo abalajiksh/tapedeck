@@ -46,7 +46,10 @@
 		error = '';
 		try {
 			data = await api.getArtistMap({ scope, center });
-			selected = data.center ?? (selected && data.nodes.some((n) => n.id === selected) ? selected : null);
+			// As the board does: open on your most played artist, so the side
+			// panel has something to say. The URL changes only when you pick.
+			const top = data.nodes.filter((n) => n.in_history).sort((x, y) => y.plays - x.plays)[0]?.id ?? null;
+			selected = data.center ?? (selected && data.nodes.some((n) => n.id === selected) ? selected : top);
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'The map could not be read';
 		}
@@ -183,10 +186,11 @@
 				<ArtistMapCanvas {data} {selected} {zoom} height={620} on:select={(e) => select(e.detail)} />
 			</div>
 			<div class="legend">
-				<span><i class="dot"></i> yours, sized by plays</span>
-				<span><i class="dot new"></i> new to you (Every Noise)</span>
-				<span><i class="ln"></i> similar</span>
-				<span class="muted">Squeezed vertically to fit, like the Genre Map. Left to right runs dense to spiky, top to bottom organic to mechanical.</span>
+				<span><i class="dot"></i> You’ve played · size = plays</span>
+				<span><i class="dot new"></i> Borders your listening, unplayed</span>
+				<span class="muted" style="margin-left:auto;">
+					{zoom > 0 ? 'Drag to look around · ' : ''}laid out by Every Noise genre position: left to right dense to spiky, top to bottom organic to mechanical
+				</span>
 			</div>
 			{#if scope !== 'mine' && !data.exemplars_available}
 				<p class="muted small" style="margin:8px 4px 0;">
@@ -275,7 +279,7 @@
 	.cols { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
 	.mappanel { flex: 999 1 520px; border-radius: 22px; padding: 14px; min-width: 0; }
 	.maptop { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
-	.mapbox { background: var(--td-track); border-radius: 14px; }
+	.mapbox { background: var(--td-surface2); border-radius: 14px; overflow: hidden; }
 	.side { flex: 1 1 260px; max-width: 380px; border-radius: 22px; padding: 18px; }
 	.sel-name { font-family: Caprasimo, serif; font-size: 22px; line-height: 1.1; margin-bottom: 4px; }
 	.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
@@ -295,7 +299,6 @@
 	.legend { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 12px; color: var(--td-muted); margin: 10px 4px 0; }
 	.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--td-accent); vertical-align: -1px; }
 	.dot.new { background: var(--td-surface); box-shadow: 0 0 0 2px var(--td-accent-2); }
-	.ln { display: inline-block; width: 18px; height: 2px; background: var(--td-accent); vertical-align: 3px; }
 	.seg-zoom { display: inline-flex; align-items: center; gap: 2px; background: var(--td-sidebar); border-radius: 999px; padding: 3px; }
 	.zoom-btn { border: none; background: transparent; color: var(--td-text); cursor: pointer; font: inherit; font-size: 15px; line-height: 1; width: 28px; height: 28px; border-radius: 999px; }
 	.zoom-btn:hover:not(:disabled) { background: var(--td-nav-hover); }

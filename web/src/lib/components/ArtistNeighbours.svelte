@@ -111,28 +111,40 @@
 {#if map && map.status === 'ready' && map.nodes.length > 1}
 	<div class="head">
 		<h3 class="h-display" style="font-size:20px;margin:0;">Around {centre}</h3>
-		<div class="tools">
-			<div class="seg" role="group" aria-label="How far out">
-				<button aria-pressed={hops === 1} on:click={() => (hops = 1)}>1 hop</button>
-				<button aria-pressed={hops === 2} on:click={() => (hops = 2)}>2 hops</button>
-			</div>
-			{#if centre !== name}
-				<button class="linkish" on:click={() => (centre = name)}>Back to {name}</button>
-			{/if}
-			<a href={`/artist-map?center=${encodeURIComponent(centre)}`}>Open full map ›</a>
-		</div>
+		<span class="sub">The artist map, centred here. Click a node to recentre, Shift-click to copy its name.</span>
+		{#if centre !== name}
+			<button class="linkish" on:click={() => (centre = name)}>Back to {name}</button>
+		{/if}
 	</div>
 	<div class="panel embed">
-		<ArtistMapCanvas data={map} layout="radial" selected={map.center} height={440} on:select={recentre} />
-		<p class="sub" style="margin:6px 4px 0;">
-			Click an artist to centre on them; Shift-click copies a name.
-			{#if !exemplarsAvailable}Artists you haven't played appear once your admin runs the genre map's deep scrape.{/if}
-		</p>
+		<div class="canvas"><ArtistMapCanvas data={map} layout="radial" selected={map.center} height={440} on:select={recentre} /></div>
+		<div class="foot">
+			<span><i class="key"></i>You’ve played (size = plays)</span>
+			<span><i class="key new"></i>Bordering, unplayed</span>
+			{#if hops === 2}<span><i class="key far"></i>Further out</span>{/if}
+			<span class="tools">
+				<span class="seg" role="group" aria-label="How far out">
+					<button aria-pressed={hops === 1} on:click={() => (hops = 1)}>1 hop</button>
+					<button aria-pressed={hops === 2} on:click={() => (hops = 2)}>2 hops</button>
+				</span>
+				<a href={`/artist-map?center=${encodeURIComponent(centre)}`}>Open full map ›</a>
+			</span>
+		</div>
+		{#if !exemplarsAvailable}
+			<p class="sub" style="margin:0;padding:0 20px 12px;">Artists you haven't played appear once your admin runs the genre map's deep scrape.</p>
+		{/if}
 	</div>
 {/if}
 
 <style>
-	.head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
+	.head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
+	.canvas { border-radius: 22px 22px 0 0; overflow: hidden; background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--td-accent) 8%, transparent) 0, transparent 46%), var(--td-surface); }
+	.foot { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding: 12px 20px; border-top: 1px solid var(--td-border); font-size: 12.5px; color: var(--td-muted); }
+	.foot > span { display: inline-flex; align-items: center; gap: 7px; }
+	.key { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--td-accent); box-sizing: border-box; }
+	.key.new { background: color-mix(in srgb, var(--td-accent-2) 14%, var(--td-surface)); border: 2.5px solid var(--td-accent-2); }
+	.key.far { background: none; border: 2px dashed var(--td-muted-3); }
+	.foot .tools { margin-left: auto; }
 	.sub { font-size: 12.5px; color: var(--td-muted-2); }
 	.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin-bottom: 30px; }
 	.card {
@@ -161,5 +173,6 @@
 	.seg { display: inline-flex; background: var(--td-sidebar); border-radius: 999px; padding: 3px; }
 	.seg button { border: 0; background: transparent; color: var(--td-text); font: 600 12px Figtree, sans-serif; padding: 5px 11px; border-radius: 999px; cursor: pointer; }
 	.seg button[aria-pressed='true'] { background: var(--td-panel); color: var(--td-on-accent); }
-	.embed { border-radius: 22px; padding: 10px; margin-bottom: 30px; }
+	.embed { border-radius: 22px; padding: 0; margin-bottom: 30px; }
+	.seg button[aria-pressed='true'] { background: var(--td-accent); color: var(--td-on-accent); }
 </style>
