@@ -2947,6 +2947,9 @@ export interface PhysicalRelease {
 	 *  state to remember, so these stay null for every other medium. */
 	parked_side: string | null;
 	parked_secs: number | null;
+	/** A cassette's C-number in minutes (60 for a C60, 30 a side). Null when
+	 *  nobody said; the longer side's running time stands in. */
+	tape_minutes?: number | null;
 	play_count: number;
 	played_secs: number;
 	last_played: number | null;
@@ -4658,6 +4661,8 @@ class TapedeckAPI {
 			 *  which label. All clearable. */
 			location?: string | null;
 			edition?: string | null;
+			/** A cassette's C-number in minutes. Cassettes only, 1–240. */
+			tape_minutes?: number | null;
 			country?: string | null;
 			label?: string | null;
 		}
@@ -4722,6 +4727,12 @@ class TapedeckAPI {
 		}
 	): Promise<PlayResult> {
 		return this.post(`/api/v1/physical/${id}/play`, body);
+	}
+	/** Save where a cassette's tape is: on pause, on cancel, on start over.
+	 *  One position per tape; the other side reads it mirrored. */
+	async parkTape(id: number, side: string, secs: number) {
+		return this.put<{ status: string; side: string; secs: number; side_secs: number }>(
+			`/api/v1/physical/${id}/tape`, { side, secs: Math.max(0, Math.round(secs)) });
 	}
 	async equipmentWear(id: number): Promise<{ hours: number; sides_played: number }> {
 		return this.get(`/api/v1/physical/equipment/${id}/wear`);

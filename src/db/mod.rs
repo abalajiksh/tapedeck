@@ -796,6 +796,9 @@ pub struct PhysicalRelease {
     /// no state to remember, so these stay null for every other medium.
     pub parked_side: Option<String>,
     pub parked_secs: Option<i64>,
+    /// The cassette's C-number in minutes (60 for a C60, 30 a side). Null when
+    /// nobody said; the longer side's running time stands in.
+    pub tape_minutes: Option<i64>,
     /// Where it lives — a room, a shelf, a box. Free text.
     pub location: Option<String>,
     /// The edition as the sleeve says it: a colour, a weight, "Record Store

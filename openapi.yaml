@@ -13421,6 +13421,51 @@ paths:
       - apiToken:
         - write
       - sessionCookie: []
+  /api/v1/physical/{id}/tape:
+    put:
+      tags:
+      - Shelf
+      summary: Save where a cassette's tape is.
+      description: |-
+        Scope: `write` *(since v0.140)*. One position per cassette: the other side
+        reads it mirrored (`side_secs − secs`). Clamped to the tape's length, which
+        is the C-number when `tape_minutes` is set and the longer side otherwise.
+      operationId: park_tape
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TapePosition'
+        required: true
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TapeParked'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - apiToken:
+        - write
+      - sessionCookie: []
   /api/v1/physical/{id}/now-playing:
     post:
       tags:
@@ -36105,6 +36150,15 @@ components:
           - 'null'
           format: int64
           example: 245
+        tape_minutes:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            The cassette's C-number in minutes (60 for a C60, 30 a side). Null when
+            nobody said; the longer side's running time stands in.
+          example: 12
         location:
           type:
           - string
@@ -36272,6 +36326,17 @@ components:
           - 'null'
           description: The record label.
           example: Living room
+        tape_minutes:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            A cassette's length by its C-number, in minutes for both sides: `60`
+            for a C60. **Cassettes only**, 1–240; `null` clears it.
+          example: 12
+          maximum: 240
+          minimum: 1
     ShelfRow:
       type: object
       required:
@@ -39031,6 +39096,50 @@ components:
           - string
           - 'null'
           example: Kinds
+    TapeParked:
+      type: object
+      description: Where the tape is now.
+      required:
+      - status
+      - side
+      - secs
+      - side_secs
+      properties:
+        status:
+          type: string
+          description: '`ok`.'
+          example: ok
+        side:
+          type: string
+          example: A
+        secs:
+          type: integer
+          format: int64
+          description: Seconds into `side`, after clamping to the tape's length.
+          example: 245
+        side_secs:
+          type: integer
+          format: int64
+          description: How long a side of this tape runs, in seconds.
+          example: 245
+    TapePosition:
+      type: object
+      description: Where the deck left a tape.
+      required:
+      - side
+      - secs
+      properties:
+        side:
+          type: string
+          description: The side that is up.
+          example: A
+        secs:
+          type: integer
+          format: int64
+          description: |-
+            Seconds into that side. `0` rewinds it to its start, which leaves the
+            other side wound to its end.
+          example: 245
     TapedeckAudio:
       type: object
       description: |-

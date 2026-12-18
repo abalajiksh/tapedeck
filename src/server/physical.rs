@@ -877,6 +877,11 @@ pub struct ReleaseUpdate {
     #[serde(default, deserialize_with = "explicit")]
     #[schema(value_type = Option<String>)]
     pub label: Option<Option<String>>,
+    /// A cassette's length by its C-number, in minutes for both sides: `60`
+    /// for a C60. **Cassettes only**, 1–240; `null` clears it.
+    #[serde(default, deserialize_with = "explicit")]
+    #[schema(value_type = Option<i64>, minimum = 1, maximum = 240)]
+    pub tape_minutes: Option<Option<i64>>,
 }
 
 /// The shelf's formats. Mirrors the CHECK on `physical_releases.kind` — a value
@@ -963,6 +968,16 @@ async fn update_release(
         Ok(None) => return err(404, "No such record"),
         Err(e) => return err(500, e.to_string()),
     };
+    // Checked before anything is written, so a refused length leaves the rest
+    // of the edit unapplied too.
+    if let Some(Some(m)) = body.tape_minutes {
+        if kind.as_deref().unwrap_or(&previous_kind) != "cassette" {
+            return err(400, "Only a cassette has a tape length");
+        }
+        if !(1..=240).contains(&m) {
+            return err(400, "tape_minutes is the C-number: 60 for a C60, between 1 and 240");
+        }
+    }
 
     match state
         .db
@@ -993,6 +1008,11 @@ async fn update_release(
     };
     if let Err(e) = state.db.set_physical_details(user.user_id, id, &details).await {
         return err(500, e.to_string());
+    }
+    if let Some(m) = body.tape_minutes {
+        if let Err(e) = state.db.set_tape_minutes(user.user_id, id, m).await {
+            return err(500, e.to_string());
+        }
     }
 
     let mut resplit = false;
@@ -2451,24 +2471,23 @@ async fn play_side(
     // An explicit `parked_secs` is the deck reporting where it stopped; a side
     // played to the end winds through and is left at the start of the *other*
     // side, which is what an absent value with a `next_side` means.
-    if let Some(secs) = body.parked_secs {
-        // A tape cannot be parked past the end of its own side. Clamped here
-        // rather than trusted, because the position is arithmetic done in the
-        // browser and getting it wrong is silent — the first version of this
-        // added the needle-drop offset twice and parked a 12:00 side at 12:14,
-        // which then reads as "the tape ran out" on a side that had four
-        // minutes left. The whole side, not the part that played.
-        let side_secs: i64 = all
-            .iter()
-            .filter(|t| t.side.eq_ignore_ascii_case(&side))
-            .map(|t| t.duration_secs.unwrap_or(ASSUMED_SECS))
-            .sum();
-        let parked = secs.clamp(0, side_secs);
-        if let Err(e) = state.db.park_tape(user.user_id, release.id, &side, parked).await {
-            warn!("Could not remember where the tape was left: {}", e);
-        }
-    } else if let Err(e) = state.db.rewind_tape(user.user_id, release.id).await {
-        warn!("Could not wind the tape back: {}", e);
+    //
+    // Since #103 a side played through parks at the **end of its tape** rather
+    // than clearing the position: one strip carries both sides, so the end of
+    // side A is the start of side B, and side A itself now reads as wound to
+    // its end until somebody rewinds it.
+    //
+    // A tape cannot be parked past the end of its own side. Clamped here
+    // rather than trusted, because the position is arithmetic done in the
+    // browser and getting it wrong is silent — the first version of this
+    // added the needle-drop offset twice and parked a 12:00 side at 12:14,
+    // which then reads as "the tape ran out" on a side that had four minutes
+    // left. The length is the tape's (`tape_side_secs`), not the music's, so
+    // the silence after a short side counts.
+    let tape_len = tape_side_secs(&all, &side, release.tape_minutes);
+    let parked = body.parked_secs.map_or(tape_len, |secs| secs.clamp(0, tape_len));
+    if let Err(e) = state.db.park_tape(user.user_id, release.id, &side, parked).await {
+        warn!("Could not remember where the tape was left: {}", e);
     }
 
     // Only when something was actually recorded. A duplicate submission — the
@@ -3984,6 +4003,7 @@ fn placeholder(p: &crate::dvinyl::Pressing) -> PhysicalRelease {
         chain_variant_id: None,
         parked_side: None,
         parked_secs: None,
+        tape_minutes: None,
         location: None,
         edition: None,
         country: None,
@@ -4385,6 +4405,146 @@ fn csv(s: &str) -> String {
     }
 }
 
+/// The side a cassette side shares its tape with: A with B, C with D.
+///
+/// Sides pair up in letter order, two to a tape, which is how a double-cassette
+/// set is lettered. `None` for a side that isn't on the tracklist, or the odd
+/// one out of an odd count.
+pub(crate) fn tape_partner(all: &[PhysicalTrack], side: &str) -> Option<String> {
+    let mut sides: Vec<String> = all.iter().map(|t| t.side.trim().to_uppercase()).collect();
+    sides.sort();
+    sides.dedup();
+    let i = sides.iter().position(|s| s.eq_ignore_ascii_case(side.trim()))?;
+    sides.get(i ^ 1).cloned()
+}
+
+/// How long one side of this cassette's tape runs, in seconds.
+///
+/// The C-number when there is one (a C60 runs 30 minutes a side, whatever is
+/// recorded on it). Otherwise the longer of the two sides that share the tape,
+/// from the tracklist, with three minutes standing in for an unknown track
+/// the way `play_side` spaces them. Both sides of one tape have one length,
+/// which is what lets a position on one be mirrored onto the other (#103).
+pub(crate) fn tape_side_secs(all: &[PhysicalTrack], side: &str, tape_minutes: Option<i64>) -> i64 {
+    if let Some(m) = tape_minutes.filter(|m| *m > 0) {
+        return m * 30;
+    }
+    let run = |s: &str| -> i64 {
+        all.iter()
+            .filter(|t| t.side.trim().eq_ignore_ascii_case(s.trim()))
+            .map(|t| t.duration_secs.unwrap_or(180))
+            .sum()
+    };
+    let partner = tape_partner(all, side).map_or(0, |p| run(&p));
+    run(side).max(partner)
+}
+
+/// Where the deck left a tape.
+#[derive(Deserialize, ToSchema)]
+pub struct TapePosition {
+    /// The side that is up.
+    pub side: String,
+    /// Seconds into that side. `0` rewinds it to its start, which leaves the
+    /// other side wound to its end.
+    pub secs: i64,
+}
+
+/// Where the tape is now.
+#[derive(Serialize, ToSchema)]
+pub struct TapeParked {
+    /// `ok`.
+    pub status: &'static str,
+    pub side: String,
+    /// Seconds into `side`, after clamping to the tape's length.
+    pub secs: i64,
+    /// How long a side of this tape runs, in seconds.
+    pub side_secs: i64,
+}
+
+// PUT /api/v1/physical/:id/tape — the deck saves the position on pause, on
+// cancel and on "Start over". Recording a side parks it too, in `play_side`.
+// One position per cassette, because one strip of tape carries both sides; the
+// other side's position is this one mirrored, worked out by whoever reads it.
+/// Save where a cassette's tape is.
+///
+/// Scope: `write` *(since v0.140)*. One position per cassette: the other side
+/// reads it mirrored (`side_secs − secs`). Clamped to the tape's length, which
+/// is the C-number when `tape_minutes` is set and the longer side otherwise.
+#[utoipa::path(
+    put,
+    path = "/api/v1/physical/{id}/tape",
+    tag = "Shelf",
+    security(("apiToken" = ["write"]), ("sessionCookie" = [])),
+    params(("id" = i64, Path)),
+    request_body = TapePosition,
+    responses(
+        (status = 200, description = "Saved.", body = TapeParked),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 404, response = NotFound),
+    )
+)]
+async fn park_tape(
+    State(state): State<Arc<AppState>>,
+    WriteAuth { user }: WriteAuth,
+    Path(id): Path<i64>,
+    JsonObject(body): JsonObject<TapePosition>,
+) -> impl IntoResponse {
+    let release = match state.db.get_physical(user.user_id, id).await {
+        Ok(Some(r)) => r,
+        Ok(None) => return err(404, "No such record"),
+        Err(e) => return err(500, e.to_string()),
+    };
+    if release.kind != "cassette" {
+        return err(400, "Only a cassette remembers where it was left");
+    }
+    let all: Vec<PhysicalTrack> = serde_json::from_str(&release.tracks).unwrap_or_default();
+    let side = body.side.trim().to_uppercase();
+    if !all.iter().any(|t| t.side.trim().eq_ignore_ascii_case(&side)) {
+        return err(400, format!("Side {side} has no tracks on it"));
+    }
+    let side_secs = tape_side_secs(&all, &side, release.tape_minutes);
+    let secs = body.secs.clamp(0, side_secs);
+    match state.db.park_tape(user.user_id, id, &side, secs).await {
+        Ok(_) => (StatusCode::OK, Json(TapeParked { status: "ok", side, secs, side_secs }))
+            .into_response(),
+        Err(e) => err(500, e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tape_tests {
+    use super::*;
+
+    fn t(side: &str, position: i64, secs: Option<i64>) -> PhysicalTrack {
+        serde_json::from_value(serde_json::json!({
+            "side": side, "position": position, "title": "x", "duration_secs": secs
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn sides_pair_two_to_a_tape() {
+        let all = [t("A", 1, Some(60)), t("B", 1, Some(60)), t("C", 1, None), t("D", 1, None)];
+        assert_eq!(tape_partner(&all, "a").as_deref(), Some("B"));
+        assert_eq!(tape_partner(&all, "B").as_deref(), Some("A"));
+        assert_eq!(tape_partner(&all, "D").as_deref(), Some("C"));
+        assert_eq!(tape_partner(&all, "E"), None);
+        assert_eq!(tape_partner(&all[..3], "C"), None, "odd one out");
+    }
+
+    #[test]
+    fn a_tape_side_is_the_longer_side_or_the_c_number() {
+        let all =
+            [t("A", 1, Some(600)), t("A", 2, Some(400)), t("B", 1, Some(1200)), t("B", 2, None)];
+        // B runs 1200 + 180 (unknown) = 1380, longer than A's 1000.
+        assert_eq!(tape_side_secs(&all, "A", None), 1380);
+        assert_eq!(tape_side_secs(&all, "B", None), 1380);
+        // A C60 is 30 minutes a side whatever is recorded on it.
+        assert_eq!(tape_side_secs(&all, "A", Some(60)), 1800);
+    }
+}
+
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
     lookup,
@@ -4412,6 +4572,7 @@ fn csv(s: &str) -> String {
     preview_durations,
     apply_durations,
     play_side,
+    park_tape,
     set_now_playing,
     side_plays,
     list_images,
@@ -4445,6 +4606,7 @@ pub fn create_physical_router() -> Router<Arc<AppState>> {
         .route("/api/v1/physical/:id/tracks", axum::routing::put(set_tracks))
         .route("/api/v1/physical/:id/durations", get(preview_durations).post(apply_durations))
         .route("/api/v1/physical/:id/play", post(play_side))
+        .route("/api/v1/physical/:id/tape", axum::routing::put(park_tape))
         .route("/api/v1/physical/:id/now-playing", post(set_now_playing))
         .route("/api/v1/physical/:id/sides", get(side_plays))
         .route("/api/v1/physical/:id/images", get(list_images).post(upload_image))

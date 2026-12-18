@@ -410,7 +410,32 @@ impl Database {
         .await?;
         Ok(res.rows_affected() > 0)
     }
+    /// How long a cassette is, by its C-number. `None` clears it.
+    ///
+    /// Cassettes only, the same guard as `park_tape`: a record's sides are not
+    /// one strip of anything.
+    pub async fn set_tape_minutes(
+        &self,
+        user_id: i64,
+        release_id: i64,
+        minutes: Option<i64>,
+    ) -> Result<bool, sqlx::Error> {
+        let res = sqlx::query(&crate::sql!(
+            "UPDATE physical_releases SET tape_minutes = ?
+               WHERE user_id = ? AND id = ? AND kind = 'cassette'"
+        ))
+        .bind(minutes)
+        .bind(user_id)
+        .bind(release_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected() > 0)
+    }
     /// Wind a tape back to the start.
+    ///
+    /// Only the tests call it since #103: the deck rewinds by parking at 0 on
+    /// the side that is up, which is a position rather than "no position".
+    #[cfg(test)]
     pub async fn rewind_tape(&self, user_id: i64, release_id: i64) -> Result<bool, sqlx::Error> {
         let res = sqlx::query(&crate::sql!(
             "UPDATE physical_releases SET parked_side = NULL, parked_secs = NULL

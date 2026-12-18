@@ -4140,6 +4140,19 @@ async fn a_tape_remembers_where_it_was_left_and_a_record_does_not() {
     assert!(db.rewind_tape(uid, tape).await.unwrap());
     let shelf = db.list_physical(uid, None).await.unwrap();
     assert_eq!(shelf.iter().find(|r| r.id == tape).unwrap().parked_side, None);
+
+    // A C-number belongs to a cassette only (#103).
+    assert!(db.set_tape_minutes(uid, tape, Some(60)).await.unwrap());
+    assert!(!db.set_tape_minutes(uid, record, Some(60)).await.unwrap());
+    let shelf = db.list_physical(uid, None).await.unwrap();
+    assert_eq!(got_from(&shelf, tape).tape_minutes, Some(60));
+    assert_eq!(got_from(&shelf, record).tape_minutes, None);
+    assert!(db.set_tape_minutes(uid, tape, None).await.unwrap());
+    assert_eq!(db.get_physical(uid, tape).await.unwrap().unwrap().tape_minutes, None);
+}
+
+fn got_from(shelf: &[crate::db::PhysicalRelease], id: i64) -> &crate::db::PhysicalRelease {
+    shelf.iter().find(|r| r.id == id).unwrap()
 }
 
 /// The whole reason variants exist: two cartridges on one turntable, and

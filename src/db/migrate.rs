@@ -226,6 +226,8 @@ impl Database {
             // v0.140.0: when gear left, and when a loan ends (#165).
             ("equipment", "left_at", "BIGINT"),
             ("equipment", "due_back", "BIGINT"),
+            // v0.140.0: a cassette's C-number (#103).
+            ("physical_releases", "tape_minutes", "BIGINT"),
         ] {
             if !has_column(&self.pool, table, column).await? {
                 info!("⚙️ Migrating: {table}.{column}...");
@@ -1263,6 +1265,14 @@ impl Database {
                     .execute(&self.pool)
                     .await;
             }
+        }
+        // Migration: how long a cassette is (C46, C60, C90). After the
+        // disc-kinds rebuild for the same reason as `parked_side` above.
+        if !has_column(&self.pool, "physical_releases", "tape_minutes").await {
+            info!("⚙️ Migrating: cassette lengths...");
+            let _ = sqlx::query("ALTER TABLE physical_releases ADD COLUMN tape_minutes INTEGER")
+                .execute(&self.pool)
+                .await;
         }
         // Migration: which variant of a chain a listen went through.
         //

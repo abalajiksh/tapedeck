@@ -725,6 +725,12 @@ impl Database {
                 -- see `park_tape` for why a record deliberately has no memory.
                 parked_side TEXT,
                 parked_secs INTEGER,
+                -- The cassette's length as its C-number says: C60 is 60
+                -- minutes, 30 a side. One strip of tape carries both sides, so
+                -- this is what mirrors a position from one side to the other
+                -- and lets the silence after a short side count. Null means
+                -- unknown, and the longer side's running time stands in.
+                tape_minutes INTEGER,
                 -- Where it lives: a room, a shelf, the car. Free text,
                 -- because a shelf of three hundred records is only useful if
                 -- you can find the one you want on it.

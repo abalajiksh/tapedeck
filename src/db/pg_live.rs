@@ -3201,4 +3201,31 @@ mod tests {
         assert_eq!(y.sessions, 75);
         drop(db);
     }
+
+    /// #103: a cassette's C-number and where its tape is, on Postgres.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn a_tape_length_and_position_on_postgres() {
+        let url = fresh("tape_len").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db
+            .setup_admin("tester", None, "not-a-real-hash")
+            .await
+            .unwrap_or_else(die("setup_admin"));
+        let tape = db
+            .create_physical(
+                uid, "cassette", "ABBA", "Gold", None, None, None, None, None, None, "[]", None,
+                None, None, None,
+            )
+            .await
+            .unwrap_or_else(die("create_physical"));
+        assert!(db.set_tape_minutes(uid, tape, Some(90)).await.unwrap_or_else(die("set")));
+        assert!(db.park_tape(uid, tape, "B", 1234).await.unwrap_or_else(die("park")));
+        let r = db.get_physical(uid, tape).await.unwrap_or_else(die("get")).unwrap();
+        assert_eq!(r.tape_minutes, Some(90));
+        assert_eq!((r.parked_side.as_deref(), r.parked_secs), (Some("B"), Some(1234)));
+        drop(db);
+    }
 }

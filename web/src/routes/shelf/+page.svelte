@@ -117,6 +117,13 @@
 	 *  clearable. The first is what makes a big shelf findable: search reads it. */
 	let livesIn = '';
 	let edition = '';
+	/** A cassette's C-number, and the ones people actually buy. A length off
+	 *  this list (set through the API) is kept and offered too. */
+	let tapeMinutes: number | null = null;
+	const COMMON_TAPES = [46, 54, 60, 64, 74, 90, 100, 110, 120];
+	$: TAPE_LENGTHS = tapeMinutes != null && !COMMON_TAPES.includes(tapeMinutes)
+		? [...COMMON_TAPES, tapeMinutes].sort((a, b) => a - b)
+		: COMMON_TAPES;
 	let labelName = '';
 	let country = '';
 	let savingMeta = false;
@@ -299,23 +306,118 @@
 		}
 	}
 
+	// ── Where the tape is (#103) ──
+	//
+	// One strip of tape carries both sides of a cassette, so one position is
+	// stored per tape and the other side reads it **mirrored**: stop side A at
+	// 10:00 of a 30-minute side, flip, and side B is at 20:00. The length both
+	// sides share is the C-number when the cassette has one, else the longer
+	// side — the same rule as the server's `tape_side_secs`, which clamps it.
+
+	/** Every track on a release, the open one's as edited. */
+	function tracksOf(r: PhysicalRelease): PhysicalTrack[] {
+		if (r.id === open?.id) return openTracks;
+		try { return JSON.parse(r.tracks) as PhysicalTrack[]; } catch { return []; }
+	}
+	/** The side sharing this side's tape: A with B, C with D. Mirrors
+	 *  `tape_partner` on the server. */
+	function tapePartner(r: PhysicalRelease, side: string): string | null {
+		const sides = [...new Set(tracksOf(r).map((t) => t.side.trim().toUpperCase()))].sort();
+		const i = sides.indexOf(side.trim().toUpperCase());
+		return i < 0 ? null : (sides[i ^ 1] ?? null);
+	}
+	/** How long the music on a side runs, three minutes standing in for an
+	 *  unknown track. */
+	function musicSecs(r: PhysicalRelease, side: string): number {
+		return tracksOf(r)
+			.filter((t) => t.side.trim().toUpperCase() === side.trim().toUpperCase())
+			.reduce((n, t) => n + (t.duration_secs ?? 180), 0);
+	}
+	/** How long one side of the tape runs: the C-number, else the longer side. */
+	function tapeLen(r: PhysicalRelease, side: string): number {
+		if (r.tape_minutes && r.tape_minutes > 0) return r.tape_minutes * 30;
+		const partner = tapePartner(r, side);
+		return Math.max(musicSecs(r, side), partner ? musicSecs(r, partner) : 0);
+	}
 	/**
-	 * Which track a parked tape is sitting at, if this is that side.
+	 * Where the tape sits on this side, in seconds, or `null` when nothing is
+	 * stored for this tape (a fresh cassette, or the other tape of a set).
 	 *
 	 * Cassettes only, and the server enforces that — a record has random access
 	 * and no state to be in, so it never has a park point to report.
 	 */
-	function parkedAt(r: PhysicalRelease | null, side: string): number | null {
-		if (!r || r.parked_side !== side || r.parked_secs == null) return null;
-		const list = sideTracks(side, r);
-		let acc = 0;
-		for (const t of list) {
-			acc += t.duration_secs ?? 180;
-			if (r.parked_secs < acc) return t.position;
-		}
-		// Parked past the end — the tape ran out. Treat that as the start again
-		// rather than pointing at a track that has already finished.
+	function tapeAt(r: PhysicalRelease | null, side: string): number | null {
+		if (!r || r.kind !== 'cassette' || r.parked_side == null || r.parked_secs == null) return null;
+		const len = tapeLen(r, side);
+		const up = side.trim().toUpperCase();
+		const at = r.parked_side.trim().toUpperCase();
+		if (at === up) return Math.min(len, Math.max(0, r.parked_secs));
+		if (tapePartner(r, up) === at) return Math.min(len, Math.max(0, len - r.parked_secs));
 		return null;
+	}
+	/** Where to carry on from: a position part-way through the music, with the
+	 *  track it falls in. `null` at the very start, and past the last track. */
+	function resumeOf(r: PhysicalRelease | null, side: string): { secs: number; position: number } | null {
+		const secs = tapeAt(r, side);
+		if (!r || secs == null || secs < 1) return null;
+		let acc = 0;
+		for (const t of sideTracks(side, r)) {
+			acc += t.duration_secs ?? 180;
+			if (secs < acc) return { secs, position: t.position };
+		}
+		return null;
+	}
+	/** Which track a parked tape is sitting at, if any. */
+	function parkedAt(r: PhysicalRelease | null, side: string): number | null {
+		return resumeOf(r, side)?.position ?? null;
+	}
+	/** The tape is past the last track of this side: the music is over and
+	 *  it wants rewinding before the side can play. */
+	function woundOut(r: PhysicalRelease | null, side: string): boolean {
+		const secs = tapeAt(r, side);
+		return !!r && secs != null && secs >= 1 && secs >= musicSecs(r, side) && musicSecs(r, side) > 0;
+	}
+	/** Keep the shelf's copy in step with a position just saved, so the side
+	 *  rows read it before the next `load()`. */
+	function noteParked(id: number, side: string, secs: number) {
+		const apply = (r: PhysicalRelease) => ({ ...r, parked_side: side, parked_secs: Math.round(secs) });
+		shelf = shelf.map((r) => (r.id === id ? apply(r) : r));
+		if (open?.id === id) open = apply(open);
+	}
+	/** Save where the tape is, cassettes only. Fire and forget: a lost write
+	 *  costs a position, and the next stop writes it again. */
+	function parkHere(sp: Spinning, secs: number) {
+		const r = shelf.find((x) => x.id === sp.releaseId);
+		if ((r?.kind ?? sp.kind) !== 'cassette') return;
+		noteParked(sp.releaseId, sp.side, secs);
+		void api.parkTape(sp.releaseId, sp.side, secs).catch(() => {});
+	}
+
+	// ── Winding: fast-forward and rewind as quick sweeps ──
+	// The counter runs through every second it passes, and the reels spin
+	// fast (still with reduced motion, the counter moves; the reels do not).
+	let wind: { from: number; to: number; t0: number; dur: number } | null = null;
+	let windPos = 0;
+	let windRaf = 0;
+	function windTape(from: number, to: number) {
+		if (typeof window === 'undefined' || Math.abs(to - from) < 2) return;
+		const dist = Math.abs(to - from);
+		wind = { from, to, t0: performance.now(), dur: Math.min(1600, 450 + (dist / 1800) * 1150) };
+		windPos = from;
+		cancelAnimationFrame(windRaf);
+		const step = (now: number) => {
+			if (!wind) return;
+			const k = Math.min(1, (now - wind.t0) / wind.dur);
+			// Eases out, the way a transport slows as it reaches the spot.
+			windPos = wind.from + (wind.to - wind.from) * (1 - (1 - k) ** 3);
+			if (k < 1) windRaf = requestAnimationFrame(step);
+			else wind = null;
+		};
+		windRaf = requestAnimationFrame(step);
+		// A hidden tab gets no animation frames, and a wind that never ends
+		// would leave the reels blurring over a paused side.
+		const mine = wind;
+		setTimeout(() => { if (wind === mine) wind = null; }, wind.dur + 60);
 	}
 
 	/**
@@ -343,7 +445,9 @@
 		side: string,
 		from?: number,
 		only = false,
-		release: PhysicalRelease | null = open
+		release: PhysicalRelease | null = open,
+		/** Exactly where on the side, for a tape carrying on mid-track. */
+		atSecs?: number
 	) {
 		if (!release) return;
 		playMsg = '';
@@ -355,9 +459,12 @@
 		// Where in the side the clock starts, so the countdown reads a position
 		// within the side rather than from zero — the tracks before it exist and
 		// take time, they just were not played this time.
-		const startSecs = list
-			.filter((t) => t.position < first)
-			.reduce((n, t) => n + (t.duration_secs ?? 180), 0);
+		const startSecs =
+			atSecs ??
+			list.filter((t) => t.position < first).reduce((n, t) => n + (t.duration_secs ?? 180), 0);
+		// A tape has to be wound to wherever this starts: from where it sits
+		// (the start of the side when nothing is stored) to here.
+		if (release.kind === 'cassette') windTape(tapeAt(release, side) ?? 0, startSecs);
 		fromPosition = first;
 		saveSpinning({
 			releaseId: release.id, kind: release.kind, side, startedAt: now,
@@ -402,6 +509,8 @@
 		const now = Math.floor(Date.now() / 1000);
 		if (spinning.pausedAt === null) {
 			saveSpinning({ ...spinning, pausedAt: now });
+			// A paused tape is where it is if it comes out of the deck now.
+			parkHere(spinning, spinElapsed);
 		} else {
 			// Resuming: everything after this shifts by however long it stood
 			// still, which is what `pausedTotal` feeds into `spinElapsed`.
@@ -455,6 +564,8 @@
 		// the next one current — the skip cost you the remainder, not the whole.
 		const played = list.slice(0, i + 1).reduce((n, t) => n + (t.duration_secs ?? 180), 0);
 		const shift = Math.max(0, played - spinElapsed);
+		// On a tape that is fast-forward, and it looks like it.
+		if ((spinRelease?.kind ?? spinning.kind) === 'cassette') windTape(spinElapsed, played);
 		saveSpinning({
 			...spinning,
 			outcomes,
@@ -749,6 +860,26 @@
 	 *  a record — only the person does, which is what Record it is for — so
 	 *  without a real running time this stays false and nothing is claimed. */
 	$: spinOver = spinLengthKnown && spinLeft === 0;
+	/** Where the tape is right now: the clock, or a wind in progress. */
+	$: tapePos = wind ? windPos : spinElapsed;
+	/** One side of the tape on the deck, for the reels. */
+	$: deckTapeLen = spinning && spinRelease?.kind === 'cassette'
+		? tapeLen(spinRelease, spinning.side)
+		: spinTotal;
+	$: tapeFrac = deckTapeLen > 0 ? Math.min(1, Math.max(0, tapePos / deckTapeLen)) : 0;
+	/** A pack's radius from how much tape it holds: area, not radius, is
+	 *  proportional to length, so half the tape is not half the width. */
+	const HUB = 10, FULL = 21;
+	const pack = (f: number) => Math.sqrt(HUB * HUB + f * (FULL * FULL - HUB * HUB));
+	$: packL = pack(1 - tapeFrac);
+	$: packR = pack(tapeFrac);
+	/** Seconds a turn: 2.4 s at a middling pack while playing, a blur while
+	 *  winding. Stepped, because every change restarts the CSS animation's
+	 *  phase and a reel that hitches once a second reads as broken. */
+	function reelSecs(r: number): number {
+		const base = wind ? 0.28 : 2.4;
+		return Math.round(((base * r) / 15.5) * 10) / 10 || 0.1;
+	}
 	/** Is the side that's on the one belonging to the record being shown? */
 	$: spinHere = !!(spinning && open && spinning.releaseId === open.id);
 	/** The record that's on, whichever one it is. */
@@ -1099,6 +1230,7 @@
 		edition = r.edition ?? '';
 		labelName = r.label ?? '';
 		country = r.country ?? '';
+		tapeMinutes = r.tape_minutes ?? null;
 		try {
 			openTracks = JSON.parse(r.tracks) as PhysicalTrack[];
 		} catch {
@@ -1250,7 +1382,9 @@
 				location: livesIn.trim() || null,
 				edition: edition.trim() || null,
 				label: labelName.trim() || null,
-				country: country.trim() || null
+				country: country.trim() || null,
+				// Cassettes only: the server refuses a length on anything else.
+				...(open.kind === 'cassette' ? { tape_minutes: tapeMinutes } : {})
 			});
 			await load();
 			const fresh = shelf.find((x) => x.id === open?.id);
@@ -1359,8 +1493,14 @@
 				// from the start of the side, not from where the needle went
 				// down — so adding `startSecs` again double-counts it and parks
 				// the tape past its own end.
+				//
+				// Absent only when the whole side ran out, which winds the tape
+				// to the end of the side (the start of the other). One song that
+				// finished has *not* wound the tape on, so it says where it is.
 				parked_secs:
-					ranHere && kind === 'cassette' && spinLeft > 0 ? spinElapsed : undefined
+					ranHere && kind === 'cassette' && !(toPosition == null && spinLeft === 0)
+						? Math.min(spinElapsed, spinTotal)
+						: undefined
 			});
 			const sk = r.skipped ?? 0;
 			playMsg = r.listens_added || sk
@@ -1656,18 +1796,30 @@
 				<rect x="3" y="4" width="144" height="92" rx="13" fill="#1c1712"
 					stroke="var(--td-accent)" stroke-width="1.2" opacity=".95" />
 				<rect x="17" y="12" width="116" height="24" rx="5" fill="#f4e7cf" />
-				<line x1="25" y1="20" x2="125" y2="20" stroke="var(--td-accent)" stroke-width="2.4" opacity=".5" />
-				<line x1="25" y1="28" x2="98" y2="28" stroke="#7a8a5e" stroke-width="2.4" opacity=".45" />
+				<line x1="25" y1="20" x2="92" y2="20" stroke="var(--td-accent)" stroke-width="2.4" opacity=".5" />
+				<line x1="25" y1="28" x2="80" y2="28" stroke="#7a8a5e" stroke-width="2.4" opacity=".45" />
+				<!-- The tape counter: where on the side the tape is, moving with
+				     it, and running through a wind at speed. -->
+				<rect x="96" y="15" width="33" height="18" rx="3" fill="#14100b" />
+				<text x="112.5" y="27.6" text-anchor="middle" class="counter">{formatDuration(Math.round(tapePos))}</text>
 				<rect x="28" y="44" width="94" height="44" rx="7" fill="#14100b" />
-				<rect x="48" y="59" width="54" height="15" rx="2" fill="#332a20" />
-				{#each [50, 100] as cx}
-					<g class="reel" style="transform-origin:{cx}px 66px;">
-						<circle cx={cx} cy="66" r="15" fill="none" stroke="#e9dcc4" stroke-width="1.8" />
-						<circle cx={cx} cy="66" r="9.5" fill="none" stroke="#7a6f5c" stroke-width="1.4" opacity=".6" />
-						<circle cx={cx} cy="66" r="3.5" fill="#e9dcc4" />
-						<line x1={cx - 15} y1="66" x2={cx + 15} y2="66" stroke="#e9dcc4" stroke-width="1.4" />
-						<line x1={cx - 7.5} y1="53" x2={cx + 7.5} y2="79" stroke="#e9dcc4" stroke-width="1.4" />
-						<line x1={cx - 7.5} y1="79" x2={cx + 7.5} y2="53" stroke="#e9dcc4" stroke-width="1.4" />
+				<!-- The packs of tape: the supply reel (left) holds what is still
+				     to play, the take-up reel (right) what has played. Turned
+				     over, the full take-up reel is the next side's supply. -->
+				{#each [{ cx: 50, r: packL }, { cx: 100, r: packR }] as reel}
+					<circle cx={reel.cx} cy="66" r={reel.r} fill="#3b2c1f" stroke="#4d3a28" stroke-width=".8" />
+				{/each}
+				<rect x="60" y="80" width="30" height="7" rx="1.5" fill="#332a20" />
+				{#each [{ cx: 50, r: packL }, { cx: 100, r: packR }] as reel}
+					<!-- A constant tape speed turns a small pack faster than a
+					     full one, so each reel's speed follows its own size. -->
+					<g class="reel" class:winding={!!wind}
+						style="transform-origin:{reel.cx}px 66px;animation-duration:{reelSecs(reel.r)}s;animation-direction:{wind && wind.to < wind.from ? 'reverse' : 'normal'};">
+						<circle cx={reel.cx} cy="66" r="9.5" fill="none" stroke="#e9dcc4" stroke-width="1.6" />
+						<circle cx={reel.cx} cy="66" r="3.5" fill="#e9dcc4" />
+						<line x1={reel.cx - 9.5} y1="66" x2={reel.cx + 9.5} y2="66" stroke="#e9dcc4" stroke-width="1.4" />
+						<line x1={reel.cx - 4.75} y1="57.8" x2={reel.cx + 4.75} y2="74.2" stroke="#e9dcc4" stroke-width="1.4" />
+						<line x1={reel.cx - 4.75} y1="74.2" x2={reel.cx + 4.75} y2="57.8" stroke="#e9dcc4" stroke-width="1.4" />
 					</g>
 				{/each}
 			</svg>
@@ -1734,7 +1886,9 @@
 					Read the words
 				</a>
 			{/if}
-			<button class="btn btn-secondary" on:click={() => saveSpinning(null)}>Cancel</button>
+			<!-- Nothing is recorded, but a tape stays where it was stopped. -->
+			<button class="btn btn-secondary"
+				on:click={() => { if (spinning) parkHere(spinning, spinElapsed); saveSpinning(null); }}>Cancel</button>
 		</div>
 	</div>
 {/if}
@@ -1788,6 +1942,10 @@
      differ this much cannot share a verb. -->
 {#if flip && !spinning}
 	{@const f = flip}
+	<!-- A tape turned over is wherever the other side left it, mirrored. -->
+	<!-- Read from the shelf as it is now: the reminder is set before the
+	     reload that brings the position this very side just parked. -->
+	{@const rf = resumeOf(shelf.find((x) => x.id === f.release.id) ?? f.release, f.side)}
 	{@const nextTracks = sideTracks(f.side, f.release)}
 	{@const nextSecs = nextTracks.length && nextTracks.every((t) => t.duration_secs != null)
 		? nextTracks.reduce((n, t) => n + (t.duration_secs ?? 0), 0)
@@ -1811,8 +1969,10 @@
 		</div>
 		<div style="display:flex;gap:6px;margin-left:auto;flex-wrap:wrap;">
 			<button class="btn btn-primary" disabled={playing || !!spinning}
-				on:click={() => startSide(f.side, undefined, false, f.release)}>
-				Start {unit(f.release.kind).toLowerCase()} {f.side}
+				on:click={() => startSide(f.side, rf?.position, false, f.release, rf?.secs)}>
+				{rf
+					? `Carry on ${unit(f.release.kind).toLowerCase()} ${f.side} from ${formatDuration(rf.secs)}`
+					: `Start ${unit(f.release.kind).toLowerCase()} ${f.side}`}
 			</button>
 			<button class="btn btn-secondary"
 				title="Record it now, working the start time back from the running time"
@@ -2172,6 +2332,19 @@
 							<label for="k-label">Label</label>
 							<input id="k-label" class="input" bind:value={labelName} on:change={saveMeta}>
 						</div>
+						{#if open.kind === 'cassette'}
+							<!-- One strip of tape carries both sides, so its length is
+							     what mirrors a stopped position onto the other side. -->
+							<div class="field" style="flex:0 0 130px;">
+								<label for="k-tape">Tape length</label>
+								<select id="k-tape" class="input" bind:value={tapeMinutes} on:change={saveMeta}>
+									<option value={null}>Not known</option>
+									{#each TAPE_LENGTHS as m}
+										<option value={m}>C{m}</option>
+									{/each}
+								</select>
+							</div>
+						{/if}
 						<div class="field" style="flex:0 0 130px;">
 							<label for="k-country">Country</label>
 							<input id="k-country" class="input" bind:value={country} on:change={saveMeta}>
@@ -2399,7 +2572,7 @@
 														<span style="color:var(--td-muted-2);">· {formatDuration(t.duration_secs)}</span>
 													{/if}
 													{#if parkedAt(open, side) === t.position}
-														<span class="parkpip" title="The tape is sitting here">◂ here</span>
+														<span class="parkpip" title="The tape is sitting here, at {formatDuration(tapeAt(open, side) ?? 0)}">◂ here</span>
 													{/if}
 												</button>
 												<!-- The other half of dropping a needle: sometimes you
@@ -2414,19 +2587,31 @@
 									{/each}
 								</ol>
 								<div style="display:flex;gap:6px;margin-top:12px;flex-wrap:wrap;">
-									{#if parkedAt(open, side)}
+									{#if resumeOf(open, side)}
+										{@const rs = resumeOf(open, side)}
 										<!-- A cassette is sequential: stop it halfway and eject,
-										     and it is still parked there. So the honest first
-										     offer is to carry on, not to start again. -->
+										     and it is still parked there — and so is the other
+										     side, mirrored, since it is the same strip of tape.
+										     So the honest first offer is to carry on, to the
+										     second, not to start again. -->
 										<button class="btn btn-primary" style="flex:1;min-width:150px;"
 											disabled={playing || !!spinning}
-											on:click={() => startSide(side, parkedAt(open, side) ?? 1)}>
-											Carry on from track {parkedAt(open, side)}
+											on:click={() => rs && startSide(side, rs.position, false, open, rs.secs)}>
+											Carry on from {formatDuration(rs?.secs ?? 0)} · track {rs?.position}
 										</button>
 										<button class="btn btn-secondary" disabled={playing || !!spinning}
-											title="Wind it back and start the side again"
-											on:click={() => startSide(side, 1)}>
-											From the top
+											title="Rewind to the start of side {side}, which winds the other side to its end"
+											on:click={() => startSide(side)}>
+											Start over
+										</button>
+									{:else if woundOut(open, side)}
+										<!-- Past the last track: side {side} played out, or the
+										     other side was stopped near its start. -->
+										<button class="btn btn-primary" style="flex:1;min-width:150px;"
+											disabled={playing || !!spinning}
+											title="The tape is at the end of side {side}"
+											on:click={() => startSide(side)}>
+											Rewind and start {unit(open.kind).toLowerCase()} {side}
 										</button>
 									{:else}
 										<button class="btn btn-primary" style="flex:1;min-width:150px;"
@@ -2923,6 +3108,14 @@
 	.deck.paused .platter,
 	.deck.paused :global(.reel),
 	.deck.paused .disc { animation-play-state: paused; }
+	/* A wind runs whether or not the side is paused: the transport moves. */
+	.deck :global(.reel.winding) { animation-play-state: running; }
+	.counter {
+		font-size: 10px;
+		font-variant-numeric: tabular-nums;
+		fill: #f4e7cf;
+		letter-spacing: .02em;
+	}
 
 	/* The tonearm is the whole reason this reads as a turntable. It rests off
 	   the record and swings down onto it when a side starts — a transform, not
