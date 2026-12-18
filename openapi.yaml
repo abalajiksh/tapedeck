@@ -9980,16 +9980,17 @@ paths:
       - apiToken:
         - read
       - sessionCookie: []
-  /api/v1/stats/tracks:
+  /api/v1/stats/songs:
     get:
       tags:
       - Statistics
       summary: The tracks behind one top artist or album, in the range.
       description: |-
-        Scope: `read` *(since v0.140)*. Give `artist`, or `album` with
-        `album_artist`; anything else is a 400. Counted as Top Artists and Top
-        Albums count, so the plays add up to the row that was opened.
-      operationId: stats_tracks
+        Scope: `read` *(since v0.140.1; was `/api/v1/stats/tracks` in v0.140.0)*.
+        Give `artist`, or `album` with `album_artist`; anything else is a 400.
+        Counted as Top Artists and Top Albums count, so the plays add up to the
+        row that was opened.
+      operationId: stats_songs
       parameters:
       - name: artist
         in: query
@@ -10033,6 +10034,63 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/tracks:
+    get:
+      tags:
+      - Statistics
+      summary: The tracks behind one top artist or album — the old path.
+      description: |-
+        Deprecated: use `GET /api/v1/stats/songs`, which answers the same. Ad
+        blockers refuse this path, and it goes in a later release.
+      operationId: stats_tracks_v0_140_0
+      parameters:
+      - name: artist
+        in: query
+        description: 'An artist (any of its names): the tracks crediting them.'
+        required: false
+        schema:
+          type: string
+          example: Nina Simone
+      - name: album
+        in: query
+        description: 'An album, with `album_artist`: its tracks.'
+        required: false
+        schema:
+          type: string
+          example: I Put a Spell on You
+      - name: album_artist
+        in: query
+        description: Who the album is filed under, as Top Albums gives it.
+        required: false
+        schema:
+          type: string
+          example: Nina Simone
+      - name: range
+        in: query
+        required: false
+        schema:
+          type: string
+          default: all
+          example: today
+          pattern: ^(today|d7|week|month|last30|year|all)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PeriodTracks'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      deprecated: true
       security:
       - apiToken:
         - read

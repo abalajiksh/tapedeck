@@ -672,8 +672,9 @@
 	.love:hover { color: #b2622d; }
 	.love.on { color: #b2622d; }
 	/* Muted, as the deck's thumbs-down is: a mark, not a verdict on show. */
-	.love.nfm:hover, .love.nfm.on { color: var(--td-muted); }
-	.love.nfm.on { border-color: var(--td-muted-2); }
+	/* The equaliser's green, against Love's orange (#184). */
+	.love.nfm:hover, .love.nfm.on { color: var(--td-accent-2); }
+	.love.nfm.on { border-color: var(--td-accent-2); }
 	.sec-head {
 		display: flex; align-items: center; justify-content: space-between;
 		gap: 12px; margin-bottom: 12px;

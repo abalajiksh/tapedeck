@@ -15,6 +15,17 @@ import { api, type Scrobble } from './api';
  */
 export const lovedKeys = writable<Set<string>>(new Set());
 
+/**
+ * What was marked "not for me" (#171), as the same kind of keys, so a listen
+ * row can show the mark beside its heart (#184). Built from
+ * `/api/v1/not-for-me`, which names each mark (`kind`, `artist_name`,
+ * `name`) rather than handing out keys: the exact and the folded form of each
+ * are enough to match a row, and a mark is never applied from this set, only
+ * shown. Loving and marking are one standing answer on the server, so the
+ * toggles below keep the two sets exclusive too.
+ */
+export const notForMeKeys = writable<Set<string>>(new Set());
+
 let loaded = false;
 
 export type LoveKind = 'track' | 'album' | 'artist';
@@ -192,6 +203,8 @@ function applyLove(before: Set<string>, wanted: boolean, keys: string[]): Set<st
 export async function loadLoves(force = false): Promise<void> {
 	if (loaded && !force) return;
 	loaded = true;
+	// The marks ride along; a failed read costs the thumbs, never the hearts.
+	void loadNotForMe();
 	try {
 		const { keys } = await api.getLoveKeys();
 		lovedKeys.set(new Set(keys));
@@ -200,6 +213,55 @@ export async function loadLoves(force = false): Promise<void> {
 		// the history from rendering.
 		loaded = false;
 	}
+}
+
+async function loadNotForMe(): Promise<void> {
+	try {
+		const { items } = await api.getNotForMe();
+		const keys = new Set<string>();
+		for (const m of items) {
+			const kind: LoveKind = m.kind === 'release' ? 'album' : 'track';
+			const exact = loveKeyOf(kind, m.artist_name, m.name);
+			if (exact) keys.add(exact);
+			keys.add(foldedKeyFor(kind, m.artist_name, m.name));
+		}
+		notForMeKeys.set(keys);
+	} catch {
+		// Decoration, like the hearts.
+	}
+}
+
+/** Is this listen's track (or album) marked "not for me"? MusicBrainz ids
+ *  are not tried: a mark comes back named, never by id. */
+export function isNotForMe(set: Set<string>, s: Scrobble, kind: 'track' | 'album'): boolean {
+	if (set.size === 0) return false;
+	return loveCandidates(s, kind).some((k) => set.has(k));
+}
+
+/**
+ * Mark a listen's track "not for me", or take the mark back, from a row.
+ * Optimistic like `toggleLove`. Marking takes the love back on the server, so
+ * the heart empties here at once rather than at the next reload.
+ */
+export async function toggleNotForMe(s: Scrobble): Promise<void> {
+	const keys = loveCandidates(s, 'track');
+	if (!keys.length) return;
+	const beforeMarks = get(notForMeKeys);
+	const beforeLoves = get(lovedKeys);
+	const wanted = !isNotForMe(beforeMarks, s, 'track');
+	notForMeKeys.set(applyLove(beforeMarks, wanted, keys));
+	if (wanted) lovedKeys.set(applyLove(beforeLoves, false, keys));
+	try {
+		await api.setNotForMe({ from_scrobble: s.id, kind: 'track' }, wanted);
+	} catch {
+		notForMeKeys.set(beforeMarks);
+		lovedKeys.set(beforeLoves);
+	}
+}
+
+/** Loving something takes its mark back, on the server and here. */
+function clearMark(keys: string[]): void {
+	notForMeKeys.update((set) => (set.size ? applyLove(set, false, keys) : set));
 }
 
 /** The entity key for a track named directly, rather than via a listen row. */
@@ -232,6 +294,7 @@ export async function toggleLoveByName(
 	const before = get(lovedKeys);
 	const wanted = !isLovedNamed(before, kind, artist, name);
 	lovedKeys.set(applyLove(before, wanted, [key, foldedKeyFor(kind, artist, name)]));
+	if (wanted) clearMark([key, foldedKeyFor(kind, artist, name)]);
 
 	try {
 		await api.setLove({ kind, name: kind === 'artist' ? artist : name, artist }, wanted);
@@ -284,6 +347,7 @@ export async function toggleLove(s: Scrobble, kind: LoveKind): Promise<void> {
 	const before = get(lovedKeys);
 	const wanted = !isLoved(before, s, kind);
 	lovedKeys.set(applyLove(before, wanted, loveCandidates(s, kind)));
+	if (wanted) clearMark(loveCandidates(s, kind));
 
 	try {
 		await api.setLove({ from_scrobble: s.id, kind }, wanted);

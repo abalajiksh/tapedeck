@@ -231,12 +231,17 @@ pub struct PeriodTracks {
 
 /// The tracks behind one top artist or album, in the range.
 ///
-/// Scope: `read` *(since v0.140)*. Give `artist`, or `album` with
-/// `album_artist`; anything else is a 400. Counted as Top Artists and Top
-/// Albums count, so the plays add up to the row that was opened.
+/// Scope: `read` *(since v0.140.1; was `/api/v1/stats/tracks` in v0.140.0)*.
+/// Give `artist`, or `album` with `album_artist`; anything else is a 400.
+/// Counted as Top Artists and Top Albums count, so the plays add up to the
+/// row that was opened.
+// Renamed from `/api/v1/stats/tracks` (#184): EasyPrivacy, on by default in
+// uBlock Origin, carries the plain substring rule `/v1/stats/track`, which
+// blocks the old path and anything beginning with it. `songs` is clear of
+// every default list (checked 2026-12-18); see `stats_tracks_v0_140_0`.
 #[utoipa::path(
     get,
-    path = "/api/v1/stats/tracks",
+    path = "/api/v1/stats/songs",
     tag = "Statistics",
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
     params(TracksQuery),
@@ -247,7 +252,7 @@ pub struct PeriodTracks {
         (status = 403, response = Forbidden),
     )
 )]
-pub async fn stats_tracks(
+pub async fn stats_songs(
     State(state): State<Arc<AppState>>,
     ReadAuth { user }: ReadAuth,
     Query(q): Query<TracksQuery>,
@@ -283,14 +288,48 @@ pub async fn stats_tracks(
     }
 }
 
+/// The tracks behind one top artist or album — the old path.
+///
+/// Deprecated: use `GET /api/v1/stats/songs`, which answers the same. Ad
+/// blockers refuse this path, and it goes in a later release.
+#[utoipa::path(
+    get,
+    path = "/api/v1/stats/tracks",
+    tag = "Statistics",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(TracksQuery),
+    responses(
+        (status = 200, description = "OK.", body = PeriodTracks),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+    )
+)]
+#[deprecated = "use GET /api/v1/stats/songs"]
+pub async fn stats_tracks_v0_140_0(
+    state: State<Arc<AppState>>,
+    auth: ReadAuth,
+    q: Query<TracksQuery>,
+) -> Response {
+    stats_songs(state, auth, q).await
+}
+
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(stats_compare, stats_genres, stats_genre_artists, stats_tracks))]
+#[openapi(paths(
+    stats_compare,
+    stats_genres,
+    stats_genre_artists,
+    stats_songs,
+    stats_tracks_v0_140_0
+))]
 pub struct Api;
 
+#[allow(deprecated)] // the old stats/tracks path, kept for one release
 pub fn create_stats_detail_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/stats/compare", get(stats_compare))
         .route("/api/v1/stats/genres", get(stats_genres))
         .route("/api/v1/stats/genre-artists", get(stats_genre_artists))
-        .route("/api/v1/stats/tracks", get(stats_tracks))
+        .route("/api/v1/stats/songs", get(stats_songs))
+        .route("/api/v1/stats/tracks", get(stats_tracks_v0_140_0))
 }

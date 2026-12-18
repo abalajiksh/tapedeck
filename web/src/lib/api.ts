@@ -3634,7 +3634,7 @@ class TapedeckAPI {
 		range: StatsRange,
 		of: { artist: string } | { album: string; album_artist: string }
 	): Promise<{ tracks: StatsPeriodTrack[] }> {
-		return this.get(`/api/v1/stats/tracks?${new URLSearchParams({ range, ...of })}`);
+		return this.get(`/api/v1/stats/songs?${new URLSearchParams({ range, ...of })}`);
 	}
 
 	/** Same tracks, two chains (#166). A side is `chain:<id>` or `gear:<id>`. */
