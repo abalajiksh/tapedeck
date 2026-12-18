@@ -134,8 +134,13 @@ async fn stations(
 pub struct LookupQuery {
     /// `fm:<gcc>.<pi>.<freq>` or `dab:<gcc>.<eid>.<sid>.<scids>`, e.g.
     /// `fm:de0.d3c3.09440`.
+    #[param(
+        example = "fm:de0.d3c3.09440",
+        pattern = "^\\s*([fF][mM]:[0-9a-fA-F]{3}\\.[0-9a-fA-F]{4}\\.[0-9]{5}|[dD][aA][bB]:[0-9a-fA-F]{3}\\.[0-9a-fA-F]{4}\\.([0-9a-fA-F]{4}|[0-9a-fA-F]{8})\\.[0-9a-fA-F])\\s*$"
+    )]
     pub bearer: String,
     /// `YYYY-MM-DD`; today in your timezone when absent.
+    #[param(pattern = "^\\s*([0-9]{4}-(0?[1-9]|1[0-2])-(0?[1-9]|[12][0-9]|3[01]))?\\s*$")]
     pub date: Option<String>,
 }
 
@@ -555,7 +560,11 @@ pub struct NewWebStationBody {
     pub name: Option<String>,
     /// `http://` or `https://`: the stream itself, or a `.pls` or `.m3u`
     /// that names it — the tuner follows one. At most 2048 characters.
-    #[schema(pattern = "^https?://", max_length = 2048)]
+    #[schema(
+        example = "https://stream.example.org/live.mp3",
+        pattern = "^https?://[^/?#\\s]",
+        max_length = 2048
+    )]
     pub stream_url: String,
     /// `http(s)`, optional.
     pub homepage: Option<String>,

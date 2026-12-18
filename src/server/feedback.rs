@@ -50,10 +50,16 @@ fn score_of(raw: i64) -> Option<i8> {
 #[derive(Deserialize, ToSchema)]
 pub struct RecordingFeedback {
     /// The recording, by MusicBrainz id.
+    #[schema(
+        pattern = "^\\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?\\s*$"
+    )]
     pub recording_mbid: Option<String>,
     /// ListenBrainz's own id for a submitted recording. Accepted and stored,
     /// but Tapedeck has no MSIDs, so feedback by MSID alone never attaches to
     /// anything here.
+    #[schema(
+        pattern = "^\\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?\\s*$"
+    )]
     pub recording_msid: Option<String>,
     /// 1 love, 0 clear, -1 hate.
     #[schema(minimum = -1, maximum = 1)]

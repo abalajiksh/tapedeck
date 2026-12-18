@@ -118,6 +118,12 @@ pub(super) async fn resolve_target(
     user_id: i64,
     spec: &TargetSpec,
 ) -> Result<NoteTarget, String> {
+    // A `kind` that names no entity is refused whatever else is sent: with an
+    // `entity_id` it used to be ignored, so `kind: ""` was accepted against
+    // the published pattern (Schemathesis, v0.140.0).
+    if spec.kind.as_deref().is_some_and(|k| entity_kind(k).is_none()) {
+        return Err("kind must be one of track, album or artist".into());
+    }
     if let Some(id) = spec.entity_id {
         return match db.get_entity(id).await {
             Ok(Some(_)) => Ok(NoteTarget::Entity(id)),
@@ -1114,10 +1120,22 @@ pub struct NoteFor {
 #[derive(Serialize, ToSchema)]
 #[serde(untagged)]
 pub enum TargetView {
-    Entity { entity: Option<EntityRow> },
-    Listen { listen: Option<NoteListen> },
-    Period { period: NotePeriod },
-    Line { line: LinePos },
+    // `required` on both, or a `{"entity": …}` matched the listen branch too
+    // and the `oneOf` was ambiguous (Schemathesis, v0.140.0).
+    Entity {
+        #[schema(required = true)]
+        entity: Option<EntityRow>,
+    },
+    Listen {
+        #[schema(required = true)]
+        listen: Option<NoteListen>,
+    },
+    Period {
+        period: NotePeriod,
+    },
+    Line {
+        line: LinePos,
+    },
 }
 
 #[derive(Deserialize, ToSchema)]

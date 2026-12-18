@@ -299,7 +299,7 @@ pub async fn set_contact(
 pub struct StartBody {
     /// `map` (one request) or `pages` (~6,300, about two hours). `pages`
     /// needs the map first.
-    #[schema(example = "map")]
+    #[schema(example = "map", pattern = "^(map|pages)$")]
     pub tier: String,
 }
 

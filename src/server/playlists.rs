@@ -333,6 +333,7 @@ struct PushRequest {
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 404, description = "No such source, or none of those tracks are on it.", body = ErrorResponse),
+        (status = 409, description = "That source is switched off.", body = ErrorResponse),
         (status = 502, description = "The server refused the playlist or could not be reached.", body = ErrorResponse),
         (status = 501, description = "TIDAL was named and is not configured on this instance.", body = ErrorResponse),
     )

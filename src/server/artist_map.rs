@@ -22,6 +22,7 @@ use super::auth::ReadAuth;
 use super::models::ErrorResponse;
 use super::AppState;
 use crate::db::{Database, MapNodeRow, SimilarRow};
+use crate::logging::OrWarn;
 use crate::openapi::Unauthorized;
 use utoipa::{IntoParams, ToSchema};
 
@@ -111,10 +112,12 @@ pub struct ArtistMapQuery {
     /// `mine` (your artists, the default), `near` (plus up to two unplayed
     /// neighbours each), or `all` (plus your 2-hop neighbours and more
     /// unplayed ones).
+    #[param(pattern = "^(mine|near|all)$")]
     pub scope: Option<String>,
     /// An artist's name, to select (full map) or centre on (with `hops`).
     pub center: Option<String>,
     /// 1 or 2: the neighbourhood of `center` only, as the artist page embeds.
+    #[param(minimum = 1, maximum = 2)]
     pub hops: Option<u8>,
     /// How many of your most-played artists the full map starts from:
     /// default 300, at most 600.
@@ -507,6 +510,10 @@ pub struct SimilarArtist {
     /// Up to three genres the two share.
     pub shared: Vec<String>,
     pub score: f64,
+    /// The portrait you see for this artist, as on the artist page; null for
+    /// the lettered tile. Only ever set for your own artists — a "New to you"
+    /// exemplar has none *(since v0.140.1)*.
+    pub image_url: Option<String>,
 }
 
 #[derive(Serialize, ToSchema, Debug)]
@@ -601,6 +608,7 @@ pub async fn similar_artists(
             in_history: true,
             shared: shared_of(l),
             score: l.score,
+            image_url: None,
         })
         .collect();
     // By similarity, then your plays — scores within a hair of each other
@@ -610,6 +618,18 @@ pub async fn similar_artists(
         sb.total_cmp(&sa).then_with(|| b.plays.cmp(&a.plays)).then_with(|| a.name.cmp(&b.name))
     });
     yours.truncate(limit);
+    // Portraits for the cards (#184), only for the artists shown and only
+    // your own: the graph keeps its lettered nodes.
+    let names: Vec<String> = yours.iter().map(|s| s.name.clone()).collect();
+    let images = state
+        .db
+        .artist_images(user.user_id, &names)
+        .await
+        .or_warn("similar_artists: artist_images")
+        .unwrap_or_default();
+    for s in &mut yours {
+        s.image_url = images.get(&Database::artist_key(&s.name)).cloned();
+    }
     answer.similar = yours;
     answer.similar.extend(links.iter().filter(|l| !l.in_history).take(4).map(|l| SimilarArtist {
         name: l.other_name.clone(),
@@ -617,6 +637,7 @@ pub async fn similar_artists(
         in_history: false,
         shared: shared_of(l),
         score: l.score,
+        image_url: None,
     }));
     (StatusCode::OK, Json(answer)).into_response()
 }

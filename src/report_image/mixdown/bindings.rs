@@ -55,7 +55,8 @@ pub struct Binding {
     #[schema(example = "top_artist.name")]
     pub key: String,
     pub kind: Kind,
-    #[schema(value_type = Object)]
+    /// Text, a number, a time, a list or an object, as `kind` says.
+    // Was declared `Object`, which refused every string (Schemathesis, v0.140.0).
     pub value: Value,
     /// For a `series`: what each number is.
     #[serde(skip_serializing_if = "Option::is_none")]

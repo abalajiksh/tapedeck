@@ -424,7 +424,10 @@ pub struct AlbumIds {
     pub album: String,
     /// The release: a MusicBrainz id, or a musicbrainz.org release link. A
     /// link to a recording, release group or artist is refused.
-    #[schema(example = "https://musicbrainz.org/release/79457e73-1ea6-4dc4-bdf5-3a0f2bcd6f1e")]
+    #[schema(
+        example = "https://musicbrainz.org/release/79457e73-1ea6-4dc4-bdf5-3a0f2bcd6f1e",
+        pattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    )]
     pub release: String,
     /// Titles paired with a track of the release by hand, for a title the
     /// match can't place ("(From …)" tails, translations). Each `recording`

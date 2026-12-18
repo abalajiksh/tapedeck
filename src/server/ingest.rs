@@ -114,7 +114,10 @@ pub struct TokenValidation {
     get,
     path = "/1/validate-token",
     tag = "ListenBrainz",
-    security(("apiToken" = [])),
+    // Optional: the endpoint answers whoever asks (`?token=` or no token at
+    // all gets `200 {valid:false}`), so a required scheme made Schemathesis
+    // report it as accepting requests without authentication.
+    security((), ("apiToken" = [])),
     params(TokenQuery),
     responses(
         (status = 200, description = "Valid or not — read `valid`.", body = TokenValidation),

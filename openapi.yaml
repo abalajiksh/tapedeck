@@ -87,7 +87,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.140.0
+  version: 0.140.1
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -952,6 +952,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       security:
+      - {}
       - apiToken: []
   /1/user/{user}/listens:
     get:
@@ -2858,7 +2859,8 @@ paths:
         required: false
         schema:
           type: string
-          example: Group
+          example: mixed_albums
+          pattern: ^(mixed_albums|featured_artists|artist_variants|split_attributions|joined_credits)$
       - name: after
         in: query
         description: A group's `next` from the previous page.
@@ -3177,6 +3179,7 @@ paths:
         required: false
         schema:
           type: string
+          pattern: ^(90d|1y|all|[0-9]{4}(-W?[0-9]{1,2})?)$
         example: 1y
       responses:
         '200':
@@ -4061,7 +4064,8 @@ paths:
         required: false
         schema:
           type: string
-          example: hours
+          example: week
+          pattern: ^(week|month|year)$
       - name: offset
         in: query
         description: How many periods back from the newest, matching the Reports stepper.
@@ -6806,6 +6810,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: That chain already has a variant of this name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -6876,6 +6886,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: That chain already has a variant of this name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -9938,6 +9954,7 @@ paths:
         schema:
           type: string
           example: vocal jazz
+          pattern: \S
       - name: range
         in: query
         required: false
@@ -11302,6 +11319,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: That source is switched off.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -11892,7 +11915,8 @@ paths:
         required: false
         schema:
           type: string
-          example: read
+          example: mine
+          pattern: ^(mine|near|all)$
       - name: center
         in: query
         description: An artist's name, to select (full map) or centre on (with `hops`).
@@ -11907,8 +11931,9 @@ paths:
         schema:
           type: integer
           format: int32
-          example: 12
-          minimum: 0
+          example: 2
+          maximum: 2
+          minimum: 1
       - name: limit
         in: query
         description: |-
@@ -14030,14 +14055,15 @@ paths:
         required: true
         schema:
           type: string
-          example: td_8c1f0e6b2a9d4e7f3a5b
+          pattern: ^\s*([fF][mM]:[0-9a-fA-F]{3}\.[0-9a-fA-F]{4}\.[0-9]{5}|[dD][aA][bB]:[0-9a-fA-F]{3}\.[0-9a-fA-F]{4}\.([0-9a-fA-F]{4}|[0-9a-fA-F]{8})\.[0-9a-fA-F])\s*$
+        example: fm:de0.d3c3.09440
       - name: date
         in: query
         description: '`YYYY-MM-DD`; today in your timezone when absent.'
         required: false
         schema:
           type: string
-          example: 2026-12-12
+          pattern: ^\s*([0-9]{4}-(0?[1-9]|1[0-2])-(0?[1-9]|[12][0-9]|3[01]))?\s*$
       responses:
         '200':
           description: Found.
@@ -17623,6 +17649,7 @@ components:
             The release: a MusicBrainz id, or a musicbrainz.org release link. A
             link to a recording, release group or artist is refused.
           example: https://musicbrainz.org/release/79457e73-1ea6-4dc4-bdf5-3a0f2bcd6f1e
+          pattern: '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
         pairs:
           type: array
           items:
@@ -17907,10 +17934,12 @@ components:
           type: string
           description: The spelling to fold away.
           example: Nina Simone
+          pattern: \S
         canonical:
           type: string
           description: The artist to count its listens under.
           example: Canonical
+          pattern: \S
       additionalProperties: false
     AliasSuggestion:
       type: object
@@ -20617,9 +20646,6 @@ components:
           description: '`text`, `int`, `bool`, `list`, `path`, `url`, `secret`, `secret_url`.'
           example: album
         value:
-          type:
-          - object
-          - 'null'
           description: |-
             The value in force at the next start: a string, number, boolean or
             list. Never present for a secret.
@@ -23636,12 +23662,13 @@ components:
           type:
           - array
           - 'null'
-          items:
-            type: object
+          items: {}
           description: |-
             A variant of the base that is *already* wired this way, as
             `[id, name]` — the state someone is in when they built the variant and
             found the old chain still sitting in the list beside it.
+          maxItems: 2
+          minItems: 2
         fold_blocked_by_variants:
           type: boolean
           description: |-
@@ -24381,7 +24408,8 @@ components:
 
             `recommendation` — they were not there. They get a document of what you
             played, and nothing enters their history.
-          example: album
+          example: spool
+          pattern: ^(spool|recommendation)$
     HandedListen:
       allOf:
       - $ref: '#/components/schemas/SharedFormat'
@@ -24633,7 +24661,7 @@ components:
         version:
           type: string
           description: The running binary's version.
-          example: 0.140.0
+          example: 0.140.1
         replica:
           type: boolean
           description: |-
@@ -26106,6 +26134,7 @@ components:
             Your ListenBrainz user token. Checked against ListenBrainz before it is
             stored.
           example: td_8c1f0e6b2a9d4e7f3a5b
+          pattern: \S
     LbCount:
       type: object
       required:
@@ -28566,7 +28595,7 @@ components:
         kind:
           $ref: '#/components/schemas/MixdownBindingKind'
         value:
-          type: object
+          description: Text, a number, a time, a list or an object, as `kind` says.
         labels:
           type:
           - array
@@ -29614,9 +29643,9 @@ components:
           description: |-
             `http://` or `https://`: the stream itself, or a `.pls` or `.m3u`
             that names it — the tuner follows one. At most 2048 characters.
-          example: http://
+          example: https://stream.example.org/live.mp3
           maxLength: 2048
-          pattern: ^https?://
+          pattern: ^https?://[^/?#\s]
         homepage:
           type:
           - string
@@ -30297,7 +30326,7 @@ components:
       properties:
         version:
           type: string
-          example: 0.140.0
+          example: 0.140.1
         uptime_secs:
           type: integer
           format: int64
@@ -30334,6 +30363,7 @@ components:
       - target_kind
       - target_key
       - facet
+      - value
       properties:
         target_kind:
           type: string
@@ -30355,6 +30385,7 @@ components:
             `classical`, `score`, `ambient`, `christmas`, `halloween`, `easter`
             or `score_suggested`.
           example: classical
+          pattern: ^(classical|score|ambient|christmas|halloween|easter|score_suggested)$
         value:
           type:
           - boolean
@@ -32171,11 +32202,15 @@ components:
         session_gap_secs:
           type: integer
           description: Seconds of silence that start a new listening session, 300–14400. 1800 (30 minutes) when unset. Changing it regroups your history in the background; merges, splits, names and notes are kept. Preview a value first with `GET /api/v1/sessions/gap-preview`.
-          example: 245
+          example: 300
+          maximum: 14400
+          minimum: 300
         session_baseline_days:
           type: integer
           description: Days of history before a session that its statistics compare it with (the trailing window), 7–365. 30 when unset. Changing it recomputes every session's statistics in the background.
           example: 30
+          maximum: 365
+          minimum: 7
         session_baseline_joint:
           type: boolean
           description: 'Whether listens from a Shared Spool count in the baselines later sessions are compared with. False when unset: a friend''s picks are not your own drift. Changing it recomputes every session''s statistics in the background.'
@@ -32827,6 +32862,7 @@ components:
           type: string
           description: '`music_service` or `media_player`.'
           example: music_service
+          pattern: ^(music_service|media_player)$
         value:
           type: string
           description: |-
@@ -32834,6 +32870,8 @@ components:
             them). Matched case-insensitively; a service matches the name the
             client sent or its domain. At most 200 characters.
           example: Value
+          maxLength: 200
+          pattern: \S
         chain_id:
           type: integer
           format: int64
@@ -33754,7 +33792,7 @@ components:
           - string
           - 'null'
           description: The recording, by MusicBrainz id.
-          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+          pattern: ^\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?\s*$
         recording_msid:
           type:
           - string
@@ -33763,7 +33801,7 @@ components:
             ListenBrainz's own id for a submitted recording. Accepted and stored,
             but Tapedeck has no MSIDs, so feedback by MSID alone never attaches to
             anything here.
-          example: Recording msid
+          pattern: ^\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?\s*$
         score:
           type: integer
           format: int64
@@ -35420,6 +35458,7 @@ components:
             `map` (one request) or `pages` (~6,300, about two hours). `pages`
             needs the map first.
           example: map
+          pattern: ^(map|pages)$
     ScrapeStarted:
       type: object
       required:
@@ -35523,6 +35562,7 @@ components:
           type: string
           description: The token `…/start` returned, after you approved it.
           example: td_8c1f0e6b2a9d4e7f3a5b
+          pattern: \S
     ScrobblerAuth:
       type: object
       description: Where to send the browser to approve Tapedeck.
@@ -37300,6 +37340,15 @@ components:
           type: number
           format: double
           example: 0.87
+        image_url:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The portrait you see for this artist, as on the artist page; null for
+            the lettered tile. Only ever set for your own artists — a "New to you"
+            exemplar has none *(since v0.140.1)*.
+          example: https://example.org/cover.jpg
     SimilarArtists:
       type: object
       required:
@@ -40280,12 +40329,16 @@ components:
     TargetView:
       oneOf:
       - type: object
+        required:
+        - entity
         properties:
           entity:
             oneOf:
             - type: 'null'
             - $ref: '#/components/schemas/Entity'
       - type: object
+        required:
+        - listen
         properties:
           listen:
             oneOf:
@@ -40782,7 +40835,7 @@ components:
             So a client shipped against one version can tell which extensions this
             instance understands without parsing this document to find out. Present
             only when `valid`.
-          example: 0.140.0
+          example: 0.140.1
     TopAlbum:
       type: object
       required:
@@ -41534,7 +41587,8 @@ components:
             Where it stands: `new`, `spare`, `lent` (ours, with someone else),
             `on_loan` (borrowed), or gone for good — `sold`, `returned`,
             `retired`. Absent clears it.
-          example: ok
+          example: new
+          pattern: ^(new|spare|lent|on_loan|sold|returned|retired)$
         left_at:
           type:
           - integer
@@ -41592,10 +41646,10 @@ components:
           - string
           - 'null'
           description: |-
-            Must be an `http(s)` URL. A relative value is refused with 400 — only
-            the upload endpoint may write a path this server serves.
-          example: https://example.org/cover.jpg
-          pattern: ^https?://
+            Must be an `http(s)` URL, or blank to clear it. A relative value is
+            refused with 400 — only the upload endpoint may write a path this
+            server serves.
+          pattern: ^(https?://|\s*$)
     UpdateRoomRequest:
       type: object
       properties:

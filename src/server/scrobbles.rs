@@ -544,6 +544,9 @@ pub struct SanitisePaging {
     pub limit: Option<i64>,
     /// Page one group only: `mixed_albums`, `featured_artists`,
     /// `artist_variants`, `split_attributions` or `joined_credits`.
+    #[param(
+        pattern = "^(mixed_albums|featured_artists|artist_variants|split_attributions|joined_credits)$"
+    )]
     pub group: Option<String>,
     /// A group's `next` from the previous page.
     pub after: Option<String>,

@@ -94,6 +94,7 @@ pub(crate) async fn load_period(
 pub struct ImageQuery {
     /// `week`, `month` (default) or `year`. Each has its own composition —
     /// there is no card that is another card at a different size.
+    #[param(pattern = "^(week|month|year)$")]
     pub unit: Option<String>,
     /// How many periods back from the newest, matching the Reports stepper.
     pub offset: Option<usize>,

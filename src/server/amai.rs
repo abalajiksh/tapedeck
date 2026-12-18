@@ -510,7 +510,16 @@ async fn coverage(
     let Some(client) = configured(&state).await else {
         return err(503, "AudioMuse-AI isn't configured on this server");
     };
-    let want = q.sample.unwrap_or(DEFAULT_SAMPLE).clamp(1, MAX_SAMPLE);
+    // Out of range is a 400, not clamped (#91; Schemathesis, v0.140.0).
+    let want = match super::bounded(
+        "sample",
+        q.sample.map(|n| i64::try_from(n).unwrap_or(i64::MAX)),
+        DEFAULT_SAMPLE as i64,
+        1..=MAX_SAMPLE as i64,
+    ) {
+        Ok(n) => n as usize,
+        Err(e) => return err(400, e),
+    };
 
     let tracks = match state.db.tracks_by_plays(user.user_id).await {
         Ok(t) => t,

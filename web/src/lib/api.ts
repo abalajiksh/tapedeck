@@ -1902,6 +1902,9 @@ export interface SimilarArtist {
 	in_history: boolean;
 	shared: string[];
 	score: number;
+	/** Your portrait for this artist, as on the artist page; null for the
+	 *  lettered tile. Never set for a "New to you" exemplar. */
+	image_url: string | null;
 }
 
 // ── Liner notes (Phase 7) ──

@@ -8,6 +8,7 @@
 //! actually changes are written; the sittings' averages follow, and their
 //! statistics are marked for the worker that recomputes them.
 
+use super::dialect::Int32;
 use super::*;
 use crate::models::AudioQuality;
 use crate::scoring::{Medium, Prefs, SCORING_VERSION};
@@ -23,19 +24,20 @@ const RESCORE_BATCH: i64 = 2_000;
 /// is picked up within this.
 const RESCORE_TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// One listen's scoring inputs, as stored.
+/// One listen's scoring inputs, as stored. The audio columns are `BIGINT`
+/// on Postgres, so they decode through [`Int32`], never a bare `i32` (#184).
 type Raw = (
     i64,
     Option<String>,
     Option<String>,
-    Option<i32>,
-    Option<i32>,
-    Option<i32>,
+    Int32,
+    Int32,
+    Int32,
     Option<bool>,
-    Option<i32>,
+    Int32,
     Option<bool>,
     Option<String>,
-    Option<i32>,
+    Int32,
     Option<String>,
     Option<f64>,
 );
@@ -164,14 +166,14 @@ impl Database {
                     let q = AudioQuality {
                         format_type: r.1,
                         codec: r.2,
-                        bitrate: r.3,
-                        sample_rate: r.4,
-                        bit_depth: r.5.map(|v| v as i16),
+                        bitrate: r.3 .0,
+                        sample_rate: r.4 .0,
+                        bit_depth: r.5 .0.map(|v| v as i16),
                         is_lossless: r.6,
-                        dsd_multiplier: r.7.map(|v| v as i16),
+                        dsd_multiplier: r.7 .0.map(|v| v as i16),
                         is_transcoded: r.8,
                         delivery_codec: r.9,
-                        delivery_bitrate: r.10,
+                        delivery_bitrate: r.10 .0,
                         ..Default::default()
                     };
                     let new = crate::scoring::score(&q, Medium::parse(r.11.as_deref()), &prefs);

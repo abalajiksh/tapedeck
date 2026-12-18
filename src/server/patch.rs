@@ -1474,7 +1474,7 @@ struct HandOverBody {
     // No default. The two write different things to somebody else's permanent
     // record, so guessing from an absent field is the one thing this must not
     // do — the rule `bulk-chain` learned the expensive way.
-    #[schema(required, value_type = String)]
+    #[schema(required, value_type = String, pattern = "^(spool|recommendation)$")]
     kind: Option<String>,
 }
 

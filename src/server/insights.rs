@@ -215,7 +215,11 @@ pub async fn classical(
     if metric == "hearings" && !matches!(rank, "pieces" | "composers") {
         return err(400, "hearings are counted for pieces and composers");
     }
-    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    // Out of range is a 400, not clamped (#91; Schemathesis, v0.140.0).
+    let limit = match super::bounded("limit", q.limit, 100, 1..=500) {
+        Ok(n) => n,
+        Err(e) => return err(400, e),
+    };
     let f = InsightFilter {
         after: super::scrobbles::range_after(q.range.as_deref()),
         before: None,
@@ -896,7 +900,11 @@ pub async fn scores(
         return err(400, "kind must be tracks, albums or artists");
     }
     let after = super::scrobbles::range_after(q.range.as_deref());
-    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    // Out of range is a 400, not clamped (#91; Schemathesis, v0.140.0).
+    let limit = match super::bounded("limit", q.limit, 100, 1..=500) {
+        Ok(n) => n,
+        Err(e) => return err(400, e),
+    };
     let rows = match state
         .db
         .chart_filtered(
@@ -1343,7 +1351,11 @@ pub async fn lens_detail(
         "year" => (super::scrobbles::range_after(Some("year")), None),
         _ => (None, None),
     };
-    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    // Out of range is a 400, not clamped (#91; Schemathesis, v0.140.0).
+    let limit = match super::bounded("limit", q.limit, 50, 1..=200) {
+        Ok(n) => n,
+        Err(e) => return err(400, e),
+    };
     let rows = match lens_rows(
         &state,
         user.user_id,
@@ -1978,12 +1990,13 @@ pub struct OverrideBody {
     pub target_key: String,
     /// `classical`, `score`, `ambient`, `christmas`, `halloween`, `easter`
     /// or `score_suggested`.
+    #[schema(pattern = "^(classical|score|ambient|christmas|halloween|easter|score_suggested)$")]
     pub facet: String,
     /// `true` sets it, `false` clears it, `null` removes your override and
     /// returns to what Tapedeck decided. **Required**: an absent `value` is a
     /// 400, so a client that forgot it cannot quietly undo a correction.
     #[serde(default, deserialize_with = "double_option")]
-    #[schema(value_type = Option<bool>)]
+    #[schema(value_type = Option<bool>, required = true)]
     pub value: Option<Option<bool>>,
 }
 

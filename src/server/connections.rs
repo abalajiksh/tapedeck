@@ -294,6 +294,7 @@ async fn delete_connection(
 struct LbConnect {
     /// Your ListenBrainz user token. Checked against ListenBrainz before it is
     /// stored.
+    #[schema(pattern = "\\S")]
     token: String,
 }
 
@@ -511,6 +512,7 @@ async fn librefm_start(_user: AuthUser) -> impl IntoResponse {
 #[schema(as = ScrobblerApproved)]
 struct LastfmComplete {
     /// The token `…/start` returned, after you approved it.
+    #[schema(pattern = "\\S")]
     token: String,
 }
 

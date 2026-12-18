@@ -1373,10 +1373,13 @@ pub struct UpdateProfileRequest {
     #[serde(default, deserialize_with = "double_option_str")]
     #[schema(value_type = Option<String>, max_length = 500)]
     pub bio: Option<Option<String>>,
-    /// Must be an `http(s)` URL. A relative value is refused with 400 — only
-    /// the upload endpoint may write a path this server serves.
+    /// Must be an `http(s)` URL, or blank to clear it. A relative value is
+    /// refused with 400 — only the upload endpoint may write a path this
+    /// server serves.
+    // Blank clears, as it always has; the pattern now says so (Schemathesis,
+    // v0.140.0).
     #[serde(default, deserialize_with = "double_option_str")]
-    #[schema(value_type = Option<String>, pattern = "^https?://")]
+    #[schema(value_type = Option<String>, pattern = "^(https?://|\\s*$)")]
     pub avatar_url: Option<Option<String>>,
 }
 

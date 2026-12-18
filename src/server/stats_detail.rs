@@ -163,6 +163,7 @@ pub async fn stats_genres(
 #[into_params(parameter_in = Query)]
 pub struct GenreQuery {
     /// The genre, as `/api/v1/stats/genres` names it (any case).
+    #[param(pattern = "\\S")]
     pub genre: String,
     #[param(pattern = "^(today|d7|week|month|last30|year|all)$", default = "all")]
     pub range: Option<String>,
