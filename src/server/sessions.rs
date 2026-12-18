@@ -294,8 +294,25 @@ pub(crate) async fn session_stats_body(
 pub struct OverviewQuery {
     /// `90d`, `1y` (the default), `all`, or a report period's key: `2026`,
     /// `2026-08`, `2026-W31`.
-    #[param(example = "1y")]
+    #[param(example = "1y", pattern = "^(90d|1y|all|[0-9]{4}(-W?[0-9]{1,2})?)$")]
     pub range: Option<String>,
+}
+
+/// `90d`, `1y`, `all`, or a report key: four-digit year, then `-MM` or
+/// `-Www` (one or two digits), as `OverviewQuery::range` publishes.
+fn overview_range_ok(r: &str) -> bool {
+    if matches!(r, "90d" | "1y" | "all") {
+        return true;
+    }
+    let digits = |s: &str, n: std::ops::RangeInclusive<usize>| {
+        n.contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+    };
+    match r.split_once('-') {
+        None => digits(r, 4..=4),
+        Some((y, rest)) => {
+            digits(y, 4..=4) && digits(rest.strip_prefix('W').unwrap_or(rest), 1..=2)
+        }
+    }
 }
 
 /// The Sessions overview.
@@ -328,6 +345,14 @@ pub(crate) async fn sessions_overview(
     Query(q): Query<OverviewQuery>,
 ) -> impl IntoResponse {
     let range = q.range.as_deref().unwrap_or("1y");
+    // The published pattern, checked: `period_bounds` alone took `0` or
+    // `+7652328703554` as a year (Schemathesis, v0.140.0).
+    if !overview_range_ok(range) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "range must be 90d, 1y, all, or a period key such as 2026, 2026-08 or 2026-W31",
+        );
+    }
     match state.db.sessions_overview(user.user_id, range).await {
         Ok(Some(o)) => (StatusCode::OK, Json(o)).into_response(),
         Ok(None) => err(
@@ -1103,4 +1128,29 @@ pub fn create_sessions_router() -> Router<Arc<AppState>> {
         .route("/api/v1/sessions/:id", get(get_session).patch(update_session))
         .route("/api/v1/sessions/:id/split", post(split))
         .route("/api/v1/sessions/:id/stats", get(session_stats))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::overview_range_ok;
+
+    #[test]
+    fn overview_range_takes_what_the_spec_publishes() {
+        for ok in ["90d", "1y", "all", "2026", "2026-08", "2026-8", "2026-W31", "2026-W1"] {
+            assert!(overview_range_ok(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "0",
+            "+2026",
+            "20260",
+            "2026-",
+            "2026-123",
+            "2026-W",
+            "+7652328703554-W2964",
+            "30d",
+        ] {
+            assert!(!overview_range_ok(bad), "{bad}");
+        }
+    }
 }

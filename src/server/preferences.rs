@@ -138,7 +138,9 @@ impl utoipa::PartialSchema for Preferences {
                      minutes) when unset. Changing it regroups your history in the background; \
                      merges, splits, names and notes are kept. Preview a value first with \
                      `GET /api/v1/sessions/gap-preview`.",
-                ),
+                )
+                .minimum(Some(300))
+                .maximum(Some(14_400)),
             )
             .property(
                 "session_baseline_days",
@@ -147,7 +149,9 @@ impl utoipa::PartialSchema for Preferences {
                     "Days of history before a session that its statistics compare it with \
                      (the trailing window), 7–365. 30 when unset. Changing it recomputes every \
                      session's statistics in the background.",
-                ),
+                )
+                .minimum(Some(7))
+                .maximum(Some(365)),
             )
             .property(
                 "session_baseline_joint",

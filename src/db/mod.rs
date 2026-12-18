@@ -3773,7 +3773,9 @@ pub struct FoldSuggestion {
     /// A variant of the base that is *already* wired this way, as
     /// `[id, name]` — the state someone is in when they built the variant and
     /// found the old chain still sitting in the list beside it.
-    #[schema(value_type = Option<Vec<Object>>)]
+    // A two-item array of an integer and a string; utoipa has no tuple
+    // schema, and `Vec<Object>` was wrong for both (Schemathesis, v0.140.0).
+    #[schema(value_type = Option<Vec<serde_json::Value>>, min_items = 2, max_items = 2)]
     pub matching_variant: Option<(i64, String)>,
     /// This one carries variants of its own, so it cannot be the side that
     /// folds. Surfaced here rather than left for the fold to refuse.

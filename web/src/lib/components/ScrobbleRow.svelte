@@ -6,7 +6,7 @@
 	import ChainIcon from './ChainIcon.svelte';
 	import ArtistLinks from './ArtistLinks.svelte';
 	import { createEventDispatcher } from 'svelte';
-	import { lovedKeys, isLoved, toggleLove, albumArtistOf } from '#lib/loves.js';
+	import { lovedKeys, isLoved, toggleLove, albumArtistOf, notForMeKeys, isNotForMe, toggleNotForMe } from '#lib/loves.js';
 	import { openAlbum } from '#lib/entities.js';
 	import { creditedNames } from '#lib/credits.js';
 	import { serviceLink } from '#lib/service.js';
@@ -43,6 +43,9 @@
 	// Any form the row can be recognised by — the same song from another player
 	// spells its artist differently, so an exact match alone left the heart empty.
 	$: loved = isLoved($lovedKeys, scrobble, 'track');
+	// The other answer (#171), beside the heart (#184). Exclusive with it, as
+	// on the server: a loved track never shows the mark.
+	$: notForMe = !loved && isNotForMe($notForMeKeys, scrobble, 'track');
 	// Where the client said it played, when it sent a page to open it on.
 	$: service = serviceLink(scrobble);
 </script>
@@ -125,6 +128,18 @@
 		>
 			<svg viewBox="0 0 24 24" width="17" fill={loved ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 				<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/>
+			</svg>
+		</button>
+		<button
+			class="love nfm"
+			class:on={notForMe}
+			on:click|stopPropagation={() => toggleNotForMe(scrobble)}
+			title={notForMe ? 'Not for you — click to take back' : 'Not for me'}
+			aria-label={notForMe ? 'Take back “not for me”' : 'Not for me'}
+			aria-pressed={notForMe}
+		>
+			<svg viewBox="0 0 24 24" width="16" fill={notForMe ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+				<path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.7a2 2 0 0 0-2 1.7l-1.4 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h2.7A2.3 2.3 0 0 1 22 4.3v7A2.3 2.3 0 0 1 19.7 13H17"/>
 			</svg>
 		</button>
 	{/if}
@@ -241,6 +256,8 @@
 	}
 	.love:hover { color: #b2622d; }
 	.love.on { color: #b2622d; }
+	/* The equaliser's green against Love's orange (#184). */
+	.love.nfm:hover, .love.nfm.on { color: var(--td-accent-2); }
 	/* Touch has no hover, so hiding it would put the heart out of reach. */
 	@media (hover: none) {
 		.love { opacity: 1; }

@@ -132,8 +132,9 @@
 		try {
 			const f = await api.setDeckFeedback(was ? 0 : -1);
 			hatedKey = f.score === -1 ? nowKey : '';
-			// A hate withdraws a love; let the hearts hear about it.
-			if (!was) loadLoves();
+			// A hate withdraws a love; let the hearts, and the thumbs on the
+			// Recent Listens rows (#184), hear about it either way.
+			loadLoves(true);
 		} catch (e) {
 			console.warn('feedback', e);
 		}
@@ -372,8 +373,10 @@
 	}
 	.deck-heart:hover { color: #b2622d; transform: scale(1.08); }
 	.deck-heart.loved { color: #c67139; }
-	.deck-hate:hover { color: var(--td-muted); }
-	.deck-hate.hated { color: var(--td-muted); }
+	/* Love is the equaliser's orange, "not for me" its green (#184), so the
+	   two answers can't be mistaken for each other. */
+	.deck-hate:hover { color: var(--td-accent-2); }
+	.deck-hate.hated { color: var(--td-accent-2); }
 
 	/* Anchors would be wrong here — the deck knows names, not entity ids, so
 	   opening one is a resolve round-trip (see #lib/entities). Styled to read

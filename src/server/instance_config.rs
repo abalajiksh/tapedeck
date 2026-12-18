@@ -73,7 +73,8 @@ pub struct ConfigField {
     pub kind: &'static str,
     /// The value in force at the next start: a string, number, boolean or
     /// list. Never present for a secret.
-    #[schema(value_type = Option<Object>)]
+    // Any JSON value: `Option<Object>` refused every string (Schemathesis,
+    // v0.140.0).
     pub value: Option<serde_json::Value>,
     /// Set anywhere, rather than the default. What a secret shows.
     pub is_set: bool,

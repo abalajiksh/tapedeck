@@ -82,7 +82,11 @@
 	<div class="cards">
 		{#each yours as s (s.name)}
 			<button class="card" on:click={() => openArtist(s.name)}>
-				<span class="av">{initials(s.name)}</span>
+				{#if s.image_url}
+					<img class="av" src={s.image_url} alt="" loading="lazy" />
+				{:else}
+					<span class="av">{initials(s.name)}</span>
+				{/if}
 				<span class="nm">{s.name}</span>
 				{#if s.shared.length}<span class="sh">shares {s.shared.slice(0, 2).join(' · ')}</span>{/if}
 				<span class="bar"><span style="width:{Math.max(4, (s.plays / topPlays) * 100)}%"></span></span>
@@ -157,6 +161,7 @@
 		width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; margin-bottom: 4px;
 		background: var(--td-panel); color: var(--td-on-accent); font-weight: 700; font-size: 14px;
 	}
+	img.av { object-fit: cover; display: block; }
 	.card.new .av { background: transparent; color: var(--td-accent-2); box-shadow: inset 0 0 0 2px var(--td-accent-2); }
 	.nm { font-weight: 700; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 	.sh { font-size: 12px; color: var(--td-muted); }

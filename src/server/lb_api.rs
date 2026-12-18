@@ -319,7 +319,11 @@ async fn user_listens(
         return error(400, "max_ts and min_ts cannot be used together");
     }
     // LB's bounds are strict (< max_ts, > min_ts); ours are inclusive.
-    let count = q.count.unwrap_or(25).clamp(1, 1000);
+    // Out of range is a 400, not clamped (#91; Schemathesis, v0.140.0).
+    let count = match super::bounded("count", q.count, 25, 1..=1000) {
+        Ok(n) => n,
+        Err(e) => return error(400, e),
+    };
     let before = q.max_ts.map(|t| t - 1);
     let after = q.min_ts.map(|t| t + 1);
 

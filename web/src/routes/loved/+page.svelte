@@ -18,9 +18,11 @@
 	 * Everything else follows the design: search, the four-way sort with its
 	 * grouped dividers, the stat strip, and the note snippet on the row.
 	 *
-	 * "Not for me" (#171) sits here as one more chip: the other answer you can
-	 * give a track or a record, listed so it can be taken back. It is its own
-	 * list (no plays, sort or stats), read alongside the loves.
+	 * "Not for me" (#171) sits here too: the other answer you can give a track
+	 * or a record, listed so it can be taken back. Its own toggle at the left
+	 * of the controls (#184), in the equaliser's green; while it is on, the
+	 * kind chips filter the marks instead of the loves. It is its own list (no
+	 * plays, sort or stats), read alongside the loves. Artists can't be marked.
 	 *
 	 * Filtering and sorting are client-side. Loves are inherently a small set —
 	 * a few hundred at the very most — so one request beats a query parameter
@@ -33,7 +35,7 @@
 	import ToTop from '#lib/components/ToTop.svelte';
 
 	type Sort = 'recent' | 'plays' | 'title' | 'artist';
-	type Filter = 'all' | 'recording' | 'release' | 'artist' | 'notes' | 'nfm';
+	type Filter = 'all' | 'recording' | 'release' | 'artist' | 'notes';
 
 	const SORTS: { k: Sort; label: string }[] = [
 		{ k: 'recent', label: 'Recently loved' },
@@ -46,8 +48,7 @@
 		{ k: 'recording', label: 'Tracks' },
 		{ k: 'release', label: 'Albums' },
 		{ k: 'artist', label: 'Artists' },
-		{ k: 'notes', label: 'With notes' },
-		{ k: 'nfm', label: 'Not for me' }
+		{ k: 'notes', label: 'With notes' }
 	];
 
 	let rows: LovedRow[] = [];
@@ -56,6 +57,13 @@
 	let q = '';
 	let sort: Sort = 'recent';
 	let filter: Filter = 'all';
+	/** Showing what was marked "not for me" instead of the loves. */
+	let showNfm = false;
+	function toggleNfm() {
+		showNfm = !showNfm;
+		// Marks carry no notes, so that chip has nothing to filter there.
+		if (showNfm && filter === 'notes') filter = 'all';
+	}
 	/** Optimistic removals, so un-loving a row doesn't refetch the page. */
 	let removed = new Set<number>();
 	let nfm: NotForMe[] = [];
@@ -107,8 +115,10 @@
 
 	$: marks = (() => {
 		const needle = q.trim().toLowerCase();
-		if (!needle) return nfm;
-		return nfm.filter((m) => `${m.name} ${m.artist_name}`.toLowerCase().includes(needle));
+		return nfm.filter((m) => {
+			if (filter !== 'all' && filter !== 'notes' && m.kind !== filter) return false;
+			return !needle || `${m.name} ${m.artist_name}`.toLowerCase().includes(needle);
+		});
 	})();
 
 	/** A love opens the thing itself: a record for a track or an album, the
@@ -254,24 +264,34 @@
 	</div>
 
 	<div class="controls">
-		<div class="seg" class:hide={filter === 'nfm'}>
-			{#each SORTS as s}
-				<button class="seg-btn" class:on={sort === s.k} on:click={() => (sort = s.k)}>{s.label}</button>
-			{/each}
+		<div class="left">
+			<button class="chip nfm" class:on={showNfm} aria-pressed={showNfm} on:click={toggleNfm}>
+				<svg viewBox="0 0 24 24" width="14" fill={showNfm ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.7a2 2 0 0 0-2 1.7l-1.4 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h2.7A2.3 2.3 0 0 1 22 4.3v7A2.3 2.3 0 0 1 19.7 13H17"/></svg>
+				Not for me{nfm.length ? ` · ${nf(nfm.length)}` : ''}
+			</button>
+			<div class="seg" class:hide={showNfm}>
+				{#each SORTS as s}
+					<button class="seg-btn" class:on={sort === s.k} on:click={() => (sort = s.k)}>{s.label}</button>
+				{/each}
+			</div>
 		</div>
 		<div class="chips">
-			{#each FILTERS as f}
+			{#each FILTERS.filter((f) => !(showNfm && f.k === 'notes')) as f}
 				<button class="chip" class:on={filter === f.k} on:click={() => (filter = f.k)}>{f.label}</button>
 			{/each}
 		</div>
 	</div>
 
-	{#if filter === 'nfm'}
+	{#if showNfm}
 		{#if !marks.length}
 			<div class="empty">
-				{q
-					? `Nothing marked “not for me” matching “${q}”.`
-					: 'Nothing marked “not for me”. The thumbs-down on the deck or on an album puts it here — kept, and nothing else.'}
+				{filter === 'artist'
+					? 'Artists can’t be marked “not for me” — only tracks and albums.'
+					: q
+						? `Nothing marked “not for me” matching “${q}”.`
+						: filter !== 'all'
+							? `No ${filter === 'release' ? 'albums' : 'tracks'} marked “not for me”.`
+							: 'Nothing marked “not for me”. The thumbs-down on the deck, on a listen or on an album puts it here — kept, and nothing else.'}
 			</div>
 		{:else}
 			<div class="panel list">
@@ -413,6 +433,10 @@
 		cursor: pointer; font-family: inherit;
 	}
 	.chip.on { background: var(--td-accent); border-color: var(--td-accent); color: #fff; }
+	.left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+	/* The equaliser's green, Love's orange's other half (#184). */
+	.chip.nfm { display: inline-flex; align-items: center; gap: 6px; color: var(--td-accent-2); border-color: var(--td-accent-2); }
+	.chip.nfm.on { background: var(--td-accent-2); border-color: var(--td-accent-2); color: var(--td-on-accent); }
 
 	.divider { display: flex; align-items: center; gap: 12px; margin: 22px 0 10px; }
 	.divider-l {

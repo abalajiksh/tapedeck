@@ -3322,6 +3322,44 @@ mod tests {
             "physical".into(),
         );
         p.duration = Some(200);
+        // A digital listen beside it, with every audio column filled: the
+        // re-scorer reads them as `i32`s, and Postgres stores them as
+        // BIGINT (#184: "Could not re-score user 2 … INT4 … INT8").
+        let mut d = crate::models::Play::new(
+            "Track".into(),
+            "Somebody".into(),
+            1_760_000_500,
+            "digital-1".into(),
+            "plex".into(),
+        );
+        d.duration = Some(200);
+        let q = crate::models::AudioQuality {
+            format_type: Some("FLAC".into()),
+            codec: Some("flac".into()),
+            bitrate: Some(1411),
+            sample_rate: Some(44_100),
+            bit_depth: Some(16),
+            is_lossless: Some(true),
+            dsd_multiplier: Some(64),
+            is_transcoded: Some(true),
+            delivery_codec: Some("aac".into()),
+            delivery_bitrate: Some(256),
+            ..Default::default()
+        };
+        db.save_scrobble(
+            uid,
+            &d,
+            Some(&q),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            crate::db::ListenDisposition::LIVE,
+        )
+        .await
+        .unwrap_or_else(die("save digital"));
         db.save_scrobble(
             uid,
             &p,
@@ -3337,7 +3375,7 @@ mod tests {
         .await
         .unwrap_or_else(die("save vinyl"));
         let (medium, score): (String, Option<f64>) =
-            sqlx::query_as("SELECT medium, quality_score FROM scrobbles WHERE user_id = $1")
+            sqlx::query_as("SELECT medium, quality_score FROM scrobbles WHERE user_id = $1 AND source_id = 'physical-1-A-1'")
                 .bind(uid)
                 .fetch_one(&db.pool)
                 .await

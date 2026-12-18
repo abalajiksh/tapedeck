@@ -37,8 +37,10 @@ pub struct ArtistAliases {
 #[serde(deny_unknown_fields)]
 pub struct AliasPair {
     /// The spelling to fold away.
+    #[schema(pattern = "\\S")]
     pub alias: String,
     /// The artist to count its listens under.
+    #[schema(pattern = "\\S")]
     pub canonical: String,
 }
 

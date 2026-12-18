@@ -1902,6 +1902,9 @@ export interface SimilarArtist {
 	in_history: boolean;
 	shared: string[];
 	score: number;
+	/** Your portrait for this artist, as on the artist page; null for the
+	 *  lettered tile. Never set for a "New to you" exemplar. */
+	image_url: string | null;
 }
 
 // ── Liner notes (Phase 7) ──
@@ -3631,7 +3634,7 @@ class TapedeckAPI {
 		range: StatsRange,
 		of: { artist: string } | { album: string; album_artist: string }
 	): Promise<{ tracks: StatsPeriodTrack[] }> {
-		return this.get(`/api/v1/stats/tracks?${new URLSearchParams({ range, ...of })}`);
+		return this.get(`/api/v1/stats/songs?${new URLSearchParams({ range, ...of })}`);
 	}
 
 	/** Same tracks, two chains (#166). A side is `chain:<id>` or `gear:<id>`. */

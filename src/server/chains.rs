@@ -276,6 +276,7 @@ async fn list_variants(
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 404, description = "The chain, or gear an override names, is not yours.", body = ErrorResponse),
+        (status = 409, description = "That chain already has a variant of this name.", body = ErrorResponse),
     )
 )]
 async fn create_variant(
@@ -303,6 +304,9 @@ async fn create_variant(
         .await
     {
         Ok(id) => (StatusCode::OK, Json(VariantId { id })).into_response(),
+        // `(chain_id, name)` is unique: a taken name was a 500 (Schemathesis,
+        // v0.140.0).
+        Err(e) if name_taken(&e) => conflict("That chain already has a variant of this name"),
         Err(e) => internal(e),
     }
 }
@@ -321,6 +325,7 @@ async fn create_variant(
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 404, response = NotFound),
+        (status = 409, description = "That chain already has a variant of this name.", body = ErrorResponse),
     )
 )]
 async fn update_variant(
@@ -341,6 +346,7 @@ async fn update_variant(
     {
         Ok(true) => (StatusCode::OK, OkResponse::new("ok")).into_response(),
         Ok(false) => not_found("No such variant"),
+        Err(e) if name_taken(&e) => conflict("That chain already has a variant of this name"),
         Err(e) => internal(e),
     }
 }
@@ -1031,6 +1037,7 @@ pub struct UpdateEquipmentRequest {
     /// Where it stands: `new`, `spare`, `lent` (ours, with someone else),
     /// `on_loan` (borrowed), or gone for good — `sold`, `returned`,
     /// `retired`. Absent clears it.
+    #[schema(pattern = "^(new|spare|lent|on_loan|sold|returned|retired)$")]
     pub status: Option<String>,
     /// When it left, unix seconds. Kept only with a gone status; **absent
     /// leaves the stored date alone**, null clears it.
@@ -1358,10 +1365,12 @@ pub struct ChainRules {
 #[serde(deny_unknown_fields)]
 pub struct PutChainRule {
     /// `music_service` or `media_player`.
+    #[schema(pattern = "^(music_service|media_player)$")]
     pub field: String,
     /// The player or service as listens name it (History's facets list
     /// them). Matched case-insensitively; a service matches the name the
     /// client sent or its domain. At most 200 characters.
+    #[schema(pattern = "\\S", max_length = 200)]
     pub value: String,
     /// One of your chains.
     pub chain_id: i64,
