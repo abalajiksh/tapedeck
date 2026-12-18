@@ -66,6 +66,9 @@ logs/
 
 tapedeck.toml
 tapedeck.toml
+# Holds the credential key (#142).
+tapedeck.kdl
+*.migrated
 
 CLAUDE.md
 

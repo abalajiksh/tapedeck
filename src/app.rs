@@ -58,11 +58,28 @@ pub fn init_process(config: &Config) -> Result<LogLevelHandle, Box<dyn std::erro
         config.lastfm.api_key.clone(),
         config.lastfm.api_secret.clone(),
     );
+    for notice in &config.notices {
+        warn!("⚠️ Configuration: {notice}");
+    }
+    // One line per deprecated file in use (#142), naming what it supplied.
+    for d in &config.deprecations {
+        warn!(
+            "⚠️ Settings were read from {} ({}), which is deprecated and stops being read in {}. \
+             Convert it in Settings → Operations, or run `tapedeck config migrate`.",
+            d.file,
+            if d.settings.is_empty() {
+                "nothing this version uses".into()
+            } else {
+                d.settings.join(", ")
+            },
+            crate::config::DEPRECATED_UNTIL,
+        );
+    }
     if config.lastfm.custom {
-        info!("🎵 Last.fm: using this instance's own application key (LASTFM_API_KEY)");
+        info!("🎵 Last.fm: using this instance's own application key");
     } else if config.lastfm.half_given {
         warn!(
-            "⚠️ Only one of LASTFM_API_KEY and LASTFM_API_SECRET is set; using the built-in \
+            "⚠️ Only one of the Last.fm API key and secret is set; using the built-in \
              Last.fm application instead. Set both to use your own."
         );
     }
@@ -140,7 +157,10 @@ pub async fn build(
     // ── Credential encryption ──
     // Deliberately a separate file from the database: `GET /api/v1/backup` hands
     // out a whole-DB snapshot, and a key stored inside it would ride along.
-    let secrets = Arc::new(crypto::SecretBox::load(std::path::Path::new(&config.secret_key_path))?);
+    let secrets = Arc::new(crypto::SecretBox::load(
+        std::path::Path::new(&config.secret_key_path),
+        config.secret_key.as_deref(),
+    )?);
 
     // ── Scrobble database ──
     info!("📦 Initializing scrobble database at {}", config.database.scrobble_db_url);

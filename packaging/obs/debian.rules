@@ -29,6 +29,8 @@ override_dh_auto_install:
 	install -Dm644 .env.example debian/tapedeck/usr/share/doc/tapedeck/env.example
 	install -Dm644 tapedeck.toml.example \
 	    debian/tapedeck/usr/share/doc/tapedeck/tapedeck.toml.example
+	install -Dm644 tapedeck.kdl.example \
+	    debian/tapedeck/usr/share/doc/tapedeck/tapedeck.kdl.example
 
 # Installed, not enabled or started: until the first admin account exists the
 # setup page answers anyone who can reach the port.

@@ -39,19 +39,24 @@ pub struct SecretBox {
 }
 
 impl SecretBox {
-    /// Load the key from `TAPEDECK_SECRET_KEY` (base64, 32 bytes) or a keyfile,
+    /// Load the key: given outright (`TAPEDECK_SECRET_KEY`, or `secret-key`
+    /// in `tapedeck.kdl`, base64 of 32 bytes), else from the keyfile,
     /// generating the keyfile on first run.
     ///
     /// Losing the key means losing every stored credential — users would have to
     /// reconnect their services. It is not recoverable from the database, which
     /// is the entire point, so the log line says where it lives.
-    pub fn load(keyfile: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        if let Ok(encoded) = std::env::var("TAPEDECK_SECRET_KEY") {
+    pub fn load(keyfile: &Path, given: Option<&str>) -> Result<Self, Box<dyn std::error::Error>> {
+        if let Some(encoded) = given {
             let raw = B64.decode(encoded.trim())?;
             if raw.len() != KEY_LEN {
-                return Err(format!("TAPEDECK_SECRET_KEY must decode to {KEY_LEN} bytes").into());
+                return Err(format!(
+                    "the credential key (TAPEDECK_SECRET_KEY or secret-key) must decode to \
+                     {KEY_LEN} bytes"
+                )
+                .into());
             }
-            info!("🔐 Credential key loaded from TAPEDECK_SECRET_KEY");
+            info!("🔐 Credential key loaded from the configuration");
             return Ok(Self::from_bytes(&raw));
         }
 
@@ -131,6 +136,13 @@ impl SecretBox {
     pub fn test_key() -> Self {
         Self::from_bytes(&[7u8; KEY_LEN])
     }
+}
+
+/// A fresh key, base64, for `tapedeck init-config`.
+pub fn new_key_b64() -> Result<String, Box<dyn std::error::Error>> {
+    let mut raw = [0u8; KEY_LEN];
+    OsRng.try_fill_bytes(&mut raw)?;
+    Ok(B64.encode(raw))
 }
 
 #[cfg(unix)]

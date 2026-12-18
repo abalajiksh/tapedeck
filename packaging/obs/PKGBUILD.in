@@ -42,4 +42,5 @@ package() {
   install -Dm644 README.md "${pkgdir}/usr/share/doc/tapedeck/README.md"
   install -Dm644 .env.example "${pkgdir}/usr/share/doc/tapedeck/env.example"
   install -Dm644 tapedeck.toml.example "${pkgdir}/usr/share/doc/tapedeck/tapedeck.toml.example"
+  install -Dm644 tapedeck.kdl.example "${pkgdir}/usr/share/doc/tapedeck/tapedeck.kdl.example"
 }

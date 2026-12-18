@@ -1811,6 +1811,51 @@ export type UserSourceUpdate = Partial<
 	plex_account?: string;
 };
 
+// ── Instance configuration, tapedeck.kdl (#142) ──
+
+export type ConfigOrigin = 'file' | 'toml' | 'dotenv' | 'environment' | 'default';
+export type ConfigKind = 'text' | 'int' | 'bool' | 'list' | 'path' | 'url' | 'secret' | 'secret_url';
+export type ConfigValue = string | number | boolean | string[];
+
+export interface ConfigField {
+	key: string;
+	group: string;
+	label: string;
+	help: string;
+	kind: ConfigKind;
+	/** Never present for a secret. */
+	value?: ConfigValue | null;
+	is_set: boolean;
+	origin: ConfigOrigin;
+	variable?: string | null;
+	env: string[];
+	applies: 'now' | 'restart';
+	editable: boolean;
+	locked_reason?: string | null;
+	restart_pending: boolean;
+}
+
+export interface ConfigDeprecation {
+	file: string;
+	kind: 'toml' | 'dotenv';
+	settings: string[];
+}
+
+export interface InstanceConfigView {
+	file: { path: string; exists: boolean; writable: boolean; read_only_reason?: string | null; parse_error?: string | null };
+	deprecations: ConfigDeprecation[];
+	deprecated_until: string;
+	fields: ConfigField[];
+	restart_needed: boolean;
+}
+
+export interface ConfigMigration {
+	written: string[];
+	renamed: string[];
+	skipped: { what: string; why: string }[];
+	kept: { what: string; why: string }[];
+}
+
 // ── Artist Map and similar artists (#160) ──
 
 /** Why a map is empty: `no_map` (no Every Noise map yet), `pending` (the
@@ -5061,6 +5106,24 @@ class TapedeckAPI {
 		return `/admin/logs/download${file ? `?file=${encodeURIComponent(file)}` : ''}`;
 	}
 	/** 409 while `TAPEDECK_ARTWORK_LOOKUPS=off` keeps them off on the server. */
+	/** Instance settings and where each came from (admin, session only). */
+	async getInstanceConfig(): Promise<InstanceConfigView> {
+		return this.get('/admin/config');
+	}
+	/** Save settings to tapedeck.kdl; `null` or `""` takes one out of the file. */
+	async saveInstanceConfig(values: Record<string, ConfigValue | null>): Promise<InstanceConfigView> {
+		return this.put('/admin/config', { values });
+	}
+	/** The settings in force as KDL, secrets redacted. */
+	async getRedactedConfig(): Promise<string> {
+		const res = await fetch(`${BASE}/admin/config/redacted`, { credentials: 'same-origin' });
+		if (!res.ok) throw await ApiError.from(res);
+		return res.text();
+	}
+	/** Carry tapedeck.toml and .env into tapedeck.kdl. */
+	async migrateConfig(): Promise<{ migration: ConfigMigration; config: InstanceConfigView }> {
+		return this.post('/admin/config/migrate');
+	}
 	async setArtworkLookups(enabled: boolean): Promise<ArtworkLookups> {
 		return this.put('/admin/ops/artwork-lookups', { enabled });
 	}

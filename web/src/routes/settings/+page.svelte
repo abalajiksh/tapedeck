@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
+	import InstanceConfig from '#lib/components/InstanceConfig.svelte';
 	import { lifetime } from '#lib/lifetime.js';
 	import { syncUrl } from '#lib/url.js';
 	import type {
@@ -63,6 +64,11 @@
 	function go(id: string) {
 		section = id;
 		syncUrl(`#${id}`);
+	}
+	let focusConfig = false;
+	function reviewConfig() {
+		focusConfig = true;
+		go('ops');
 	}
 
 	// ── The shelf, in and out ──
@@ -2305,6 +2311,11 @@
 	</nav>
 
 	<div class="settings-body">
+		{#if isAdmin && section !== 'ops'}
+			<!-- Admins only, and only while tapedeck.toml or .env still supply
+			     settings (#142): the component draws nothing otherwise. -->
+			<InstanceConfig banner on:review={reviewConfig} />
+		{/if}
 		{#if section === 'account'}
 			<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
 				<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Your account</h3>
@@ -4775,6 +4786,8 @@
 						{/if}
 					{/if}
 				</div>
+
+				<InstanceConfig focus={focusConfig} />
 
 				<!-- Restart, last and visually apart: it is the destructive one. -->
 				<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">

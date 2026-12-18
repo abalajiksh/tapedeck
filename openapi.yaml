@@ -126,6 +126,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Health'
               example:
+                config_deprecations: []
                 database: ok
                 replica: false
                 service: tapedeck
@@ -9302,6 +9303,130 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+  /admin/config:
+    get:
+      tags:
+      - Admin
+      summary: The instance's settings and where each came from.
+      description: |-
+        Session-only, admin role. Secrets are reported as set or not, never by
+        value. Each setting says whether it can be saved from here, and if not,
+        why: an environment variable or `.env` line wins over the file, the file
+        is read-only, or it's one only set by hand.
+      operationId: show
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags:
+      - Admin
+      summary: Save instance settings to `tapedeck.kdl`.
+      description: |-
+        Session-only, admin role. `values` maps a setting's key to its new value,
+        or to `null` or `""` to take it out of the file. Comments and layout in
+        the file are kept. A setting set by an environment variable, or in `.env`,
+        can't be saved here (**409**, naming the variable): the variable would win
+        at the next start. Neither can the credential key, the database locations
+        or the artwork switch. A read-only file or mount is a **409** with the
+        reason, never a 500.
+
+        Settings that apply now are used at once; the rest are marked as waiting
+        for a restart. The Last.fm key and secret are set or cleared together.
+      operationId: save
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfigChange'
+            example:
+              values:
+                lastfm.api-key: 0123456789abcdef0123456789abcdef
+                lastfm.api-secret: fedcba9876543210fedcba9876543210
+                musicbrainz.user-agent: null
+                server.public-url: https://tapedeck.example.com
+        required: true
+      responses:
+        '200':
+          description: Saved. The settings now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: 'Can''t be saved: set by the environment, read-only, or the file doesn''t parse.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /admin/config/redacted:
+    get:
+      tags:
+      - Admin
+      summary: The settings in force as KDL, secrets redacted, for a bug report.
+      description: |-
+        Session-only, admin role. Plain text. Every secret that's set reads
+        `"<redacted>"` and one that isn't reads `""`; a password inside an address
+        is replaced and the rest kept. Each line says where its value came from.
+      operationId: redacted
+      responses:
+        '200':
+          description: OK.
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: text
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/config/migrate:
+    post:
+      tags:
+      - Admin
+      summary: Convert `tapedeck.toml` and `.env` into `tapedeck.kdl`.
+      description: |-
+        Session-only, admin role. Writes the settings those files supply (not
+        ones the process environment sets, which keep winning) into
+        `tapedeck.kdl`, then renames each file to `*.migrated`. `.env` stays put,
+        and says why, while it also sets a variable that can't go into the file,
+        such as `TAPEDECK_REPLICA`. The same as `tapedeck config migrate`.
+      operationId: migrate
+      responses:
+        '200':
+          description: Converted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigMigrated'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Couldn't be written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/artist-aliases:
     get:
       tags:
@@ -20436,6 +20561,169 @@ components:
           type: integer
           format: int64
           example: 1
+    ConfigChange:
+      type: object
+      description: |-
+        Changes to save, by key. A value sets it; `null` or `""` takes it out of
+        the file (back to the default). Keys left out are not touched.
+      required:
+      - values
+      properties:
+        values:
+          type: object
+      additionalProperties: false
+    ConfigField:
+      type: object
+      description: One setting.
+      required:
+      - key
+      - group
+      - label
+      - help
+      - kind
+      - is_set
+      - origin
+      - env
+      - applies
+      - editable
+      - restart_pending
+      properties:
+        key:
+          type: string
+          description: 'Its name in `tapedeck.kdl`, dotted: `lastfm.api-key`.'
+          example: nina simone|feeling good
+        group:
+          type: string
+          example: Group
+        label:
+          type: string
+          example: Living room
+        help:
+          type: string
+          example: Help
+        kind:
+          type: string
+          description: '`text`, `int`, `bool`, `list`, `path`, `url`, `secret`, `secret_url`.'
+          example: album
+        value:
+          type:
+          - object
+          - 'null'
+          description: |-
+            The value in force at the next start: a string, number, boolean or
+            list. Never present for a secret.
+        is_set:
+          type: boolean
+          description: Set anywhere, rather than the default. What a secret shows.
+          example: true
+        origin:
+          type: string
+          description: '`file`, `toml`, `dotenv`, `environment` or `default`.'
+          example: https://deck.example
+        variable:
+          type:
+          - string
+          - 'null'
+          description: The variable, when the value comes from the environment or `.env`.
+          example: Variable
+        env:
+          type: array
+          items:
+            type: string
+            example: Env
+          description: The variables that would set it.
+          example:
+          - Env
+        applies:
+          type: string
+          description: '`now` or `restart`.'
+          example: now
+        editable:
+          type: boolean
+          description: It can be saved from here right now.
+          example: true
+        locked_reason:
+          type:
+          - string
+          - 'null'
+          description: Why it can't, when it can't.
+          example: Locked reason
+        restart_pending:
+          type: boolean
+          description: Saved, and waiting for a restart to be used.
+          example: true
+    ConfigFile:
+      type: object
+      description: '`tapedeck.kdl` itself.'
+      required:
+      - path
+      - exists
+      - writable
+      properties:
+        path:
+          type: string
+          example: Nina Simone/I Put a Spell on You/01 Feeling Good.flac
+        exists:
+          type: boolean
+          example: true
+        writable:
+          type: boolean
+          description: Tapedeck may write it.
+          example: true
+        read_only_reason:
+          type:
+          - string
+          - 'null'
+          description: 'Why it can''t, in words: a read-only mount, missing permission.'
+          example: Read only reason
+        parse_error:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The file on disk doesn't parse (a hand edit since the start), and
+            nothing is saved until it does.
+          example: Parse error
+    ConfigMigrated:
+      type: object
+      description: What a conversion did, and the settings after it.
+      required:
+      - migration
+      - config
+      properties:
+        migration:
+          $ref: '#/components/schemas/Migration'
+        config:
+          $ref: '#/components/schemas/ConfigView'
+    ConfigView:
+      type: object
+      description: The instance's settings.
+      required:
+      - file
+      - deprecations
+      - deprecated_until
+      - fields
+      - restart_needed
+      properties:
+        file:
+          $ref: '#/components/schemas/ConfigFile'
+        deprecations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Deprecation'
+          description: '`tapedeck.toml` and `.env` while they supply settings.'
+        deprecated_until:
+          type: string
+          description: When the deprecated files stop being read, in words.
+          example: Deprecated until
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConfigField'
+        restart_needed:
+          type: boolean
+          description: A saved setting waits for a restart.
+          example: true
     Connected:
       type: object
       required:
@@ -21343,6 +21631,31 @@ components:
         note:
           type: string
           example: Played this one on the new amp — warmer than I remembered.
+    Deprecation:
+      type: object
+      description: A deprecated file that supplied settings at start.
+      required:
+      - file
+      - kind
+      - settings
+      properties:
+        file:
+          type: string
+          example: Nina Simone/I Put a Spell on You/01 Feeling Good.flac
+        kind:
+          type: string
+          description: '`toml` or `dotenv`.'
+          example: album
+        settings:
+          type: array
+          items:
+            type: string
+            example: Setting
+          description: |-
+            The settings it supplied: field keys for `tapedeck.toml`, variable
+            names for `.env`.
+          example:
+          - Setting
     Device:
       type: object
       description: A player that has submitted listens — rung 4 of the chain ladder.
@@ -24251,6 +24564,7 @@ components:
       - database
       - version
       - replica
+      - config_deprecations
       properties:
         status:
           type: string
@@ -24277,6 +24591,17 @@ components:
             other screen, so this is the only thing that tells them apart. Always
             present; its absence means a binary older than 0.109.0.
           example: true
+        config_deprecations:
+          type: array
+          items:
+            type: string
+            example: tapedeck.toml
+          description: |-
+            The deprecated settings files (`tapedeck.toml`, `.env`) still supplying
+            settings, by path, so monitoring and the e2e suite can see them. Empty
+            once they're converted to `tapedeck.kdl` (#142).
+          example:
+          - tapedeck.toml
     Heartbeat:
       type: object
       description: One worker, as the Operations page shows it. Times are Unix seconds.
@@ -28004,6 +28329,41 @@ components:
           format: int64
           description: The surviving session.
           example: 42
+    Migration:
+      type: object
+      description: What a conversion did.
+      required:
+      - written
+      - renamed
+      - skipped
+      - kept
+      properties:
+        written:
+          type: array
+          items:
+            type: string
+            example: Written
+          description: Settings written into `tapedeck.kdl`, by key.
+          example:
+          - Written
+        renamed:
+          type: array
+          items:
+            type: string
+            example: Renamed
+          description: Files renamed to `*.migrated`.
+          example:
+          - Renamed
+        skipped:
+          type: array
+          items:
+            $ref: '#/components/schemas/Skipped'
+          description: Settings not carried over, and why.
+        kept:
+          type: array
+          items:
+            $ref: '#/components/schemas/Skipped'
+          description: Files left where they were, and why.
     Miss:
       oneOf:
       - type: object
@@ -37052,6 +37412,18 @@ components:
           - type: 'null'
           - $ref: '#/components/schemas/TrackRef'
             description: The listen after it.
+    Skipped:
+      type: object
+      required:
+      - what
+      - why
+      properties:
+        what:
+          type: string
+          example: What
+        why:
+          type: string
+          example: Nothing new since the last run.
     Skips:
       type: object
       description: Your skips, newest first, and the tracks skipped most.

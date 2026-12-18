@@ -407,7 +407,15 @@ pub fn spawn_worker(
                                 continue;
                             }
                         };
-                        let state = db.artist_map_state(uid).await.ok().flatten();
+                        // Unreadable is skipped and said, not taken for "never
+                        // drawn": that would redraw the map on every tick.
+                        let state = match db.artist_map_state(uid).await {
+                            Ok(s) => s,
+                            Err(e) => {
+                                warn!("🧭 Artist map: could not read user {uid}'s last pass: {e}");
+                                continue;
+                            }
+                        };
                         let now = chrono::Utc::now().timestamp();
                         let due = match &state {
                             None => true,

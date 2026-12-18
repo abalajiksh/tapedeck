@@ -26,29 +26,38 @@ use tracing::{debug, error, info, warn};
 pub const BUILTIN_API_KEY: &str = "f90c2a1009b9e296ad339bd65e059ec7";
 pub const BUILTIN_SECRET: &str = "7f5ef26759ce73de771845e65375050e";
 
-static APP: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+// The pair in force. Replaced when an admin saves a new one in Settings
+// (#142), so it can't be a OnceLock any more; each replacement leaks its two
+// strings so callers can keep taking `&'static str`. An admin changing the key
+// a handful of times in a process's life costs a few hundred bytes.
+static APP: std::sync::RwLock<Option<(&'static str, &'static str)>> = std::sync::RwLock::new(None);
 
-/// Use this application key and secret for every Last.fm call, from startup
-/// on. Set once, from the config; a second call changes nothing.
+/// Use this application key and secret for every Last.fm call from now on.
 pub fn set_app_credentials(api_key: String, secret: String) {
-    let _ = APP.set((api_key, secret));
+    let pair: (&'static str, &'static str) =
+        (Box::leak(api_key.into_boxed_str()), Box::leak(secret.into_boxed_str()));
+    *APP.write().unwrap_or_else(|p| p.into_inner()) = Some(pair);
+}
+
+fn app() -> (&'static str, &'static str) {
+    APP.read().unwrap_or_else(|p| p.into_inner()).unwrap_or((BUILTIN_API_KEY, BUILTIN_SECRET))
 }
 
 /// The Last.fm application key this instance uses: the operator's, else the
 /// built-in one.
 pub fn api_key() -> &'static str {
-    APP.get().map(|(k, _)| k.as_str()).unwrap_or(BUILTIN_API_KEY)
+    app().0
 }
 
 /// The secret that goes with [`api_key`].
 pub fn api_secret() -> &'static str {
-    APP.get().map(|(_, s)| s.as_str()).unwrap_or(BUILTIN_SECRET)
+    app().1
 }
 
 /// What a person is told when Last.fm refuses a read with error 33.
 pub const PRO_REQUIRED: &str = "Last.fm refused: reading from Last.fm with this instance's \
      API key needs an active Last.fm Pro subscription on the key's account (error 33). \
-     The operator can set LASTFM_API_KEY and LASTFM_API_SECRET to an application of their own.";
+     An admin can set this instance's own Last.fm application in Settings → Operations.";
 
 /// Last.fm's refusal in a response body (`{"error": n, "message": "…"}`), said
 /// for a person; `None` when the body is not one. Read before the HTTP status:

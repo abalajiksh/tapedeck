@@ -12,7 +12,7 @@ mod analytics;
 mod app;
 mod artist_map;
 mod classify;
-mod config;
+pub mod config;
 mod crypto;
 mod db;
 mod dossier;

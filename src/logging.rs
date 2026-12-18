@@ -48,6 +48,32 @@ pub struct LogLevelHandle {
     _detached: Option<std::sync::Arc<reload::Layer<EnvFilter, Registry>>>,
 }
 
+/// A level or directive as a filter, or why it isn't one: a bare level
+/// (`debug`, in any case, which also quiets the noisy dependencies) or any
+/// `EnvFilter` directive. Shared by the live switch and a save to
+/// `tapedeck.kdl`, so neither takes what the other would refuse.
+pub fn check_level(level: &str) -> Result<EnvFilter, String> {
+    let trimmed = level.trim();
+    if trimmed.is_empty() {
+        return Err("Invalid log level: empty".to_string());
+    }
+    // `EnvFilter` reads a bare word as a target ("loud" = everything
+    // from a module named loud), so a typo of a level would be taken
+    // and silence everything else. A part without `=` must be a level.
+    const LEVELS: [&str; 6] = ["trace", "debug", "info", "warn", "error", "off"];
+    if let Some(bad) = trimmed
+        .split(',')
+        .map(str::trim)
+        .find(|p| !p.contains('=') && !LEVELS.contains(&p.to_ascii_lowercase().as_str()))
+    {
+        return Err(format!(
+            "Invalid log level {bad:?}: a part without `=` must be one of trace, debug, info, warn, error, off"
+        ));
+    }
+    EnvFilter::try_new(expand_directive(trimmed))
+        .map_err(|e| format!("Invalid log level {trimmed:?}: {e}"))
+}
+
 impl LogLevelHandle {
     /// A handle on a filter no subscriber reads: reloading it works and
     /// changes nothing. For building the app in a test, where the global
@@ -64,25 +90,7 @@ impl LogLevelHandle {
     /// does not parse is refused with the parser's own message and the live
     /// filter is left as it was.
     pub fn set_level(&self, level: &str) -> Result<(), String> {
-        let trimmed = level.trim();
-        if trimmed.is_empty() {
-            return Err("Invalid log level: empty".to_string());
-        }
-        // `EnvFilter` reads a bare word as a target ("loud" = everything
-        // from a module named loud), so a typo of a level would be taken
-        // and silence everything else. A part without `=` must be a level.
-        const LEVELS: [&str; 6] = ["trace", "debug", "info", "warn", "error", "off"];
-        if let Some(bad) = trimmed
-            .split(',')
-            .map(str::trim)
-            .find(|p| !p.contains('=') && !LEVELS.contains(&p.to_ascii_lowercase().as_str()))
-        {
-            return Err(format!(
-                "Invalid log level {bad:?}: a part without `=` must be one of trace, debug, info, warn, error, off"
-            ));
-        }
-        let filter = EnvFilter::try_new(expand_directive(trimmed))
-            .map_err(|e| format!("Invalid log level {trimmed:?}: {e}"))?;
+        let filter = check_level(level)?;
         self.filter.reload(filter).map_err(|e| format!("Failed to apply log level: {}", e))
     }
 

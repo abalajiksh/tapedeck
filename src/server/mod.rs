@@ -17,6 +17,7 @@ pub mod forwarded;
 pub mod import;
 pub mod ingest;
 pub mod insights;
+pub mod instance_config;
 mod lb_api;
 pub mod library;
 mod loves_pull;
@@ -178,6 +179,9 @@ pub struct AppState {
     /// is telling an admin to go and find it over SSH, which is the situation
     /// that panel exists to end.
     pub log_dir: String,
+    /// Where the settings files are, and each setting's value at start, for
+    /// Settings → Operations → Configuration (#142).
+    pub instance_config: Arc<instance_config::InstanceConfig>,
     /// The station list and every running radio tuner. Tuners live here and
     /// nowhere else, like now-playing: a restart ends them.
     pub radio: crate::radio::Radio,
@@ -219,6 +223,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         amai::Api::openapi(),
         crate_shelf::Api::openapi(),
         ops::Api::openapi(),
+        instance_config::Api::openapi(),
         artist_aliases::Api::openapi(),
         deck::Api::openapi(),
         delete_last::Api::openapi(),
@@ -242,7 +247,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
 
 /// Build the full Axum application.
 pub fn build_app(state: Arc<AppState>) -> Router {
-    let admin = admin::create_admin_router(state.db.clone());
+    let admin = admin::create_admin_router(state.db.clone(), state.instance_config.sources.clone());
     let auth_router = users::create_auth_router();
     let user_mgmt = users::create_user_management_router();
     let gear = chains::create_gear_router();
@@ -271,6 +276,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(ratings::create_ratings_router())
         .merge(metrics::create_metrics_router())
         .merge(ops::create_ops_router())
+        .merge(instance_config::create_instance_config_router())
         .merge(artist_aliases::create_artist_aliases_router())
         .merge(deck::create_deck_router())
         .merge(delete_last::create_delete_last_router())

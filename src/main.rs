@@ -15,13 +15,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `tapedeck openapi` prints this build's API description and exits,
     // before any configuration is read — it needs none, and regenerating the
     // committed `openapi.yaml` should not require a database.
-    if std::env::args().nth(1).as_deref() == Some("openapi") {
-        print!("{}", tapedeck::openapi_yaml());
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cli = match args.first().map(String::as_str) {
+        Some("openapi") => {
+            print!("{}", tapedeck::openapi_yaml());
+            return Ok(());
+        }
+        // Settings file chores (#142), before anything starts.
+        Some("init-config") => Some(tapedeck::config::cli::init_config(&args[1..])),
+        Some("config") => Some(tapedeck::config::cli::config(&args[1..])),
+        _ => None,
+    };
+    if let Some(result) = cli {
+        if let Err(e) = result {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
         return Ok(());
     }
 
-    dotenv::dotenv().ok();
-    let config = Config::load();
+    // `.env` is loaded inside, after the environment it adds to is recorded.
+    let config = Config::load().map_err(|e| format!("configuration: {e}"))?;
     let log_handle = tapedeck::init_process(&config)?;
     let app = tapedeck::build(&config, log_handle).await?;
     app.run(shutdown_signal()).await;
