@@ -437,6 +437,7 @@ async fn neighbourhood(
         (status = 200, description = "OK.", body = ArtistMap),
         (status = 400, description = "An unknown scope, or hops other than 1 or 2.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
+        (status = 403, response = crate::openapi::Forbidden),
     )
 )]
 pub async fn artist_map(
@@ -540,6 +541,7 @@ pub struct SimilarQuery {
     responses(
         (status = 200, description = "OK.", body = SimilarArtists),
         (status = 401, response = Unauthorized),
+        (status = 403, response = crate::openapi::Forbidden),
         (status = 404, description = "No such entity, or it is not an artist.", body = ErrorResponse),
     )
 )]

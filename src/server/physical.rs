@@ -4484,6 +4484,7 @@ pub struct TapeParked {
         (status = 200, description = "Saved.", body = TapeParked),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 403, response = crate::openapi::Forbidden),
         (status = 404, response = NotFound),
     )
 )]

@@ -979,10 +979,16 @@
 		const after = Math.floor(Date.now() / 1000) - 12 * 3600;
 		api.getScrobbles({ limit: 40, after })
 			.then((r) => {
-				spoolRecent = r.scrobbles.map((x) => ({
-					ts: x.timestamp,
-					label: `${new Date(x.timestamp * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${x.artist} – ${x.title}`
-				}));
+				// One choice per start time: two listens begun in the same second
+				// are the same moment to start from, and a repeated key throws in
+				// the {#each} below, which took the whole dialog with it.
+				const seen = new Set<number>();
+				spoolRecent = r.scrobbles
+					.filter((x) => !seen.has(x.timestamp) && (seen.add(x.timestamp), true))
+					.map((x) => ({
+						ts: x.timestamp,
+						label: `${new Date(x.timestamp * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${x.artist} – ${x.title}`
+					}));
 			})
 			.catch(() => (spoolRecent = []));
 	}
