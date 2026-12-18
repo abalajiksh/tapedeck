@@ -178,7 +178,11 @@ impl Database {
         // Scored here, where both the medium and the owner are known: ingest
         // scored it as a digital listen with the default weights, and only an
         // analog listen's score depends on the owner's (#162).
-        let medium = crate::scoring::Medium::for_listen(&play.source_name, submission_client);
+        let medium = crate::scoring::Medium::for_listen(
+            &play.source_name,
+            &play.source_id,
+            submission_client,
+        );
         let prefs = if medium.is_analog() {
             self.scoring_prefs(user_id).await
         } else {

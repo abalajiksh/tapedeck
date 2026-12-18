@@ -752,6 +752,7 @@ impl ScrobbleEngine {
                     libraries_block: cfg.option_list("libraries_block"),
                     devices_allow: cfg.option_list("devices_allow"),
                     devices_block: cfg.option_list("devices_block"),
+                    music_videos: cfg.option_bool("music_videos"),
                 };
                 let mut plex = PlexSource::with_filters(cfg.url.clone(), token, filters, egress);
                 plex.initialize().await?;

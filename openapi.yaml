@@ -36862,6 +36862,7 @@ components:
       - libraries_block
       - devices_allow
       - devices_block
+      - music_videos
       - updated_at
       properties:
         id:
@@ -36933,6 +36934,10 @@ components:
             example: Living room streamer
           example:
           - Living room streamer
+        music_videos:
+          type: boolean
+          description: 'Plex: concerts with named chapters and music videos count as listens.'
+          example: true
         last_polled_at:
           type:
           - integer
@@ -37267,6 +37272,14 @@ components:
             example: Living room streamer
           example:
           - Living room streamer
+        music_videos:
+          type:
+          - boolean
+          - 'null'
+          description: |-
+            Plex: count concerts (one listen per named chapter) and music videos.
+            Omitted keeps what is stored; off on create.
+          example: true
         plex_account:
           type:
           - string

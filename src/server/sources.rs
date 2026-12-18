@@ -61,6 +61,8 @@ pub struct Source {
     pub libraries_block: Vec<String>,
     pub devices_allow: Vec<String>,
     pub devices_block: Vec<String>,
+    /// Plex: concerts with named chapters and music videos count as listens.
+    pub music_videos: bool,
     pub last_polled_at: Option<i64>,
     pub last_error: Option<String>,
     pub updated_at: i64,
@@ -169,6 +171,7 @@ fn public_view(s: &UserSource) -> Source {
         libraries_block: s.option_list("libraries_block"),
         devices_allow: s.option_list("devices_allow"),
         devices_block: s.option_list("devices_block"),
+        music_videos: s.option_bool("music_videos"),
         last_polled_at: s.last_polled_at,
         last_error: s.last_error.clone(),
         updated_at: s.updated_at,
@@ -244,6 +247,9 @@ struct SourceUpdate {
     libraries_block: Option<Vec<String>>,
     devices_allow: Option<Vec<String>>,
     devices_block: Option<Vec<String>>,
+    /// Plex: count concerts (one listen per named chapter) and music videos.
+    /// Omitted keeps what is stored; off on create.
+    music_videos: Option<bool>,
     /// Which Plex account's sessions this source should scrobble. Omitted
     /// means whoever the token belongs to. Validated against the server's
     /// accounts on save.
@@ -483,6 +489,9 @@ async fn resolve_save(
         "libraries_block": keep_list(body.libraries_block.take(), "libraries_block"),
         "devices_allow": keep_list(body.devices_allow.take(), "devices_allow"),
         "devices_block": keep_list(body.devices_block.take(), "devices_block"),
+        "music_videos": body
+            .music_videos
+            .unwrap_or_else(|| current.is_some_and(|c| c.option_bool("music_videos"))),
     })
     .to_string();
 

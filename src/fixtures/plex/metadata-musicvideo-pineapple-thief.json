@@ -1,0 +1,122 @@
+{
+ "MediaContainer": {
+  "size": 1,
+  "allowSync": false,
+  "identifier": "com.plexapp.plugins.library",
+  "mediaTagPrefix": "/system/bundle/media/flags/",
+  "mediaTagVersion": 1786914632,
+  "Metadata": [
+   {
+    "ratingKey": "247320",
+    "key": "/library/metadata/247320",
+    "guid": "file:///media/videos/The%20Pineapple%20Thief/The%20Final%20Thing%20On%20My%20Mind-video.mkv",
+    "type": "clip",
+    "title": "The Final Thing On My Mind",
+    "titleSort": "Final Thing On My Mind",
+    "summary": "",
+    "index": 11,
+    "subtype": "musicVideo",
+    "duration": 588588,
+    "addedAt": 1797517238,
+    "updatedAt": 1797517240,
+    "extraType": 4,
+    "Media": [
+     {
+      "duration": 588588,
+      "bitrate": 5790,
+      "width": 720,
+      "height": 480,
+      "aspectRatio": 1.78,
+      "audioChannels": 8,
+      "audioCodec": "truehd",
+      "videoCodec": "mpeg2video",
+      "videoResolution": "480",
+      "container": "mkv",
+      "videoFrameRate": "NTSC",
+      "audioProfile": "dolby truehd + dolby atmos",
+      "videoProfile": "main",
+      "hasVoiceActivity": false,
+      "Part": [
+       {
+        "key": "/library/parts/226738/0/file.mkv",
+        "duration": 588588,
+        "file": "/media/videos/The Pineapple Thief/The Final Thing On My Mind-video.mkv",
+        "size": 425955188,
+        "audioProfile": "dolby truehd + dolby atmos",
+        "container": "mkv",
+        "videoProfile": "main",
+        "Stream": [
+         {
+          "streamType": 1,
+          "default": true,
+          "codec": "mpeg2video",
+          "index": 0,
+          "bitrate": 5790,
+          "language": "English",
+          "languageTag": "en",
+          "languageCode": "eng",
+          "anamorphic": true,
+          "bitDepth": 8,
+          "chromaLocation": "left",
+          "chromaSubsampling": "4:2:0",
+          "codedHeight": 480,
+          "codedWidth": 720,
+          "colorRange": "tv",
+          "frameRate": 29.97,
+          "height": 480,
+          "level": 8,
+          "pixelAspectRatio": "853:720",
+          "profile": "main",
+          "refFrames": 1,
+          "scanType": "progressive",
+          "width": 720,
+          "displayTitle": "480p",
+          "extendedDisplayTitle": "480p (MPEG2VIDEO)"
+         },
+         {
+          "streamType": 2,
+          "canNormalizeLoudness": false,
+          "selected": true,
+          "default": true,
+          "codec": "truehd",
+          "index": 1,
+          "channels": 8,
+          "language": "English",
+          "languageTag": "en",
+          "languageCode": "eng",
+          "audioChannelLayout": "7.1",
+          "bitDepth": 24,
+          "profile": "dolby truehd + dolby atmos",
+          "samplingRate": 48000,
+          "displayTitle": "English (TRUEHD 7.1 + Atmos)",
+          "extendedDisplayTitle": "English (TRUEHD 7.1 + Atmos)"
+         },
+         {
+          "streamType": 3,
+          "canAutoSync": false,
+          "default": true,
+          "codec": "srt",
+          "index": 2,
+          "language": "English",
+          "languageTag": "en",
+          "languageCode": "eng",
+          "displayTitle": "English",
+          "extendedDisplayTitle": "English (SRT)"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "Chapter": [
+     {
+      "tag": "17 - The Pineapple Thief - The Final Thing On My Mind (Atmos MKV)",
+      "index": 1,
+      "startTimeOffset": 0,
+      "endTimeOffset": 588588
+     }
+    ]
+   }
+  ]
+ }
+}

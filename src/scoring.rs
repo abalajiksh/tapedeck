@@ -34,6 +34,11 @@ use crate::models::{codec_is_dsd, codec_is_lossless, AudioQuality};
 // 1: v0.140.0, the medium-first model (#162).
 pub const SCORING_VERSION: i64 = 1;
 
+/// A listen whose `source_id` starts with this came off a video (#161): a
+/// concert's chapter or a music video. It is how `save_scrobble` knows to file
+/// it as `video` without every source's `Play` growing a field.
+pub const VIDEO_SOURCE_PREFIX: &str = "plex-video-";
+
 /// The Hi-Res and DSD tie-break, in points: smaller than one mastering step,
 /// so it only ever separates two masters that measure the same. It is clamped
 /// away at the ceiling while mastering is unmeasured (100 × 1.00 + 2 = 100),
@@ -87,7 +92,10 @@ impl Medium {
 
     /// A Shelf listen's medium, from the label `play_side` files under
     /// `submission_client` ("Vinyl", "CD", "SACD", "Cassette").
-    pub fn for_listen(source_name: &str, submission_client: Option<&str>) -> Self {
+    pub fn for_listen(source_name: &str, source_id: &str, submission_client: Option<&str>) -> Self {
+        if source_id.starts_with(VIDEO_SOURCE_PREFIX) {
+            return Medium::Video;
+        }
         if source_name != "physical" {
             return Medium::Digital;
         }
@@ -458,8 +466,9 @@ mod tests {
             assert_eq!(Medium::parse(Some(m.as_str())), m);
         }
         assert_eq!(Medium::parse(None), Medium::Digital);
-        assert_eq!(Medium::for_listen("physical", Some("Vinyl")), Medium::Vinyl);
-        assert_eq!(Medium::for_listen("physical", Some("SACD")), Medium::Sacd);
-        assert_eq!(Medium::for_listen("plex", Some("Vinyl")), Medium::Digital);
+        assert_eq!(Medium::for_listen("physical", "shelf-1", Some("Vinyl")), Medium::Vinyl);
+        assert_eq!(Medium::for_listen("physical", "shelf-1", Some("SACD")), Medium::Sacd);
+        assert_eq!(Medium::for_listen("plex", "plex-1-x", Some("Vinyl")), Medium::Digital);
+        assert_eq!(Medium::for_listen("Plex", "plex-video-7:3-scrobble-1", None), Medium::Video);
     }
 }

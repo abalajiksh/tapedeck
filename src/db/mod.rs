@@ -968,6 +968,14 @@ impl UserSource {
         crate::sources::egress::Egress::for_owner(self.owner_is_admin)
     }
 
+    /// A yes/no option; absent or unreadable is no.
+    pub fn option_bool(&self, key: &str) -> bool {
+        serde_json::from_str::<serde_json::Value>(&self.options)
+            .ok()
+            .and_then(|v| v.get(key).and_then(|b| b.as_bool()))
+            .unwrap_or(false)
+    }
+
     /// A comma-or-array option read as a lowercased list, which is the shape
     /// `PlexFilters` matches against.
     pub fn option_list(&self, key: &str) -> Vec<String> {
