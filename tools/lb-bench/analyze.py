@@ -3,7 +3,7 @@
 
     python3 analyze.py --work WORK
 
-Reads the throwaway instance run.py left in WORK/instance (scrobbles.db) and
+Reads the throwaway instances run.py left in WORK/instance-NN (scrobbles.db) and
 writes WORK/graphs/*.svg, WORK/analysis.json and WORK/analysis.md. Like
 run.py, nothing it writes names a user, track or artist: every figure is a
 distribution across histories.
@@ -27,13 +27,19 @@ Needs numpy and matplotlib (Fedora: python3-numpy python3-matplotlib).
 
 import argparse
 import base64
+import glob
 import json
 import math
 import multiprocessing
 import os
 import sqlite3
 import statistics
+import re
 import sys
+
+# Only the current version's feature vectors are comparable; see run.py.
+with open(os.path.join(os.path.dirname(__file__), "../../src/session_stats/mod.rs")) as _f:
+    STATS_VERSION = int(re.search(r"pub const STATS_VERSION: i64 = (\d+);", _f.read()).group(1))
 
 import numpy as np
 
@@ -236,8 +242,9 @@ def histories(db):
         ).reshape(-1, 5)
         vecs = []
         for (fv,) in c.execute(
-            "SELECT feature_vec FROM session_stats WHERE user_id = ? AND n >= 8 AND feature_vec IS NOT NULL ORDER BY started_at, session_id",
-            (u,),
+            "SELECT feature_vec FROM session_stats WHERE user_id = ? AND n >= 8 AND feature_vec IS NOT NULL"
+            " AND stats_version = ? ORDER BY started_at, session_id",
+            (u, STATS_VERSION),
         ):
             b = base64.b64decode(fv)
             if len(b) == VEC_DIM * 4:
@@ -246,6 +253,16 @@ def histories(db):
         kinds = [r[0] for r in c.execute("SELECT size FROM session_clusters WHERE user_id = ?", (u,))]
         yield u, rows, (np.array(vecs, dtype=np.float64) if vecs else np.zeros((0, VEC_DIM))), run, kinds
     c.close()
+
+
+def inproc_histories(paths):
+    """What src/session_stats/lb_bench.rs wrote: the same shape as histories()."""
+    for p in paths:
+        d = json.load(open(p))
+        r = np.array(d["rows"], dtype=np.int64).reshape(-1, 3)
+        rows = np.column_stack([np.arange(len(r)), r[:, 0], r[:, 1], np.full(len(r), -1), r[:, 2]])
+        X = np.array([np.frombuffer(base64.b64decode(v), "<f4") for v in d["vecs"]], dtype=np.float64).reshape(-1, VEC_DIM)
+        yield p, rows, X, d["run"], d["kinds"]
 
 
 def grouping(ts, dur, devs=None):
@@ -576,16 +593,23 @@ def main():
     ap.add_argument("--min-listens", type=int, default=500, help="histories shorter than this are left out of the grouping figures")
     ap.add_argument("--min-bytes", type=int, default=50_000, help="skip shards smaller than this without parsing them")
     a = ap.parse_args()
-    db = os.path.join(a.work, "instance", "scrobbles.db")
-    if not os.path.exists(db):
-        sys.exit(f"no {db}: run run.py first")
+    # The in-process bench (lb_bench.rs) when it has run, else the instances run.py left.
+    inproc = sorted(glob.glob(os.path.join(a.work, "inproc", "*.json")))
+    dbs = sorted(glob.glob(os.path.join(a.work, "instance-[0-9][0-9]", "scrobbles.db")))
+    if not inproc and not dbs:
+        sys.exit(f"no {a.work}/inproc/*.json nor instance-NN/scrobbles.db: run lb_bench or run.py first")
+    source = inproc_histories(inproc) if inproc else (h for db in dbs for h in histories(db))
     meta = {}
     rp = os.path.join(a.work, "results.json")
     if os.path.exists(rp):
         r = json.load(open(rp))
-        meta = {k: r.get(k) for k in ("tapedeck", "ran_at", "timings", "db_mb")}
+        meta = {k: r.get(k) for k in ("tapedeck", "ran_at", "batch", "batches")}
+    if inproc:  # no results.json from a server: name the source tree's version
+        with open(os.path.join(os.path.dirname(__file__), "../../Cargo.toml")) as f:
+            v = re.search(r'^version = "([^"]+)"', f.read(), re.M).group(1)
+        meta["tapedeck"] = f"{v} in process"
     with multiprocessing.Pool(a.jobs) as pool:
-        kper = pool.starmap(analyse_user, ((rows, X, run, kinds, a.seeds) for _, rows, X, run, kinds in histories(db)), chunksize=1)
+        kper = pool.starmap(analyse_user, ((rows, X, run, kinds, a.seeds) for _, rows, X, run, kinds in source), chunksize=1)
         print(f"{len(kper)} histories from the Tapedeck run analysed", flush=True)
         paths = [p for p in shards_of(a.work) if os.path.getsize(p) >= a.min_bytes]
         per = pool.map(shard_history, paths, chunksize=4) if paths else kper

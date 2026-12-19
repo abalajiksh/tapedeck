@@ -64,6 +64,35 @@ the k it picks, balance, seed stability and which feature block drives it.
 
 The dump's listens carry `timestamp`, not `listened_at`; the sampler maps it.
 
+## In process, without a server (the fast path)
+
+```bash
+MB_PG_URL=postgres://user:pass@host:5432/musicbrainz LB_BENCH_WORK=~/lb-bench \
+  cargo test --release --lib lb_bench -- --ignored --nocapture
+python3 -I tools/lb-bench/analyze.py --work ~/lb-bench
+```
+
+`src/session_stats/lb_bench.rs` feeds every sampled history of
+`LB_BENCH_MIN_LISTENS` (2000) or more straight through `sittings::opens`/`group`,
+`feature_vec` and `clusters::run`, with no HTTP and no SQLite, and writes
+`WORK/inproc/*.json`, which `analyze.py` prefers over instance databases. On
+the 2026-11-15 sample: 2,409 histories in 13 minutes on every core (11 GB of
+output); the analysis then takes about 4.5 h, nearly all of it the k-means null
+and stability checks. It tests the grouping and kinds of session, not the
+settler's incremental path or the import's speed: that is what `run.py` is for,
+and a 64-history run already agreed with the spec on every boundary.
+
+Genres come from a local MusicBrainz mirror, read **once** into
+`WORK/artist-genres.tsv` (about 390k names, by name and alias, production's
+top-six-positive-tags rule; a name several artists share goes to the one with
+most tag votes). Later runs read the file and never touch Postgres; without
+`MB_PG_URL` or the file, genres stay empty. The full dump carries no MBIDs,
+so name matching is the only option. Language and decade stay empty.
+
+`run.py` itself now runs `--batch` histories (100) per fresh database in
+`WORK/instance-NN`; a finished batch leaves `batch.json` and is skipped on a
+rerun. It still slows within a batch past about 2.5M listens.
+
 ## Run it step by step
 
 ```bash

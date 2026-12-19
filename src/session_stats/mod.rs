@@ -2009,3 +2009,5 @@ pub fn with_population(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod lb_bench;
