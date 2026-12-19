@@ -3935,7 +3935,7 @@
 												</span>
 											{/if}
 											{#if chosen}
-												<a class="san-link" href={`https://musicbrainz.org/release/${chosen}`} target="_blank" rel="noopener">check →</a>
+												<a class="san-link" href={`https://musicbrainz.org/release/${chosen}`} target="_blank" rel="noopener noreferrer">check →</a>
 											{/if}
 											<button class="btn btn-ghost" style="font-size:12.5px;" aria-expanded={!!sanFixing[key]}
 												on:click|preventDefault={() => (sanFixing = { ...sanFixing, [key]: !sanFixing[key] })}>
