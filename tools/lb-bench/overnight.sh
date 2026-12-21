@@ -13,7 +13,7 @@
 # hour of statistics and analysis. The grouping figures use every sampled
 # history; the Tapedeck run (settler check, k-means) uses USERS of them.
 #
-# Knobs (environment): WORK (~/lb-bench), RATE (0.05), USERS (60),
+# Knobs (environment): WORK (~/lb-bench), RATE (0.05), USERS (60), BATCH (100),
 # MIN_LISTENS (2000), PORT (18700).
 set -euo pipefail
 
@@ -21,6 +21,7 @@ DUMP=${1:?usage: overnight.sh DUMP.tar.zst}
 WORK=${WORK:-$HOME/lb-bench}
 RATE=${RATE:-0.05}
 USERS=${USERS:-60}
+BATCH=${BATCH:-100}
 MIN_LISTENS=${MIN_LISTENS:-2000}
 PORT=${PORT:-18700}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -54,13 +55,12 @@ fi
 echo "shards: $(find "$WORK/shards" -name '*.jsonl' | wc -l) histories, $(du -sh "$WORK/shards" | cut -f1)"
 
 if [[ ! -f "$WORK/results.json" ]]; then
-  need 45 "the Tapedeck run"
-  # An instance left by a stopped run is settled and reported as it stands:
-  # without --keep, run.py would delete it and start the submission over.
-  keep=(); [[ -d "$WORK/instance" ]] && keep=(--keep)
-  step "run $USERS histories of $MIN_LISTENS+ listens through Tapedeck ${keep[*]}"
+  need $(( USERS / BATCH * 10 + 20 )) "the Tapedeck run"
+  # Batches already done (instance-NN/batch.json) are skipped; an unfinished
+  # one starts over on a fresh database.
+  step "run $USERS histories of $MIN_LISTENS+ listens through Tapedeck, $BATCH to a database"
   RUST_LOG=warn python3 -I "$HERE/run.py" --bin "$REPO/target/release/tapedeck" --work "$WORK" \
-    --users "$USERS" --min-listens "$MIN_LISTENS" --port "$PORT" "${keep[@]}"
+    --users "$USERS" --batch "$BATCH" --min-listens "$MIN_LISTENS" --port "$PORT"
 fi
 
 step "analyse"

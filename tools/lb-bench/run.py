@@ -6,7 +6,9 @@
 Takes the shards sample.py wrote in WORK/shards and, for --users of them
 with at least --min-listens listens:
 
-1. starts a throwaway Tapedeck on a fresh SQLite database in WORK/instance:
+1. starts a throwaway Tapedeck on a fresh SQLite database in WORK/instance-NN,
+   one per --batch histories (a database that keeps growing slows every insert
+   behind SQLite's one writer, and nothing here crosses histories):
    a replica (forwards nothing, asks MusicBrainz nothing), with the lyrics
    backfill and artwork lookups off, so nothing leaves the machine;
 2. creates one account per history (named lb-0001, …) and submits its
@@ -20,8 +22,8 @@ with at least --min-listens listens:
 
 Dates bucket in UTC: the dump carries no time zone.
 
-Rerunning with the same WORK starts again from an empty database unless
---keep is given, which skips straight to waiting and the report.
+A batch is done when WORK/instance-NN/batch.json exists; rerunning skips
+done batches and starts an unfinished one over, so a crash costs one batch.
 
 Standard library only.
 """
@@ -32,6 +34,7 @@ import json
 import os
 import random
 import secrets
+import shutil
 import signal
 import sqlite3
 import statistics
@@ -41,7 +44,12 @@ import time
 import urllib.error
 import urllib.request
 
-STATS_VERSION = 4  # src/session_stats/mod.rs; the report says which it saw
+# Read from the source, not copied: a stale copy counts old-version rows as
+# settled and drops the current ones from the report. The report says which it saw.
+import re
+
+with open(os.path.join(os.path.dirname(__file__), "../../src/session_stats/mod.rs")) as _f:
+    STATS_VERSION = int(re.search(r"pub const STATS_VERSION: i64 = (\d+);", _f.read()).group(1))
 
 
 def q(xs, p):
@@ -156,7 +164,7 @@ def snapshot(db):
         c.close()
 
 
-def report(db, meta):
+def per_user(db):
     c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=30)
     users = [r[0] for r in c.execute("SELECT id FROM users WHERE username LIKE 'lb-%'")]
     per = []
@@ -184,6 +192,10 @@ def report(db, meta):
             "kinds": kinds,
         })
     c.close()
+    return per
+
+
+def report(per, meta):
     clustered = [p for p in per if p["kinds"]]
     too_few = [p for p in per if p["eligible"] < 60]
     formless = [p for p in per if p["eligible"] >= 60 and not p["kinds"]]
@@ -224,7 +236,6 @@ def fmt(d, scale=1, nd=1):
 
 
 def markdown(r):
-    t = r["timings"]
     k = r["kinds"]
     lines = [
         f"# Sessions on sampled ListenBrainz histories",
@@ -251,10 +262,12 @@ def markdown(r):
         "",
         "## Timings",
         "",
-        f"- submitting: {t['submit_s']:,.0f} s ({r['listens_total'] / max(t['submit_s'], 1):,.0f} listens/s)",
-        f"- until every sitting was grouped: {t['settled_s']:,.0f} s after the last submit",
-        f"- until every sitting had statistics and kinds were found: {t['done_s']:,.0f} s after the last submit",
-        f"- database: {r['db_mb']:,.0f} MB",
+        f"Each batch of up to {r['batch']} histories on a fresh database; {len(r['batches'])} batches.",
+        "",
+        "| batch | histories | listens | submit s | listens/s | grouped, s after | statistics and kinds, s after | database MB |",
+        "|---|---|---|---|---|---|---|---|",
+        *(f"| {i} | {b['users']} | {b['listens']:,} | {b['submit_s']:,.0f} | {b['listens'] / max(b['submit_s'], 1):,.0f} | "
+          f"{b['settled_s']:,.0f} | {b['done_s']:,.0f} | {b['db_mb']:,.0f} |" for i, b in enumerate(r["batches"], 1)),
         "",
         "## Extremes",
         "",
@@ -274,49 +287,77 @@ def main():
     ap.add_argument("--min-listens", type=int, default=2000)
     ap.add_argument("--port", type=int, default=18700)
     ap.add_argument("--seed", type=int, default=159)
-    ap.add_argument("--timeout-h", type=float, default=24)
-    ap.add_argument("--keep", action="store_true", help="reuse WORK/instance as it is: wait and report only")
+    ap.add_argument("--batch", type=int, default=100, help="histories per fresh database")
+    ap.add_argument("--timeout-h", type=float, default=6, help="per batch, waiting for it to settle")
     a = ap.parse_args()
 
-    inst = os.path.join(a.work, "instance")
+    print("counting the shards…", flush=True)
+    sized = [(p, count_lines(p)) for p in shards(a.work)]
+    eligible = [x for x in sized if x[1] >= a.min_listens]
+    random.Random(a.seed).shuffle(eligible)
+    chosen = eligible[: a.users]
+    print(f"{len(sized):,} histories in the sample, {len(eligible):,} with {a.min_listens}+ listens, "
+          f"running {len(chosen)} in batches of {a.batch}", flush=True)
+
+    batches = []
+    for b0 in range(0, len(chosen), a.batch):
+        nb = b0 // a.batch + 1
+        inst = os.path.join(a.work, f"instance-{nb:02d}")
+        done = os.path.join(inst, "batch.json")
+        if os.path.exists(done):
+            batches.append(json.load(open(done)))
+            print(f"batch {nb}: done already", flush=True)
+            continue
+        if os.path.exists(inst):
+            shutil.rmtree(inst)
+        print(f"batch {nb}: histories {b0 + 1}–{min(b0 + a.batch, len(chosen))}", flush=True)
+        b = run_batch(a, inst, chosen[b0 : b0 + a.batch], b0)
+        with open(done, "w") as f:
+            json.dump(b, f)
+        batches.append(b)
+
+    per = [p for b in batches for p in b["per"]]
+    r = report(per, {
+        "tapedeck": batches[-1]["version"] if batches else None,
+        "ran_at": time.strftime("%Y-%m-%d %H:%M %Z"),
+        "listens_total": sum(b["listens"] for b in batches),
+        "batch": a.batch,
+        "batches": [{k: v for k, v in b.items() if k != "per"} for b in batches],
+    })
+    with open(os.path.join(a.work, "results.json"), "w") as f:
+        json.dump(r, f, indent=1)
+    md = markdown(r)
+    with open(os.path.join(a.work, "results.md"), "w") as f:
+        f.write(md)
+    print(md)
+
+
+def run_batch(a, inst, chosen, offset):
+    """One fresh instance: submit, wait for it to settle, read it, stop it."""
     db = os.path.join(inst, "scrobbles.db")
-    if not a.keep and os.path.exists(inst):
-        import shutil
-
-        shutil.rmtree(inst)
-
     proc, version = start(a.bin, inst, a.port)
     signal.signal(signal.SIGTERM, lambda *_: (proc.terminate(), sys.exit(1)))
     deck = Deck(f"http://127.0.0.1:{a.port}")
     t0 = time.time()
     total = 0
     try:
-        if not a.keep:
-            print("counting the shards…", flush=True)
-            sized = [(p, count_lines(p)) for p in shards(a.work)]
-            eligible = [s for s in sized if s[1] >= a.min_listens]
-            random.Random(a.seed).shuffle(eligible)
-            chosen = eligible[: a.users]
-            print(f"{len(sized):,} histories in the sample, {len(eligible):,} with {a.min_listens}+ listens, "
-                  f"running {len(chosen)}", flush=True)
-            pw = secrets.token_urlsafe(18)
-            deck.call("POST", "/api/v1/auth/setup", {"username": "bench", "password": pw})
-            for i, (path, n) in enumerate(chosen, 1):
-                acct = deck.call("POST", "/admin/users", {"username": f"lb-{i:04d}"})
-                token = acct["token"]
-                batch = []
-                with open(path, encoding="utf-8") as f:
-                    for line in f:
-                        batch.append(json.loads(line))
-                        if len(batch) == 1000:
-                            deck.call("POST", "/1/submit-listens", {"listen_type": "import", "payload": batch}, token)
-                            batch = []
-                if batch:
-                    deck.call("POST", "/1/submit-listens", {"listen_type": "import", "payload": batch}, token)
-                total += n
-                print(f"  {i}/{len(chosen)} · {n:,} listens · {total:,} in all · {time.time() - t0:,.0f} s", flush=True)
+        pw = secrets.token_urlsafe(18)
+        deck.call("POST", "/api/v1/auth/setup", {"username": "bench", "password": pw})
+        for i, (path, n) in enumerate(chosen, offset + 1):
+            acct = deck.call("POST", "/admin/users", {"username": f"lb-{i:04d}"})
+            token = acct["token"]
+            batch = []
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    batch.append(json.loads(line))
+                    if len(batch) == 1000:
+                        deck.call("POST", "/1/submit-listens", {"listen_type": "import", "payload": batch}, token)
+                        batch = []
+            if batch:
+                deck.call("POST", "/1/submit-listens", {"listen_type": "import", "payload": batch}, token)
+            total += n
+            print(f"  {i}/{a.users} · {n:,} listens · {total:,} in this batch · {time.time() - t0:,.0f} s", flush=True)
         submitted = time.time()
-        submit_s = submitted - t0
 
         print("waiting for sittings, statistics and kinds…", flush=True)
         settled_at = None
@@ -334,33 +375,21 @@ def main():
             if steady >= 6:  # a minute with nothing moving
                 break
             time.sleep(10)
-        done_s = time.time() - submitted - 60
-
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-        if a.keep:
-            total = c.execute("SELECT COUNT(*) FROM scrobbles WHERE skipped = FALSE").fetchone()[0]
-        c.close()
-        r = report(db, {
-            "tapedeck": version,
-            "ran_at": time.strftime("%Y-%m-%d %H:%M %Z"),
-            "listens_total": total,
-            "timings": {
-                "submit_s": submit_s,
-                "settled_s": (settled_at or time.time()) - submitted,
-                "done_s": max(done_s, 0),
-            },
-        })
-        r["db_mb"] = sum(os.path.getsize(os.path.join(inst, f)) for f in os.listdir(inst) if f.startswith("scrobbles.db")) / 1e6
-        with open(os.path.join(a.work, "results.json"), "w") as f:
-            json.dump(r, f, indent=1)
-        md = markdown(r)
-        with open(os.path.join(a.work, "results.md"), "w") as f:
-            f.write(md)
-        print(md)
+        else:
+            print(f"  gave up after {a.timeout_h} h; reporting the batch as it stands", flush=True)
+        return {
+            "version": version,
+            "users": len(chosen),
+            "listens": total,
+            "submit_s": submitted - t0,
+            "settled_s": (settled_at or time.time()) - submitted,
+            "done_s": max(time.time() - submitted - 60, 0),
+            "db_mb": sum(os.path.getsize(os.path.join(inst, f)) for f in os.listdir(inst) if f.startswith("scrobbles.db")) / 1e6,
+            "per": per_user(db),
+        }
     finally:
         proc.terminate()
         proc.wait(timeout=60)
-
 
 if __name__ == "__main__":
     main()

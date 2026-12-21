@@ -2648,6 +2648,26 @@ async fn mirror_credit_names(pool: &Pool<Postgres>, mbid: &str) -> Result<Vec<St
     Ok(rows.into_iter().map(|(n,)| n).collect())
 }
 
+/// Every artist's tags on the mirror, under its name and under each alias:
+/// `(name, tags most votes first and ';'-joined, total votes)`. Only the
+/// #159 bench reads the whole table (`session_stats::lb_bench`).
+#[cfg(test)]
+pub(crate) async fn mirror_every_artist_tags(
+    pool: &Pool<Postgres>,
+) -> Result<Vec<(String, String, i64)>> {
+    Ok(sqlx::query_as(&crate::sql!(
+        "WITH g AS (
+           SELECT x.artist, string_agg(lower(trim(t.name)), ';' ORDER BY x.count DESC, t.name) AS tags,
+                  sum(x.count)::bigint AS votes
+             FROM artist_tag x JOIN tag t ON t.id = x.tag WHERE x.count > 0 GROUP BY x.artist)
+         SELECT a.name, g.tags, g.votes FROM g JOIN artist a ON a.id = g.artist
+         UNION ALL
+         SELECT al.name, g.tags, g.votes FROM g JOIN artist_alias al ON al.artist = g.artist"
+    ))
+    .fetch_all(pool)
+    .await?)
+}
+
 // The mirror's answers to the same four questions. Plain SQL against the
 // MusicBrainz schema (`search_path` names it), `$1` placeholders because this
 // pool is always Postgres. Link types by name rather than id, so a schema
