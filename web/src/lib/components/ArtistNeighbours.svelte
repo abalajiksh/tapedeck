@@ -83,7 +83,7 @@
 		{#each yours as s (s.name)}
 			<button class="card" on:click={() => openArtist(s.name)}>
 				{#if s.image_url}
-					<img class="av" src={s.image_url} alt="" loading="lazy" />
+					<img class="av" src={s.image_url} alt="" loading="lazy" referrerpolicy="no-referrer" />
 				{:else}
 					<span class="av">{initials(s.name)}</span>
 				{/if}
