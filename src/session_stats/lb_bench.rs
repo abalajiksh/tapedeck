@@ -39,21 +39,13 @@ async fn load_genres(work: &Path) -> Genres {
         };
         let sep = if url.contains('?') { '&' } else { '?' };
         let url = format!("{url}{sep}options=-c%20search_path%3Dmusicbrainz,public");
-        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await.expect("MB_PG_URL");
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .expect("MB_PG_URL");
         eprintln!("reading every artist's tags from the mirror (once)…");
-        // An artist's tags, most votes first, under its name and every alias.
-        let rows: Vec<(String, String, i64)> = sqlx::query_as(
-            "WITH g AS (
-               SELECT x.artist, string_agg(lower(trim(t.name)), ';' ORDER BY x.count DESC, t.name) AS tags,
-                      sum(x.count)::bigint AS votes
-                 FROM artist_tag x JOIN tag t ON t.id = x.tag WHERE x.count > 0 GROUP BY x.artist)
-             SELECT a.name, g.tags, g.votes FROM g JOIN artist a ON a.id = g.artist
-             UNION ALL
-             SELECT al.name, g.tags, g.votes FROM g JOIN artist_alias al ON al.artist = g.artist",
-        )
-        .fetch_all(&pool)
-        .await
-        .expect("artist tags");
+        let rows = crate::musicbrainz::mirror_every_artist_tags(&pool).await.expect("artist tags");
         let mut best: HashMap<String, (i64, Vec<String>)> = HashMap::new();
         for (name, tags, votes) in rows {
             let key = crate::db::normalise_artist(&name);
@@ -61,8 +53,12 @@ async fn load_genres(work: &Path) -> Genres {
                 continue;
             }
             let mut seen = HashSet::new();
-            let top: Vec<String> =
-                tags.split(';').filter(|t| !t.is_empty() && seen.insert(t.to_string())).take(6).map(str::to_string).collect();
+            let top: Vec<String> = tags
+                .split(';')
+                .filter(|t| !t.is_empty() && seen.insert(t.to_string()))
+                .take(6)
+                .map(str::to_string)
+                .collect();
             best.insert(key, (votes, top));
         }
         let mut f = std::io::BufWriter::new(std::fs::File::create(&tsv).unwrap());
@@ -77,7 +73,10 @@ async fn load_genres(work: &Path) -> Genres {
         .map_while(Result::ok)
         .filter_map(|l| {
             let (k, t) = l.split_once('\t')?;
-            Some((k.to_string(), t.split(';').filter(|s| !s.is_empty()).map(str::to_string).collect()))
+            Some((
+                k.to_string(),
+                t.split(';').filter(|s| !s.is_empty()).map(str::to_string).collect(),
+            ))
         })
         .collect()
 }
@@ -96,7 +95,9 @@ struct Play {
 fn read_shard(path: &Path) -> Vec<Play> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for line in std::io::BufReader::new(std::fs::File::open(path).unwrap()).lines().map_while(Result::ok) {
+    for line in
+        std::io::BufReader::new(std::fs::File::open(path).unwrap()).lines().map_while(Result::ok)
+    {
         let Ok(d) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
         let Some(ts) = d["listened_at"].as_i64() else { continue };
         let tm = &d["track_metadata"];
@@ -106,12 +107,20 @@ fn read_shard(path: &Path) -> Vec<Play> {
             continue;
         }
         let ai = &tm["additional_info"];
-        let num = |v: &serde_json::Value| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).or_else(|| v.as_str()?.parse().ok());
+        let num = |v: &serde_json::Value| {
+            v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).or_else(|| v.as_str()?.parse().ok())
+        };
         let dur = match num(&ai["duration_ms"]) {
             Some(ms) => ms / 1000,
             None => num(&ai["duration"]).unwrap_or(0),
         };
-        out.push(Play { ts, dur, artist, title, album: tm["release_name"].as_str().map(str::to_string) });
+        out.push(Play {
+            ts,
+            dur,
+            artist,
+            title,
+            album: tm["release_name"].as_str().map(str::to_string),
+        });
     }
     out.sort_by_key(|p| p.ts);
     out
@@ -153,7 +162,10 @@ fn run_history(path: &Path, genres: &Genres) -> serde_json::Value {
             .iter()
             .map(|&i| {
                 let p = &plays[i];
-                let gs = genres.get(&crate::db::normalise_artist(&p.artist)).cloned().unwrap_or_default();
+                let gs = genres
+                    .get(&crate::db::normalise_artist(&p.artist))
+                    .cloned()
+                    .unwrap_or_default();
                 with_genre += !gs.is_empty() as usize;
                 StatListen {
                     id: i as i64,
@@ -177,7 +189,8 @@ fn run_history(path: &Path, genres: &Genres) -> serde_json::Value {
             main_artist: None,
         });
     }
-    let in_members: usize = groups.iter().filter(|g| g.listens.len() >= 8).map(|g| g.listens.len()).sum();
+    let in_members: usize =
+        groups.iter().filter(|g| g.listens.len() >= 8).map(|g| g.listens.len()).sum();
     let run = clusters::run(&members, &[], chrono_tz::UTC);
     let b64 = base64::engine::general_purpose::STANDARD;
     serde_json::json!({
@@ -192,8 +205,12 @@ fn run_history(path: &Path, genres: &Genres) -> serde_json::Value {
 #[tokio::test]
 #[ignore = "needs WORK/shards from tools/lb-bench/sample.py"]
 async fn lb_bench() {
-    let work = PathBuf::from(std::env::var("LB_BENCH_WORK").unwrap_or_else(|_| format!("{}/lb-bench", std::env::var("HOME").unwrap())));
-    let min: usize = std::env::var("LB_BENCH_MIN_LISTENS").ok().and_then(|s| s.parse().ok()).unwrap_or(2000);
+    let work = PathBuf::from(
+        std::env::var("LB_BENCH_WORK")
+            .unwrap_or_else(|_| format!("{}/lb-bench", std::env::var("HOME").unwrap())),
+    );
+    let min: usize =
+        std::env::var("LB_BENCH_MIN_LISTENS").ok().and_then(|s| s.parse().ok()).unwrap_or(2000);
     let genres = load_genres(&work).await;
     let out = work.join("inproc");
     std::fs::create_dir_all(&out).unwrap();
@@ -232,11 +249,16 @@ async fn lb_bench() {
                 std::fs::write(&tmp, serde_json::to_vec(&r).unwrap()).unwrap();
                 std::fs::rename(&tmp, &dest).unwrap();
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                if n % 100 == 0 {
+                if n.is_multiple_of(100) {
                     eprintln!("  {n} histories · {:.0} s", t0.elapsed().as_secs_f64());
                 }
             });
         }
     });
-    eprintln!("{} histories written to {} in {:.0} s", done.into_inner(), out.display(), t0.elapsed().as_secs_f64());
+    eprintln!(
+        "{} histories written to {} in {:.0} s",
+        done.into_inner(),
+        out.display(),
+        t0.elapsed().as_secs_f64()
+    );
 }
