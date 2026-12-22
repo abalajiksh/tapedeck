@@ -33229,6 +33229,7 @@ components:
               items:
                 type: string
                 pattern: ^H([1-9]|1[0-4])$
+          additionalProperties: false
         theme:
           type: string
           description: '`light`, `dark` or `system`. The web UI''s.'

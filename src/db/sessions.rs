@@ -802,12 +802,12 @@ impl Database {
         user_id: i64,
         ids: &[i64],
     ) -> Result<Option<i64>, sqlx::Error> {
-        if ids.len() < 2 {
-            return Ok(None);
-        }
         let mut wanted: Vec<i64> = ids.to_vec();
         wanted.sort_unstable();
         wanted.dedup();
+        if wanted.len() < 2 {
+            return Ok(None);
+        }
         let placeholders = vec!["?"; wanted.len()].join(",");
         let sql = format!(
             "SELECT id FROM sessions WHERE user_id = ? AND id IN ({placeholders}) ORDER BY started_at ASC, id ASC"

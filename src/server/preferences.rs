@@ -31,7 +31,9 @@ fn headlines(b: ObjectBuilder) -> ObjectBuilder {
                 .build(),
         )
     };
-    b.property("pinned", ids()).property("hidden", ids())
+    b.property("pinned", ids())
+        .property("hidden", ids())
+        .additional_properties(Some(AdditionalProperties::FreeForm(false)))
 }
 
 fn scoring(b: ObjectBuilder) -> ObjectBuilder {

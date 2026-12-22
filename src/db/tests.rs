@@ -3507,6 +3507,18 @@ async fn sessions_merge_and_split_and_keep_their_aggregates_honest() {
     db.settle_sessions_now(other).await.unwrap();
     let foreign = db.list_sessions(other, 50, 0).await.unwrap()[0].id;
     assert!(db.merge_sessions(uid, &[target, foreign]).await.unwrap().is_none());
+    // One sitting named twice is one sitting: nothing to merge, and no join
+    // marks written through it that a later split would have to undo.
+    let marks = || async {
+        sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM session_edges")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap()
+            .0
+    };
+    let before = marks().await;
+    assert!(db.merge_sessions(uid, &[target, target, target]).await.unwrap().is_none());
+    assert_eq!(marks().await, before);
     let mine = db.list_sessions(uid, 50, 0).await.unwrap();
     assert_eq!(mine.len(), 2);
     assert_eq!(mine.iter().map(|s| s.track_count).sum::<i64>(), 5);
