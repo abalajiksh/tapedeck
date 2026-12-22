@@ -5549,6 +5549,71 @@ class TapedeckAPI {
 		return this.get(`/api/v1/amai/coverage${sample ? `?sample=${sample}` : ''}`);
 	}
 
+	// ── Vafthrudnir, the library's own pure-DSP analysis ────────────────────
+	//
+	// Admin and session-only, the same shape as amai's. Joins on the file path
+	// the media server reports, through Vafthrudnir's own path maps — see
+	// `src/vafthrudnir.rs`.
+
+	async getVafthrudnirSetting(): Promise<{
+		configured: boolean;
+		url: string | null;
+		has_token: boolean;
+		stored: boolean;
+		from_env: boolean;
+		/** The names to give Vafthrudnir's path maps: one per media-server source. */
+		server_names: string[];
+	}> {
+		return this.get('/api/v1/vafthrudnir/settings');
+	}
+
+	/** Only the supplied fields are written; an empty string clears one. */
+	async setVafthrudnirSetting(patch: { url?: string; token?: string }): Promise<{ configured: boolean }> {
+		return this.request('PUT', '/api/v1/vafthrudnir/settings', patch);
+	}
+
+	/** Reachable, and does the token work? Two answers, as amai's. */
+	async testVafthrudnir(): Promise<{
+		ok: boolean;
+		reachable: boolean;
+		authenticated: boolean;
+		message: string;
+		summary?: {
+			version: string;
+			analysis_signature: string;
+			files: number;
+			checked: number;
+			analyses: { done: number; queued: number; failed: number };
+		};
+	}> {
+		return this.post('/api/v1/vafthrudnir/test');
+	}
+
+	/**
+	 * How much of this history Vafthrudnir can answer for, through the whole
+	 * join: listen → media-server item → its file → Vafthrudnir. Misses are
+	 * counted by Vafthrudnir's reason; many `no_such_file` means a path map.
+	 */
+	async getVafthrudnirCoverage(sample?: number): Promise<{
+		total_plays: number;
+		distinct_tracks: number;
+		joinable_tracks: number;
+		joinable_plays: number;
+		joinable_share_of_listening: number | null;
+		asked: number;
+		analysed: number;
+		analysed_share_of_asked: number | null;
+		analysed_share_of_sampled_listening: number | null;
+		sample_share_of_listening: number | null;
+		sample_requested: number;
+		deadline_hit: boolean;
+		error: string | null;
+		not_analysed_by_reason: Record<string, number>;
+		examples_not_analysed: { artist: string; title: string; plays: number; reason: string }[];
+	}> {
+		return this.get(`/api/v1/vafthrudnir/coverage${sample ? `?sample=${sample}` : ''}`);
+	}
+
 	/** Genres bordering the caller's listening. */
 	async getGenreNeighbours(): Promise<GenreNeighbours> {
 		return this.get('/api/v1/genre-map/neighbours');

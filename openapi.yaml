@@ -9362,6 +9362,146 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/vafthrudnir/settings:
+    get:
+      tags:
+      - Settings
+      summary: Whether Vafthrudnir is configured, and the names its path maps should use.
+      description: Admin, session-only. Returns the address and never the token.
+      operationId: get_vafthrudnir_settings
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VafthrudnirSettings'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Admin only.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      tags:
+      - Settings
+      summary: Point this instance at a Vafthrudnir instance.
+      description: |-
+        Admin, session-only. Server-wide; a stored value beats
+        `TAPEDECK_VAFTHRUDNIR_URL` / `_TOKEN`.
+      operationId: set_vafthrudnir_settings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VafthrudnirUpdate'
+        required: true
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VafthrudnirConfigured'
+        '400':
+          description: The address is unusable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Admin only.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/vafthrudnir/test:
+    post:
+      tags:
+      - Settings
+      summary: Is Vafthrudnir there, and does the token work?
+      description: |-
+        Admin, session-only. Two questions, reported separately. A rejection is a
+        200 with `ok: false`: the request to Tapedeck succeeded and the answer is "no".
+      operationId: test_vafthrudnir
+      responses:
+        '200':
+          description: Result of the check.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VafthrudnirTest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Admin only.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Vafthrudnir is not configured on this server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/vafthrudnir/coverage:
+    get:
+      tags:
+      - Settings
+      summary: How much of this history can Vafthrudnir answer for?
+      description: |-
+        Admin, session-only. The structural ceiling (listens that came off a
+        media server), then the whole join measured on the most-played tracks,
+        then what share of listening that sample is. Misses are counted by
+        Vafthrudnir's reason; a failed ask is never a miss, and `error` carries
+        the first one.
+      operationId: vafthrudnir_coverage
+      parameters:
+      - name: sample
+        in: query
+        description: How many of the most-played joinable tracks to ask about. Default 100, at most 500.
+        required: false
+        schema:
+          type: integer
+          example: 1
+          maximum: 500
+          minimum: 1
+      responses:
+        '200':
+          description: The measurement.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VafthrudnirCoverage'
+        '400':
+          description: There are no listens to measure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Admin only.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Vafthrudnir is not configured on this server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/crate:
     get:
       tags:
@@ -44784,6 +44924,51 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ClassicalShare'
+    Summary:
+      type: object
+      description: '`/api/v1/external/summary`.'
+      required:
+      - version
+      - analysis_signature
+      - files
+      - checked
+      - analyses
+      properties:
+        version:
+          type: string
+          example: 0.141.0
+        analysis_signature:
+          type: string
+          example: Analysis signature
+        files:
+          type: integer
+          format: int64
+          example: 12
+        checked:
+          type: integer
+          format: int64
+          example: 1
+        analyses:
+          $ref: '#/components/schemas/SummaryAnalyses'
+    SummaryAnalyses:
+      type: object
+      required:
+      - done
+      - queued
+      - failed
+      properties:
+        done:
+          type: integer
+          format: int64
+          example: 1
+        queued:
+          type: integer
+          format: int64
+          example: 1
+        failed:
+          type: integer
+          format: int64
+          example: 1
     SwitchProfile:
       type: object
       description: The profile to switch to.
@@ -47002,6 +47187,212 @@ components:
             May use a scoring script of their own, where the instance leaves that
             to an admin (`scoring.scripts "chosen"`).
           example: true
+    VafthrudnirConfigured:
+      type: object
+      required:
+      - configured
+      properties:
+        configured:
+          type: boolean
+          example: true
+    VafthrudnirCoverage:
+      type: object
+      description: |-
+        How much of this history Vafthrudnir can answer for. Every share is a
+        percentage, and null when its population is empty.
+      required:
+      - total_plays
+      - distinct_tracks
+      - joinable_tracks
+      - joinable_plays
+      - asked
+      - analysed
+      - sample_requested
+      - deadline_hit
+      - not_analysed_by_reason
+      - examples_not_analysed
+      properties:
+        total_plays:
+          type: integer
+          format: int64
+          example: 128
+        distinct_tracks:
+          type: integer
+          example: 12
+          minimum: 0
+        joinable_tracks:
+          type: integer
+          description: Tracks that came off a media server, so could join at all.
+          example: 12
+          minimum: 0
+        joinable_plays:
+          type: integer
+          format: int64
+          example: 128
+        joinable_share_of_listening:
+          type:
+          - number
+          - 'null'
+          format: double
+          example: 0.42
+        asked:
+          type: integer
+          description: Joinable tracks actually asked about, most-played first.
+          example: 1
+          minimum: 0
+        analysed:
+          type: integer
+          example: 1
+          minimum: 0
+        analysed_share_of_asked:
+          type:
+          - number
+          - 'null'
+          format: double
+          example: 0.42
+        analysed_share_of_sampled_listening:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: Weighted by plays.
+          example: 0.42
+        sample_share_of_listening:
+          type:
+          - number
+          - 'null'
+          format: double
+          example: 0.42
+        sample_requested:
+          type: integer
+          example: 1
+          minimum: 0
+        deadline_hit:
+          type: boolean
+          example: true
+        error:
+          type:
+          - string
+          - 'null'
+          description: The first failed ask. A failed ask is never counted as a miss.
+          example: Something went wrong; the server log has the cause.
+        not_analysed_by_reason:
+          type: object
+          description: |-
+            Vafthrudnir's reasons for the misses, counted: `no_such_file` in
+            quantity usually means a path map is missing on that side.
+          additionalProperties:
+            type: integer
+            example: 1
+            minimum: 0
+          propertyNames:
+            type: string
+        examples_not_analysed:
+          type: array
+          items:
+            $ref: '#/components/schemas/VafthrudnirMissing'
+          description: Up to twenty.
+    VafthrudnirMissing:
+      type: object
+      required:
+      - artist
+      - title
+      - plays
+      - reason
+      properties:
+        artist:
+          type: string
+          example: Nina Simone
+        title:
+          type: string
+          example: Feeling Good
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        reason:
+          type: string
+          description: Vafthrudnir's reason, or the media server's.
+          example: Nothing new since the last run.
+    VafthrudnirSettings:
+      type: object
+      description: Where Vafthrudnir is, and never its token.
+      required:
+      - configured
+      - has_token
+      - stored
+      - from_env
+      - server_names
+      properties:
+        configured:
+          type: boolean
+          example: true
+        url:
+          type:
+          - string
+          - 'null'
+          example: https://example.org/
+        has_token:
+          type: boolean
+          example: true
+        stored:
+          type: boolean
+          description: Something is stored in this instance's settings, which beats the environment.
+          example: true
+        from_env:
+          type: boolean
+          description: '`TAPEDECK_VAFTHRUDNIR_URL` is set.'
+          example: false
+        server_names:
+          type: array
+          items:
+            type: string
+            example: Desk setup
+          description: 'The names to give Vafthrudnir''s path maps: one per media-server source.'
+          example:
+          - Desk setup
+    VafthrudnirTest:
+      type: object
+      description: Both halves of the check, reported separately.
+      required:
+      - ok
+      - reachable
+      - authenticated
+      - message
+      properties:
+        ok:
+          type: boolean
+          example: true
+        reachable:
+          type: boolean
+          example: true
+        authenticated:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Something went wrong; the server log has the cause.
+        summary:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Summary'
+    VafthrudnirUpdate:
+      type: object
+      description: Each field is written only when present; an empty string clears it.
+      properties:
+        url:
+          type:
+          - string
+          - 'null'
+          description: '`http://host:8780`. Empty clears it. No scheme is a 400 rather than a guess.'
+          example: https://example.org/
+          pattern: ^\s*$|^\s*https?://
+        token:
+          type:
+          - string
+          - 'null'
+          description: The token made in Vafthrudnir's Settings → Tapedeck. Empty clears it.
+          example: td_8c1f0e6b2a9d4e7f3a5b
     Variant:
       type: object
       description: |-

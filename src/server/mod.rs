@@ -1,6 +1,7 @@
 mod ab;
 mod admin;
 pub mod amai;
+pub mod vafthrudnir;
 mod artist_aliases;
 pub mod artist_map;
 pub(crate) mod artwork;
@@ -234,6 +235,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         notes::Api::openapi(),
         tidal::Api::openapi(),
         amai::Api::openapi(),
+        vafthrudnir::Api::openapi(),
         crate_shelf::Api::openapi(),
         ops::Api::openapi(),
         instance_config::Api::openapi(),
@@ -330,6 +332,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(oauth::create_oauth_router())
         .merge(tidal::create_tidal_router())
         .merge(amai::create_amai_router())
+        .merge(vafthrudnir::create_vafthrudnir_router())
         // The spec describes *this* instance at *this* version — the one
         // thing a separately hosted docs site cannot do.
         .route("/api/openapi.yaml", axum::routing::get(crate::openapi::spec))

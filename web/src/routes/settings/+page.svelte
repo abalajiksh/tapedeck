@@ -842,6 +842,90 @@
 		amaiTesting = false;
 	}
 
+	// ── Vafthrudnir (admin, server-wide) ──
+	let vafConfigured = false;
+	let vafFromEnv = false;
+	let vafUrlShown: string | null = null;
+	let vafHasToken = false;
+	let vafServerNames: string[] = [];
+	let vafUrl = '';
+	let vafToken = '';
+	let vafMsg = '';
+	let vafTestOk: boolean | null = null;
+	let vafTesting = false;
+	let vafCoverage: Awaited<ReturnType<typeof api.getVafthrudnirCoverage>> | null = null;
+	let vafMeasuring = false;
+	let vafCoverageErr = '';
+
+	async function loadVafthrudnir() {
+		try {
+			const v = await api.getVafthrudnirSetting();
+			vafConfigured = v.configured;
+			vafFromEnv = v.from_env;
+			vafUrlShown = v.url;
+			vafHasToken = v.has_token;
+			vafServerNames = v.server_names;
+		} catch {}
+	}
+
+	async function saveVafthrudnir() {
+		vafMsg = '';
+		vafTestOk = null;
+		try {
+			const patch: { url?: string; token?: string } = {};
+			if (vafUrl.trim()) patch.url = vafUrl.trim();
+			if (vafToken.trim()) patch.token = vafToken.trim();
+			const r = await api.setVafthrudnirSetting(patch);
+			vafToken = '';
+			await loadVafthrudnir();
+			vafMsg = r.configured ? 'Saved. Test it to check it answers.' : 'Saved.';
+		} catch (e) {
+			vafTestOk = false;
+			vafMsg = String(e).replace(/^API \d+: /, '');
+		}
+	}
+
+	async function clearVafthrudnir() {
+		vafMsg = '';
+		vafTestOk = null;
+		vafCoverage = null;
+		try {
+			await api.setVafthrudnirSetting({ url: '', token: '' });
+			vafUrl = vafToken = '';
+			await loadVafthrudnir();
+			vafMsg = 'Cleared.';
+		} catch (e) {
+			vafTestOk = false;
+			vafMsg = String(e).replace(/^API \d+: /, '');
+		}
+	}
+
+	async function testVafthrudnir() {
+		vafTesting = true;
+		vafTestOk = null;
+		try {
+			const r = await api.testVafthrudnir();
+			vafTestOk = r.ok;
+			vafMsg = r.message;
+		} catch (e) {
+			vafTestOk = false;
+			vafMsg = String(e).replace(/^API \d+: /, '');
+		}
+		vafTesting = false;
+	}
+
+	async function measureVafthrudnir() {
+		vafMeasuring = true;
+		vafCoverageErr = '';
+		try {
+			vafCoverage = await api.getVafthrudnirCoverage();
+		} catch (e) {
+			vafCoverage = null;
+			vafCoverageErr = String(e).replace(/^API \d+: /, '');
+		}
+		vafMeasuring = false;
+	}
+
 	async function measureAmai() {
 		amaiMeasuring = true;
 		amaiCoverageErr = '';
@@ -1952,6 +2036,7 @@
 		loadSpotifyDupes();
 		loadDiscogs();
 		loadAmai();
+		loadVafthrudnir();
 		loadEveryNoise();
 		loadConnections();
 		loadLangStatus();
@@ -3314,6 +3399,100 @@
 										{amaiCoverage.examples_not_analysed.slice(0, 5).map((t) => `${t.artist} — ${t.title}`).join(' · ')}
 									</p>
 								{/if}
+							{/if}
+						</div>
+					{/if}
+				</div>
+			{/if}
+
+			{#if isAdmin}
+				<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
+					<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Vafthrudnir</h3>
+					<p style="font-size:13px;color:var(--td-muted);margin:0 0 14px;">
+						An optional companion that decodes the files in your library and measures
+						them: loudness and dynamic range, tempo, key, timbre, and a fingerprint —
+						no machine learning. It also finds damaged files and duplicates. One
+						address for the whole server.
+					</p>
+					<p style="font-size:12.5px;color:var(--td-muted-2);margin:0 0 14px;">
+						Tapedeck asks your media server where a track's file is and asks
+						Vafthrudnir about that file. Make the token in Vafthrudnir's
+						Settings → Tapedeck. If Vafthrudnir sees the music under another path,
+						add path maps there, one per media server{#if vafServerNames.length}, named
+						{vafServerNames.map((n) => `"${n}"`).join(', ')}{/if}.
+					</p>
+
+					<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+						<input class="input" type="text" bind:value={vafUrl} style="max-width:320px;"
+							placeholder={vafUrlShown ?? 'http://192.168.1.10:8780'}>
+						<input class="input" type="password" bind:value={vafToken} style="max-width:220px;"
+							placeholder={vafHasToken ? '••••••••  (token stored)' : 'Token'}>
+						<button class="btn btn-secondary" on:click={saveVafthrudnir}>Save</button>
+						{#if vafConfigured}
+							<button class="btn btn-secondary" on:click={testVafthrudnir} disabled={vafTesting}>
+								{vafTesting ? 'Testing…' : 'Test'}
+							</button>
+							<button class="btn btn-danger" on:click={clearVafthrudnir}>Clear</button>
+						{/if}
+					</div>
+					{#if vafMsg}
+						<p style="font-size:13px;margin:10px 0 0;color:{vafTestOk === false ? 'var(--td-bad-fg)' : 'var(--td-good-fg)'};">
+							{vafMsg}
+						</p>
+					{/if}
+					<p style="font-size:12.5px;color:var(--td-muted-2);margin:10px 0 0;">
+						{#if vafFromEnv && !vafConfigured}
+							Supplied by TAPEDECK_VAFTHRUDNIR_URL but unusable — the address needs an
+							http:// or https:// scheme.
+						{:else if vafConfigured}
+							Pointing at {vafUrlShown}{vafHasToken ? '' : ' — no token set, so every question will be refused'}.
+							{#if vafFromEnv}Supplied by the environment; saving one here overrides it.{/if}
+						{:else}
+							Not configured. Everything works without it; nothing reads its
+							analysis yet either — this is the connection, not a feature.
+						{/if}
+					</p>
+
+					{#if vafConfigured}
+						<div style="border-top:1px solid var(--td-border);margin-top:18px;padding-top:16px;">
+							<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+								<button class="btn btn-secondary" on:click={measureVafthrudnir} disabled={vafMeasuring}>
+									{vafMeasuring ? 'Measuring…' : 'Measure coverage'}
+								</button>
+								<span style="font-size:12.5px;color:var(--td-muted-2);">
+									Asks about your 100 most-played tracks: the media server for each
+									file, then Vafthrudnir. Takes up to 20 seconds.
+								</span>
+							</div>
+							{#if vafCoverageErr}
+								<p style="font-size:13px;margin:10px 0 0;color:var(--td-bad-fg);">{vafCoverageErr}</p>
+							{/if}
+							{#if vafCoverage}
+								<p style="font-size:13px;color:var(--td-muted);margin:14px 0 6px;">
+									<strong>{pct(vafCoverage.joinable_share_of_listening)}</strong> of your
+									listening came off a media server, so has a file to ask about —
+									{vafCoverage.joinable_tracks.toLocaleString()} of
+									{vafCoverage.distinct_tracks.toLocaleString()} tracks.
+								</p>
+								<p style="font-size:13px;color:var(--td-muted);margin:0 0 6px;">
+									Of the {vafCoverage.asked} most-played it was asked about,
+									<strong>{vafCoverage.analysed}</strong> are analysed
+									({pct(vafCoverage.analysed_share_of_asked)}) —
+									{pct(vafCoverage.analysed_share_of_sampled_listening)} weighted by plays.
+								</p>
+								{#if Object.keys(vafCoverage.not_analysed_by_reason).length}
+									<p style="font-size:12.5px;color:var(--td-muted-2);margin:0 0 6px;">
+										Not analysed, by reason:
+										{Object.entries(vafCoverage.not_analysed_by_reason).map(([r, n]) => `${r.replaceAll('_', ' ')} ${n}`).join(' · ')}
+										{#if vafCoverage.not_analysed_by_reason.no_such_file}— "no such file" usually means a path map is missing in Vafthrudnir.{/if}
+									</p>
+								{/if}
+								<p style="font-size:12.5px;color:var(--td-muted-2);margin:0;">
+									That sample is {pct(vafCoverage.sample_share_of_listening)} of your
+									listening, so it says nothing certain about the tail.
+									{#if vafCoverage.deadline_hit}It stopped early at the time limit.{/if}
+									{#if vafCoverage.error}Some lookups failed: {vafCoverage.error}{/if}
+								</p>
 							{/if}
 						</div>
 					{/if}

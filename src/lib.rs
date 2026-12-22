@@ -63,6 +63,7 @@ mod sources;
 mod spotify;
 mod tickets;
 mod tidal;
+mod vafthrudnir;
 mod web_assets;
 
 // What the cargo-fuzz targets in fuzz/ call. cargo-fuzz builds with
