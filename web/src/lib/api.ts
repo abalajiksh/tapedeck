@@ -3499,6 +3499,9 @@ class TapedeckAPI {
 			throw ApiError.unreachable(e);
 		}
 		if (!res.ok) throw await ApiError.from(res);
+		// Done, with nothing to say: parsing that body as JSON would throw, and
+		// a removal that worked would read as one that failed.
+		if (res.status === 204) return undefined as T;
 		return res.json();
 	}
 

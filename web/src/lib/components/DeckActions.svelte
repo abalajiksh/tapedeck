@@ -30,7 +30,9 @@
 		try {
 			await api.switchListeningProfile(el.value ? Number(el.value) : null);
 			profiles = (await api.listeningProfiles()).profiles;
-			msg = on ? `${on.name} is on` : 'Listening profile off';
+			// Not `on`: that is only worked out once this has run.
+			const now = profiles.find((p) => p.active_since !== null);
+			msg = now ? `${now.name} is on` : 'Listening profile off';
 		} catch (x) {
 			err = why(x, 'Could not switch the profile');
 			el.value = on ? String(on.id) : '';
