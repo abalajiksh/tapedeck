@@ -32,6 +32,39 @@ impl Database {
             fresh.then_some(id)
         }))
     }
+    /// The newest listen of each of these titles from one kind of server, as
+    /// `(title, artist, source_name, source_id)`.
+    ///
+    /// A listen polled from a server carries that server's own id for the track,
+    /// so a playlist of things somebody played there needs no search (#202). One
+    /// pass over the history, not one per track, as `isrc_map` is.
+    pub async fn listens_by_title(
+        &self,
+        user_id: i64,
+        kind: &str,
+        titles: &[String],
+    ) -> Result<Vec<(String, String, String, String)>, sqlx::Error> {
+        if titles.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Folded by the database on both sides: SQLite's LOWER leaves "É" alone
+        // and Rust's does not.
+        let marks = vec!["LOWER(TRIM(?))"; titles.len()].join(",");
+        let sql = format!(
+            "SELECT title, artist, source_name, source_id FROM scrobbles
+              WHERE id IN (SELECT MAX(id) FROM scrobbles
+                            WHERE user_id = ? AND skipped = FALSE AND LOWER(source_name) = ?
+                              AND LOWER(TRIM(title)) IN ({marks})
+                            GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist)))
+                AND skipped = FALSE"
+        );
+        let stmt = crate::sql!(&sql);
+        let mut q = sqlx::query_as(&stmt).bind(user_id).bind(kind.to_lowercase());
+        for t in titles {
+            q = q.bind(t);
+        }
+        q.fetch_all(&self.pool).await
+    }
     /// Forget a mapping, so the next push searches for it again. The pick was
     /// wrong, or the far end has changed what it holds.
     pub async fn forget_playlist_match(
