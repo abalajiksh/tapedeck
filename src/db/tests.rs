@@ -4455,6 +4455,96 @@ async fn delete_user_with_a_used_token() {
     assert!(db.validate_token(&secret).await.unwrap().is_none());
 }
 
+/// #197: `USER_ROWS` against the schema itself. A new table that points at
+/// `users`, or at anything of a user's, fails here until deletion knows it.
+#[tokio::test]
+async fn deleting_a_user_covers_every_table() {
+    use crate::db::users::{USER_LINKS, USER_ROWS};
+    let db = testdb().await;
+    // (table, column, points at, on delete)
+    let keys: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT m.name, f.\"from\", f.\"table\", f.on_delete
+           FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
+          WHERE m.type = 'table'",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert!(keys.iter().any(|(t, ..)| t == "user_sources"), "the schema was read");
+
+    let mut wrong = Vec::new();
+    for (table, column, target, on_delete) in &keys {
+        // The database clears or unlinks these by itself.
+        if on_delete == "CASCADE" || on_delete == "SET NULL" {
+            continue;
+        }
+        if USER_LINKS.iter().any(|(t, c)| t == table && c == column) {
+            continue;
+        }
+        let last = USER_ROWS.iter().rposition(|(t, _)| t == table);
+        if target == "users" {
+            let clause = format!("{column} = ?");
+            if !USER_ROWS.iter().any(|(t, rows)| t == table && *rows == clause) {
+                wrong.push(format!("{table}.{column} names a user and is never cleared"));
+            }
+        } else if table != target {
+            let Some(first) = USER_ROWS.iter().position(|(t, _)| t == target) else { continue };
+            match last {
+                None => wrong.push(format!("{table}.{column} points at {target}, never cleared")),
+                Some(last) if last > first => {
+                    wrong.push(format!("{table} clears after {target}, which it points at"))
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The report in #197: somebody with a media server, a sitting and a patch.
+#[tokio::test]
+async fn delete_user_with_a_source_and_a_sitting() {
+    let db = testdb().await;
+    let host = db.create_user("kit", None, "x", "user").await.unwrap();
+    let friend = db.create_user("lou", None, "x", "user").await.unwrap();
+    for sql in [
+        "INSERT INTO user_sources (id, user_id, kind) VALUES (1, ?, 'plex')",
+        "INSERT INTO library_ratings (user_id, source_id, source_kind, kind, remote_id, entity_key,
+             scale_max, fetched_at) VALUES (?, 1, 'plex', 'track', '7', 'k', 10, 0)",
+        "INSERT INTO pushed_playlists (user_id, source_id, name_key, remote_id, pushed_at)
+             VALUES (?, 1, 'n', '9', 0)",
+        "INSERT INTO spools (id, uuid, host_user_id, started_at) VALUES (1, 's', ?, 0)",
+    ] {
+        sqlx::query(sql).bind(host).execute(&db.pool).await.unwrap();
+    }
+    for sql in [
+        "INSERT INTO spool_members (spool_id, user_id, state) VALUES (1, ?, 'joined')",
+        "INSERT INTO spool_captures (spool_id, user_id, from_user_id, title, artist, played_at)
+             VALUES (1, ?1, ?2, 't', 'a', 0)",
+        "INSERT INTO patches (uuid, follower_user_id, target_user_id, created_at, updated_at)
+             VALUES ('p', ?1, ?2, 0, 0)",
+        "INSERT INTO recommendations (user_id, from_user_id, kind, artist, origin, created_at)
+             VALUES (?1, ?2, 'artist', 'Burial', 'kit', 0)",
+    ] {
+        let q = sqlx::query(sql).bind(friend);
+        let q = if sql.contains("?2") { q.bind(host) } else { q };
+        q.execute(&db.pool).await.unwrap();
+    }
+
+    assert!(db.delete_user(host).await.expect("delete a user with a source and a sitting"));
+    assert!(db.list_users().await.unwrap().iter().any(|u| u.id == friend), "the friend stays");
+    let (left,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM spool_captures").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(left, 0);
+    let dub: (String, Option<i64>) =
+        sqlx::query_as("SELECT origin, from_user_id FROM recommendations WHERE user_id = ?")
+            .bind(friend)
+            .fetch_one(&db.pool)
+            .await
+            .expect("a dub stays with whoever was given it");
+    assert_eq!(dub, ("kit".to_string(), None));
+}
+
 #[tokio::test]
 async fn interrupted_import_is_marked_on_startup() {
     let db = testdb().await;
