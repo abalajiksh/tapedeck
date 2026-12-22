@@ -249,7 +249,12 @@ impl Row {
         })
     }
     pub fn int(&self, names: &[&str]) -> Option<i64> {
-        self.get(names)?.parse::<f64>().ok().map(|f| f as i64)
+        // Every number in these files is a length or a place in a song, in
+        // milliseconds. One past a thousand years is a damaged cell, and it
+        // would overflow the first sum it met.
+        const DAMAGED: f64 = 3.2e13;
+        let n = self.get(names)?.parse::<f64>().ok()?;
+        (n.abs() < DAMAGED).then_some(n as i64)
     }
 }
 

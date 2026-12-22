@@ -417,7 +417,7 @@ fn offset_secs(abbr: &str) -> Option<i64> {
             let digits = rest.trim_start_matches(['+', '-', '−']);
             let (h, m) = digits.split_once(':').unwrap_or((digits, "0"));
             let hours = h.parse::<f64>().ok()? + m.parse::<f64>().ok()? / 60.0;
-            (hours <= 14.0).then_some(sign * hours)?
+            (0.0..=14.0).contains(&hours).then_some(sign * hours)?
         }
     };
     Some((hours * 3600.0) as i64)

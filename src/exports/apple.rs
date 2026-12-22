@@ -372,6 +372,20 @@ Provided Audio Sample Rate,Provided Audio Channel,Provided Bit Rate,Device OS Na
         read(files).unwrap().plays
     }
 
+    // Found by the `service_export` fuzz target: the numbers were taken as they
+    // came, and two of them added up past what an integer holds.
+    #[test]
+    fn a_damaged_number_costs_the_cell_and_never_the_import() {
+        let found = read(&[activity(
+            "PLAY_END,Flowers,Endless Summer Vacation,,,,AUDIO,2025-06-29T13:22:36.321Z,2025-06-29T13:25:56.932Z,200611,200800,1E64854,200611,alac,24,44100,stereo,0,Windows,\n\
+             PLAY_END,Flowers,Endless Summer Vacation,,,,AUDIO,2025-06-29T14:22:36.321Z,2025-06-29T14:25:56.932Z,1e300,-1e300,NaN,,alac,24,44100,stereo,0,Windows,\n",
+        )])
+        .unwrap();
+        assert_eq!(found.plays.len(), 2);
+        assert_eq!(found.plays[0].heard_ms, Some(200611));
+        assert_eq!(found.plays[1].heard_ms, Some(0));
+    }
+
     #[test]
     fn a_play_is_its_end_event_and_keeps_the_format_apple_delivered() {
         let f = activity(
