@@ -295,7 +295,7 @@ fn escape_link_dest(s: &str) -> String {
     }
 }
 
-fn escape_html(s: &str) -> String {
+pub(crate) fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
@@ -341,6 +341,23 @@ pub fn render(src: &str, resolved: &HashMap<(RefKind, String), Resolved>) -> Str
         .add_tags(&["figure", "figcaption"])
         .link_rel(Some("noopener nofollow"))
         .clean(&unsafe_html)
+        .to_string()
+}
+
+/// [`render`]'s output for somebody reading outside the app: none of the app's
+/// classes, and links into it either made whole with `base` or, for a reader who
+/// could not open them, taken off the words.
+pub fn for_feed(html: &str, base: Option<&str>) -> String {
+    use ammonia::UrlRelative;
+    let relative = match base.and_then(|b| b.parse().ok()) {
+        Some(b) => UrlRelative::RewriteWithBase(b),
+        None => UrlRelative::Deny,
+    };
+    ammonia::Builder::default()
+        .add_tags(&["figure", "figcaption"])
+        .url_relative(relative)
+        .link_rel(Some("noopener nofollow"))
+        .clean(html)
         .to_string()
 }
 
@@ -758,5 +775,16 @@ mod tests {
             export_markdown("Heard on the [[gear:Bifrost 2]].", &map),
             "Heard on the [[Schiit Bifrost 2]]."
         );
+    }
+
+    #[test]
+    fn a_feed_gets_no_link_it_cannot_open() {
+        let html = r#"<p class="n">See <a class="ref" href="/notes?entity=4">Xtal</a>, <a href="https://x.example/">there</a><script>x()</script></p>"#;
+        let public = for_feed(html, None);
+        assert!(!public.contains("/notes?entity") && public.contains("Xtal"), "{public}");
+        assert!(public.contains("https://x.example/") && !public.contains("script"), "{public}");
+        assert!(!public.contains("class="), "{public}");
+        let own = for_feed(html, Some("https://t.example"));
+        assert!(own.contains("https://t.example/notes?entity=4"), "{own}");
     }
 }

@@ -31,7 +31,8 @@ struct Assets;
 /// username has to come back as the module's own JSON 404 — which is the same
 /// answer an unpublished deck gets, deliberately — rather than as 200 and an
 /// HTML shell that the fetch on that page would try to parse.
-const API_PREFIXES: [&str; 6] = ["api/", "1/", "admin/", "oauth/", ".well-known/", "public/"];
+const API_PREFIXES: [&str; 7] =
+    ["api/", "1/", "admin/", "oauth/", ".well-known/", "public/", "feeds/"];
 /// `mcp` is exact, not a prefix — `/mcp` is the endpoint and there is nothing
 /// beneath it.
 const API_EXACT: [&str; 4] = ["health", "log-level", "metrics", "mcp"];
@@ -92,6 +93,20 @@ pub(crate) fn serve_index() -> Response {
         )
             .into_response(),
         None => (StatusCode::NOT_FOUND, "Frontend not built — run ./build-web.sh").into_response(),
+    }
+}
+
+/// The shell with something of the page's own in its head, for a reader that
+/// never runs the script: a feed reader looking for a feed.
+pub(crate) fn serve_index_with(head: &str) -> Response {
+    match Assets::get("index.html") {
+        Some(index) if !head.is_empty() => {
+            let page = String::from_utf8_lossy(&index.data);
+            let page = page.replacen("</head>", &format!("{head}</head>"), 1);
+            (StatusCode::OK, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], page)
+                .into_response()
+        }
+        _ => serve_index(),
     }
 }
 

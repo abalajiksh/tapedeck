@@ -417,7 +417,7 @@ pub struct NoteCtx {
     pub track: Option<String>,
 }
 
-async fn note_context(db: &Database, user_id: i64, note: &NoteRow) -> NoteCtx {
+pub(super) async fn note_context(db: &Database, user_id: i64, note: &NoteRow) -> NoteCtx {
     // A pin is about a line of a track, so that track is what its own prose is
     // read against — which is what makes "and line 11 sets it up" work inside a
     // footnote without naming the track a second time.
@@ -636,7 +636,7 @@ async fn pin_footnotes(
 /// The same string names the note in a listing, titles its exported file and is
 /// what a wikilink in another exported note points at — so it is computed once,
 /// here, rather than three times in three shapes.
-fn entity_title(e: &EntityRow) -> String {
+pub(super) fn entity_title(e: &EntityRow) -> String {
     if e.artist_name.trim().is_empty() {
         e.name.clone()
     } else {
@@ -1945,7 +1945,7 @@ fn yaml(key: &str, value: &str) -> String {
 /// ISO key: turning it into a date range here would be a second implementation
 /// of `reports::period_of`'s label, free to disagree with the one the Reports
 /// page shows above the very note being exported.
-fn period_title(period_key: &str) -> String {
+pub(super) fn period_title(period_key: &str) -> String {
     let (unit, key) = period_key.split_once(':').unwrap_or(("", period_key));
     match unit {
         "month" => match key.split_once('-') {

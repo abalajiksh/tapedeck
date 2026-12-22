@@ -33,6 +33,7 @@
 	import FixIds from '#lib/components/FixIds.svelte';
 	import GroupPager from '#lib/components/GroupPager.svelte';
 	import SanitiseSection from '#lib/components/SanitiseSection.svelte';
+	import FeedsPanel from '#lib/components/FeedsPanel.svelte';
 
 	const uiVersion = __UI_VERSION__;
 	let backendVersion = '…';
@@ -2494,9 +2495,9 @@
 			<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
 				<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Public now-playing</h3>
 				<p style="font-size:13px;color:var(--td-muted);margin:0 0 6px;max-width:64ch;">
-					Everything else in Tapedeck is yours alone — every page, every API route, every
-					number. This is the one address that answers without a password, so that a widget
-					on your own website can show what is on the deck right now.
+					Apart from what you turn on in this section, everything in Tapedeck is yours alone:
+					every page, every API route, every number. This address answers without a password, so
+					that a widget on your own website can show what is on the deck right now.
 				</p>
 				<p style="font-size:12.5px;color:var(--td-muted-3);margin:0 0 18px;max-width:64ch;">
 					It publishes <strong>one track</strong> and never your history. There is no route
@@ -2587,6 +2588,8 @@
 					</div>
 				{/if}
 			</div>
+
+			<FeedsPanel />
 
 			<!--
 				A second panel, not a field of the one above. The two answer

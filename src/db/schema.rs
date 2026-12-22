@@ -224,6 +224,14 @@ impl Database {
                 -- album are the whole of the base payload; everything richer
                 -- than that is opted into one field at a time.
                 public_np_fields TEXT,
+                -- Which feeds are published, comma separated, of
+                -- `db::feeds::STREAMS`. NULL: none, which is every account
+                -- until its owner says otherwise.
+                feed_streams TEXT,
+                -- SHA-256 of the private feed address's token.
+                feed_token_hash TEXT,
+                feed_token_created_at INTEGER,
+                feed_include_private INTEGER NOT NULL DEFAULT 0,
                 -- Whether this account answers to the rest of the fediverse at
                 -- all: an actor document, a WebFinger record, an inbox that
                 -- takes deliveries.

@@ -17486,3 +17486,51 @@ async fn the_artist_map_pass_places_artists_and_finds_their_neighbours() {
         links.len()
     );
 }
+
+/// A feed is off until its owner turns it on, and then holds only what they
+/// marked public (#188).
+#[tokio::test]
+async fn a_feed_carries_only_what_its_owner_published() {
+    let db = testdb().await;
+    let ann = db.create_user("Ann", None, "x", "user").await.unwrap();
+    let bob = db.create_user("bob", None, "x", "user").await.unwrap();
+    let record = db.upsert_entity("release", "SAW 85-92", "Aphex Twin", None).await.unwrap();
+    let artist = db.upsert_entity("artist", "Aphex Twin", "", None).await.unwrap();
+    let track = db.upsert_entity("recording", "Xtal", "Aphex Twin", None).await.unwrap();
+    for (uid, target, body, seen) in [
+        (ann, NoteTarget::Entity(record), "out loud", "public"),
+        (ann, NoteTarget::Entity(track), "for friends", "patched"),
+        (ann, NoteTarget::Entity(artist), "about them", "public"),
+        (ann, NoteTarget::Period("month:2026-11".into()), "secret", "private"),
+        (bob, NoteTarget::Entity(record), "somebody else", "public"),
+    ] {
+        db.upsert_note(uid, &target, body, seen).await.unwrap();
+    }
+    assert!(db.public_feed_owner("ann").await.unwrap().is_none(), "nothing is on yet");
+    db.set_feed_settings(ann, &["reviews", "shelf"], false).await.unwrap();
+    let owner = db.public_feed_owner("ann").await.unwrap().unwrap();
+    assert_eq!((owner.user_id, owner.streams()), (ann, vec!["reviews", "shelf"]));
+
+    let count = |rows: Vec<crate::db::feeds::FeedNote>| rows.len();
+    assert_eq!(count(db.feed_notes(ann, false, false, 30).await.unwrap()), 2);
+    assert_eq!(count(db.feed_notes(ann, true, false, 30).await.unwrap()), 4);
+    let reviews = db.feed_notes(ann, false, true, 30).await.unwrap();
+    assert_eq!(reviews.len(), 1, "a note about an artist is not a review");
+    assert_eq!((reviews[0].kind.as_deref(), reviews[0].rating), (Some("release"), None));
+    assert_eq!(db.feed_counts(ann).await.unwrap(), [2, 1, 0]);
+
+    // The private address: one at a time, and gone when it is taken away.
+    db.set_feed_token(ann, Some("first")).await.unwrap();
+    db.set_feed_token(ann, Some("second")).await.unwrap();
+    assert!(db.private_feed_owner("first").await.unwrap().is_none());
+    assert_eq!(db.private_feed_owner("second").await.unwrap().unwrap().user_id, ann);
+    sqlx::query("UPDATE users SET disabled = 1 WHERE id = ?")
+        .bind(ann)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(db.private_feed_owner("second").await.unwrap().is_none());
+    assert!(db.public_feed_owner("ann").await.unwrap().is_none());
+    db.set_feed_token(ann, None).await.unwrap();
+    assert!(db.feed_settings(ann).await.unwrap().token_created_at.is_none());
+}

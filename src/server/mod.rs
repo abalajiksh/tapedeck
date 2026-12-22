@@ -14,6 +14,7 @@ pub mod everynoise;
 mod export;
 mod exports;
 mod feedback;
+mod feeds;
 pub mod forwarded;
 pub mod import;
 pub mod ingest;
@@ -151,6 +152,8 @@ pub struct AppState {
     pub login_limiter: Arc<ratelimit::RateLimiter>,
     /// Anonymous OAuth client registrations per address (`oauth::register`).
     pub oauth_register_limiter: Arc<ratelimit::RateLimiter>,
+    /// Asks for a feed, by address. Every one counts, not only failures.
+    pub feed_limiter: Arc<ratelimit::RateLimiter>,
     /// Max rows an in-memory analytics pass will load (scaled to host RAM).
     pub analytics_row_cap: i64,
     /// Which forwarded headers to believe: none unless `trust_proxy` is on,
@@ -243,6 +246,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         mcp::Api::openapi(),
         oauth::Api::openapi(),
         physical::Api::openapi(),
+        feeds::Api::openapi(),
         radio::Api::openapi(),
         radio_world::Api::openapi(),
         patch::Api::openapi(),
@@ -291,6 +295,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(matching::create_matching_router())
         .merge(sessions::create_sessions_router())
         .merge(physical::create_physical_router())
+        .merge(feeds::create_feeds_router())
         .merge(radio::create_radio_router())
         .merge(radio_world::create_radio_world_router())
         .merge(rediscovery::create_rediscovery_router())

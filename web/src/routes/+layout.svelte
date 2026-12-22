@@ -24,7 +24,7 @@
 	// `/authorize` is public *to the layout gate only* — the OAuth consent page
 	// gates itself. Letting the gate hard-redirect would throw away the query
 	// string the whole authorization request lives in.
-	const isPublic = path === '/login' || path === '/setup' || path === '/authorize';
+	const isPublic = path === '/login' || path === '/setup' || path === '/authorize' || path.startsWith('/u/');
 	if (isPublic) state = 'public';
 
 	// Pages that share one sidebar entry. Each keeps its own URL; the group

@@ -1,0 +1,45 @@
+{{/*
+  Tapedeck — your published notes and records, built into the page.
+
+  Drop this file in your site as layouts/shortcodes/tapedeck-journal.html:
+
+      {{< tapedeck-journal src="https://tapedeck.example.com/u/you/feeds/journal.json" >}}
+
+  Parameters
+    src    required. A JSON feed address from Settings → Sharing → Feeds.
+    count  optional, how many entries. Default 5, at most 100.
+    full   optional "true" — the whole note rather than its opening.
+
+  Read when the site is built, so it is as fresh as your last build. A server
+  that is down leaves a warning in the build and nothing on the page.
+  Needs Hugo 0.141 or later.
+*/}}
+{{- $src := .Get "src" -}}
+{{- if not $src -}}
+  {{- errorf "tapedeck-journal: `src` is required (%s)" .Position -}}
+{{- end -}}
+{{- $count := int (default 5 (.Get "count")) -}}
+{{- $full := eq (.Get "full") "true" -}}
+{{- $feed := dict -}}
+{{- with try (resources.GetRemote (printf "%s?limit=%d" $src $count)) -}}
+  {{- with .Err -}}
+    {{- warnf "tapedeck-journal: %s" . -}}
+  {{- else with .Value -}}
+    {{- $feed = .Content | transform.Unmarshal (dict "format" "json") -}}
+  {{- else -}}
+    {{- warnf "tapedeck-journal: nothing at %s" $src -}}
+  {{- end -}}
+{{- end -}}
+{{- with $feed.items -}}
+<ol class="tapedeck-journal">
+  {{- range . }}
+  <li>
+    {{- with .image }}<img src="{{ . }}" alt="" loading="lazy" width="96">{{ end }}
+    <h3>{{ .title }}</h3>
+    <time datetime="{{ .date_published }}">{{ (time.AsTime .date_published).Format "2 January 2006" }}</time>
+    {{- with ._tapedeck.rating }} <span>{{ . }}/5</span>{{ end }}
+    {{ if $full }}{{ .content_html | safeHTML }}{{ else }}<p>{{ .summary }}</p>{{ end }}
+  </li>
+  {{- end }}
+</ol>
+{{- end -}}

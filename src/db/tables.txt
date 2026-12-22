@@ -196,6 +196,10 @@ main users
   disabled int
   display_name text
   federation_enabled int
+  feed_include_private int
+  feed_streams text
+  feed_token_created_at int
+  feed_token_hash text
   forward_spool_listens int
   id int
   password_hash text

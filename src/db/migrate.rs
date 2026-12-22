@@ -183,6 +183,21 @@ impl Database {
             warn!("Could not rescale Jellyfin/Emby bitrates: {}", e);
         }
 
+        // Feeds (v0.141.0, #188). Nobody publishes one by upgrading.
+        for (column, kind) in [
+            ("feed_streams", "TEXT"),
+            ("feed_token_hash", "TEXT"),
+            ("feed_token_created_at", "BIGINT"),
+            ("feed_include_private", "BIGINT NOT NULL DEFAULT 0"),
+        ] {
+            if !has_column(&self.pool, "users", column).await? {
+                info!("⚙️ Migrating: users.{column}...");
+                sqlx::query(&format!("ALTER TABLE users ADD COLUMN {column} {kind}"))
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+
         // v0.137.0: web stations on the Radio page. Three plain columns, and
         // the band's CHECK gains `web`. The constraint is the one `init()`
         // names implicitly, `<table>_<column>_check`; it is replaced only
@@ -1275,6 +1290,22 @@ impl Database {
             let _ = sqlx::query("ALTER TABLE users ADD COLUMN public_np_fields TEXT")
                 .execute(&self.pool)
                 .await;
+        }
+
+        // Feeds (v0.141.0, #188). Nobody publishes one by upgrading.
+        for (column, kind) in [
+            ("feed_streams", "TEXT"),
+            ("feed_token_hash", "TEXT"),
+            ("feed_token_created_at", "INTEGER"),
+            ("feed_include_private", "INTEGER NOT NULL DEFAULT 0"),
+        ] {
+            if !has_column(&self.pool, "users", column).await {
+                info!("⚙️ Migrating: users.{column}...");
+                let add = format!("ALTER TABLE users ADD COLUMN {column} {kind}");
+                if let Err(e) = sqlx::query(&add).execute(&self.pool).await {
+                    warn!("Could not add users.{column}: {e}");
+                }
+            }
         }
 
         if !has_column(&self.pool, "users", "forward_spool_listens").await {

@@ -313,20 +313,10 @@ async fn resolve_artwork(
         return np.artwork_url.clone();
     }
     let album = np.album.as_deref()?;
-    let found = match state.db.album_artwork(user_id, &np.artist, album).await {
-        Ok(Some((url, caa_id, _))) => url
-            .filter(|u| !u.is_empty())
-            // The Cover Art Archive URL is free when enrichment already left an
-            // id: it is built rather than fetched. `-1` is the tombstone for
-            // "asked, nobody has one", which is why this is `> 0` and not
-            // `is_some`.
-            .or_else(|| {
-                caa_id
-                    .filter(|id| *id > 0)
-                    .map(|id| format!("https://coverartarchive.org/x/{id}.jpg"))
-            }),
-        _ => None,
-    };
+    // The Cover Art Archive address is free when enrichment already left its
+    // ids: it is built rather than fetched.
+    let row = state.db.album_artwork(user_id, &np.artist, album).await.ok().flatten();
+    let found = crate::enrich::stored_cover(row);
     state.now_playing.set_artwork(user_id, &np.title, &np.artist, found.clone());
     found
 }

@@ -1161,6 +1161,13 @@ export interface PublishSwitch {
 	path: string;
 }
 
+export interface FeedSettings {
+	streams: { name: string; published: boolean; entries: number }[];
+	public_url: string;
+	private_since: number | null;
+	include_private: boolean;
+}
+
 /** An artist seen across the decks you've patched into. */
 export interface PatchArtist {
 	name: string;
@@ -4438,6 +4445,22 @@ class TapedeckAPI {
 	// has no business deciding that its owner's listening is public.
 	async getPublicNowPlaying(): Promise<PublishSwitch> {
 		return this.get('/api/v1/profile/public-now-playing');
+	}
+
+	async getFeeds(): Promise<FeedSettings> {
+		return this.get('/api/v1/profile/feeds');
+	}
+
+	async setFeeds(body: { streams: string[]; include_private: boolean }): Promise<FeedSettings> {
+		return this.request('PUT', '/api/v1/profile/feeds', body);
+	}
+
+	async makePrivateFeed(): Promise<{ url: string }> {
+		return this.request('POST', '/api/v1/profile/feeds/private');
+	}
+
+	async removePrivateFeed(): Promise<void> {
+		return this.request('DELETE', '/api/v1/profile/feeds/private');
 	}
 
 	async setPublicNowPlaying(body: {

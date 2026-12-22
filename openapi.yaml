@@ -14681,6 +14681,256 @@ paths:
       - apiToken:
         - write
       - sessionCookie: []
+  /u/{username}/feeds/{file}:
+    get:
+      tags:
+      - Feeds
+      summary: A published feed.
+      description: |-
+        **Unauthenticated.** `journal` is everything its owner publishes; `notes`,
+        `reviews` (notes about an album or a track) and `shelf` are one kind each.
+        Only notes marked public appear. RSS 2.0, Atom 1.0 and JSON Feed 1.1 carry
+        the same entries, the last changed first, with ids that never change.
+
+        Sends an `ETag` and `Last-Modified`, and answers 304 to a reader that is up
+        to date. A name that does not exist, one that publishes nothing and a feed
+        that is off are all the same 404.
+      operationId: public_feed
+      parameters:
+      - name: username
+        in: path
+        required: true
+        schema:
+          type: string
+          example: alex
+      - name: file
+        in: path
+        description: The feed and its format, e.g. `journal.atom`.
+        required: true
+        schema:
+          type: string
+          pattern: ^(journal|notes|reviews|shelf)\.(rss|atom|json)$
+        example: journal.atom
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+          default: 30
+          example: 50
+          maximum: 100
+          minimum: 1
+      responses:
+        '200':
+          description: The feed, in the format its name ends in.
+          content:
+            application/rss+xml:
+              schema:
+                type: string
+                example: text
+            application/atom+xml:
+              schema:
+                type: string
+                example: text
+            application/feed+json:
+              schema: {}
+        '304':
+          description: Unchanged.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: No such feed, or it is not published. Identical answers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many requests; `Retry-After` says when.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /feeds/private/{token}/{file}:
+    get:
+      tags:
+      - Feeds
+      summary: Your own feed, by its private address.
+      description: |-
+        **No credential but the address itself.** Holds every kind of entry
+        whatever is published, and private notes only when that is switched on.
+        Making a new address, or removing it, ends the old one at once.
+      operationId: private_feed
+      parameters:
+      - name: token
+        in: path
+        description: From `POST /api/v1/profile/feeds/private`.
+        required: true
+        schema:
+          type: string
+          example: td_8c1f0e6b2a9d4e7f3a5b
+      - name: file
+        in: path
+        description: The feed and its format, e.g. `journal.atom`.
+        required: true
+        schema:
+          type: string
+          pattern: ^(journal|notes|reviews|shelf)\.(rss|atom|json)$
+        example: journal.atom
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+          default: 30
+          example: 50
+          maximum: 100
+          minimum: 1
+      responses:
+        '200':
+          description: The feed, in the format its name ends in.
+          content:
+            application/rss+xml:
+              schema:
+                type: string
+                example: text
+            application/atom+xml:
+              schema:
+                type: string
+                example: text
+            application/feed+json:
+              schema: {}
+        '304':
+          description: Unchanged.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: No such address, or no longer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many requests; `Retry-After` says when.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /u/{username}:
+    get:
+      tags:
+      - Feeds
+      summary: 'A person''s page: the feeds they publish.'
+      description: |-
+        **Unauthenticated.** The app's own shell, with a `<link rel="alternate">` in
+        its head for each published feed, so a feed reader given this address finds
+        them. A name nobody has gets the same page as one that publishes nothing.
+      operationId: feeds_page
+      parameters:
+      - name: username
+        in: path
+        required: true
+        schema:
+          type: string
+          example: alex
+      responses:
+        '200':
+          description: OK.
+          content:
+            text/html:
+              schema:
+                type: string
+                example: text
+        '400':
+          $ref: '#/components/responses/BadRequest'
+      security: []
+  /api/v1/profile/feeds:
+    get:
+      tags:
+      - Feeds
+      summary: Which of your feeds are published.
+      description: |-
+        **Session-only.** What is public is not a scrobble client's to read or
+        decide.
+      operationId: get_feeds
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedSettings'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      security:
+      - sessionCookie: []
+    put:
+      tags:
+      - Feeds
+      summary: Choose which of your feeds are published.
+      description: |-
+        **Session-only.** Both fields are required: a body that misspelled one must
+        not be read as an answer.
+      operationId: put_feeds
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FeedChange'
+        required: true
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+  /api/v1/profile/feeds/private:
+    post:
+      tags:
+      - Feeds
+      summary: Make a private address for your feeds.
+      description: |-
+        **Session-only.** Shown once; only a hash of it is kept. An earlier address
+        stops working at once.
+      operationId: make_private_feed
+      responses:
+        '201':
+          description: Made.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrivateFeed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      security:
+      - sessionCookie: []
+    delete:
+      tags:
+      - Feeds
+      summary: Remove your private feed address.
+      description: '**Session-only.** It stops answering at once.'
+      operationId: remove_private_feed
+      responses:
+        '204':
+          description: Removed, or there was none.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      security:
+      - sessionCookie: []
   /api/v1/radio/stations:
     get:
       tags:
@@ -15466,6 +15716,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '502':
           description: The directory could not be asked.
           content:
@@ -15498,6 +15750,8 @@ paths:
                 $ref: '#/components/schemas/CountryList'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '502':
           description: The directory could not be asked.
           content:
@@ -24286,6 +24540,73 @@ components:
             Once set, the username is load-bearing for other servers and cannot be
             renamed.
           example: 1765520716
+    FeedChange:
+      type: object
+      required:
+      - streams
+      - include_private
+      properties:
+        streams:
+          type: array
+          items:
+            type: string
+            example: notes
+          description: |-
+            Every feed to publish, of `notes`, `reviews` and `shelf`; the others are
+            off. Unknown names are refused.
+          example:
+          - notes
+        include_private:
+          type: boolean
+          description: Whether private notes are in the private feed.
+          example: true
+    FeedSettings:
+      type: object
+      required:
+      - streams
+      - public_url
+      - include_private
+      properties:
+        streams:
+          type: array
+          items:
+            $ref: '#/components/schemas/FeedStream'
+        public_url:
+          type: string
+          description: |-
+            Where the feeds are, e.g. `https://tapedeck.example/u/ashwin/feeds/`.
+            Add `journal.atom` and the like.
+          example: https://tapedeck.example/u/ashwin/feeds/
+        private_since:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When the private address was made. It is shown once, then.
+          example: 1765520716
+        include_private:
+          type: boolean
+          description: Whether private notes are in the private feed.
+          example: true
+    FeedStream:
+      type: object
+      required:
+      - name
+      - published
+      - entries
+      properties:
+        name:
+          type: string
+          description: '`notes`, `reviews` or `shelf`.'
+          example: Desk setup
+        published:
+          type: boolean
+          example: true
+        entries:
+          type: integer
+          format: int64
+          description: How many entries publishing it makes public today.
+          example: 12
     FetchLyricsRequest:
       type: object
       required:
@@ -33999,6 +34320,15 @@ components:
           body_md:
             type: string
             example: Played this one on the new amp — warmer than I remembered.
+    PrivateFeed:
+      type: object
+      required:
+      - url
+      properties:
+        url:
+          type: string
+          description: The whole address up to the feed's name. Only this answer has it.
+          example: https://example.org/
     Profile:
       type: object
       description: Your own account, as the profile screen shows it.
@@ -44589,7 +44919,9 @@ tags:
 - name: Shelf
   description: Records, tapes and discs — a shelf you catalogue and sides you play.
 - name: Radio
-  description: Stations, presets and the tuner that logs what they play. German public radio, via RadioDNS.
+  description: 'Stations, presets and the tuner that logs what they play: German public radio through RadioDNS, any station with a stream, and your own FM or DAB+ receiver.'
+- name: Feeds
+  description: RSS, Atom and JSON feeds of the notes and records you choose to publish, and a private address for your own reader. All off until switched on.
 - name: Genre map
   description: Every Noise at Once — coverage, colour, trajectory, neighbours.
 - name: Rediscovery

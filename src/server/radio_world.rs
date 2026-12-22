@@ -77,6 +77,7 @@ const OFF: &str = "Searching the station directory is switched off on this insta
         (status = 200, description = "OK.", body = DirectoryPage),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
         (status = 502, description = "The directory could not be asked.", body = ErrorResponse),
         (status = 503, description = "Switched off by the admin (`radio.directory`).", body = ErrorResponse),
     )
@@ -147,6 +148,7 @@ pub struct CountryList {
     responses(
         (status = 200, description = "OK.", body = CountryList),
         (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
         (status = 502, description = "The directory could not be asked.", body = ErrorResponse),
         (status = 503, description = "Switched off by the admin (`radio.directory`).", body = ErrorResponse),
     )

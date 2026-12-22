@@ -22,6 +22,7 @@ mod engine;
 mod enrich;
 mod everynoise;
 mod exports;
+mod feeds;
 mod formats;
 mod graphs;
 mod heartbeat;

@@ -4023,6 +4023,7 @@ mod connections;
 mod crate_shelf;
 mod credits;
 mod facets;
+pub mod feeds;
 pub use credits::{credit_extends, same_spelling, tracks_matched};
 pub use facets::{
     ClassicalStatRow, DatedArtist, FacetListen, FacetOverride, InsightFilter, InsightRow,
