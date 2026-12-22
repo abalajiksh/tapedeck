@@ -97,6 +97,28 @@ pub fn spotify_export(data: &[u8]) {
     }
 }
 
+/// A service's own export (Apple Music, Google Takeout): the files of the
+/// archive, cut at NUL bytes, whichever of the two they turn out to be.
+pub fn service_export(data: &[u8]) {
+    let files: Vec<crate::exports::File> = data
+        .split(|&b| b == 0)
+        .map(|f| crate::exports::File {
+            name: "file".into(),
+            text: String::from_utf8_lossy(f).into_owned(),
+        })
+        .collect();
+    let zones = [None, Some(chrono_tz::Europe::Berlin)];
+    for zone in zones {
+        let Some(found) = crate::exports::read(&files, zone) else { return };
+        for p in &found.plays {
+            // Every play belongs to a group somebody can tick, and makes a
+            // listen.
+            assert!(found.groups.iter().any(|g| g.id == p.group), "{} has no group", p.group);
+            let _ = p.listen(p.artist.as_deref().unwrap_or("Somebody"));
+        }
+    }
+}
+
 /// A liner note: shortcodes, the Markdown render, the export, the excerpt.
 ///
 /// Every shortcode is resolved to a label and href built from the note's own

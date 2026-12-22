@@ -54,6 +54,12 @@ const EXEMPT: &[(&str, &str)] = &[
          spelling, skips included (their credits were moved too); reads what \
          was sent, counts nothing",
     ),
+    // ── A service's own export (db::unnamed, #187) ──
+    (
+        "held_keys",
+        "the preview's \"already here\": a skip imported before is held as much \
+         as a listen; compares keys, counts nothing stored",
+    ),
     // ── Setting IDs by hand (db::reviews): an ID is a fact about the
     // recording, so a skip of the track gets it too; nothing is counted ──
     (

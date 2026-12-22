@@ -21,6 +21,7 @@ mod dvinyl;
 mod engine;
 mod enrich;
 mod everynoise;
+mod exports;
 mod formats;
 mod graphs;
 mod heartbeat;

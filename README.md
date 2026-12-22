@@ -17,7 +17,7 @@ One binary, your data, DSD is first-class.
 - **Collects listens from anywhere.** It has a ListenBrainz-compatible API
   (Pano Scrobbler, fooyin, browsers, scripts), it polls Plex, Navidrome,
   Jellyfin, Emby and Roon, and it imports Rockbox logs and exports from
-  ListenBrainz, Last.fm and Spotify.
+  ListenBrainz, Last.fm, Spotify, Apple Music and YouTube Music (Google Takeout).
 - **Forwards them.** It scrobbles on to Last.fm, Libre.fm and ListenBrainz,
   using the accounts each user connected.
 - **Knows your gear.** It tracks signal chains, an audio quality score per

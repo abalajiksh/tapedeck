@@ -101,6 +101,7 @@ pub(crate) const USER_ROWS: &[(&str, &str)] = &[
     ("signal_chains", "user_id = ?"),
     ("equipment", "user_id = ?"),
     ("import_jobs", "user_id = ?"),
+    ("import_unnamed", "user_id = ?"),
     ("web_sessions", "user_id = ?"),
     ("user_connections", "user_id = ?"),
     ("artist_pictures", "user_id = ?"),

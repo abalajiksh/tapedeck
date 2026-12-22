@@ -1138,6 +1138,30 @@ impl Database {
         )
         .await?;
 
+        // Songs out of an export that never says who made them (Apple's, #187).
+        // `scrobbles.artist` cannot be empty, so their plays wait here, whole
+        // (`exports::Heard`, JSON), until MusicBrainz or a person names the
+        // artist. Dismissed ones stay, so the next import leaves them alone.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS import_unnamed (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                source TEXT NOT NULL,
+                title_key TEXT NOT NULL,
+                album_key TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL,
+                album TEXT,
+                duration_secs INTEGER,
+                plays TEXT NOT NULL,
+                candidates TEXT NOT NULL DEFAULT '[]',
+                asked_at INTEGER,
+                dismissed BOOLEAN NOT NULL DEFAULT FALSE,
+                created_at INTEGER NOT NULL,
+                UNIQUE (user_id, source, title_key, album_key)
+            )",
+        )
+        .await?;
+
         // Artists as entities rather than bare strings on a listen. Needed for
         // anywhere an artist has properties of its own — an image today, MBIDs
         // and liner notes later. Global, not per-user: "Aphex Twin" is the same

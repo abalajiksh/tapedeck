@@ -12,6 +12,7 @@ mod deck;
 mod delete_last;
 pub mod everynoise;
 mod export;
+mod exports;
 mod feedback;
 pub mod forwarded;
 pub mod import;
@@ -234,6 +235,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         sources::Api::openapi(),
         connections::Api::openapi(),
         import::Api::openapi(),
+        exports::Api::openapi(),
         playlists::Api::openapi(),
         everynoise::Api::openapi(),
         artist_map::Api::openapi(),
@@ -269,6 +271,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(sources::create_sources_router())
         .merge(export::create_export_router())
         .merge(import::create_import_router())
+        .merge(exports::create_exports_router())
         .merge(connections::create_connections_router())
         .merge(notes::create_notes_router())
         .merge(library::create_library_router())

@@ -24,6 +24,15 @@ export function formatDateTime(timestamp: number): string {
 	});
 }
 
+/** The day alone: "9 Apr 2026". */
+export function formatDate(timestamp: number): string {
+	return new Date(timestamp * 1000).toLocaleDateString('en-GB', {
+		day: 'numeric',
+		month: 'short',
+		year: 'numeric',
+	});
+}
+
 /**
  * Format duration in seconds to mm:ss or h:mm:ss.
  * Zero is a real value here (a track that just started), so only missing or

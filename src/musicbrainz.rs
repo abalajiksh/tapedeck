@@ -718,6 +718,40 @@ impl MusicBrainzClient {
         Ok(response.json::<MBApiResponse>().await?.recordings)
     }
 
+    /// Who made a song only its title, album and length are known of.
+    ///
+    /// Answers a name only when every recording that fits (this title, on
+    /// this album, this long) is credited to the same people: a title alone
+    /// belongs to dozens of artists. Otherwise the candidates, for a person.
+    pub async fn who_made(
+        &self,
+        title: &str,
+        album: Option<&str>,
+        duration_secs: Option<i64>,
+    ) -> Result<(Option<String>, Vec<crate::db::reviews::ReviewCandidate>)> {
+        use crate::matcher::{key, lucene, name_similarity, strip_decorations};
+        // Apple appends the kind of release to its name.
+        let album = album.map(|a| {
+            let a = a.trim();
+            a.strip_suffix(" - Single").or_else(|| a.strip_suffix(" - EP")).unwrap_or(a)
+        });
+        let mut query = format!(r#"recording:"{}""#, lucene(&strip_decorations(title).0));
+        if let Some(a) = album {
+            query.push_str(&format!(r#" AND release:"{}""#, lucene(&strip_decorations(a).0)));
+        }
+        let url = format!(
+            "{}/recording?query={}&fmt=json&limit=25&inc=releases+artist-credits",
+            self.config.api_base_url,
+            urlencoding::encode(&query)
+        );
+        let response = self.api_get(&url).await?;
+        if !response.status().is_success() {
+            return Err(anyhow!("MusicBrainz API error: {}", response.status()));
+        }
+        let found = response.json::<MBApiResponse>().await?.recordings;
+        Ok(judge_makers(found, title, album, duration_secs, &key, &name_similarity))
+    }
+
     /// Tier 3: ask MusicBrainz, the way `crate::matcher` says — as sent, then
     /// without edition decoration, then by each credited artist, then by
     /// title alone — scoring every recording any search returns against what
@@ -1497,6 +1531,70 @@ pub struct ReleaseHit {
     pub track_count: Option<i64>,
 }
 
+/// The rule behind [`MusicBrainzClient::who_made`], apart from the asking.
+fn judge_makers(
+    found: Vec<MBRecording>,
+    title: &str,
+    album: Option<&str>,
+    duration_secs: Option<i64>,
+    key: &dyn Fn(&str) -> String,
+    alike: &dyn Fn(&str, &str) -> f64,
+) -> (Option<String>, Vec<crate::db::reviews::ReviewCandidate>) {
+    let mut fits: Vec<String> = Vec::new();
+    let mut offered: Vec<crate::db::reviews::ReviewCandidate> = Vec::new();
+    for r in &found {
+        // Joined the way the listen's credit splitter reads it back.
+        let artist = r.artist_credit.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join("; ");
+        if artist.is_empty() {
+            continue;
+        }
+        let release = best_release(r, album);
+        let on = release.map(|x| x.title.as_str());
+        let (t, al) = (alike(title, &r.title), album.zip(on).map_or(0.0, |(a, b)| alike(a, b)));
+        let length = r.length.map(|ms| (ms + 500) / 1000);
+        let off = duration_secs.zip(length).map(|(a, b)| (a - b).abs());
+        let same_length = off.is_some_and(|o| o <= crate::matcher::DURATION_SLACK_SECS);
+        if t < 0.5 {
+            continue;
+        }
+        if t >= 1.0 && al >= 0.97 && (same_length || off.is_none()) {
+            fits.push(artist.clone());
+        }
+        // One line per artist: which recording it was is not the question.
+        if offered.iter().any(|c| key(&c.artist) == key(&artist)) {
+            continue;
+        }
+        let score = 0.5 * t + 0.35 * al + if same_length { 0.15 } else { 0.0 };
+        let mut why = Vec::new();
+        if same_length {
+            why.push("same length".to_string());
+        } else if let Some(o) = off {
+            why.push(format!("length differs by {o}s"));
+        }
+        if album.is_some() && al < 0.5 {
+            why.push(format!("on another release ({})", on.unwrap_or("unknown")));
+        }
+        offered.push(crate::db::reviews::ReviewCandidate {
+            mbid: r.id.clone(),
+            title: r.title.clone(),
+            artist,
+            album: on.map(str::to_string),
+            release_mbid: release.map(|x| x.id.clone()),
+            date: release.and_then(|x| x.date.clone()),
+            country: None,
+            format: None,
+            track_count: None,
+            length_secs: length,
+            score,
+            why,
+        });
+    }
+    offered.sort_by(|a, b| b.score.total_cmp(&a.score));
+    offered.truncate(6);
+    let sure = fits.first().filter(|a| fits.iter().all(|b| key(a) == key(b))).cloned();
+    (sure, offered)
+}
+
 /// Read a release lookup with `inc=recordings+artist-credits+release-groups`.
 pub fn parse_release_tracks(v: &serde_json::Value) -> ReleaseTracks {
     let tracks = v["media"]
@@ -1881,6 +1979,26 @@ mod refusal_tests {
 #[cfg(test)]
 mod credit_parse_tests {
     use super::*;
+
+    /// A real search for "Flowers" on "Endless Summer Vacation": a demo of it,
+    /// and somebody else's violin cover on an album of nearly that name.
+    #[test]
+    fn a_song_without_an_artist_gets_one_only_when_nobody_else_fits() {
+        use crate::matcher::{key, name_similarity};
+        let search = include_str!("fixtures/mb_search_flowers.json");
+        let ask = |title: &str, album: Option<&str>, secs: Option<i64>| {
+            let found: MBApiResponse = serde_json::from_str(search).unwrap();
+            judge_makers(found.recordings, title, album, secs, &key, &name_similarity)
+        };
+        let (sure, _) = ask("Flowers", Some("Endless Summer Vacation"), Some(201));
+        assert_eq!(sure.as_deref(), Some("Miley Cyrus"));
+        let (sure, offered) = ask("Flowers", None, Some(201));
+        assert_eq!(sure, None, "a title alone is anybody's");
+        let names: Vec<_> = offered.iter().map(|c| c.artist.as_str()).collect();
+        assert_eq!(names, ["Miley Cyrus", "Ana Done"], "each once, likeliest first");
+        let (sure, _) = ask("Flowers", Some("Endless Summer Vacation"), Some(95));
+        assert_eq!(sure, None, "another length is another recording");
+    }
 
     fn fixture(raw: &str) -> serde_json::Value {
         serde_json::from_str(raw).expect("fixture parses")

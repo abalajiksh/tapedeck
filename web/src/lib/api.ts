@@ -914,6 +914,44 @@ export interface ReportGraphs {
 	throne: { start: string; label: string; artist?: string; plays: number; listens: number }[];
 }
 
+/** What an Apple Music or Google Takeout export holds. */
+export interface ExportPreview {
+	/** `other`: a format that is imported whole. */
+	format: 'apple_music' | 'google_takeout' | 'other';
+	groups: ExportGroup[];
+	left_out: { why: string; count: number }[];
+	notes: string[];
+}
+export interface ExportGroup {
+	id: string;
+	label: string;
+	included: boolean;
+	plays: number;
+	skips: number;
+	already_held: number;
+	no_artist: number;
+	first?: number;
+	last?: number;
+}
+/** An imported song whose export never said who made it. */
+export interface UnnamedSong {
+	id: number;
+	source: string;
+	title: string;
+	album?: string;
+	duration_secs?: number;
+	plays: number;
+	skips: number;
+	first: number;
+	last: number;
+	candidates: MatchReview['candidates'];
+	asked: boolean;
+}
+export interface SongNamed {
+	artist?: string;
+	added: number;
+	already_held: number;
+}
 export interface ImportJob {
 	job_id: string; source: string; state: 'running' | 'done' | 'error';
 	fetched: number; imported: number; total: number | null; status: string; date: number;
@@ -4348,16 +4386,37 @@ class TapedeckAPI {
 	async importLastfm(username: string): Promise<{ job_id: string }> {
 		return this.post('/api/v1/import/lastfm', { username });
 	}
-	/** `timezone` is only consulted for a Rockbox log whose header says #TZ/UNKNOWN. */
-	async importFile(file: File, timezone?: string): Promise<{ job_id: string }> {
+	/** `timezone` is for a Rockbox log whose header says #TZ/UNKNOWN, and a
+	 *  Takeout page whose times name a zone nobody knows. `include`: the groups
+	 *  of an Apple or Takeout export, from `previewImport`. */
+	async importFile(files: File[], timezone?: string, include?: string[]): Promise<{ job_id: string }> {
+		return this.upload('/api/v1/import/file', files, timezone, include);
+	}
+	/** What an export holds. Stores nothing. */
+	async previewImport(files: File[], timezone?: string): Promise<ExportPreview> {
+		return this.upload('/api/v1/import/file/preview', files, timezone);
+	}
+	private async upload<T>(path: string, files: File[], timezone?: string, include?: string[]): Promise<T> {
 		const form = new FormData();
 		if (timezone) form.append('timezone', timezone);
-		form.append('file', file);
-		const res = await fetch(`${BASE}/api/v1/import/file`, {
+		if (include) form.append('include', include.join(','));
+		for (const f of files) form.append('file', f);
+		const res = await fetch(`${BASE}${path}`, {
 			method: 'POST', credentials: 'same-origin', body: form
 		});
 		if (!res.ok) throw await ApiError.from(res);
 		return res.json();
+	}
+	/** Imported songs waiting for an artist. */
+	async unnamedSongs(): Promise<{ songs: UnnamedSong[] }> { return this.get('/api/v1/import/unnamed'); }
+	async nameUnnamedSong(id: number, artist: string): Promise<SongNamed> {
+		return this.post(`/api/v1/import/unnamed/${id}/name`, { artist });
+	}
+	async lookUpUnnamedSong(id: number): Promise<SongNamed> {
+		return this.post(`/api/v1/import/unnamed/${id}/lookup`, {});
+	}
+	async dismissUnnamedSong(id: number): Promise<void> {
+		await this.request('DELETE', `/api/v1/import/unnamed/${id}`);
 	}
 	/** Jobs still running for this user — lets the page pick a live import back
 	 *  up after you navigate away and return. */

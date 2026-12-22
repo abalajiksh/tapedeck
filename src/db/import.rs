@@ -551,8 +551,9 @@ impl Database {
     /// The fuzzy half of an import's duplicate check: is this play already
     /// held under another key?
     ///
-    /// For most imports this is exactly `fuzzy_existing_id`. A Spotify play
-    /// differs in two ways, both because its key names one play:
+    /// For most imports this is exactly `fuzzy_existing_id`. A play out of a
+    /// service's own export ([`KEYED_PER_PLAY`]) differs in two ways, both
+    /// because its key names one play. As found with Spotify:
     ///
     /// * **Other Spotify rows are never candidates.** Two different keys are
     ///   two different plays; the exact key match above already caught the
@@ -578,7 +579,7 @@ impl Database {
         provenance: &ImportProvenance,
         claimed: &mut HashSet<i64>,
     ) -> Result<Option<i64>, sqlx::Error> {
-        if play.source_name != crate::spotify::SOURCE_NAME {
+        if !KEYED_PER_PLAY.contains(&play.source_name.as_str()) {
             return self.fuzzy_existing_id(user_id, play, skipped).await;
         }
         // A handful is plenty: the window is at most two minutes of one
@@ -593,7 +594,7 @@ impl Database {
         for (at, at_end) in probes {
             let mut probe = play.clone();
             probe.timestamp = at.max(0) as u64;
-            let source = Some(crate::spotify::SOURCE_NAME);
+            let source = Some(play.source_name.as_str());
             let found =
                 self.fuzzy_candidates(user_id, &probe, skipped, source, at_end, CANDIDATES).await?;
             if let Some(id) = found.into_iter().find(|id| !claimed.contains(id)) {
@@ -604,6 +605,15 @@ impl Database {
         Ok(None)
     }
 }
+
+/// The sources whose `source_id` names one play and no other, so two keys are
+/// two plays however close together: a song on repeat is not a duplicate.
+const KEYED_PER_PLAY: [&str; 4] = [
+    crate::spotify::SOURCE_NAME,
+    crate::exports::apple::SOURCE,
+    crate::exports::takeout::MUSIC_SOURCE,
+    crate::exports::takeout::VIDEO_SOURCE,
+];
 
 /// A held Spotify row, as `Database::settle_spotify_play` needs it.
 #[derive(Debug)]

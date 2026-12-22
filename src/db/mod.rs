@@ -4028,6 +4028,7 @@ mod library;
 mod listens;
 pub(crate) mod mbid_edits;
 pub(crate) mod reviews;
+pub(crate) mod unnamed;
 pub use listens::{BackupError, HistoryFilter};
 pub use notes::ChartSource;
 mod migrate;

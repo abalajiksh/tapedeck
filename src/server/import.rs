@@ -70,6 +70,11 @@ pub struct ImportUpload {
     /// `#TZ/UNKNOWN`; anything that is not a zone is a 400.
     #[schema(example = "Europe/Berlin")]
     pub timezone: Option<String>,
+    /// For an Apple Music or Google Takeout export: the groups to import, by
+    /// the ids `/import/file/preview` gave, comma separated. Left out, the
+    /// ones it marks `included`.
+    #[schema(example = "plays,videos")]
+    pub include: Option<String>,
 }
 
 pub type ImportRegistry = Arc<Mutex<HashMap<String, ImportJob>>>;
@@ -122,7 +127,7 @@ fn job_id() -> String {
     hex::encode(rand::rng().random::<[u8; 8]>())
 }
 
-fn update<F: FnOnce(&mut ImportJob)>(reg: &ImportRegistry, id: &str, f: F) {
+pub(super) fn update<F: FnOnce(&mut ImportJob)>(reg: &ImportRegistry, id: &str, f: F) {
     if let Ok(mut m) = reg.lock() {
         if let Some(j) = m.get_mut(id) {
             f(j);
@@ -131,7 +136,12 @@ fn update<F: FnOnce(&mut ImportJob)>(reg: &ImportRegistry, id: &str, f: F) {
 }
 
 /// Register a fresh running job (persisted to the DB at start) and return its id.
-async fn start(reg: &ImportRegistry, db: &Database, source: &str, user_id: i64) -> String {
+pub(super) async fn start(
+    reg: &ImportRegistry,
+    db: &Database,
+    source: &str,
+    user_id: i64,
+) -> String {
     let id = job_id();
     let db_id = db
         .create_import_job(user_id, source)
@@ -182,7 +192,7 @@ async fn persist_job(reg: &ImportRegistry, id: &str, db: &Database) {
 /// when it had in fact filled in MBIDs, durations and cover ids on hundreds of
 /// rows. Silent when nothing was enriched, so an ordinary first import reads
 /// exactly as it did before.
-fn imported_line(imported: usize, enriched: usize, whence: &str) -> String {
+pub(super) fn imported_line(imported: usize, enriched: usize, whence: &str) -> String {
     let mut out = format!("Imported {imported} new listen{}", if imported == 1 { "" } else { "s" });
     if !whence.is_empty() {
         out.push_str(whence);
@@ -343,13 +353,92 @@ async fn import_lastfm(
     (StatusCode::ACCEPTED, Json(ImportStarted { job_id: ret })).into_response()
 }
 
+/// What was sent: the files, and how to read them.
+pub(super) struct Upload {
+    pub files: Vec<(String, Vec<u8>)>,
+    pub timezone: Option<String>,
+    pub include: Option<Vec<String>>,
+}
+
+pub(super) async fn read_upload(multipart: &mut Multipart) -> Result<Upload, String> {
+    let mut up = Upload { files: Vec::new(), timezone: None, include: None };
+    while let Ok(Some(field)) = multipart.next_field().await {
+        match field.name().unwrap_or("") {
+            // Rockbox logs whose header says `#TZ/UNKNOWN` carry local-clock
+            // timestamps, so the client sends the device's timezone too.
+            "timezone" => {
+                // Checked here rather than when the log is read: a zone that
+                // is not one used to start the import and be ignored, so a
+                // `#TZ/UNKNOWN` log landed at the wrong hours (#91).
+                let text = field.text().await.unwrap_or_default();
+                let text = text.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                if text.parse::<chrono_tz::Tz>().is_err() {
+                    return Err("timezone must be an IANA zone, such as Europe/Berlin".into());
+                }
+                up.timezone = Some(text.to_string());
+            }
+            "include" => {
+                let text = field.text().await.unwrap_or_default();
+                let ids: Vec<String> = text
+                    .split(',')
+                    .map(|g| g.trim().to_string())
+                    .filter(|g| !g.is_empty())
+                    .collect();
+                if let Some(odd) =
+                    ids.iter().find(|g| !crate::exports::GROUPS.contains(&g.as_str()))
+                {
+                    return Err(format!("There is no group \"{odd}\" to include"));
+                }
+                up.include = Some(ids);
+            }
+            _ => {
+                let name = field.file_name().unwrap_or("").to_string();
+                let bytes = field.bytes().await.map_err(|e| format!("Unreadable upload: {e}"))?;
+                up.files.push((name, bytes.to_vec()));
+            }
+        }
+    }
+    if up.files.is_empty() {
+        return Err("No file field in multipart body".into());
+    }
+    Ok(up)
+}
+
+/// Whichever kind of history the upload is.
+async fn run_upload(
+    reg: &ImportRegistry,
+    id: &str,
+    db: &Database,
+    mb: &crate::musicbrainz::MusicBrainzClient,
+    uid: i64,
+    upload: Upload,
+) -> Result<(), String> {
+    let (upload, found) = super::exports::recognise(upload).await?;
+    if let Some(found) = found {
+        return super::exports::run(reg, id, db, mb, uid, found, upload.include.as_deref()).await;
+    }
+    let [(name, bytes)] = upload.files.as_slice() else {
+        return Err("Several files at once only work for an Apple Music or Google Takeout \
+                    export. Import these one at a time."
+            .into());
+    };
+    run_file(reg, id, db, uid, bytes, name, upload.timezone.as_deref()).await
+}
+
 /// Import a file.
 ///
 /// Session-only. Sniffs the **content**, not the filename — people rename
 /// downloads. Accepts a ListenBrainz export zip (JSONL, and its
 /// `feedback.jsonl` becomes loves), a Spotify Extended Streaming History
-/// zip, a CSV, or a Rockbox `.scrobbler.log`. The two zip formats are told
-/// apart by their entry names, since both are plain zips.
+/// zip, a CSV, a Rockbox `.scrobbler.log`, Apple's "Apple Media Services
+/// information" copy, or a Google Takeout holding the YouTube history. The
+/// last two may be sent as several files in one request, and
+/// `/import/file/preview` says what they hold first. An Apple export does not
+/// say who made a song: those MusicBrainz can't settle wait under
+/// `/import/unnamed`.
 ///
 /// A ListenBrainz export carries a full `mbid_mapping`, so those listens
 /// skip MusicBrainz enrichment *and* the artwork chain — for a 20k history
@@ -387,50 +476,17 @@ async fn import_file(
     user: AuthUser,
     mut multipart: Multipart,
 ) -> impl IntoResponse {
-    let mut bytes: Option<Vec<u8>> = None;
-    let mut name = String::new();
-    // Rockbox logs whose header says `#TZ/UNKNOWN` carry local-clock timestamps,
-    // so the client sends the device's timezone alongside the file.
-    let mut device_tz: Option<String> = None;
-    while let Ok(Some(field)) = multipart.next_field().await {
-        match field.name().unwrap_or("") {
-            "timezone" => {
-                // Checked here rather than when the log is read: a zone that
-                // is not one used to start the import and be ignored, so a
-                // `#TZ/UNKNOWN` log landed at the wrong hours (#91).
-                let text = field.text().await.unwrap_or_default();
-                let text = text.trim();
-                if text.is_empty() {
-                    continue;
-                }
-                if text.parse::<chrono_tz::Tz>().is_err() {
-                    return super::bad_input(
-                        "timezone must be an IANA zone, such as Europe/Berlin",
-                    );
-                }
-                device_tz = Some(text.to_string());
-            }
-            _ => {
-                name = field.file_name().unwrap_or("").to_string();
-                if let Ok(b) = field.bytes().await {
-                    bytes = Some(b.to_vec());
-                }
-            }
-        }
-    }
-    let Some(bytes) = bytes else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(ErrorResponse { code: 400, error: "No file field in multipart body".into() }),
-        )
-            .into_response();
+    let upload = match read_upload(&mut multipart).await {
+        Ok(u) => u,
+        Err(e) => return super::bad_input(e),
     };
 
     let id = start(&state.imports, &state.db, "file", user.user_id).await;
     let (reg, db, uid) = (state.imports.clone(), state.db.clone(), user.user_id);
+    let mb = state.mb_client.clone();
     let ret = id.clone();
     tokio::spawn(async move {
-        if let Err(e) = run_file(&reg, &id, &db, uid, &bytes, &name, device_tz.as_deref()).await {
+        if let Err(e) = run_upload(&reg, &id, &db, &mb, uid, upload).await {
             update(&reg, &id, |j| {
                 j.state = "error".into();
                 j.status = e;
@@ -1284,13 +1340,13 @@ async fn import_one(
 /// "N already held", for the plays that matched a listen held before and gave
 /// it nothing new — so `fetched` reconciles against the summary line instead
 /// of leaving a remainder that reads like data loss.
-fn held_part(held: usize) -> Option<String> {
+pub(super) fn held_part(held: usize) -> Option<String> {
     (held > 0).then(|| format!("{held} already held"))
 }
 
 /// Progress for one listen. Skips are stored but are not listens, so they
 /// don't inflate the count — the rule the Spotify and Rockbox paths follow.
-fn count(j: &mut ImportJob, outcome: ImportOutcome, skipped: bool) {
+pub(super) fn count(j: &mut ImportJob, outcome: ImportOutcome, skipped: bool) {
     j.fetched += 1;
     if outcome == ImportOutcome::Enriched {
         j.enriched += 1;

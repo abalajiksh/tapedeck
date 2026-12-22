@@ -82,6 +82,9 @@ urlencoding = "2.1"
 ipnet = "2"
 chrono = "0.4"
 chrono-tz = "0.9"
+# The CSV files of a service's own export (Apple, Takeout): quoted line breaks,
+# short rows.
+csv = "1"
 # RadioDNS (`src/radiodns.rs`) is CNAME and SRV records, which neither std nor
 # reqwest's resolver can ask for. The system config so it follows the host's
 # resolv.conf like everything else does; no DNSSEC, no DoH.

@@ -309,6 +309,21 @@ main import_jobs
   status text
   user_id int
 
+main import_unnamed
+  album text
+  album_key text
+  asked_at int
+  candidates text
+  created_at int
+  dismissed bool
+  duration_secs int
+  id int
+  plays text
+  source text
+  title text
+  title_key text
+  user_id int
+
 main inbox_activities
   activity_uri text
   actor_id int
