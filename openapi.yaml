@@ -1277,7 +1277,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PairingApproved'
         '400':
-          description: '`authorization_pending` (keep polling) or `expired_token` (start again).'
+          description: '`authorization_pending` (keep polling) or `expired_token` (start again), or `invalid_request`.'
           content:
             application/json:
               schema:
@@ -7281,6 +7281,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: That chain already has a variant of this name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -10714,12 +10720,14 @@ paths:
         required: true
         schema:
           type: string
+          pattern: \S
         example: Victorious Cast
       - name: album
         in: query
         required: true
         schema:
           type: string
+          pattern: \S
         example: 'Victorious: Music from the Hit TV Show'
       - name: stage
         in: query
@@ -18124,7 +18132,7 @@ components:
             The release: a MusicBrainz id, or a musicbrainz.org release link. A
             link to a recording, release group or artist is refused.
           example: https://musicbrainz.org/release/79457e73-1ea6-4dc4-bdf5-3a0f2bcd6f1e
-          pattern: '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|(https?://)?([a-z]+\.)?musicbrainz\.org/release/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}([/?#].*)?)$
         pairs:
           type: array
           items:
@@ -31253,9 +31261,10 @@ components:
           type: string
           description: |-
             `authorization_pending` — nobody has approved it yet, keep polling —
-            or `expired_token`, which is also what an unknown device code gets.
+            or `expired_token`, which is also what an unknown device code gets —
+            or `invalid_request`, for a body that can't be read.
           example: authorization_pending
-          pattern: ^(authorization_pending|expired_token)$
+          pattern: ^(authorization_pending|expired_token|invalid_request)$
         error_description:
           type: string
           description: Human-readable.
@@ -32270,7 +32279,8 @@ components:
         source:
           type: string
           description: A candidate's `source`, or `link` for a URL of your own.
-          example: navidrome
+          example: link
+          pattern: ^(link|deezer|plex|jellyfin|emby|navidrome)$
         source_ref:
           type:
           - integer
@@ -32916,6 +32926,21 @@ components:
         scoring:
           type: object
           description: 'How analog listens are scored (#162): `{"count_analog": false, "vinyl": 0.9, "cassette": 0.75}`. With `count_analog` off (the default) vinyl and cassette listens have no score and sit in their own Analog bucket; on, they score 100 × their multiplier (0.5–1.0). Changing it re-scores your history in the background.'
+          properties:
+            count_analog:
+              type: boolean
+              example: true
+            vinyl:
+              type: number
+              example: 0.5
+              maximum: 1
+              minimum: 0.5
+            cassette:
+              type: number
+              example: 0.5
+              maximum: 1
+              minimum: 0.5
+          additionalProperties: false
         session_headlines:
           type: object
           description: 'Session headline templates to pin or hide: `{"pinned": ["H4"], "hidden": ["H6"]}`, ids `H1`–`H14`. Pinned ones come first in the order given, hidden ones never show; both apply before the five-headline cut. Unset shows the default order.'

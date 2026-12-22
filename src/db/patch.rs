@@ -3657,7 +3657,7 @@ impl Database {
         &self,
         user_id: i64,
         variant_id: i64,
-        old_base_name: &str,
+        old_base_name: Option<&str>,
     ) -> Result<i64, sqlx::Error> {
         let variants = self.list_variants(user_id).await?;
         let Some(promoted) = variants.iter().find(|v| v.id == variant_id) else {
@@ -3680,6 +3680,18 @@ impl Database {
                     .into(),
             ));
         }
+
+        // Two options of one chain can't share a name. Unnamed, the old wiring
+        // takes the first free one, or the second promotion of a chain failed.
+        // A name that was asked for and is taken is left to the constraint.
+        let taken = |name: &str| variants.iter().any(|v| v.chain_id == chain_id && v.name == name);
+        let old_base_name = match old_base_name {
+            Some(name) => name.to_string(),
+            None => std::iter::once("Previous wiring".to_string())
+                .chain((2..).map(|n| format!("Previous wiring {n}")))
+                .find(|name| !taken(name))
+                .expect("the numbers don't run out"),
+        };
 
         let new_base = crate::models::resolve_variant(&base, &promoted.overrides);
         if new_base.is_empty() {
@@ -3706,7 +3718,7 @@ impl Database {
         .bind(new_uuid())
         .bind(user_id)
         .bind(chain_id)
-        .bind(old_base_name)
+        .bind(&old_base_name)
         .bind(&old_json)
         .bind(now)
         .execute(&mut *tx)

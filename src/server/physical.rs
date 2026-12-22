@@ -331,6 +331,7 @@ async fn refuse_foreign_gear(
     user_id: i64,
     chain_id: Option<i64>,
     equipment_id: Option<i64>,
+    chain_variant_id: Option<i64>,
 ) -> Option<axum::response::Response> {
     if let Some(cid) = chain_id {
         match state.db.get_chain(user_id, cid).await {
@@ -343,6 +344,13 @@ async fn refuse_foreign_gear(
         match state.db.get_equipment(user_id).await {
             Ok(gear) if gear.iter().any(|g| g.id == eid) => {}
             Ok(_) => return Some(err(404, "No such equipment")),
+            Err(e) => return Some(err(500, e.to_string())),
+        }
+    }
+    if let Some(vid) = chain_variant_id {
+        match state.db.list_variants(user_id).await {
+            Ok(options) if options.iter().any(|v| v.id == vid) => {}
+            Ok(_) => return Some(err(404, "No such option")),
             Err(e) => return Some(err(500, e.to_string())),
         }
     }
@@ -910,6 +918,7 @@ async fn update_release(
         user.user_id,
         body.chain_id.flatten(),
         body.equipment_id.flatten(),
+        body.chain_variant_id.flatten(),
     )
     .await
     {
@@ -2274,7 +2283,7 @@ async fn play_side(
     // Before anything is written: these land on every listen below and are
     // then remembered on the pressing.
     if let Some(refused) =
-        refuse_foreign_gear(&state, user.user_id, body.chain_id, body.equipment_id).await
+        refuse_foreign_gear(&state, user.user_id, body.chain_id, body.equipment_id, None).await
     {
         return refused;
     }
@@ -2916,7 +2925,7 @@ async fn put_spin(
         Err(e) => return err(500, e.to_string()),
     }
     if let Some(refused) =
-        refuse_foreign_gear(&state, user.user_id, body.chain_id, body.equipment_id).await
+        refuse_foreign_gear(&state, user.user_id, body.chain_id, body.equipment_id, None).await
     {
         return refused;
     }

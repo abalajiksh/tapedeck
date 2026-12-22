@@ -15,7 +15,7 @@ use super::AppState;
 use crate::models::ScrobbleThreshold;
 use crate::openapi::{BadRequest, Unauthorized};
 use serde::Serialize;
-use utoipa::openapi::schema::{ArrayBuilder, ObjectBuilder, Schema, Type};
+use utoipa::openapi::schema::{AdditionalProperties, ArrayBuilder, ObjectBuilder, Schema, Type};
 use utoipa::openapi::RefOr;
 use utoipa::ToSchema;
 
@@ -32,6 +32,15 @@ fn headlines(b: ObjectBuilder) -> ObjectBuilder {
         )
     };
     b.property("pinned", ids()).property("hidden", ids())
+}
+
+fn scoring(b: ObjectBuilder) -> ObjectBuilder {
+    let multiplier =
+        || ObjectBuilder::new().schema_type(Type::Number).minimum(Some(0.5)).maximum(Some(1.0));
+    b.property("count_analog", ObjectBuilder::new().schema_type(Type::Boolean))
+        .property("vinyl", multiplier())
+        .property("cassette", multiplier())
+        .additional_properties(Some(AdditionalProperties::FreeForm(false)))
 }
 
 /// Genuinely schemaless storage, so this is described by hand rather than
@@ -178,14 +187,14 @@ impl utoipa::PartialSchema for Preferences {
             )
             .property(
                 "scoring",
-                prop(
+                scoring(prop(
                     Type::Object,
                     "How analog listens are scored (#162): `{\"count_analog\": false, \
                      \"vinyl\": 0.9, \"cassette\": 0.75}`. With `count_analog` off (the \
                      default) vinyl and cassette listens have no score and sit in their own \
                      Analog bucket; on, they score 100 × their multiplier (0.5–1.0). \
                      Changing it re-scores your history in the background.",
-                ),
+                )),
             )
             .property(
                 "session_headlines",
@@ -201,7 +210,7 @@ impl utoipa::PartialSchema for Preferences {
                 "theme",
                 prop(Type::String, "`light`, `dark` or `system`. The web UI's."),
             )
-            .additional_properties(Some(utoipa::openapi::schema::AdditionalProperties::FreeForm(true)))
+            .additional_properties(Some(AdditionalProperties::FreeForm(true)))
             .into()
     }
 }

@@ -189,6 +189,7 @@ struct PromoteVariant {
         (status = 400, description = "That option removes a step, or has none.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 404, description = "No such option.", body = ErrorResponse),
+        (status = 409, description = "That chain already has a variant of this name.", body = ErrorResponse),
     )
 )]
 async fn promote_variant(
@@ -197,15 +198,9 @@ async fn promote_variant(
     Path(id): Path<i64>,
     JsonObject(body): JsonObject<PromoteVariant>,
 ) -> impl IntoResponse {
-    let name = body
-        .name
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Previous wiring")
-        .to_string();
+    let name = body.name.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
-    match state.db.promote_variant(user.user_id, id, &name).await {
+    match state.db.promote_variant(user.user_id, id, name).await {
         Ok(old_id) => {
             (StatusCode::OK, Json(Promoted { promoted: id, old_base_variant_id: old_id }))
                 .into_response()
@@ -221,6 +216,7 @@ async fn promote_variant(
         Err(sqlx::Error::Protocol(msg)) => {
             (StatusCode::BAD_REQUEST, Json(ErrorResponse { code: 400, error: msg })).into_response()
         }
+        Err(e) if name_taken(&e) => conflict("That chain already has a variant of this name"),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ErrorResponse { code: 500, error: e.to_string() }),

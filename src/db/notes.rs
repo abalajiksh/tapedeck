@@ -150,15 +150,28 @@ impl Database {
                 // was created with, and only gains an id it did not have.
                 // `COALESCE` for the same reason the insert used it: a later
                 // lookup that finds nothing must not erase one we already had.
-                let _ = sqlx::query(&crate::sql!(
-                    "UPDATE entities SET mbid = COALESCE(mbid, ?),
-                            match_key = COALESCE(match_key, ?) WHERE id = ?"
+                //
+                // Asked first whether there is anything to gain: every album
+                // page comes through here, and an UPDATE that changes nothing
+                // still waits for SQLite's write lock, up to `busy_timeout`,
+                // behind whatever import is running (fuzz 45: 10.7 s).
+                let (no_mbid, no_key): (bool, bool) = sqlx::query_as(&crate::sql!(
+                    "SELECT mbid IS NULL, match_key IS NULL FROM entities WHERE id = ?"
                 ))
-                .bind(mbid)
-                .bind(&folded)
                 .bind(id)
-                .execute(&self.pool)
-                .await;
+                .fetch_one(&self.pool)
+                .await?;
+                if no_key || (no_mbid && mbid.is_some()) {
+                    let _ = sqlx::query(&crate::sql!(
+                        "UPDATE entities SET mbid = COALESCE(mbid, ?),
+                                match_key = COALESCE(match_key, ?) WHERE id = ?"
+                    ))
+                    .bind(mbid)
+                    .bind(&folded)
+                    .bind(id)
+                    .execute(&self.pool)
+                    .await;
+                }
                 id
             }
             None => {
@@ -189,6 +202,17 @@ impl Database {
         };
 
         if let Some(mbid) = mbid.filter(|m| !m.trim().is_empty()) {
+            let known: Option<(i64,)> = sqlx::query_as(&crate::sql!(
+                "SELECT entity_id FROM entity_aliases
+                  WHERE entity_id = ? AND alias_kind = 'mbid' AND value = ?"
+            ))
+            .bind(id)
+            .bind(mbid.trim())
+            .fetch_optional(&self.pool)
+            .await?;
+            if known.is_some() {
+                return Ok(id);
+            }
             let _ = sqlx::query(&crate::sql!("INSERT INTO entity_aliases (entity_id, alias_kind, value) VALUES (?, 'mbid', ?) ON CONFLICT DO NOTHING")).bind(id).bind(mbid.trim()).execute(&self.pool).await;
         }
         Ok(id)

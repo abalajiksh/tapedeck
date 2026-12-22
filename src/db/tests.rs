@@ -15,6 +15,24 @@ async fn testdb() -> Database {
         .unwrap()
 }
 
+/// An album page resolves its artist's entity on every view, so looking up one
+/// that already exists must not queue behind a writer.
+#[tokio::test]
+async fn finding_a_known_entity_waits_for_no_writer() {
+    let db = testdb().await;
+    let mbid = Some("0bfba3d3-6a04-4779-bb0a-df07df5b0558");
+    let id = db.upsert_entity("artist", "Nina Simone", "", mbid).await.unwrap();
+    let writer = crate::db::begin_write(&db.pool).await.unwrap();
+    let again = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        db.upsert_entity("artist", "Nina Simone", "", mbid),
+    )
+    .await
+    .expect("waited for the write lock");
+    assert_eq!(again.unwrap(), id);
+    writer.rollback().await.unwrap();
+}
+
 /// A fresh database really ends up with every index, wherever it is created.
 ///
 /// The drift guard in `db::guards` reads the *source*; this reads the
@@ -7842,7 +7860,7 @@ async fn promoting_a_variant_moves_no_hours() {
     assert_eq!(before.get(&g("Harbeth")), Some(&3600));
     assert_eq!(before.get(&g("Node")), Some(&10800), "every setup ran the Node");
 
-    db.promote_variant(uid, micro, "2M Red days").await.unwrap();
+    db.promote_variant(uid, micro, Some("2M Red days")).await.unwrap();
 
     let after = db.equipment_seconds(uid).await.unwrap().0;
     assert_eq!(after, before, "promotion must not move a single second");
@@ -7931,7 +7949,7 @@ async fn promoting_repoints_the_listens_both_ways() {
         .unwrap();
     }
 
-    let old_id = db.promote_variant(uid, v, "HD 650").await.unwrap();
+    let old_id = db.promote_variant(uid, v, Some("HD 650")).await.unwrap();
 
     let rows: Vec<(String, Option<i64>)> = sqlx::query_as(
         "SELECT title, chain_variant_id FROM scrobbles WHERE user_id = ? ORDER BY title",
@@ -7942,6 +7960,26 @@ async fn promoting_repoints_the_listens_both_ways() {
     .unwrap();
     assert_eq!(rows[0].1, Some(old_id), "the listen that was on the chain is on the old base");
     assert_eq!(rows[1].1, None, "and the one on the promoted setup is now on the chain");
+
+    // Unnamed, the old wiring takes a free name: the second promotion of a
+    // chain used to fail on the first one's "Previous wiring".
+    let first = db.promote_variant(uid, old_id, None).await.unwrap();
+    let second = db.promote_variant(uid, first, None).await.unwrap();
+    let names: Vec<(i64, String)> =
+        db.list_variants(uid).await.unwrap().into_iter().map(|v| (v.id, v.name)).collect();
+    assert_eq!(names, vec![(second, "Previous wiring 2".to_string())]);
+    let third = db
+        .create_variant(
+            uid,
+            chain_id,
+            "Aria",
+            &[VariantOverride { position: 0, equipment_id: None, name: Some("Aria".into()) }],
+        )
+        .await
+        .unwrap();
+    let fourth = db.promote_variant(uid, third, None).await.unwrap();
+    let kept = db.list_variants(uid).await.unwrap();
+    assert!(kept.iter().any(|v| v.id == fourth && v.name == "Previous wiring"));
 }
 
 /// Retagging a listen's chain must rewrite its variant, or the listen keeps
@@ -13332,7 +13370,7 @@ async fn an_output_bound_to_a_setup_keeps_naming_the_gear_it_names() {
     db.set_binding(uid, "Moondrop dongle", Some(commute), Some(summer)).await.unwrap();
     db.record_output(uid, "Laptop jack", None).await.unwrap();
     db.set_binding(uid, "Laptop jack", Some(commute), None).await.unwrap();
-    let old_base = db.promote_variant(uid, summer, "HD 569").await.unwrap();
+    let old_base = db.promote_variant(uid, summer, Some("HD 569")).await.unwrap();
     assert_eq!(
         db.resolve_binding(uid, "Moondrop dongle").await.unwrap(),
         Some((commute, None)),

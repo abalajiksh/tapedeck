@@ -111,6 +111,17 @@ fn entity_kind(raw: &str) -> Option<&'static str> {
     RefKind::parse(raw).and_then(|k| k.entity_kind())
 }
 
+/// The words a spec may only take from a short list, right or absent.
+fn check_words(spec: &TargetSpec) -> Result<(), String> {
+    if spec.kind.as_deref().is_some_and(|k| entity_kind(k).is_none()) {
+        return Err("kind must be one of track, album or artist".into());
+    }
+    if spec.period_unit.as_deref().is_some_and(|u| !matches!(u, "week" | "month" | "year")) {
+        return Err("period_unit must be week, month or year".into());
+    }
+    Ok(())
+}
+
 /// Turn a spec into a concrete target, creating the entity if that's what was
 /// asked for. Returns a message rather than an id when the spec doesn't name
 /// anything resolvable.
@@ -122,9 +133,7 @@ pub(super) async fn resolve_target(
     // A `kind` that names no entity is refused whatever else is sent: with an
     // `entity_id` it used to be ignored, so `kind: ""` was accepted against
     // the published pattern (Schemathesis, v0.140.0).
-    if spec.kind.as_deref().is_some_and(|k| entity_kind(k).is_none()) {
-        return Err("kind must be one of track, album or artist".into());
-    }
+    check_words(spec)?;
     if let Some(id) = spec.entity_id {
         return match db.get_entity(id).await {
             Ok(Some(_)) => Ok(NoteTarget::Entity(id)),
@@ -1161,6 +1170,7 @@ struct PreviewRequest {
     request_body = PreviewRequest,
     responses(
         (status = 200, description = "Rendered.", body = Preview),
+        (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
         (status = 422, description = "The body is not a note — `body_md` missing or not a string."),
@@ -1171,6 +1181,10 @@ async fn preview(
     WriteAuth { user }: WriteAuth,
     JsonObject(body): JsonObject<PreviewRequest>,
 ) -> impl IntoResponse {
+    if let Err(e) = check_words(&body.target) {
+        return (StatusCode::BAD_REQUEST, Json(ErrorResponse { code: 400, error: e }))
+            .into_response();
+    }
     // The target only supplies context here; a preview never creates a note,
     // and an unresolvable target just means no album/artist in scope.
     let ctx = match resolve_target(&state.db, user.user_id, &body.target).await {
