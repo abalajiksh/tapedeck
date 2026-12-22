@@ -131,9 +131,11 @@ const MEDIA = ['Vinyl', 'Cassette', 'CD', 'SACD'] as const;
  * now-playing entry carries it as `listening_context`.
  */
 export function mediumLabel(x: {
+	medium?: string;
 	submission_client?: string | null;
 	listening_context?: string | null;
 }): string | null {
+	if (x.medium === 'live') return 'Concert';
 	const claimed = (x.submission_client ?? x.listening_context ?? '').trim();
 	return MEDIA.find((m) => m.toLowerCase() === claimed.toLowerCase()) ?? null;
 }

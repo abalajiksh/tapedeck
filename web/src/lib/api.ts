@@ -1,5 +1,6 @@
 /** Tapedeck API client — cookie-based session auth for browser, Token header for external clients. */
 
+import type { MediumFilter } from '#lib/medium.js';
 import { ApiError } from './errors.js';
 export { ApiError } from './errors.js';
 
@@ -25,6 +26,10 @@ export interface Scrobble {
 	/** Who the album is filed under — what opens it. Null means `artist`. */
 	album_filed_under?: string | null;
 	album: string | null;
+	/** What it was heard on; `live` is a concert. */
+	medium?: string;
+	/** The concert it was heard at. */
+	concert?: { id: number; title: string | null; venue: string | null; city: string | null };
 	/** Who this was heard with, or null for not marked. Null means nobody
 	 *  recorded it — never that they were definitely alone. */
 	company: string | null;
@@ -370,11 +375,106 @@ export interface ArtworkLookups {
 	off_by_environment: boolean;
 }
 
+export type ConcertPlan = 'going' | 'interested' | 'missed';
+export type ActRole = 'headliner' | 'support' | 'act';
+export interface Ticket {
+	price_cents?: number | null;
+	fees_cents?: number | null;
+	currency?: string | null;
+	vendor?: string | null;
+	order_ref?: string | null;
+	seat?: string | null;
+	admit?: number | null;
+	bought_on?: string | null;
+}
+export interface ConcertRow {
+	id: number;
+	kind: 'show' | 'festival';
+	title: string | null;
+	/** The day at the venue, YYYY-MM-DD. */
+	date: string;
+	doors: string | null;
+	tz: string;
+	starts_at: number;
+	venue: string | null;
+	city: string | null;
+	country: string | null;
+	setlistfm_url: string | null;
+	mbid_event: string | null;
+	plan: ConcertPlan;
+	notes: string | null;
+}
+export interface ConcertSummary extends ConcertRow {
+	acts: { name: string; role: ActRole }[];
+	songs: number;
+	listens: number;
+	seat: string | null;
+	admit: number | null;
+	has_ticket: boolean;
+}
+export interface ConcertList {
+	concerts: ConcertSummary[];
+	stats: { seen: number; listens: number; artists: number; venues: number; cities: number };
+	setlistfm: boolean;
+}
+export interface SetlistSong {
+	id: number;
+	title: string;
+	cover_of: string | null;
+	encore: boolean;
+	tape: boolean;
+	in_library: boolean;
+	album: string | null;
+	duration: number | null;
+	at: number;
+	listen_id: number | null;
+}
+export interface ConcertDetail extends ConcertRow {
+	acts: { name: string; role: ActRole; starts: string | null; songs: SetlistSong[] }[];
+	ticket: Ticket | null;
+	ticket_type: string | null;
+	around: { weeks: number[]; show: number };
+	past: boolean;
+}
+export interface ConcertSave {
+	kind: 'show' | 'festival';
+	title?: string;
+	date: string;
+	doors?: string;
+	tz?: string;
+	venue?: string;
+	city?: string;
+	country?: string;
+	setlistfm_url?: string;
+	mbid_event?: string;
+	plan: ConcertPlan;
+	notes?: string;
+	ticket?: Ticket;
+	acts: {
+		name: string;
+		role?: ActRole;
+		starts?: string;
+		songs: { id?: number; title: string; cover_of?: string; encore: boolean; tape: boolean }[];
+	}[];
+}
+export interface FoundSetlist {
+	artist: string;
+	date: string | null;
+	title: string | null;
+	venue: string | null;
+	city: string | null;
+	country: string | null;
+	setlistfm_url: string | null;
+	songs: { title: string; cover_of: string | null; encore: boolean; tape: boolean; in_library: boolean }[];
+}
+
 /** The source and free-text filters History adds (#155). */
 export interface HistorySourceFilter {
 	music_service?: string;
 	media_player?: string;
 	submission_client?: string;
+	medium?: string;
+	without_medium?: string;
 	/** Anywhere in the title, release or anyone credited. */
 	q?: string;
 }
@@ -437,11 +537,13 @@ export interface ListeningProfile {
 	active_since: number | null;
 }
 /** Which listens Statistics counts (#155). Empty: all of them. */
-export interface SourceScope { music_service?: string; media_player?: string }
+export interface SourceScope extends MediumFilter { music_service?: string; media_player?: string }
 const scoped = (q: Record<string, string>, src: SourceScope = {}): string => {
 	const p = new URLSearchParams(q);
 	if (src.music_service) p.set('music_service', src.music_service);
 	if (src.media_player) p.set('media_player', src.media_player);
+	if (src.medium) p.set('medium', src.medium);
+	if (src.without_medium) p.set('without_medium', src.without_medium);
 	return p.toString();
 };
 export interface FacetValue { value: string; listens: number }
@@ -2647,6 +2749,8 @@ export interface ArtistView {
 	 *  `id` which is this user's entity. Addresses the portrait proxy and the
 	 *  picture picker. */
 	artist_row_id: number | null;
+	/** Concerts of theirs you were at, latest first. */
+	seen_live: { id: number; date: string; title: string | null; venue: string | null; city: string | null }[];
 	rank: number;
 	artist_total: number;
 	plays: number;
@@ -3747,7 +3851,7 @@ class TapedeckAPI {
 		social?: boolean;
 	} & HistorySourceFilter): Promise<{ scrobbles: Scrobble[]; count: number; total: number }> {
 		const query = new URLSearchParams();
-		for (const k of ['music_service', 'media_player', 'submission_client', 'q'] as const) {
+		for (const k of ['music_service', 'media_player', 'medium', 'without_medium', 'submission_client', 'q'] as const) {
 			const v = params?.[k]?.trim();
 			if (v) query.set(k, v);
 		}
@@ -5463,6 +5567,37 @@ class TapedeckAPI {
 		return this.patch(`/api/v1/sessions/${id}`, data);
 	}
 
+	// ── Concerts (#178) ──
+	async concerts(): Promise<ConcertList> {
+		return this.get('/api/v1/concerts');
+	}
+	async concert(id: number): Promise<ConcertDetail> {
+		return this.get(`/api/v1/concerts/${id}`);
+	}
+	async saveConcert(id: number | null, body: ConcertSave, listens: 'keep' | 'delete' = 'keep'): Promise<ConcertDetail> {
+		return id === null
+			? this.post('/api/v1/concerts', body)
+			: this.put(`/api/v1/concerts/${id}?listens=${listens}`, body);
+	}
+	async deleteConcert(id: number, listens: 'keep' | 'delete'): Promise<void> {
+		return this.delNoBody(`/api/v1/concerts/${id}?listens=${listens}`);
+	}
+	async concertListens(id: number, forward: boolean): Promise<{ added: number; already: number; forwarding: number }> {
+		return this.post(`/api/v1/concerts/${id}/listens`, { forward });
+	}
+	async readSetlist(url: string): Promise<FoundSetlist> {
+		return this.post('/api/v1/concerts/setlistfm', { url });
+	}
+	async uploadTicket(id: number, file: File): Promise<ConcertDetail> {
+		return this.upload(`/api/v1/concerts/${id}/ticket`, [file]);
+	}
+	async deleteTicket(id: number): Promise<void> {
+		return this.delNoBody(`/api/v1/concerts/${id}/ticket`);
+	}
+	ticketUrl(id: number): string {
+		return `${BASE}/api/v1/concerts/${id}/ticket`;
+	}
+
 	// ── Charts ──
 	async getChart(
 		kind: ChartKind,
@@ -5470,13 +5605,15 @@ class TapedeckAPI {
 		limit = 100,
 		metric: 'plays' | 'hours' = 'plays',
 		/** From/to (Unix seconds) replace `range`; service and player narrow it (#155). */
-		scope: { from?: number; to?: number; music_service?: string; media_player?: string } = {}
+		scope: { from?: number; to?: number } & SourceScope = {}
 	): Promise<{ kind: ChartKind; range: string; rows: ChartRow[]; split_out: number }> {
 		const q = new URLSearchParams({ kind, range, limit: String(limit), metric });
 		if (scope.from !== undefined) q.set('from', String(scope.from));
 		if (scope.to !== undefined) q.set('to', String(scope.to));
 		if (scope.music_service) q.set('music_service', scope.music_service);
 		if (scope.media_player) q.set('media_player', scope.media_player);
+		if (scope.medium) q.set('medium', scope.medium);
+		if (scope.without_medium) q.set('without_medium', scope.without_medium);
 		return this.get(`/api/v1/charts?${q}`);
 	}
 

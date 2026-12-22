@@ -15301,7 +15301,8 @@ paths:
       summary: A published feed.
       description: |-
         **Unauthenticated.** `journal` is everything its owner publishes; `notes`,
-        `reviews` (notes about an album or a track) and `shelf` are one kind each.
+        `reviews` (notes about an album or a track), `shelf` and `concerts` are one
+        kind each.
         Only notes marked public appear. RSS 2.0, Atom 1.0 and JSON Feed 1.1 carry
         the same entries, the last changed first, with ids that never change.
 
@@ -15322,7 +15323,7 @@ paths:
         required: true
         schema:
           type: string
-          pattern: ^(journal|notes|reviews|shelf)\.(rss|atom|json)$
+          pattern: ^(journal|notes|reviews|shelf|concerts)\.(rss|atom|json)$
         example: journal.atom
       - name: limit
         in: query
@@ -15389,7 +15390,7 @@ paths:
         required: true
         schema:
           type: string
-          pattern: ^(journal|notes|reviews|shelf)\.(rss|atom|json)$
+          pattern: ^(journal|notes|reviews|shelf|concerts)\.(rss|atom|json)$
         example: journal.atom
       - name: limit
         in: query
@@ -20775,6 +20776,7 @@ components:
       - plays
       - album_count
       - track_count
+      - seen_live
       - loved
       - bio
       - stats
@@ -20860,6 +20862,11 @@ components:
           type: integer
           format: int64
           example: 128
+        seen_live:
+          type: array
+          items:
+            $ref: '#/components/schemas/SeenLive'
+          description: Concerts of theirs you were at, latest first.
         loved:
           type: boolean
           example: true
@@ -25557,8 +25564,8 @@ components:
             type: string
             example: notes
           description: |-
-            Every feed to publish, of `notes`, `reviews` and `shelf`; the others are
-            off. Unknown names are refused.
+            Every feed to publish, of `notes`, `reviews`, `shelf` and `concerts`;
+            the others are off. Unknown names are refused.
           example:
           - notes
         include_private:
@@ -25602,7 +25609,7 @@ components:
       properties:
         name:
           type: string
-          description: '`notes`, `reviews` or `shelf`.'
+          description: '`notes`, `reviews`, `shelf` or `concerts`.'
           example: Desk setup
         published:
           type: boolean
@@ -38911,6 +38918,37 @@ components:
           type: integer
           format: int64
           example: 128
+    SeenLive:
+      type: object
+      description: A show an artist played and you saw.
+      required:
+      - id
+      - date
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: The concert's id.
+          example: 42
+        date:
+          type: string
+          description: The day at the venue, `YYYY-MM-DD`.
+          example: 2026-12-12
+        title:
+          type:
+          - string
+          - 'null'
+          example: Feeling Good
+        venue:
+          type:
+          - string
+          - 'null'
+          example: Venue
+        city:
+          type:
+          - string
+          - 'null'
+          example: Berlin
     SentSitting:
       type: object
       description: One sitting **you** passed on, for the sender's own list.

@@ -141,6 +141,8 @@ pub struct ArtistPage {
     pub plays: i64,
     pub album_count: i64,
     pub track_count: i64,
+    /// Concerts of theirs you were at, latest first.
+    pub seen_live: Vec<crate::db::concerts::SeenLive>,
     pub loved: bool,
     pub bio: Bio,
     /// Four cards: plays, hours, first heard, and this artist's share of all
@@ -588,6 +590,12 @@ pub async fn artist_detail(
         .await
         .or_warn("artist_detail: is_loved")
         .unwrap_or(false);
+    let seen_live = state
+        .db
+        .seen_live(user.user_id, &name)
+        .await
+        .or_warn("artist_detail: seen_live")
+        .unwrap_or_default();
     // Same portrait the top-artist charts use — the enrichment chain already
     // stores it on the artist row, it just had nowhere to be shown here.
     let image_url = state
@@ -708,6 +716,7 @@ pub async fn artist_detail(
             album_count: summary.as_ref().map(|s| s.album_count).unwrap_or(0),
             track_count: summary.as_ref().map(|s| s.track_count).unwrap_or(0),
             loved,
+            seen_live,
             bio,
             stats,
             albums,

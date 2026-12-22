@@ -164,6 +164,18 @@ pub struct ListenConcert {
     pub city: Option<String>,
 }
 
+/// A show an artist played and you saw.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct SeenLive {
+    /// The concert's id.
+    pub id: i64,
+    /// The day at the venue, `YYYY-MM-DD`.
+    pub date: String,
+    pub title: Option<String>,
+    pub venue: Option<String>,
+    pub city: Option<String>,
+}
+
 const CONCERT: &str = "id, uuid, kind, title, date, doors, tz, starts_at, venue, city, country, \
      setlistfm_url, mbid_event, plan, notes, ticket, ticket_file, created_at, updated_at";
 
@@ -458,6 +470,33 @@ impl Database {
         .bind(to)
         .fetch_all(&self.pool)
         .await
+    }
+
+    /// The times you saw an artist, latest first.
+    pub async fn seen_live(
+        &self,
+        user_id: i64,
+        artist: &str,
+    ) -> Result<Vec<SeenLive>, sqlx::Error> {
+        let now = Self::now_secs();
+        let key = Self::artist_key(artist);
+        let mut played = self.concert_acts(user_id, None).await?;
+        played.retain(|a| Self::artist_key(&a.name) == key);
+        if played.is_empty() {
+            return Ok(Vec::new());
+        }
+        let shows = self.concerts(user_id).await?.into_iter();
+        Ok(shows
+            .filter(|c| c.plan == "going" && c.starts_at <= now)
+            .filter(|c| played.iter().any(|a| a.concert_id == c.id))
+            .map(|c| SeenLive {
+                id: c.id,
+                date: c.date,
+                title: c.title,
+                venue: c.venue,
+                city: c.city,
+            })
+            .collect())
     }
 
     /// Which concert each of these listens was heard at.

@@ -17,6 +17,7 @@
 	const id = `artist-input-${Math.random().toString(36).slice(2, 9)}`;
 	const plays = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'play' : 'plays'}`;
 
+	let field: HTMLInputElement;
 	let options: { name: string; plays: number }[] = [];
 	let open = false;
 	let active = -1;
@@ -44,7 +45,8 @@
 			const skip = new Set(exclude.map((e) => e.trim().toLowerCase()));
 			options = r.artists.filter((a) => !skip.has(a.name.trim().toLowerCase()));
 			active = -1;
-			open = options.length > 0;
+			// The answer can come after they have moved on.
+			open = options.length > 0 && document.activeElement === field;
 		} catch {
 			// A failed lookup only costs the suggestions; typing still works.
 			if (mine === asked) {
@@ -84,6 +86,7 @@
 
 <div class="wrap">
 	<input
+		bind:this={field}
 		class="input"
 		{placeholder}
 		{disabled}

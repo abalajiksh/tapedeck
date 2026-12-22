@@ -29,7 +29,7 @@ use std::sync::Arc;
 use super::auth::AuthUser;
 use super::models::ErrorResponse;
 use super::AppState;
-use crate::db::feeds::{FeedNote, FeedOwner, FeedRelease, STREAMS};
+use crate::db::feeds::{FeedNote, FeedOwner, FeedRelease, FeedShow, STREAMS};
 use crate::db::{NoteRow, NoteTarget};
 use crate::feeds::{http_date, About, FeedDocument, FeedEntry, Format};
 use crate::logging::OrWarn;
@@ -69,6 +69,7 @@ enum Reader {
 enum Item {
     Note(FeedNote),
     Release(FeedRelease),
+    Show(FeedShow),
 }
 
 impl Item {
@@ -76,6 +77,7 @@ impl Item {
         match self {
             Item::Note(n) => n.updated_at,
             Item::Release(r) => r.added_at,
+            Item::Show(c) => c.updated_at,
         }
     }
 }
@@ -104,6 +106,9 @@ async fn items(
     }
     if streams.contains(&"shelf") {
         out.extend(db.feed_shelf(owner.user_id, limit).await?.into_iter().map(Item::Release));
+    }
+    if streams.contains(&"concerts") {
+        out.extend(db.feed_shows(owner.user_id, limit).await?.into_iter().map(Item::Show));
     }
     out.sort_by_key(|i| std::cmp::Reverse(i.updated()));
     out.truncate(limit as usize);
@@ -233,6 +238,45 @@ fn release_entry(r: FeedRelease, reader: Reader, base: &str) -> FeedEntry {
     }
 }
 
+fn show_entry(c: FeedShow, reader: Reader, base: &str) -> FeedEntry {
+    let first = c.acts.first().map(|(name, _)| name.clone()).unwrap_or_default();
+    let name = c.title.clone().filter(|_| c.festival).unwrap_or_else(|| first.clone());
+    let place = [c.venue, c.city].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let day = chrono::NaiveDate::parse_from_str(&c.date, "%Y-%m-%d")
+        .map(|d| d.format("%-d %B %Y").to_string())
+        .unwrap_or(c.date);
+    let summary =
+        [day, place.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    let mut html = format!("<p>{}</p>", notes::escape_html(&summary));
+    for (act, songs) in &c.acts {
+        if c.acts.len() > 1 {
+            html += &format!("<p><strong>{}</strong></p>", notes::escape_html(act));
+        }
+        if !songs.is_empty() {
+            let list: String =
+                songs.iter().map(|s| format!("<li>{}</li>", notes::escape_html(s))).collect();
+            html += &format!("<ol>{list}</ol>");
+        }
+    }
+    FeedEntry {
+        id: urn(Some(&c.uuid), "concert", c.id),
+        title: if place.is_empty() { name.clone() } else { format!("{name} at {place}") },
+        html: notes::for_feed(&html, None),
+        summary,
+        link: (reader == Reader::Owner).then(|| format!("{base}/concerts/{}", c.id)),
+        image: None,
+        tags: vec!["concert".into()],
+        published: c.created_at,
+        updated: c.updated_at,
+        about: About {
+            kind: "concert".into(),
+            artist: Some(first).filter(|a| !a.is_empty()),
+            title: c.title,
+            ..About::default()
+        },
+    }
+}
+
 /// Does the reader already have it? `If-None-Match` decides when it is sent;
 /// a date alone cannot say that an entry was taken back.
 fn unchanged(headers: &HeaderMap, etag: &str, updated: i64) -> bool {
@@ -252,6 +296,7 @@ fn what(stream: &str) -> &'static str {
         "notes" => "liner notes",
         "reviews" => "reviews",
         "shelf" => "new on the shelf",
+        "concerts" => "concerts",
         _ => "music journal",
     }
 }
@@ -330,6 +375,7 @@ async fn answer(
     for i in items {
         match i {
             Item::Release(r) => entries.push(release_entry(r, ask.reader, &base)),
+            Item::Show(c) => entries.push(show_entry(c, ask.reader, &base)),
             Item::Note(n) => {
                 let note = state.db.get_note(owner.user_id, n.id).await.or_warn("feed: get_note");
                 // Read again since it was listed: it may have been taken back.
@@ -376,7 +422,8 @@ fn too_many(state: &AppState, headers: &HeaderMap, peer: SocketAddr) -> Option<R
 /// A published feed.
 ///
 /// **Unauthenticated.** `journal` is everything its owner publishes; `notes`,
-/// `reviews` (notes about an album or a track) and `shelf` are one kind each.
+/// `reviews` (notes about an album or a track), `shelf` and `concerts` are one
+/// kind each.
 /// Only notes marked public appear. RSS 2.0, Atom 1.0 and JSON Feed 1.1 carry
 /// the same entries, the last changed first, with ids that never change.
 ///
@@ -390,7 +437,7 @@ fn too_many(state: &AppState, headers: &HeaderMap, peer: SocketAddr) -> Option<R
     security(),
     params(
         ("username" = String, Path),
-        ("file" = String, Path, description = "The feed and its format, e.g. `journal.atom`.", pattern = "^(journal|notes|reviews|shelf)\\.(rss|atom|json)$", example = "journal.atom"),
+        ("file" = String, Path, description = "The feed and its format, e.g. `journal.atom`.", pattern = "^(journal|notes|reviews|shelf|concerts)\\.(rss|atom|json)$", example = "journal.atom"),
         FeedQuery,
     ),
     responses(
@@ -433,7 +480,7 @@ async fn public_feed(
     security(),
     params(
         ("token" = String, Path, description = "From `POST /api/v1/profile/feeds/private`."),
-        ("file" = String, Path, description = "The feed and its format, e.g. `journal.atom`.", pattern = "^(journal|notes|reviews|shelf)\\.(rss|atom|json)$", example = "journal.atom"),
+        ("file" = String, Path, description = "The feed and its format, e.g. `journal.atom`.", pattern = "^(journal|notes|reviews|shelf|concerts)\\.(rss|atom|json)$", example = "journal.atom"),
         FeedQuery,
     ),
     responses(
@@ -507,7 +554,7 @@ async fn feeds_page(State(state): State<Arc<AppState>>, Path(username): Path<Str
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct FeedStream {
-    /// `notes`, `reviews` or `shelf`.
+    /// `notes`, `reviews`, `shelf` or `concerts`.
     pub name: &'static str,
     pub published: bool,
     /// How many entries publishing it makes public today.
@@ -580,8 +627,8 @@ async fn get_feeds(
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct FeedChange {
-    /// Every feed to publish, of `notes`, `reviews` and `shelf`; the others are
-    /// off. Unknown names are refused.
+    /// Every feed to publish, of `notes`, `reviews`, `shelf` and `concerts`;
+    /// the others are off. Unknown names are refused.
     #[schema(example = json!(["notes"]))]
     pub streams: Vec<String>,
     /// Whether private notes are in the private feed.
@@ -705,7 +752,8 @@ mod tests {
     fn a_feed_is_its_name_and_format() {
         assert_eq!(parse_file("journal.atom"), Some(("journal", Format::Atom)));
         // What the two routes publish as the shape of a feed's name.
-        let re = regex::Regex::new("^(journal|notes|reviews|shelf)\\.(rss|atom|json)$").unwrap();
+        let re = regex::Regex::new("^(journal|notes|reviews|shelf|concerts)\\.(rss|atom|json)$")
+            .unwrap();
         for s in STREAMS.iter().chain(&["journal"]) {
             assert!(re.is_match(&format!("{s}.rss")), "the published pattern has {s}");
         }

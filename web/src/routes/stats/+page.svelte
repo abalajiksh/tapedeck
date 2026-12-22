@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { HEARD_ON, heardOn, heardParam } from '#lib/medium.js';
 	import { onMount } from 'svelte';
 	import { syncUrl } from '#lib/url.js';
 	import { api, type HistoryFacets, type RangedStats, type StatsRange, type Personality } from '#lib/api.js';
@@ -39,10 +40,15 @@
 	// except the two that say they are about the whole library.
 	let fService = '';
 	let fPlayer = '';
+	let fHeard = '';
 	let facets: HistoryFacets | null = null;
-	$: src = { music_service: fService, media_player: fPlayer };
-	$: scopeKey = `${range}|${fService}|${fPlayer}`;
-	$: scopedTo = [fService && `through ${fService}`, fPlayer && `on ${fPlayer}`].filter(Boolean).join(' ');
+	$: src = { music_service: fService, media_player: fPlayer, ...heardOn(fHeard) };
+	$: scopeKey = `${range}|${fService}|${fPlayer}|${fHeard}`;
+	const heardWords: Record<string, string> = {
+		live: 'from concerts', 'not-live': 'not from concerts', digital: 'from files and streams',
+		video: 'from music videos', vinyl: 'on vinyl', cassette: 'on cassette', cd: 'on CD', sacd: 'on SACD'
+	};
+	$: scopedTo = [fService && `through ${fService}`, fPlayer && `on ${fPlayer}`, heardWords[fHeard]].filter(Boolean).join(' ');
 
 	/** How many rows a top list shows before "See all". Six is what fits beside
 	 *  its neighbours without the panels growing unequal. */
@@ -225,7 +231,7 @@
 	let compositionFor = '';
 	function loadComposition(r: StatsRange) {
 		const want = r === 'all' ? 'all' : 'year';
-		const k = `${want}|${fService}|${fPlayer}`;
+		const k = `${want}|${fService}|${fPlayer}|${fHeard}`;
 		if (compositionFor === k) return;
 		compositionFor = k;
 		api.getComposition(want, src)
@@ -236,8 +242,8 @@
 	async function load() {
 		loading = true;
 		// Read by the loaders below, before Svelte has flushed the change.
-		src = { music_service: fService, media_player: fPlayer };
-		scopeKey = `${range}|${fService}|${fPlayer}`;
+		src = { music_service: fService, media_player: fPlayer, ...heardOn(fHeard) };
+		scopeKey = `${range}|${fService}|${fPlayer}|${fHeard}`;
 		const k = scopeKey;
 		if (graphsFor !== scopeKey) loadGraphs(range);
 		loadComposition(range);
@@ -260,6 +266,7 @@
 		const u = new URLSearchParams();
 		if (fService) u.set('service', fService);
 		if (fPlayer) u.set('player', fPlayer);
+		if (fHeard) u.set('heard', fHeard);
 		syncUrl(u.size ? `/stats?${u}` : '/stats');
 		load();
 	}
@@ -293,7 +300,8 @@
 		`/charts?${new URLSearchParams({
 			kind, range: RANGE_TO_CHART[range], metric,
 			...(fService ? { service: fService } : {}),
-			...(fPlayer ? { player: fPlayer } : {})
+			...(fPlayer ? { player: fPlayer } : {}),
+			...(fHeard ? { heard: fHeard } : {})
 		})}`;
 
 	onMount(async () => {
@@ -309,6 +317,7 @@
 		const q = new URLSearchParams(window.location.search);
 		fService = q.get('service') ?? '';
 		fPlayer = q.get('player') ?? '';
+		fHeard = heardParam(q.get('heard'));
 		await load();
 	});
 </script>
@@ -336,7 +345,7 @@
 	</div>
 </div>
 
-{#if facets && (facets.music_service.length || facets.media_player.length) || fService || fPlayer}
+{#if facets && (facets.music_service.length || facets.media_player.length) || stats || fService || fPlayer || fHeard}
 	<div class="scope">
 		<label>Service
 			<select class="input" bind:value={fService} on:change={setScope}>
@@ -352,8 +361,14 @@
 				{#if fPlayer && !facets?.media_player.some((f) => f.value === fPlayer)}<option value={fPlayer}>{fPlayer}</option>{/if}
 			</select>
 		</label>
+		<label>Heard on
+			<select class="input" bind:value={fHeard} on:change={setScope}>
+				<option value="">Anything</option>
+				{#each HEARD_ON as h}<option value={h.value}>{h.label}</option>{/each}
+			</select>
+		</label>
 		{#if scopedTo}
-			<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => { fService = fPlayer = ''; setScope(); }}>Clear</button>
+			<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => { fService = fPlayer = fHeard = ''; setScope(); }}>Clear</button>
 			<p role="status">Only listens {scopedTo}. Loved and Sessions still cover everything.</p>
 		{/if}
 	</div>

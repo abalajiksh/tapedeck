@@ -128,7 +128,13 @@
     border-color: color-mix(in srgb, var(--td-muted) 45%, transparent);
     color: var(--td-muted); letter-spacing: .06em;
   }
+  /* Heard at a concert (#178): a medium too, but one you went to. */
+  .tag-concert { border-color: var(--td-accent); color: color-mix(in srgb, var(--td-accent) 62%, var(--td-text)); letter-spacing: .06em; gap: 5px; }
+  .tag-concert::before {
+    content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--td-accent); flex: none;
+  }
   :root[data-theme="dark"] .tag { color: var(--td-text); border-color: rgba(244,231,207,.16); }
+  :root[data-theme="dark"] .tag-concert { border-color: var(--td-accent); }
   :root[data-theme="dark"] .tag-accent { background: rgba(198,113,57,.24); color: #eab488; }
   :root[data-theme="dark"] .tag-accent-2 { background: rgba(122,138,94,.24); color: #bacb9b; }
   :root[data-theme="dark"] .tag-neutral { background: rgba(244,231,207,.1); color: #cabda5; }

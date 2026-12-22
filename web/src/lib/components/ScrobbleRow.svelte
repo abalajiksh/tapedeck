@@ -34,6 +34,9 @@
 	// slot sat blank — a record and an unlabelled import looked the same. The two
 	// never both apply: a listen either came off an object or out of a file.
 	$: medium = mediumLabel(scrobble);
+	$: concert = scrobble.medium === 'live';
+	/** Where it was, for the way back to the night itself. */
+	$: at = scrobble.concert && ([scrobble.concert.venue, scrobble.concert.city].filter(Boolean).join(', ') || scrobble.concert.title || 'the concert');
 	$: seed = scrobble.artist || scrobble.title || '?';
 	// One link per credited artist, primary first; a listen with no credit is
 	// just its artist.
@@ -81,7 +84,7 @@
 			     viewports move it down here so the title keeps the whole first
 			     line. Rendering it twice and letting CSS choose is what avoids a
 			     resize listener for something that is purely a layout question. -->
-			{#if medium}<span class="tag tag-medium qtag-inline">{medium}</span>
+			{#if medium}<span class="tag {concert ? 'tag-concert' : 'tag-medium'} qtag-inline">{medium}</span>
 			{:else if q.text}<span class="{tierTagClass(q.tier)} qtag-inline">{q.text}</span>
 			{:else if declared}<span class="tag tag-declared qtag-inline" title="Your player sent no format; a rule or listening profile says this">{declared}</span>{/if}
 			<!--
@@ -101,6 +104,9 @@
 					</svg>
 					{scrobble.company}
 				</span>
+			{/if}
+			{#if scrobble.concert && linkable}
+				<a class="onservice" href={`/concerts/${scrobble.concert.id}`} on:click|stopPropagation>at {at}</a>
 			{/if}
 			{#if service && linkable}
 				<a
@@ -146,7 +152,7 @@
 			</svg>
 		</button>
 	{/if}
-	{#if medium}<span class="tag tag-medium qtag-row">{medium}</span>
+	{#if medium}<span class="tag {concert ? 'tag-concert' : 'tag-medium'} qtag-row">{medium}</span>
 	{:else if q.text}<span class="{tierTagClass(q.tier)} qtag-row">{q.text}</span>
 			{:else if declared}<span class="tag tag-declared qtag-row" title="Your player sent no format; a rule or listening profile says this">{declared}</span>{/if}
 	<span class="dur">{formatDuration(scrobble.duration)}</span>

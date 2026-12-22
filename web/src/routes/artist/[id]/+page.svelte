@@ -12,6 +12,7 @@
 	import OriginLink from '#lib/components/OriginLink.svelte';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
 	import { lovedKeys, isLovedNamed, toggleEntityLove } from '#lib/loves.js';
+	import { showDay } from '#lib/concerts.js';
 	import StatStrip from '#lib/components/StatStrip.svelte';
 	import BioCard from '#lib/components/BioCard.svelte';
 	import BarChart from '#lib/components/BarChart.svelte';
@@ -306,6 +307,16 @@
 
 	<StatStrip stats={artist.stats} />
 
+	{#if artist.seen_live.length}
+		<div class="panel live">
+			<b>Seen live {artist.seen_live.length === 1 ? 'once' : artist.seen_live.length === 2 ? 'twice' : `${artist.seen_live.length} times`}</b>
+			{#each artist.seen_live.slice(0, 4) as c (c.id)}
+				<a href={`/concerts/${c.id}`}>{showDay(c.date)}{c.city || c.venue ? `, ${c.city ?? c.venue}` : ''}</a>
+			{/each}
+			{#if artist.seen_live.length > 4}<a href="/concerts">and {artist.seen_live.length - 4} more</a>{/if}
+		</div>
+	{/if}
+
 	<BioCard bio={artist.bio} heading="About this artist" />
 
 	<ArtistNeighbours id={artist.id} name={artist.name} />
@@ -452,6 +463,7 @@
 {/if}
 
 <style>
+	.live { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; padding: 14px 20px; margin: -12px 0 24px; font-size: 14px; }
 	.pcols {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));

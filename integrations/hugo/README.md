@@ -39,7 +39,7 @@ const feed = await fetch(src).then((r) => (r.ok ? r.json() : { items: [] }));
 
 `https://<your instance>/u/<you>/feeds/<feed>.<format>?limit=30`
 
-- **Feeds:** `notes`, `reviews` (notes about an album or a track), `shelf`, and
+- **Feeds:** `notes`, `reviews` (notes about an album or a track), `shelf`, `concerts`, and
   `journal`, which is all the ones you publish together.
 - **Formats:** `atom`, `rss`, `json`.
 - `limit` is 1 to 100.
@@ -49,7 +49,7 @@ instance moves. Set `PUBLIC_URL` if Tapedeck is behind a proxy, so that the
 addresses in a feed are the public ones.
 
 In JSON, each entry has a `_tapedeck` object: `kind` (`album`, `track`,
-`artist`, `listen`, `line`, `period` or `shelf`), and where known `artist`,
+`artist`, `listen`, `line`, `period`, `shelf` or `concert`), and where known `artist`,
 `title`, `mbid`, `rating` out of five, `format` and `year`.
 
 Two things are left out on purpose: the words of a lyric you quoted, and links

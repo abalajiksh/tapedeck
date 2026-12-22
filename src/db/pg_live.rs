@@ -2584,6 +2584,61 @@ mod tests {
         );
     }
 
+    /// #178 on Postgres: a concert is saved, changed, listed and deleted, and
+    /// its listens find their way back to it.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn concerts_work_on_postgres() {
+        use crate::db::concerts::{ActDraft, ConcertDraft, SongDraft, SOURCE};
+        let url = fresh("concerts").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key())).await.unwrap();
+        let uid = db.setup_admin("tester", None, "h").await.unwrap();
+        let now = Database::now_secs();
+        let song = |id, title: &str| SongDraft { id, title: title.into(), ..Default::default() };
+        let mut draft = ConcertDraft {
+            kind: "show".into(),
+            date: "2026-03-14".into(),
+            tz: "Europe/Berlin".into(),
+            starts_at: now - 90_000,
+            plan: "going".into(),
+            acts: vec![ActDraft {
+                name: "Ilse Varga".into(),
+                role: "headliner".into(),
+                starts: None,
+                songs: vec![song(None, "One"), song(None, "Two")],
+            }],
+            ..Default::default()
+        };
+        let (id, _) = db.save_concert(uid, None, &draft).await.unwrap().unwrap();
+        let songs = db.concert_songs(uid, Some(id)).await.unwrap();
+        let mut p = crate::models::Play::new(
+            "One".into(),
+            "Ilse Varga".into(),
+            (now - 80_000) as u64,
+            format!("concert-{id}-{}", songs[0].id),
+            SOURCE.into(),
+        );
+        let how = crate::db::ListenDisposition::default();
+        db.save_scrobble(uid, &p, None, None, None, None, None, None, None, how).await.unwrap();
+        let listen = db.existing_id(uid, &p.source_id, SOURCE).await.unwrap().unwrap();
+        db.link_concert_song(id, songs[0].id, listen).await.unwrap();
+        (p.source_id, p.source_name, p.timestamp) =
+            ("home".into(), "test".into(), (now - 200_000) as u64);
+        db.save_scrobble(uid, &p, None, None, None, None, None, None, None, how).await.unwrap();
+
+        assert_eq!(db.concerts_of(uid, &[listen]).await.unwrap()[0].id, id);
+        assert_eq!(db.own_songs(uid, "Ilse Varga").await.unwrap().len(), 1);
+        assert_eq!(db.plays_around(uid, "Ilse Varga", 0, now).await.unwrap().len(), 1);
+        assert_eq!(db.concert_acts(uid, None).await.unwrap().len(), 1);
+        db.set_ticket_file(uid, id, Some("tickets/1/a.pdf")).await.unwrap();
+        draft.acts[0].songs = vec![song(None, "Three")];
+        let (_, lost) = db.save_concert(uid, Some(id), &draft).await.unwrap().unwrap();
+        assert_eq!(lost, [listen]);
+        let (_, file) = db.delete_concert(uid, id).await.unwrap().unwrap();
+        assert_eq!(file.as_deref(), Some("tickets/1/a.pdf"), "a save leaves the file alone");
+        assert!(db.concerts(uid).await.unwrap().is_empty());
+    }
+
     /// #155 and #153 on Postgres: the history filter with every field bound
     /// (each parameter sits beside an IS NULL), the facets' UNION, the
     /// filter-driven chain update, a deck re-tag and delete-last's listing.
@@ -2637,6 +2692,8 @@ mod tests {
             social: Some(false),
             music_service: Some("Spotify".into()),
             media_player: Some("Pano".into()),
+            medium: Some("digital".into()),
+            without_medium: Some("live".into()),
             submission_client: Some("Pano Scrobbler".into()),
             q: Some("ilse".into()),
         };

@@ -22,6 +22,12 @@
 			sub: 'Records as you add them: title, artist, format, year and cover. Never what you paid, where it came from or your remarks.',
 			one: 'record',
 			many: 'records'
+		},
+		concerts: {
+			label: 'Concerts',
+			sub: 'Shows you’ve been to: who played, where, when and the setlist. Never your notes, your ticket or a show still to come.',
+			one: 'concert',
+			many: 'concerts'
 		}
 	};
 	const FORMATS = [
@@ -168,7 +174,7 @@
 			<label class="line">
 				<span class="what">
 					<span class="name">Include private notes</span>
-					<span class="sub">Only in the private address. Off, it holds your public notes and the shelf.</span>
+					<span class="sub">Only in the private address. Off, it holds your public notes, the shelf and your concerts.</span>
 				</span>
 				<input type="checkbox" checked={feeds.include_private} disabled={saving}
 					on:change={(e) => save(on, e.currentTarget.checked)}>

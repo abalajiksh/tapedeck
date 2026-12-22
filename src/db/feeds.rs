@@ -4,7 +4,7 @@ use super::Database;
 
 /// The feeds a person can publish. `journal` is all of theirs together and has
 /// no switch of its own.
-pub const STREAMS: &[&str] = &["notes", "reviews", "shelf"];
+pub const STREAMS: &[&str] = &["notes", "reviews", "shelf", "concerts"];
 
 /// Whose feeds, and which of them are on.
 #[derive(Debug, Clone, Default, sqlx::FromRow)]
@@ -42,6 +42,22 @@ pub struct FeedNote {
     /// Your rating in thousandths of its scale, from the last library that
     /// had one.
     pub rating: Option<i64>,
+}
+
+/// A concert as others may read it: no notes, no ticket.
+#[derive(Debug, Clone, Hash)]
+pub struct FeedShow {
+    pub id: i64,
+    pub uuid: String,
+    pub festival: bool,
+    pub title: Option<String>,
+    pub date: String,
+    pub venue: Option<String>,
+    pub city: Option<String>,
+    /// Who played, and what.
+    pub acts: Vec<(String, Vec<String>)>,
+    pub created_at: i64,
+    pub updated_at: i64,
 }
 
 #[derive(Debug, Clone, Hash, sqlx::FromRow)]
@@ -176,20 +192,61 @@ impl Database {
         .await
     }
 
+    /// The shows somebody saw, most recently changed first.
+    pub async fn feed_shows(&self, user_id: i64, limit: i64) -> Result<Vec<FeedShow>, sqlx::Error> {
+        let now = Self::now_secs();
+        let mut rows = self.concerts(user_id).await?;
+        rows.retain(|c| c.plan == "going" && c.starts_at <= now);
+        rows.sort_by_key(|c| std::cmp::Reverse(c.updated_at));
+        rows.truncate(limit as usize);
+        let mut acts = self.concert_acts(user_id, None).await?;
+        let mut songs = self.concert_songs(user_id, None).await?;
+        songs.retain(|s| !s.tape);
+        Ok(rows
+            .into_iter()
+            .map(|c| FeedShow {
+                acts: acts
+                    .extract_if(.., |a| a.concert_id == c.id)
+                    .map(|a| {
+                        let titles = songs
+                            .iter()
+                            .filter(|s| s.concert_id == c.id && s.act == a.position)
+                            .map(|s| s.title.clone())
+                            .collect();
+                        (a.name, titles)
+                    })
+                    .collect(),
+                id: c.id,
+                uuid: c.uuid,
+                festival: c.kind == "festival",
+                title: c.title,
+                date: c.date,
+                venue: c.venue,
+                city: c.city,
+                created_at: c.created_at,
+                updated_at: c.updated_at,
+            })
+            .collect())
+    }
+
     /// How many entries each stream has to publish, in the order of [`STREAMS`].
     pub async fn feed_counts(&self, user_id: i64) -> Result<Vec<i64>, sqlx::Error> {
-        let row: (i64, i64, i64) = sqlx::query_as(&crate::sql!(
+        let row: (i64, i64, i64, i64) = sqlx::query_as(&crate::sql!(
             "SELECT (SELECT COUNT(*) FROM notes WHERE user_id = ? AND visibility = 'public'),
                     (SELECT COUNT(*) FROM notes n JOIN entities e ON e.id = n.entity_id
                       WHERE n.user_id = ? AND n.visibility = 'public'
                         AND e.kind IN ('release', 'recording')),
-                    (SELECT COUNT(*) FROM physical_releases WHERE user_id = ?)"
+                    (SELECT COUNT(*) FROM physical_releases WHERE user_id = ?),
+                    (SELECT COUNT(*) FROM concerts
+                      WHERE user_id = ? AND plan = 'going' AND starts_at <= ?)"
         ))
         .bind(user_id)
         .bind(user_id)
         .bind(user_id)
+        .bind(user_id)
+        .bind(Self::now_secs())
         .fetch_one(&self.pool)
         .await?;
-        Ok(vec![row.0, row.1, row.2])
+        Ok(vec![row.0, row.1, row.2, row.3])
     }
 }
