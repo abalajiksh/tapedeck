@@ -174,7 +174,8 @@
 	// The listening span, not the sum of track lengths — a session is a stretch
 	// of time, and gaps inside it are part of what happened.
 	$: elapsed = session.ended_at ? session.ended_at - session.started_at : session.total_duration;
-	$: quality = session.avg_quality_score ? Math.round(session.avg_quality_score) : null;
+	$: own = session.custom_score ?? null;
+	$: quality = own !== null ? Math.round(own) : session.avg_quality_score ? Math.round(session.avg_quality_score) : null;
 </script>
 
 <div class="card" class:selected>
@@ -195,7 +196,8 @@
 						· {session.chain_name}{#if session.chain_variant_name} ({session.chain_variant_name}){/if}
 					{/if}
 					{#if session.notes}· <span class="hasnote" title={session.notes}>noted</span>{/if}
-					{#if quality}<span title="Average delivery: 100 is transparent">· {quality}/100</span>{/if}
+					{#if quality !== null}<span title={own !== null ? session.custom_reason || 'By your own scoring script' : 'Average quality: 100 is transparent'}>· {quality}/100</span>{/if}
+					{#if session.custom_badge}· <span title={session.custom_reason}>{session.custom_badge}</span>{/if}
 					{#if session.clients}· {session.clients}{:else if session.token_name}· {session.token_name}{/if}
 				</span>
 			</span>

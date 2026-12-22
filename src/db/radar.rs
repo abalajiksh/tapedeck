@@ -63,7 +63,7 @@ impl Database {
         user_id: i64,
         tracked: &[Tracked],
     ) -> Result<(), sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = super::begin_write(&self.pool).await?;
         sqlx::query(&crate::sql!("DELETE FROM radar_tracked WHERE user_id = ?"))
             .bind(user_id)
             .execute(&mut *tx)
@@ -109,7 +109,7 @@ impl Database {
     pub async fn radar_queue(&self) -> Result<Vec<Queued>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
             "SELECT t.artist_mbid AS mbid, MAX(t.name) AS name,
-                    MAX(CASE WHEN t.why = 'followed' THEN 1 ELSE 0 END) AS followed,
+                    CAST(MAX(CASE WHEN t.why = 'followed' THEN 1 ELSE 0 END) AS BIGINT) AS followed,
                     MAX(a.checked_at) AS checked_at, MAX(a.tried_at) AS tried_at
                FROM radar_tracked t LEFT JOIN radar_artists a ON a.mbid = t.artist_mbid
               GROUP BY t.artist_mbid ORDER BY t.artist_mbid"

@@ -103,6 +103,9 @@ pub struct AlbumPage {
     /// A cover was chosen by hand, so offer "reset to the cover from your
     /// listens" rather than only "clear".
     pub cover_override: bool,
+    /// What your own scoring script made of this album, when it scores
+    /// albums.
+    pub custom: Option<crate::db::scripts::CustomScore>,
     pub loved: bool,
     pub bio: Bio,
     /// Four cards: plays, hours, first heard, and this record's share of the
@@ -143,6 +146,9 @@ pub struct ArtistPage {
     pub track_count: i64,
     /// Concerts of theirs you were at, latest first.
     pub seen_live: Vec<crate::db::concerts::SeenLive>,
+    /// What your own scoring script made of this artist, when it scores
+    /// artists.
+    pub custom: Option<crate::db::scripts::CustomScore>,
     pub loved: bool,
     pub bio: Bio,
     /// Four cards: plays, hours, first heard, and this artist's share of all
@@ -377,6 +383,12 @@ pub async fn album_detail(
         .await
         .or_warn("album_detail: upsert_entity");
 
+    let custom = state
+        .db
+        .custom_score(user.user_id, "album", &crate::luau::world::album_key(&artist, &album))
+        .await
+        .or_warn("album_detail: custom_score")
+        .flatten();
     let loved = state
         .db
         .is_loved(user.user_id, id)
@@ -471,6 +483,7 @@ pub async fn album_detail(
             // So the page can offer "reset to the cover from your listens"
             // rather than only "clear", which would read as "no cover at all".
             cover_override: override_url.is_some(),
+            custom,
             loved,
             bio,
             stats,
@@ -584,6 +597,12 @@ pub async fn artist_detail(
         .unwrap_or((0, 0));
     let all_plays =
         state.db.total_plays(user.user_id).await.or_warn("artist_detail: total_plays").unwrap_or(0);
+    let custom = state
+        .db
+        .custom_score(user.user_id, "artist", &crate::luau::world::artist_key(&name))
+        .await
+        .or_warn("artist_detail: custom_score")
+        .flatten();
     let loved = state
         .db
         .is_loved(user.user_id, id)
@@ -715,6 +734,7 @@ pub async fn artist_detail(
             plays: summary.as_ref().map(|s| s.plays).unwrap_or(0),
             album_count: summary.as_ref().map(|s| s.album_count).unwrap_or(0),
             track_count: summary.as_ref().map(|s| s.track_count).unwrap_or(0),
+            custom,
             loved,
             seen_live,
             bio,

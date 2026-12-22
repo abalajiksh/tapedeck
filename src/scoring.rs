@@ -283,7 +283,7 @@ fn link_tier(q: &AudioQuality) -> Option<f64> {
 }
 
 /// Lossless above 48 kHz, or DSD: the tie-break's population.
-fn is_hires(q: &AudioQuality) -> bool {
+pub fn is_hires(q: &AudioQuality) -> bool {
     let dsd =
         q.format_type.as_deref() == Some("dsd") || q.codec.as_deref().is_some_and(codec_is_dsd);
     dsd || (q.is_lossless == Some(true) && q.sample_rate.unwrap_or(0) > 48_000)

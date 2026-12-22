@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
 	import InstanceConfig from '#lib/components/InstanceConfig.svelte';
+	import CustomScoring from '#lib/components/CustomScoring.svelte';
 	import { lifetime } from '#lib/lifetime.js';
 	import { syncUrl } from '#lib/url.js';
 	import type {
@@ -4340,6 +4341,8 @@
 					<p style="font-size:13px;color:{scoringMsg.startsWith('Failed') ? 'var(--td-bad-fg)' : 'var(--td-good-fg)'};margin:12px 0 0;">{scoringMsg}</p>
 				{/if}
 			</div>
+
+			<CustomScoring {isAdmin} />
 
 			<!-- Above Album Art on purpose: this is the pass the others key off.
 			     The ISRC, work-language and release-year lookups all need a

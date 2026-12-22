@@ -17518,7 +17518,7 @@ async fn a_feed_carries_only_what_its_owner_published() {
     let reviews = db.feed_notes(ann, false, true, 30).await.unwrap();
     assert_eq!(reviews.len(), 1, "a note about an artist is not a review");
     assert_eq!((reviews[0].kind.as_deref(), reviews[0].rating), (Some("release"), None));
-    assert_eq!(db.feed_counts(ann).await.unwrap(), [2, 1, 0]);
+    assert_eq!(db.feed_counts(ann).await.unwrap(), [2, 1, 0, 0]);
 
     // The private address: one at a time, and gone when it is taken away.
     db.set_feed_token(ann, Some("first")).await.unwrap();
@@ -17631,4 +17631,11 @@ async fn a_concert_keeps_its_listens_through_edits_and_deletes() {
     let (mine, _) = db.save_concert(other, None, &draft).await.unwrap().unwrap();
     assert!(db.concert(other, mine).await.unwrap().is_some());
     assert!(db.delete_user(other).await.unwrap());
+}
+
+/// Custom scoring from preview to removal (#181); the same check runs on
+/// Postgres in `pg_live`.
+#[tokio::test]
+async fn a_members_script_scores_their_history() {
+    super::scripts::check(testdb().await).await;
 }

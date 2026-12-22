@@ -165,6 +165,15 @@ radio {
     // packs-dir ""
 }
 
+scoring {
+    // Who may use a scoring script. off, chosen or everyone. A script is a member's own
+    // Luau program that scores their own listens. It runs sandboxed, one at a time, with
+    // up to an eighth of this machine's memory. chosen leaves it to an admin, member by
+    // member, on the Users page.
+    // Environment: TAPEDECK_SCORING_SCRIPTS. Takes effect after a restart.
+    // scripts "chosen"
+}
+
 artwork {
     // Artwork lookups allowed. Off keeps every picture lookup off, whatever the Artwork
     // lookups switch in Settings → Operations says. That switch is the everyday one;

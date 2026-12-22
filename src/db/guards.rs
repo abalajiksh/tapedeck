@@ -47,6 +47,13 @@ use std::path::PathBuf;
 /// A reason is mandatory. "It looked fine" is not one — every entry here is a
 /// claim that the query is *not* about how much someone listened.
 const EXEMPT: &[(&str, &str)] = &[
+    // ── Custom scoring (db::scripts, #181) ──
+    (
+        "script_world",
+        "loads a whole history for its owner's script, each listen carrying its \
+         `skipped`; the counting there leaves skips out (`luau::world::Index`)",
+    ),
+    ("script_has_work", "asks whether any row at all is still to be scored; counts nothing"),
     // ── Artist aliases (db::aliases, #154) ──
     (
         "remove_artist_alias",

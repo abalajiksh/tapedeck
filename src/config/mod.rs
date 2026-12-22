@@ -55,6 +55,8 @@ pub struct Config {
     pub radio_directory: bool,
     pub radio_directory_url: Option<String>,
     pub setlistfm_key: Option<String>,
+    /// `luau::Policy`, as written.
+    pub scoring_scripts: String,
     pub setlistfm_url: Option<String>,
     pub radio_packs_dir: Option<String>,
     /// Keys for the optional artist-description providers. Environment only,
@@ -282,6 +284,7 @@ impl Config {
             radio_directory: r.bool("radio.directory"),
             radio_directory_url: r.opt("radio.directory-url"),
             setlistfm_key: r.opt("setlistfm.api-key"),
+            scoring_scripts: r.text("scoring.scripts"),
             setlistfm_url: r.opt("setlistfm.api-url"),
             radio_packs_dir: r.opt("radio.packs-dir"),
             artwork_lookups: r.bool("artwork.lookups"),

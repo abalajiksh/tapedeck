@@ -67,6 +67,7 @@ pub(crate) fn build(config: &Config, services: Services) -> Arc<AppState> {
         everynoise,
         everynoise_jobs: Default::default(),
         video_jobs: Default::default(),
+        script_previews: Default::default(),
         log_dir: if config.logging.file_enabled {
             config.logging.dir.clone()
         } else {

@@ -614,6 +614,9 @@ pub struct UpdateUserRequest {
     /// Block or allow sign-in without deleting anything. You cannot disable
     /// yourself, or the last active admin.
     pub disabled: Option<bool>,
+    /// Let them use a scoring script of their own, or stop them. It decides
+    /// where the instance leaves it to an admin (`scoring.scripts "chosen"`).
+    pub scripting_allowed: Option<bool>,
 }
 
 /// Change a user's role, reset their password, or disable them.
@@ -717,6 +720,12 @@ async fn update_user(
         if let Err(e) = state.db.set_user_disabled(id, disabled).await {
             return failed(e.to_string());
         }
+    }
+    if let Some(on) = body.scripting_allowed {
+        if let Err(e) = state.db.set_scripting_allowed(id, on).await {
+            return failed(e.to_string());
+        }
+        crate::luau::worker::wake();
     }
     if let Some(hash) = hash {
         if let Err(e) = state.db.update_user_password(id, &hash).await {

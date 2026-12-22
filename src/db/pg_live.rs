@@ -2635,6 +2635,15 @@ mod tests {
         assert!(db.radar_known(mbid).await.unwrap().is_none());
     }
 
+    /// Custom scoring from preview to removal (#181).
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn a_members_script_works_on_postgres() {
+        let db =
+            Database::new(&fresh("script").await, Arc::new(SecretBox::test_key())).await.unwrap();
+        crate::db::scripts::check(db).await;
+    }
+
     #[tokio::test]
     #[ignore = "needs a real Postgres"]
     async fn concerts_work_on_postgres() {

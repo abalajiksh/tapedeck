@@ -213,6 +213,8 @@ impl Database {
                 created_at INTEGER NOT NULL,
                 settings JSON DEFAULT '{}',
                 disabled INTEGER NOT NULL DEFAULT 0,
+                -- May use a scoring script of their own (#181).
+                scripting_allowed INTEGER NOT NULL DEFAULT 0,
                 avatar_url TEXT,
                 bio TEXT,
                 -- The one deliberately public read path in this application.
@@ -639,6 +641,10 @@ impl Database {
                 -- listen whose client sent none (#155), as JSON, and what said
                 -- so. Never a measurement, so never in the columns above.
                 declared_format TEXT, declared_by TEXT,
+                -- What the owner's own script said (#181), and which run of
+                -- it. NULL custom_version: the standard score stands.
+                custom_score REAL, custom_badge TEXT, custom_reason TEXT,
+                custom_version TEXT,
                 -- What kind of listen this is (#162), which decides how it is
                 -- scored: digital, video, cd, sacd, vinyl, cassette, live.
                 medium TEXT NOT NULL DEFAULT 'digital',
@@ -1552,6 +1558,7 @@ impl Database {
         self.init_radio().await?;
         self.init_concerts().await?;
         self.init_radar().await?;
+        self.init_scripts().await?;
         self.init_artist_pictures().await?;
         self.init_artwork_lookups().await?;
         self.init_facets().await?;
@@ -1863,6 +1870,46 @@ impl Database {
                 until TEXT,
                 acted_at INTEGER NOT NULL,
                 PRIMARY KEY (user_id, mbid)
+            )",
+        ] {
+            self.ddl(sql).await?;
+        }
+        Ok(())
+    }
+
+    /// Members' own scoring scripts, and what they said of sittings, albums
+    /// and artists (#181). What they said of a listen is on the listen.
+    async fn init_scripts(&self) -> Result<(), sqlx::Error> {
+        for sql in [
+            "CREATE TABLE IF NOT EXISTS user_scripts (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id),
+                kind TEXT NOT NULL DEFAULT 'scoring',
+                source TEXT NOT NULL,
+                version TEXT NOT NULL,
+                api_version INTEGER NOT NULL,
+                drifting INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'active',
+                scores TEXT NOT NULL DEFAULT '',
+                run INTEGER NOT NULL DEFAULT 0,
+                run_on TEXT,
+                done TEXT,
+                seen INTEGER NOT NULL DEFAULT 0,
+                failures INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT,
+                updated_at INTEGER NOT NULL
+            )",
+            "CREATE TABLE IF NOT EXISTS custom_scores (
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                -- session, album or artist
+                kind TEXT NOT NULL,
+                -- a sitting's id, or `match_key`
+                key TEXT NOT NULL,
+                score REAL,
+                badge TEXT,
+                reason TEXT,
+                version TEXT NOT NULL,
+                item_updated INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (user_id, kind, key)
             )",
         ] {
             self.ddl(sql).await?;

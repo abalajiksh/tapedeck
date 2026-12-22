@@ -537,6 +537,19 @@ a year or a month only; say no more than the date says.",
             schema: obj(vec![], &[]),
         },
         ToolDef {
+            name: "scoring_script",
+            title: "Custom scoring script",
+            description:
+                "The Luau script this person scores their own listening with, if they have one, \
+and how it is doing: in use or paused, the last failure and its line, whether it scores \
+everything again each night. `starter` is the standard score written out, to work from. Reading \
+only: a changed script is something to hand back for them to preview and apply in Settings → \
+Maintenance. While `script` is null, scores are the standard ones.",
+            scope: scopes::LIBRARY_READ,
+            read_only: true,
+            schema: obj(vec![], &[]),
+        },
+        ToolDef {
             name: "save_playlist",
             title: "Save a playlist to Tapedeck",
             description:
@@ -1323,6 +1336,10 @@ pub async fn call(
         "radar" => {
             let q = crate::server::radar::RadarQuery { show: None };
             handler_json(crate::server::radar::get_radar(st(), read(), Query(q)).await).await?
+        }
+
+        "scoring_script" => {
+            handler_json(crate::server::scoring::get_scoring_script(st(), read()).await).await?
         }
 
         "save_playlist" => return save_playlist(state, auth, args).await,

@@ -214,6 +214,7 @@ main users
   public_now_playing int
   public_np_fields text
   role text
+  scripting_allowed int
   settings text
   share_all_with_patched int
   spool_chain_id int
@@ -302,6 +303,16 @@ main concert_acts
   position int
   role text
   starts text
+
+main custom_scores
+  badge text
+  item_updated int
+  key text
+  kind text
+  reason text
+  score real
+  user_id int
+  version text
 
 main equipment
   aliases text
@@ -893,6 +904,10 @@ main scrobbles
   company text
   container text
   credit_source text
+  custom_badge text
+  custom_reason text
+  custom_score real
+  custom_version text
   declared_by text
   declared_format text
   delivered_sinks text
@@ -1050,6 +1065,23 @@ main user_connections
   credentials text
   service text
   user_id int
+
+main user_scripts
+  api_version int
+  done text
+  drifting int
+  failures int
+  kind text
+  last_error text
+  run int
+  run_on text
+  scores text
+  seen int
+  source text
+  status text
+  updated_at int
+  user_id int
+  version text
 
 main user_sources
   credentials text

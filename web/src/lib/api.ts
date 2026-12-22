@@ -61,6 +61,12 @@ export interface Scrobble {
 	/** The format a rule or profile said, for a listen nothing reported one for. */
 	declared_format?: DeclaredFormat | null;
 	declared_by?: string | null;
+	/** What your own scoring script said. `custom_version` is null until one has
+	 *  been over the listen, and ends in `!` where it failed on it. */
+	custom_score?: number | null;
+	custom_badge?: string | null;
+	custom_reason?: string | null;
+	custom_version?: string | null;
 	chain_id: number | null;
 	/** Which setup of that chain was fitted, when one was named. */
 	chain_variant_id: number | null;
@@ -2484,6 +2490,8 @@ export interface User {
 	role: string;
 	created_at: number;
 	disabled: boolean;
+	/** May use a scoring script, where that is left to an admin. */
+	scripting_allowed: boolean;
 }
 
 export interface UserInfo {
@@ -2609,6 +2617,8 @@ export interface AlbumView {
 	 *  derived from the listens rather than sitting in front of it. */
 	cover_override: boolean;
 	loved: boolean;
+	/** From your own scoring script. */
+	custom?: CustomScore | null;
 	bio: BioBlock;
 	stats: StatCard[];
 	tracks: TrackAggregate[];
@@ -2730,6 +2740,65 @@ export interface ArtistDossier {
 	capped: boolean;
 }
 
+/** What a member's own scoring script said of an album or an artist. */
+export interface CustomScore {
+	score: number | null;
+	badge: string | null;
+	reason: string | null;
+}
+export interface ScoringScript {
+	allowed: boolean;
+	api_version: number;
+	/** The standard score, written out: something to start from. */
+	starter: string;
+	script: {
+		source: string;
+		version: string;
+		status: 'active' | 'paused';
+		drifting: boolean;
+		scores: string[];
+		up_to_date: boolean;
+		failures: number;
+		last_error: string | null;
+		updated_at: number;
+	} | null;
+}
+export interface ScriptSample {
+	listen_id: number;
+	at: number;
+	title: string;
+	artist: string;
+	standard: number | null;
+	score: number | null;
+	badge: string | null;
+	reason: string | null;
+}
+export interface ScriptPreview {
+	id: string;
+	state: 'queued' | 'running' | 'ready' | 'failed' | 'broken';
+	total: number;
+	done: number;
+	result: {
+		listens: number;
+		sessions: number;
+		albums: number;
+		artists: number;
+		scores: string[];
+		/** Listens in each ten points, 0–9 to 90–100. */
+		standard: number[];
+		custom: number[];
+		standard_unscored: number;
+		custom_unscored: number;
+		movers: ScriptSample[];
+		sample: ScriptSample[];
+		drifting: boolean;
+		prepare_ms: number;
+		took_ms: number;
+		memory: number;
+		failed: number;
+		failures: { kind: string; item: string; error: string; line: number | null }[];
+	} | null;
+}
 export interface RadarSettings {
 	enabled: boolean;
 	top: number;
@@ -2846,6 +2915,8 @@ export interface ArtistView {
 	album_count: number;
 	track_count: number;
 	loved: boolean;
+	/** From your own scoring script. */
+	custom?: CustomScore | null;
 	bio: BioBlock;
 	stats: StatCard[];
 	albums: AlbumAggregate[];
@@ -3042,6 +3113,10 @@ export interface Session {
 	track_count: number;
 	total_duration: number;
 	avg_quality_score: number | null;
+	/** From your own scoring script, when it scores sittings. */
+	custom_score?: number | null;
+	custom_badge?: string | null;
+	custom_reason?: string | null;
 	listening_context: string | null;
 	chain_id: number | null;
 	chain_name: string | null;
@@ -5833,6 +5908,22 @@ class TapedeckAPI {
 	async getSimilarArtists(id: number, limit = 12): Promise<{ status: ArtistMapStatus; similar: SimilarArtist[]; exemplars_available: boolean }> {
 		return this.get(`/api/v1/artists/${id}/similar?limit=${limit}`);
 	}
+	async getScoringScript(): Promise<ScoringScript> {
+		return this.get('/api/v1/scoring/script');
+	}
+	/** Runs in the background and changes nothing: poll `getScoringPreview`. */
+	async previewScoringScript(source: string): Promise<ScriptPreview> {
+		return this.post('/api/v1/scoring/script/preview', { source });
+	}
+	async getScoringPreview(id: string): Promise<ScriptPreview> {
+		return this.get(`/api/v1/scoring/preview/${id}`);
+	}
+	async applyScoringScript(preview_id: string): Promise<ScoringScript> {
+		return this.put('/api/v1/scoring/script', { preview_id });
+	}
+	async deleteScoringScript(): Promise<void> {
+		return this.delNoBody('/api/v1/scoring/script');
+	}
 	async getRadar(away = false): Promise<Radar> {
 		return this.get(`/api/v1/radar${away ? '?show=away' : ''}`);
 	}
@@ -6106,7 +6197,7 @@ class TapedeckAPI {
 	async createUser(username: string, display_name?: string, password?: string): Promise<{ user_id: number; username: string; token: string; message: string }> {
 		return this.post('/admin/users', { username, display_name, password });
 	}
-	async updateUser(id: number, changes: { role?: string; password?: string; disabled?: boolean }): Promise<{ status: string }> {
+	async updateUser(id: number, changes: { role?: string; password?: string; disabled?: boolean; scripting_allowed?: boolean }): Promise<{ status: string }> {
 		return this.patch(`/admin/users/${id}`, changes);
 	}
 	async deleteUser(id: number): Promise<void> {

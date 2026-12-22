@@ -308,6 +308,9 @@ fn to_change(f: &'static Field, v: &serde_json::Value) -> Result<Change, String>
                 "logging.level" => {
                     crate::logging::check_level(&s)?;
                 }
+                "scoring.scripts" if crate::luau::Policy::parse(&s).is_none() => {
+                    return Err("Scoring scripts are off, chosen or everyone".into());
+                }
                 "everynoise.contact" if !super::everynoise::looks_like_an_address(&s) => {
                     return Err("That doesn't look like an email address".into());
                 }

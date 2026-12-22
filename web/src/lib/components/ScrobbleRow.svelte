@@ -5,6 +5,7 @@
 	import SourceIcon from './SourceIcon.svelte';
 	import ChainIcon from './ChainIcon.svelte';
 	import ArtistLinks from './ArtistLinks.svelte';
+	import ScriptBadge from './ScriptBadge.svelte';
 	import { createEventDispatcher } from 'svelte';
 	import { lovedKeys, isLoved, toggleLove, albumArtistOf, notForMeKeys, isNotForMe, toggleNotForMe } from '#lib/loves.js';
 	import { openAlbum } from '#lib/entities.js';
@@ -34,6 +35,8 @@
 	// slot sat blank — a record and an unlabelled import looked the same. The two
 	// never both apply: a listen either came off an object or out of a file.
 	$: medium = mediumLabel(scrobble);
+	/** Their own scoring script has been over it (#181). */
+	$: scripted = scrobble.custom_version != null;
 	$: concert = scrobble.medium === 'live';
 	/** Where it was, for the way back to the night itself. */
 	$: at = scrobble.concert && ([scrobble.concert.venue, scrobble.concert.city].filter(Boolean).join(', ') || scrobble.concert.title || 'the concert');
@@ -84,6 +87,7 @@
 			     viewports move it down here so the title keeps the whole first
 			     line. Rendering it twice and letting CSS choose is what avoids a
 			     resize listener for something that is purely a layout question. -->
+			{#if scripted}<span class="qtag-inline"><ScriptBadge score={scrobble.custom_score} badge={scrobble.custom_badge} reason={scrobble.custom_reason} fallback={scrobble.custom_version?.endsWith('!')} /></span>{/if}
 			{#if medium}<span class="tag {concert ? 'tag-concert' : 'tag-medium'} qtag-inline">{medium}</span>
 			{:else if q.text}<span class="{tierTagClass(q.tier)} qtag-inline">{q.text}</span>
 			{:else if declared}<span class="tag tag-declared qtag-inline" title="Your player sent no format; a rule or listening profile says this">{declared}</span>{/if}
@@ -152,6 +156,7 @@
 			</svg>
 		</button>
 	{/if}
+	{#if scripted}<span class="qtag-row"><ScriptBadge score={scrobble.custom_score} badge={scrobble.custom_badge} reason={scrobble.custom_reason} fallback={scrobble.custom_version?.endsWith('!')} /></span>{/if}
 	{#if medium}<span class="tag {concert ? 'tag-concert' : 'tag-medium'} qtag-row">{medium}</span>
 	{:else if q.text}<span class="{tierTagClass(q.tier)} qtag-row">{q.text}</span>
 			{:else if declared}<span class="tag tag-declared qtag-row" title="Your player sent no format; a rule or listening profile says this">{declared}</span>{/if}

@@ -189,7 +189,7 @@ impl Database {
                 let mut tx = crate::db::begin_write(&self.pool).await?;
                 for (id, score) in &updates {
                     sqlx::query(&crate::sql!(
-                        "UPDATE scrobbles SET quality_score = ? WHERE id = ?"
+                        "UPDATE scrobbles SET quality_score = ?, custom_version = NULL WHERE id = ?"
                     ))
                     .bind(score)
                     .bind(id)
@@ -201,23 +201,10 @@ impl Database {
             }
         }
         if changed > 0 {
-            // The sittings' averages are the settler's `AVG(quality_score)`
-            // over the same listens, refreshed in one statement rather than by
-            // resettling every sitting.
-            sqlx::query(&crate::sql!(
-                "UPDATE sessions SET avg_quality_score =
-                        (SELECT AVG(s.quality_score) FROM scrobbles s WHERE s.session_id = sessions.id)
-                  WHERE user_id = ?"
-            ))
-            .bind(user_id)
-            .execute(&self.pool)
-            .await?;
-            sqlx::query(&crate::sql!(
-                "UPDATE session_stats SET stats_version = 0 WHERE user_id = ?"
-            ))
-            .bind(user_id)
-            .execute(&self.pool)
-            .await?;
+            // The sittings' averages are the settler's, over the same listens,
+            // refreshed in one statement rather than by resettling every one.
+            self.refresh_session_scores(user_id, None).await?;
+            crate::luau::worker::wake();
         }
         self.set_scoring_version(user_id, SCORING_VERSION).await?;
         Ok(changed)

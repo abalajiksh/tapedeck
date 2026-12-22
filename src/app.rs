@@ -305,6 +305,13 @@ pub async fn build(
         engine = engine.with_lyrics(l);
     }
     crate::sources::upnp::discovery::set_enabled(config.upnp_discovery);
+    crate::luau::set_policy(crate::luau::Policy::parse(&config.scoring_scripts).unwrap_or_else(
+        || {
+            // Off rather than the default: whoever wrote it meant to say something.
+            warn!("scoring.scripts must be off, chosen or everyone; taking it as off");
+            crate::luau::Policy::Off
+        },
+    ));
     crate::setlistfm::configure(config.setlistfm_key.as_deref(), config.setlistfm_url.as_deref());
     crate::radio::browser::configure(config.radio_directory, config.radio_directory_url.as_deref());
     crate::radio::packs::install(config.radio_packs_dir.as_deref().map(std::path::Path::new));
@@ -357,6 +364,8 @@ impl App {
             crate::artist_map::spawn_worker(db.clone(), everynoise.clone(), shutdown_rx.clone());
         // ── Radar (background) ── new records and concerts (#189).
         let radar = crate::radar::spawn_worker(db.clone(), mb_client.clone(), shutdown_rx.clone());
+        // ── Custom scoring (background) ── members' own scripts (#181).
+        let scripts = crate::luau::worker::spawn(db.clone(), shutdown_rx.clone());
         let stats = crate::db::spawn_stats_worker(db, Some(everynoise), shutdown_rx.clone());
 
         // ── HTTP server (background task; drains in-flight requests on shutdown) ──
@@ -388,6 +397,7 @@ impl App {
         engine.run(shutdown_rx).await;
         let _ = server_task.await;
         let _ = settler.await;
+        let _ = scripts.await;
         let _ = stats.await;
         let _ = rescorer.await;
         let _ = artist_map.await;

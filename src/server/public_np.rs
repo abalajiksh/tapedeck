@@ -47,6 +47,7 @@ use utoipa::ToSchema;
 
 use super::models::ErrorResponse;
 use super::AppState;
+use crate::logging::OrWarn;
 use crate::models::PublicNpFields;
 use crate::openapi::Unauthorized;
 
@@ -315,7 +316,12 @@ async fn resolve_artwork(
     let album = np.album.as_deref()?;
     // The Cover Art Archive address is free when enrichment already left its
     // ids: it is built rather than fetched.
-    let row = state.db.album_artwork(user_id, &np.artist, album).await.ok().flatten();
+    let row = state
+        .db
+        .album_artwork(user_id, &np.artist, album)
+        .await
+        .or_warn("public now-playing cover")
+        .flatten();
     let found = crate::enrich::stored_cover(row);
     state.now_playing.set_artwork(user_id, &np.title, &np.artist, found.clone());
     found

@@ -48,6 +48,7 @@ pub mod ratelimit;
 mod ratings;
 pub mod rediscovery;
 mod rejections;
+pub mod scoring;
 mod stats_detail;
 /// Every JSON request body is read through this, not axum's `Json` (#114).
 pub(crate) use rejections::{speaks_oauth, JsonObject};
@@ -179,6 +180,8 @@ pub struct AppState {
     pub everynoise_jobs: crate::everynoise::scrape::ScrapeRegistry,
     /// Report-mixdown video exports: one render at a time, kept for an hour.
     pub video_jobs: crate::report_video::VideoJobs,
+    /// Each member's latest scoring-script preview (#181).
+    pub script_previews: crate::luau::preview::Previews,
     /// Where uploaded sleeve and booklet scans live on disk. Outside the
     /// database on purpose — see `DatabaseConfig::uploads_dir`.
     pub uploads_dir: std::path::PathBuf,
@@ -250,6 +253,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         artist_map::Api::openapi(),
         rack::Api::openapi(),
         radar::Api::openapi(),
+        scoring::Api::openapi(),
         mcp::Api::openapi(),
         oauth::Api::openapi(),
         physical::Api::openapi(),
@@ -315,6 +319,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(artist_map::create_artist_map_router())
         .merge(rack::create_rack_router())
         .merge(radar::create_radar_router())
+        .merge(scoring::create_scoring_router())
         .merge(pairing::create_pairing_router())
         .merge(patch::create_patch_router())
         .merge(reports::create_reports_router())

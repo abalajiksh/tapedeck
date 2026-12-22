@@ -118,6 +118,9 @@ pub(crate) const USER_ROWS: &[(&str, &str)] = &[
     ("artist_map_nodes", "user_id = ?"),
     ("artist_map_state", "user_id = ?"),
     ("scoring_versions", "user_id = ?"),
+    ("custom_scores", "user_id = ?"),
+    // Their scoring script.
+    ("user_scripts", "user_id = ?"),
 ];
 
 /// Columns that name a deleted user in somebody else's row. The row stays and
@@ -700,7 +703,7 @@ impl Database {
         Ok(count.0 > 0)
     }
     pub async fn list_users(&self) -> Result<Vec<UserRecord>, sqlx::Error> {
-        sqlx::query_as(&crate::sql!("SELECT id, username, display_name, role, created_at, (disabled <> 0) AS disabled FROM users ORDER BY id ASC"))
+        sqlx::query_as(&crate::sql!("SELECT id, username, display_name, role, created_at, (disabled <> 0) AS disabled, (scripting_allowed <> 0) AS scripting_allowed FROM users ORDER BY id ASC"))
             .fetch_all(&self.pool).await
     }
     pub async fn list_tokens(&self, user_id: i64) -> Result<Vec<TokenRecord>, sqlx::Error> {
@@ -756,9 +759,10 @@ impl Database {
                 COALESCE(SUM(CASE WHEN {fidelity} THEN 1 ELSE 0 END), 0) AS with_format,
                 COALESCE(SUM(CASE WHEN duration IS NOT NULL THEN 1 ELSE 0 END), 0) AS with_duration,
                 COALESCE(SUM(CASE WHEN chain_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS with_chain,
-                COALESCE(SUM(CASE WHEN quality_score IS NOT NULL THEN 1 ELSE 0 END), 0) AS with_quality
+                COALESCE(SUM(CASE WHEN {score} IS NOT NULL THEN 1 ELSE 0 END), 0) AS with_quality
              FROM scrobbles WHERE user_id = ? AND skipped = FALSE",
-            fidelity = FIDELITY_KNOWN
+            fidelity = FIDELITY_KNOWN,
+            score = scripts::SCORE
         )))
         .bind(user_id)
         .fetch_one(&self.pool)

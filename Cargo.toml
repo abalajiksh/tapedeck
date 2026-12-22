@@ -150,6 +150,11 @@ utoipa = { version = "5.5", features = ["yaml", "preserve_order", "preserve_path
 # tracing-subscriber, so naming it adds no crate.
 regex = "1"
 memchr = "2"
+# Custom scoring (#181): Luau, built from its own C++ (`cc`), so every build
+# needs a C++ compiler. Checked with zig (arm64) and on musl, 2026-12-22.
+mlua = { version = "0.11.6", features = ["luau", "vendored", "serde"] }
+# The thread's CPU clock, which a script's time limit is measured by.
+libc = "0.2"
 # tapedeck.kdl (#142): KdlDocument keeps comments and formatting through a
 # save from Settings. ~6.5 on purpose: 6.6+ needs Rust 1.95 and a laptop on
 # an older stable would stop building; CI's 1.98 takes either.

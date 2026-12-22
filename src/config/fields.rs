@@ -204,6 +204,12 @@ pub static FIELDS: &[Field] = &[
       "Sources", "Your own station packs",
       "A folder of .kdl files describing stations and where each says what is on. A pack with a \
        bundled one's id replaces it. The format is in integrations/radio/README.md."),
+    // ── Custom scoring (#181) ──
+    f("scoring.scripts", None, &["TAPEDECK_SCORING_SCRIPTS"], Text, "chosen", Restart, true,
+      "Custom scoring", "Who may use a scoring script",
+      "off, chosen or everyone. A script is a member's own Luau program that scores their own \
+       listens. It runs sandboxed, one at a time, with up to an eighth of this machine's memory. \
+       chosen leaves it to an admin, member by member, on the Users page."),
     // ── Artwork and descriptions ──
     f("artwork.lookups", None, &["TAPEDECK_ARTWORK_LOOKUPS"], Bool, "true", Restart, false,
       "Artwork", "Artwork lookups allowed",

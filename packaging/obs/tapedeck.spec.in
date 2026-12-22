@@ -27,7 +27,7 @@ Source0:        tapedeck-%{version}.tar.gz
 
 BuildRequires:  cargo
 BuildRequires:  rust >= 1.88
-BuildRequires:  gcc
+BuildRequires:  gcc-c++
 BuildRequires:  systemd-rpm-macros
 %if 0%{?suse_version}
 %{?systemd_ordering}

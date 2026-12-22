@@ -327,6 +327,12 @@ impl Database {
             self.capture_into_spool(user_id, play).await?;
         }
 
+        // Its owner's own script, if they have one (#181). An import waits for
+        // the worker's next look rather than waking it for every row.
+        if !disposition.imported {
+            crate::luau::worker::wake();
+        }
+
         Ok(true)
     }
     /// Record what a pushing client observed about how the track played.
@@ -844,7 +850,7 @@ impl Database {
                 dsd_rate = ?, dsd_multiplier = ?, dsd_to_pcm_converted = ?,
                 delivery_codec = ?, delivery_bitrate = ?, delivery_sample_rate = ?,
                 delivery_bit_depth = ?, is_transcoded = ?, transcode_reason = ?,
-                quality_score = ?, declared_format = NULL, declared_by = NULL
+                quality_score = ?, custom_version = NULL, declared_format = NULL, declared_by = NULL
              WHERE id = ? AND user_id = ?
                AND format_type IS NULL AND codec IS NULL AND bitrate IS NULL
                AND sample_rate IS NULL AND bit_depth IS NULL AND channels IS NULL

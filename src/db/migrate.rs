@@ -286,6 +286,21 @@ impl Database {
                     .await?;
             }
         }
+        // v0.141.0 (#181): what the owner's own script said, and who may have one.
+        for (table, column, ty) in [
+            ("scrobbles", "custom_score", "DOUBLE PRECISION"),
+            ("scrobbles", "custom_badge", "TEXT"),
+            ("scrobbles", "custom_reason", "TEXT"),
+            ("scrobbles", "custom_version", "TEXT"),
+            ("users", "scripting_allowed", "BIGINT NOT NULL DEFAULT 0"),
+        ] {
+            if !has_column(&self.pool, table, column).await? {
+                info!("⚙️ Migrating: {table}.{column}...");
+                sqlx::query(&format!("ALTER TABLE {table} ADD COLUMN {column} {ty}"))
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
         self.carry_chain_rules_once().await?;
 
         Ok(())
@@ -2064,6 +2079,22 @@ impl Database {
                 .execute(&self.pool)
                 .await?;
             self.backfill_listen_mediums().await?;
+        }
+
+        // v0.141.0 (#181): what the owner's own script said, and who may have one.
+        for (table, column, ty) in [
+            ("scrobbles", "custom_score", "REAL"),
+            ("scrobbles", "custom_badge", "TEXT"),
+            ("scrobbles", "custom_reason", "TEXT"),
+            ("scrobbles", "custom_version", "TEXT"),
+            ("users", "scripting_allowed", "INTEGER NOT NULL DEFAULT 0"),
+        ] {
+            if !has_column(&self.pool, table, column).await {
+                info!("⚙️ Migrating: {table}.{column}...");
+                sqlx::query(&format!("ALTER TABLE {table} ADD COLUMN {column} {ty}"))
+                    .execute(&self.pool)
+                    .await?;
+            }
         }
 
         // ── A format said rather than measured, and rules that name both a

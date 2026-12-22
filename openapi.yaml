@@ -13192,6 +13192,188 @@ paths:
       - sessionCookie: []
       - apiToken:
         - write
+  /api/v1/scoring/script:
+    get:
+      tags:
+      - Scoring
+      summary: Your scoring script.
+      description: |-
+        Scope: `read`. Answers for a member who may not use one too, with `allowed`
+        false.
+      operationId: get_scoring_script
+      responses:
+        '200':
+          description: The script in use, if any, and one to start from.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScoringScript'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+    put:
+      tags:
+      - Scoring
+      summary: Put a previewed script in use.
+      description: |-
+        Scope: `write`. Your whole history is scored with it in the background;
+        until that is done, what has not been reached keeps the score it had.
+      operationId: save_scoring_script
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplyScript'
+        required: true
+      responses:
+        '200':
+          description: In use.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScoringScript'
+        '400':
+          description: The preview has not finished, or the script failed in it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+    delete:
+      tags:
+      - Scoring
+      summary: Remove your script and go back to the standard score.
+      description: 'Scope: `write`. Everything it scored is forgotten at once.'
+      operationId: delete_scoring_script
+      responses:
+        '204':
+          description: Removed.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/scoring/script/export:
+    get:
+      tags:
+      - Scoring
+      summary: Your script as a file.
+      description: 'Scope: `read`.'
+      operationId: export_scoring_script
+      responses:
+        '200':
+          description: An attachment, `scoring.luau`.
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: text
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+  /api/v1/scoring/script/preview:
+    post:
+      tags:
+      - Scoring
+      summary: Try a script on your whole history.
+      description: |-
+        Scope: `write`. It runs in the background and changes nothing: poll the
+        preview it answers with. Starting another gives up the last. One script
+        runs at a time on the whole instance.
+      operationId: preview_scoring_script
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreviewScript'
+            example:
+              source: return { score_listen = function(listen) return listen.standard_score end }
+        required: true
+      responses:
+        '202':
+          description: Started.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScriptPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/scoring/preview/{id}:
+    get:
+      tags:
+      - Scoring
+      summary: How a preview is getting on, and what it found.
+      description: 'Scope: `write`, as for starting one.'
+      operationId: get_scoring_preview
+      parameters:
+      - name: id
+        in: path
+        description: The preview.
+        required: true
+        schema:
+          type: string
+          example: 4f1c2a9e
+      responses:
+        '200':
+          description: Where it is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScriptPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
   /mcp:
     get:
       tags:
@@ -19971,6 +20153,13 @@ components:
             A cover was chosen by hand, so offer "reset to the cover from your
             listens" rather than only "clear".
           example: true
+        custom:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/CustomScore'
+            description: |-
+              What your own scoring script made of this album, when it scores
+              albums.
         loved:
           type: boolean
           example: true
@@ -20694,6 +20883,17 @@ components:
           type: boolean
           description: Store the rule as well as applying it.
           example: true
+    ApplyScript:
+      type: object
+      required:
+      - preview_id
+      properties:
+        preview_id:
+          type: string
+          description: |-
+            A preview of yours that ended `ready`. The script it ran is what is put
+            in use.
+          example: 5f0c2a9be1d74c6f8a3b90d2e47c1f65
     ApproveBody:
       type: object
       description: The body is optional.
@@ -21182,6 +21382,13 @@ components:
           items:
             $ref: '#/components/schemas/SeenLive'
           description: Concerts of theirs you were at, latest first.
+        custom:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/CustomScore'
+            description: |-
+              What your own scoring script made of this artist, when it scores
+              artists.
         loved:
           type: boolean
           example: true
@@ -23878,6 +24085,27 @@ components:
           type: number
           format: double
           example: 0.42
+    CustomScore:
+      type: object
+      description: What a script said about a sitting, an album or an artist.
+      properties:
+        score:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: 0–100; null when the script leaves it unscored.
+          example: 0.87
+        badge:
+          type:
+          - string
+          - 'null'
+          example: Badge
+        reason:
+          type:
+          - string
+          - 'null'
+          example: Nothing new since the last run.
     DailyHour:
       type: object
       description: |-
@@ -30090,6 +30318,36 @@ components:
           - 'null'
           description: 'What said so: `rule:<id>` or `profile:<id>`.'
           example: rule:<id>
+        custom_score:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: |-
+            What your own scoring script made of it, 0–100. Null when it left the
+            listen unscored, and when no script has been over it: `custom_version`
+            tells the two apart. `quality_score` stays the standard score.
+          example: 0.5
+        custom_badge:
+          type:
+          - string
+          - 'null'
+          description: The script's short label for it.
+          example: Custom badge
+        custom_reason:
+          type:
+          - string
+          - 'null'
+          description: Why, in the script's words.
+          example: Custom reason
+        custom_version:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Which run of the script scored it. Ends in `!` where the script failed
+            and this is the standard score instead. Null: not scored by a script.
+          example: Custom version
         device_id:
           type:
           - integer
@@ -35837,6 +36095,26 @@ components:
           body_md:
             type: string
             example: Played this one on the new amp — warmer than I remembered.
+    PreviewScript:
+      type: object
+      required:
+      - source
+      properties:
+        source:
+          type: string
+          description: The whole script, at most 256 KB.
+          example: navidrome
+          maxLength: 262144
+          minLength: 1
+    PreviewState:
+      type: string
+      enum:
+      - queued
+      - running
+      - ready
+      - failed
+      - broken
+      example: queued
     PrivateFeed:
       type: object
       required:
@@ -39400,6 +39678,34 @@ components:
           type: integer
           format: int64
           example: 128
+    ScoringScript:
+      type: object
+      description: Your scoring script and how it is doing.
+      required:
+      - allowed
+      - api_version
+      - starter
+      properties:
+        allowed:
+          type: boolean
+          description: |-
+            Whether you may use one here. An admin decides, for the instance and
+            for each member.
+          example: true
+        api_version:
+          type: integer
+          format: int64
+          description: The data API scripts are written against.
+          example: 1
+        starter:
+          type: string
+          description: 'A script to start from: the standard score, written out in Luau.'
+          example: Starter
+        script:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ScriptInUse'
+            description: The one in use; null when there is none.
     ScrapeProgress:
       type: object
       description: The running or most recent scrape.
@@ -39480,6 +39786,286 @@ components:
       - map
       - pages
       example: map
+    ScriptFailure:
+      type: object
+      description: Something the script failed on.
+      required:
+      - kind
+      - item
+      - error
+      properties:
+        kind:
+          type: string
+          description: '`prepare`, `listen`, `session`, `album` or `artist`.'
+          example: album
+        item:
+          type: string
+          description: What it was, in words.
+          example: Item
+        error:
+          type: string
+          example: Something went wrong; the server log has the cause.
+        line:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: The line of the script.
+          example: 12
+          minimum: 0
+    ScriptInUse:
+      type: object
+      required:
+      - source
+      - version
+      - api_version
+      - status
+      - drifting
+      - scores
+      - up_to_date
+      - failures
+      - updated_at
+      properties:
+        source:
+          type: string
+          example: navidrome
+        version:
+          type: string
+          description: The start of its SHA-256.
+          example: 0.140.1
+        api_version:
+          type: integer
+          format: int64
+          description: The data API it is written against.
+          example: 1
+        status:
+          type: string
+          description: |-
+            `active`, or `paused` after 20 failures in a row, when the standard
+            score is used until you apply a script again.
+          example: ok
+        drifting:
+          type: boolean
+          description: It reads `ctx.now`, so everything is scored again each night.
+          example: true
+        scores:
+          type: array
+          items:
+            type: string
+            example: listen
+          description: Which of `listen`, `session`, `album` and `artist` it scores.
+          example:
+          - listen
+        up_to_date:
+          type: boolean
+          description: |-
+            It has been over the whole history. Until then what it has not reached
+            keeps the score it had.
+          example: true
+        failures:
+          type: integer
+          format: int64
+          description: Failures in a row.
+          example: 12
+        last_error:
+          type:
+          - string
+          - 'null'
+          description: 'The last failure: what it was scoring, the line and the error.'
+          example: Connection refused
+        updated_at:
+          type: integer
+          format: int64
+          description: When it was applied, Unix seconds.
+          example: 1765520716
+    ScriptPreview:
+      type: object
+      description: A preview, running or done.
+      required:
+      - id
+      - state
+      - total
+      - done
+      properties:
+        id:
+          type: string
+          example: 4f1c2a9e
+        state:
+          $ref: '#/components/schemas/PreviewState'
+        total:
+          type: integer
+          description: |-
+            How many things there are to score, and how many have been. 0 until
+            `prepare()` is through.
+          example: 128
+          minimum: 0
+        done:
+          type: integer
+          example: 1
+          minimum: 0
+        result:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ScriptPreviewResult'
+            description: Null until it has run.
+    ScriptPreviewResult:
+      type: object
+      required:
+      - listens
+      - sessions
+      - albums
+      - artists
+      - scores
+      - standard
+      - custom
+      - standard_unscored
+      - custom_unscored
+      - movers
+      - sample
+      - drifting
+      - prepare_ms
+      - took_ms
+      - memory
+      - failed
+      - failures
+      properties:
+        listens:
+          type: integer
+          description: Listens it ran over, skips included.
+          example: 128
+          minimum: 0
+        sessions:
+          type: integer
+          example: 128
+          minimum: 0
+        albums:
+          type: integer
+          example: 128
+          minimum: 0
+        artists:
+          type: integer
+          example: 128
+          minimum: 0
+        scores:
+          type: array
+          items:
+            type: string
+            example: listen
+          description: Which of `listen`, `session`, `album` and `artist` it scores.
+          example:
+          - listen
+        standard:
+          type: array
+          items:
+            type: integer
+            example: 1
+            minimum: 0
+          description: |-
+            How many listens fall in each ten points, 0–9 to 90–100, by the
+            standard score and by the script.
+          example:
+          - 1
+        custom:
+          type: array
+          items:
+            type: integer
+            example: 1
+            minimum: 0
+          example:
+          - 1
+        standard_unscored:
+          type: integer
+          description: Listens without a score, by each.
+          example: 1
+          minimum: 0
+        custom_unscored:
+          type: integer
+          example: 1
+          minimum: 0
+        movers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScriptSample'
+          description: The songs that moved furthest, one listen each.
+        sample:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScriptSample'
+          description: The latest listens given a badge or a reason.
+        drifting:
+          type: boolean
+          description: It reads `ctx.now`, so everything would be scored again each night.
+          example: true
+        prepare_ms:
+          type: integer
+          format: int64
+          example: 245000
+          minimum: 0
+        took_ms:
+          type: integer
+          format: int64
+          example: 245000
+          minimum: 0
+        memory:
+          type: integer
+          description: Bytes held once it was done.
+          example: 1
+          minimum: 0
+        failed:
+          type: integer
+          example: 1
+          minimum: 0
+        failures:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScriptFailure'
+          description: The first of them. A script with any can't be put in use.
+    ScriptSample:
+      type: object
+      description: A listen, with both scores.
+      required:
+      - listen_id
+      - at
+      - title
+      - artist
+      properties:
+        listen_id:
+          type: integer
+          format: int64
+          example: 7
+        at:
+          type: integer
+          format: int64
+          description: Unix seconds.
+          example: 1765520716
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        standard:
+          type:
+          - number
+          - 'null'
+          format: double
+          example: 0.5
+        score:
+          type:
+          - number
+          - 'null'
+          format: double
+          example: 0.87
+        badge:
+          type:
+          - string
+          - 'null'
+          example: Badge
+        reason:
+          type:
+          - string
+          - 'null'
+          example: Nothing new since the last run.
     ScrobbleSettings:
       type: object
       description: When a listen counts, as the server applies it.
@@ -40048,6 +40634,25 @@ components:
           - 'null'
           format: double
           example: 0.5
+        custom_score:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: |-
+            What your own scoring script made of the sitting, 0–100, when it
+            scores sittings. Null otherwise: `avg_quality_score` stands.
+          example: 0.5
+        custom_badge:
+          type:
+          - string
+          - 'null'
+          example: Custom badge
+        custom_reason:
+          type:
+          - string
+          - 'null'
+          example: Custom reason
         listening_context:
           type:
           - string
@@ -46382,6 +46987,14 @@ components:
             Block or allow sign-in without deleting anything. You cannot disable
             yourself, or the last active admin.
           example: false
+        scripting_allowed:
+          type:
+          - boolean
+          - 'null'
+          description: |-
+            Let them use a scoring script of their own, or stop them. It decides
+            where the instance leaves it to an admin (`scoring.scripts "chosen"`).
+          example: true
     UpdateVariantRequest:
       type: object
       properties:
@@ -46415,6 +47028,7 @@ components:
       - role
       - created_at
       - disabled
+      - scripting_allowed
       properties:
         id:
           type: integer
@@ -46441,6 +47055,12 @@ components:
           type: boolean
           description: Blocked from signing in; nothing is deleted.
           example: false
+        scripting_allowed:
+          type: boolean
+          description: |-
+            May use a scoring script of their own, where the instance leaves that
+            to an admin (`scoring.scripts "chosen"`).
+          example: true
     Variant:
       type: object
       description: |-
@@ -47120,6 +47740,8 @@ tags:
   description: 'Shows you went to or are going to: who played, the setlist and the listens it became, and your ticket.'
 - name: Radar
   description: New records and concerts by the artists you play, from MusicBrainz. Off until switched on.
+- name: Scoring
+  description: 'Your own scoring script, in Luau: try it on your whole history, then put it in use.'
 - name: Feeds
   description: RSS, Atom and JSON feeds of the notes and records you choose to publish, and a private address for your own reader. All off until switched on.
 - name: Genre map

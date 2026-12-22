@@ -30,6 +30,7 @@ mod instance_credentials;
 mod json_num;
 mod language;
 mod logging;
+mod luau;
 mod lyrics;
 mod matcher;
 mod mcp;

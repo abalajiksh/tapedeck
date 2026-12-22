@@ -146,6 +146,21 @@ pub struct ScrobbleRecord {
     #[serde(default)]
     #[sqlx(default)]
     pub declared_by: Option<String>,
+    /// What your own scoring script made of it, 0–100. Null when it left the
+    /// listen unscored, and when no script has been over it: `custom_version`
+    /// tells the two apart. `quality_score` stays the standard score.
+    #[sqlx(default)]
+    pub custom_score: Option<f64>,
+    /// The script's short label for it.
+    #[sqlx(default)]
+    pub custom_badge: Option<String>,
+    /// Why, in the script's words.
+    #[sqlx(default)]
+    pub custom_reason: Option<String>,
+    /// Which run of the script scored it. Ends in `!` where the script failed
+    /// and this is the standard score instead. Null: not scored by a script.
+    #[sqlx(default)]
+    pub custom_version: Option<String>,
     pub device_id: Option<i64>,
     /// The resolved signal chain.
     pub chain_id: Option<i64>,
@@ -2863,6 +2878,9 @@ pub struct UserRecord {
     pub created_at: i64,
     /// Blocked from signing in; nothing is deleted.
     pub disabled: bool,
+    /// May use a scoring script of their own, where the instance leaves that
+    /// to an admin (`scoring.scripts "chosen"`).
+    pub scripting_allowed: bool,
 }
 
 /// A user's own account, as they see it on the profile screen.
@@ -3046,6 +3064,14 @@ pub struct SessionRow {
     /// Seconds.
     pub total_duration: i64,
     pub avg_quality_score: Option<f64>,
+    /// What your own scoring script made of the sitting, 0–100, when it
+    /// scores sittings. Null otherwise: `avg_quality_score` stands.
+    #[sqlx(default)]
+    pub custom_score: Option<f64>,
+    #[sqlx(default)]
+    pub custom_badge: Option<String>,
+    #[sqlx(default)]
+    pub custom_reason: Option<String>,
     pub listening_context: Option<String>,
     pub chain_id: Option<i64>,
     pub chain_name: Option<String>,
@@ -4051,6 +4077,7 @@ mod library;
 mod listens;
 pub(crate) mod mbid_edits;
 pub(crate) mod reviews;
+pub mod scripts;
 pub(crate) mod unnamed;
 pub use listens::{BackupError, HistoryFilter};
 pub use notes::ChartSource;

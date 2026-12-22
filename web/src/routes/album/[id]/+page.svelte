@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ScriptBadge from '#lib/components/ScriptBadge.svelte';
 	import { onMount } from 'svelte';
 	import { page } from '#lib/page.js';
 	import { api } from '#lib/api.js';
@@ -422,6 +423,7 @@
 			</p>
 			<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
 				{#if runtime}<span class="tag tag-neutral">{runtime}</span>{/if}
+				{#if album.custom}<ScriptBadge {...album.custom} full />{/if}
 				<button class="love" class:on={loved} on:click={toggleLove} disabled={loveBusy}
 					aria-pressed={loved} aria-label={loved ? 'Remove love' : 'Love this album'}>
 					<svg viewBox="0 0 24 24" width="16" fill={loved ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>

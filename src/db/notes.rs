@@ -487,11 +487,12 @@ impl Database {
         changed: bool,
     ) -> Result<bool, sqlx::Error> {
         let agg: Option<(i64, Option<i64>, Option<i64>, Option<i64>, Option<f64>)> =
-            sqlx::query_as(&crate::sql!(
+            sqlx::query_as(&crate::sql!(&format!(
                 "SELECT COUNT(*), MIN(timestamp), MAX(timestamp + COALESCE(duration, 0)),
-                        CAST(SUM(COALESCE(duration, 0)) AS BIGINT), AVG(quality_score)
+                        CAST(SUM(COALESCE(duration, 0)) AS BIGINT), AVG({score})
                  FROM scrobbles WHERE session_id = ?",
-            ))
+                score = super::scripts::SCORE
+            )))
             .bind(session_id)
             .fetch_optional(&mut *conn)
             .await?;
@@ -686,7 +687,7 @@ impl Database {
                     SET format_type = ?, is_lossless = ?,
                         dsd_rate = COALESCE(?, dsd_rate),
                         dsd_multiplier = COALESCE(?, dsd_multiplier),
-                        quality_score = ?
+                        quality_score = ?, custom_version = NULL
                   WHERE id = ?"
             ))
             .bind(&q.format_type)
@@ -788,7 +789,7 @@ impl Database {
                 score
             };
             sqlx::query(&crate::sql!(
-                "UPDATE scrobbles SET bitrate = ?, quality_score = ? WHERE id = ?"
+                "UPDATE scrobbles SET bitrate = ?, quality_score = ?, custom_version = NULL WHERE id = ?"
             ))
             .bind(kbps)
             .bind(score)
@@ -857,7 +858,7 @@ impl Database {
             sqlx::query(&crate::sql!(
                 "UPDATE scrobbles
                     SET format_type = ?, is_lossless = ?, dsd_rate = COALESCE(?, dsd_rate),
-                        dsd_multiplier = COALESCE(?, dsd_multiplier), quality_score = ?
+                        dsd_multiplier = COALESCE(?, dsd_multiplier), quality_score = ?, custom_version = NULL
                   WHERE id = ?"
             ))
             .bind(&q.format_type)
@@ -963,6 +964,8 @@ impl Database {
         sqlx::query_as(&crate::sql!(
             "SELECT s.id, s.uuid, s.title, s.notes, s.started_at, s.ended_at, s.track_count,
                     s.total_duration, s.avg_quality_score, s.listening_context,
+                    cs.score AS custom_score, cs.badge AS custom_badge,
+                    cs.reason AS custom_reason,
                     s.chain_id, c.name AS chain_name,
                     -- One correlated subquery, not three. The variant *name*
                     -- used to re-nest the id lookup inside itself, so every
@@ -977,6 +980,8 @@ impl Database {
                LEFT JOIN signal_chains c ON c.id = s.chain_id
                LEFT JOIN devices d ON d.id = s.device_id
                LEFT JOIN tokens t ON t.id = s.token_id
+               LEFT JOIN custom_scores cs ON cs.user_id = s.user_id AND cs.kind = 'session'
+                                         AND cs.key = CAST(s.id AS TEXT)
                LEFT JOIN (
                     SELECT session_id, MIN(chain_variant_id) AS chain_variant_id
                       FROM scrobbles
@@ -1010,6 +1015,8 @@ impl Database {
         sqlx::query_as(&crate::sql!(
             "SELECT s.id, s.uuid, s.title, s.notes, s.started_at, s.ended_at, s.track_count,
                     s.total_duration, s.avg_quality_score, s.listening_context,
+                    cs.score AS custom_score, cs.badge AS custom_badge,
+                    cs.reason AS custom_reason,
                     s.chain_id, c.name AS chain_name,
                     -- One correlated subquery, not three. The variant *name*
                     -- used to re-nest the id lookup inside itself, so every
@@ -1024,6 +1031,8 @@ impl Database {
                LEFT JOIN signal_chains c ON c.id = s.chain_id
                LEFT JOIN devices d ON d.id = s.device_id
                LEFT JOIN tokens t ON t.id = s.token_id
+               LEFT JOIN custom_scores cs ON cs.user_id = s.user_id AND cs.kind = 'session'
+                                         AND cs.key = CAST(s.id AS TEXT)
                -- One row, so this is a seek on `idx_scrobbles_session` rather
                -- than the grouped pass `list_sessions` uses — that one answers
                -- for a whole page at once, this one for a single session.

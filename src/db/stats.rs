@@ -224,16 +224,17 @@ impl Database {
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
                 AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
-        let avg_quality: (Option<f64>,) = sqlx::query_as(&crate::sql!("SELECT AVG(quality_score) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
+        let score = super::scripts::SCORE;
+        let avg_quality: (Option<f64>,) = sqlx::query_as(&crate::sql!(&format!("SELECT AVG({score}) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
-                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium AND quality_score IS NOT NULL")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium AND {score} IS NOT NULL"))).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
         // The average's own denominator. Paired counts must share a population,
         // and this one is *not* `total` — see `quality_known` in the payload.
-        let quality_known: (i64,) = sqlx::query_as(&crate::sql!("SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
+        let quality_known: (i64,) = sqlx::query_as(&crate::sql!(&format!("SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
-                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium AND quality_score IS NOT NULL")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium AND {score} IS NOT NULL"))).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
         let lossless: (i64,) = sqlx::query_as(&crate::sql!("SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)

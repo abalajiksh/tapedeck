@@ -2342,8 +2342,9 @@ impl Database {
                         SUM(CASE WHEN is_lossless = TRUE THEN 1 ELSE 0 END),
                         SUM(CASE WHEN {FIDELITY_KNOWN} THEN 1 ELSE 0 END),
                         CAST(SUM(duration) AS BIGINT),
-                        AVG(quality_score)
-                   FROM scrobbles WHERE user_id = ? AND skipped = FALSE"
+                        AVG({})
+                   FROM scrobbles WHERE user_id = ? AND skipped = FALSE",
+                super::scripts::SCORE
             )))
             .bind(user_id)
             .fetch_one(&self.pool)
