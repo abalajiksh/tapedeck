@@ -62,9 +62,9 @@ pub struct TargetView {
     /// What `source_id` takes. `-1` is TIDAL, which is a connection rather
     /// than a source.
     pub source_id: i64,
-    /// `plex`, `jellyfin`, `navidrome` or `tidal`.
+    /// `plex`, `jellyfin`, `emby`, `navidrome` or `tidal`.
     pub kind: String,
-    /// `Plex`, `Jellyfin`, `Subsonic` or `TIDAL`.
+    /// `Plex`, `Jellyfin`, `Emby`, `Subsonic` or `TIDAL`.
     pub protocol: &'static str,
     /// Falls back to the protocol name when the source has none.
     pub label: String,
@@ -150,6 +150,7 @@ fn protocol_for(kind: &str) -> Option<&'static str> {
     match kind {
         "plex" => Some("Plex"),
         "jellyfin" => Some("Jellyfin"),
+        "emby" => Some("Emby"),
         // Named for the protocol: this is `search3` + `createPlaylist`, so
         // anything speaking OpenSubsonic works through the same two calls.
         "navidrome" => Some("Subsonic"),
@@ -160,7 +161,7 @@ fn protocol_for(kind: &str) -> Option<&'static str> {
 /// Build the client for one source row, or say what is missing.
 ///
 /// Mirrors `artwork.rs`'s dispatch deliberately — same rows, same credentials,
-/// same three kinds. Kept separate rather than shared because the artwork proxy
+/// same kinds. Kept separate rather than shared because the artwork proxy
 /// answers 404 for every failure (the UI falls back to a lettered tile) while a
 /// push has to report *why* it could not go.
 fn build_target(source: &UserSource) -> Result<Box<dyn PlaylistTarget>, String> {
@@ -179,6 +180,15 @@ fn build_target(source: &UserSource) -> Result<Box<dyn PlaylistTarget>, String> 
         "jellyfin" => {
             let key = source.credential("api_key").ok_or("Jellyfin API key is missing")?;
             Ok(Box::new(MediaBrowserSource::jellyfin(
+                source.url.clone(),
+                key,
+                source.remote_account.clone().unwrap_or_default(),
+                egress,
+            )))
+        }
+        "emby" => {
+            let key = source.credential("api_key").ok_or("Emby API key is missing")?;
+            Ok(Box::new(MediaBrowserSource::emby(
                 source.url.clone(),
                 key,
                 source.remote_account.clone().unwrap_or_default(),

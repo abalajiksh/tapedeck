@@ -2448,7 +2448,8 @@ fn period_binds(tz_offset_hours: f64, by_month: bool) -> (&'static str, String) 
 
 /// Where a listen's cover can come from its own media server, through the
 /// proxy, with no lookup. Must agree with `enrich::backfill_artwork`'s step 0a.
-pub(crate) const LIBRARY_ART_SOURCES: &str = "'navidrome', 'Plex', 'plex', 'jellyfin', 'Jellyfin'";
+pub(crate) const LIBRARY_ART_SOURCES: &str =
+    "'navidrome', 'Plex', 'plex', 'jellyfin', 'Jellyfin', 'emby', 'Emby'";
 /// The release a listen's cover belongs to, as `artwork_lookups` keys it:
 /// the artist, and the album — or the title, for a listen that names none.
 /// SQL rather than Rust, so the key written and the key read are the same

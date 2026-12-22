@@ -210,10 +210,14 @@ pub(super) async fn artist_image_from_library(
                     _ => None,
                 }
             }
-            "jellyfin" => {
+            kind @ ("jellyfin" | "emby") => {
                 let key = source.credential("api_key")?;
-                let jf =
-                    MediaBrowserSource::jellyfin(source.url.clone(), key, String::new(), egress);
+                let make = if kind == "emby" {
+                    MediaBrowserSource::emby
+                } else {
+                    MediaBrowserSource::jellyfin
+                };
+                let jf = make(source.url.clone(), key, String::new(), egress);
                 match jf.find_artist(name).await {
                     Ok(Some(id)) => jf.fetch_cover_art(&id).await.ok(),
                     _ => None,

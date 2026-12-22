@@ -918,7 +918,7 @@ pub async fn backfill_artwork(
         // The list is `db::LIBRARY_ART_SOURCES`; keep the two in step.
         if matches!(
             row.source_name.as_str(),
-            "navidrome" | "Plex" | "plex" | "jellyfin" | "Jellyfin"
+            "navidrome" | "Plex" | "plex" | "jellyfin" | "Jellyfin" | "emby" | "Emby"
         ) {
             let url = format!("/api/v1/art/{id}");
             if db.set_scrobble_artwork(id, &url, None, None).await.is_ok() {
