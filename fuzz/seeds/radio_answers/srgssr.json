@@ -1,0 +1,22 @@
+{
+ "next": "https://il.srgssr.ch/integrationlayer/2.0/srf/songList/radio/byChannel/dd0fa1ba-4ff6-4e1a-ab74-d7e49057d96f?pageSize=2&next=1",
+ "songList": [
+  {
+   "isPlayingNow": true,
+   "date": "2026-12-22T06:47:01+01:00",
+   "title": "TO LOVE SOMEBODY",
+   "artist": {
+    "name": "HOLLY HUMBERSTONE"
+   }
+  },
+  {
+   "isPlayingNow": false,
+   "date": "2026-12-22T06:42:44+01:00",
+   "duration": 150012,
+   "title": "IS IT THAT DEEP?",
+   "artist": {
+    "name": "CAT BURNS"
+   }
+  }
+ ]
+}

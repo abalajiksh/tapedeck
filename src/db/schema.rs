@@ -1844,7 +1844,13 @@ impl Database {
                 -- whose stream and logo come from the directory.
                 stream_url TEXT,
                 homepage TEXT,
-                logo TEXT
+                logo TEXT,
+                -- This station's own rules (`radio::station::StationRules`),
+                -- as JSON. NULL: none.
+                rules TEXT,
+                -- A welle-cli receiver its text is read from, in place of the
+                -- station's internet stream.
+                receiver_url TEXT
             )",
         )
         .await?;
@@ -1866,8 +1872,11 @@ impl Database {
                 chain_id INTEGER,
                 started_at INTEGER NOT NULL,
                 ended_at INTEGER,
-                -- 'off', 'auto_stop', 'retuned', 'restart'.
-                end_reason TEXT
+                -- 'off', 'auto_stop', 'retuned', 'restart', and 'silent' for
+                -- a bridge that stopped sending.
+                end_reason TEXT,
+                -- How it was received (`radio::station::Broadcast`), as JSON.
+                broadcast TEXT
             )",
         )
         .await?;

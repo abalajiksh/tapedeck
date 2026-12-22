@@ -1,0 +1,35 @@
+{
+ "prev": [
+  {
+   "firstLine": "Le direct",
+   "secondLine": "La radio la plus éclectique du monde",
+   "songUuid": null,
+   "cover": "7eee98cb-3f59-4a3b-b921-6a4be85af542",
+   "startTime": null,
+   "endTime": null
+  }
+ ],
+ "now": {
+  "firstLine": "Where I belong",
+  "firstLineSongUuid": "7220ec7d-bd70-44c8-81dd-770d31f765d9",
+  "secondLine": "Galactic & Irma Thomas",
+  "secondLineSongUuid": "7220ec7d-bd70-44c8-81dd-770d31f765d9",
+  "songUuid": "7220ec7d-bd70-44c8-81dd-770d31f765d9",
+  "cover": "230f657a-2516-4847-abd7-38ef9850c700",
+  "startTime": 1797918421,
+  "endTime": 1797918624
+ },
+ "next": [
+  {
+   "firstLine": "Dam square",
+   "firstLineSongUuid": "5ba14f32-fb07-4372-b404-fef327b2d1de",
+   "secondLine": "Trio Valore",
+   "secondLineSongUuid": "5ba14f32-fb07-4372-b404-fef327b2d1de",
+   "songUuid": "5ba14f32-fb07-4372-b404-fef327b2d1de",
+   "cover": "b3fda034-2917-4f33-8300-0f8c6c4462d7",
+   "startTime": 1797918624,
+   "endTime": 1797918804
+  }
+ ],
+ "delayToRefresh": 30000
+}

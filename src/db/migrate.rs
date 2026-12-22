@@ -215,6 +215,21 @@ impl Database {
             .await?;
         }
 
+        // v0.141.0: a station's own rules and receiver, and how a radio
+        // session was received (#186).
+        for (table, column) in [
+            ("radio_presets", "rules"),
+            ("radio_presets", "receiver_url"),
+            ("radio_sessions", "broadcast"),
+        ] {
+            if !has_column(&self.pool, table, column).await? {
+                info!("⚙️ Migrating: {table}.{column}...");
+                sqlx::query(&format!("ALTER TABLE {table} ADD COLUMN {column} TEXT"))
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+
         // v0.137.7: a listen a service declined for good keeps the reason
         // (#85), and a corrected Shared Spool capture remembers the play it
         // came from (#130). `BIGINT`, as `INTEGER` in schema.rs comes out here.
@@ -1985,6 +2000,21 @@ impl Database {
             }
         }
 
+        // v0.141.0: a station's own rules and receiver, and how a radio
+        // session was received (#186).
+        for (table, column) in [
+            ("radio_presets", "rules"),
+            ("radio_presets", "receiver_url"),
+            ("radio_sessions", "broadcast"),
+        ] {
+            if !has_column(&self.pool, table, column).await {
+                info!("⚙️ Migrating: {table}.{column}...");
+                let add = format!("ALTER TABLE {table} ADD COLUMN {column} TEXT");
+                if let Err(e) = sqlx::query(&add).execute(&self.pool).await {
+                    warn!("Could not add {table}.{column}: {e}");
+                }
+            }
+        }
         // ── A listen a service declined for good keeps the reason (#85) ──
         if !has_column(&self.pool, "scrobbles", "refused_sinks").await {
             info!("⚙️ Migrating: recording listens a service declined...");

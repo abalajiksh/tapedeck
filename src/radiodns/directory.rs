@@ -25,20 +25,6 @@ use tracing::{info, warn};
 use super::spi::{Service, ServiceInformation};
 use crate::sources::egress::Egress;
 
-/// `(fqdn, short name, region)`. The FQDN is what each member's RadioDNS
-/// CNAMEs point at, and each has a `_radioepg._tcp` SRV record.
-pub const ARD: &[(&str, &str, &str)] = &[
-    ("debr.radiodns.ard.de", "BR", "Bayern"),
-    ("dehr.radiodns.ard.de", "HR", "Hessen"),
-    ("demdr.radiodns.ard.de", "MDR", "Mitteldeutschland"),
-    ("dendr.radiodns.ard.de", "NDR", "Norddeutschland"),
-    ("derb.radiodns.ard.de", "Radio Bremen", "Bremen"),
-    ("derbb.radiodns.ard.de", "RBB", "Berlin-Brandenburg"),
-    ("desr.radiodns.ard.de", "SR", "Saarland"),
-    ("deswr.radiodns.ard.de", "SWR", "Baden-Württemberg / Rheinland-Pfalz"),
-    ("dewdr.radiodns.ard.de", "WDR", "Nordrhein-Westfalen"),
-];
-
 /// Service lists change a few times a year; a day is plenty fresh, and the
 /// Pi should not fetch 400 KB of XML every time someone opens the page.
 const TTL: Duration = Duration::from_secs(24 * 3600);
@@ -103,6 +89,13 @@ impl DirectoryStation {
             "dab" => !self.dab.is_empty(),
             _ => false,
         }
+    }
+
+    /// The service ids it is sent under on DAB: the third part of a bearer.
+    pub fn dab_sids(&self) -> impl Iterator<Item = String> + '_ {
+        self.dab
+            .iter()
+            .filter_map(|b| b.strip_prefix("dab:")?.split('.').nth(2).map(str::to_ascii_lowercase))
     }
 }
 
@@ -243,6 +236,26 @@ impl Directory {
         cache.stations.clone()
     }
 
+    /// A station already in the list, without fetching one: a bridge's lines
+    /// can't wait for nine broadcasters.
+    pub async fn find_cached(&self, id: &str) -> Option<DirectoryStation> {
+        let cache = self.cache.try_lock().ok()?;
+        cache.stations.iter().find(|s| s.id == id).cloned()
+    }
+
+    /// A listed station by the code it sends on the air, without fetching a
+    /// list. A code two stations share names neither.
+    pub async fn find_by_code(&self, band: &str, code: &str) -> Option<DirectoryStation> {
+        let cache = self.cache.try_lock().ok()?;
+        let end = format!(".{code}");
+        let mut hits = cache.stations.iter().filter(|s| {
+            s.has_band(band)
+                && (s.id.ends_with(&end) || band == "dab" && s.dab_sids().any(|x| x == code))
+        });
+        let first = hits.next().cloned();
+        first.filter(|_| hits.next().is_none())
+    }
+
     pub async fn find(&self, id: &str) -> Option<DirectoryStation> {
         self.stations().await.iter().find(|s| s.id == id).cloned()
     }
@@ -264,7 +277,9 @@ async fn fetch_all() -> Vec<DirectoryStation> {
     // so this is held to the public internet like a member's source.
     let egress = Egress::Member;
     let client = super::client(egress);
-    let jobs = ARD.iter().map(|(fqdn, provider, region)| {
+    let packs = crate::radio::packs::all();
+    let jobs = packs.broadcasters.iter().map(|b| {
+        let (fqdn, provider, region) = (&b.fqdn, &b.name, &b.region);
         let client = client.clone();
         let fetch = async move {
             let base = super::spi_server(fqdn).await.map_err(|e| e.to_string())?;
@@ -281,7 +296,8 @@ async fn fetch_all() -> Vec<DirectoryStation> {
         }
     });
     let mut out: Vec<DirectoryStation> = Vec::new();
-    for (result, (fqdn, ..)) in futures_util::future::join_all(jobs).await.into_iter().zip(ARD) {
+    let results = futures_util::future::join_all(jobs).await;
+    for (result, fqdn) in results.into_iter().zip(packs.broadcasters.iter().map(|b| &b.fqdn)) {
         match result {
             Ok(list) => {
                 for s in list {
@@ -296,7 +312,7 @@ async fn fetch_all() -> Vec<DirectoryStation> {
         }
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    info!("📻 Station list: {} stations from {} broadcasters", out.len(), ARD.len());
+    info!("📻 Station list: {} stations from {} broadcasters", out.len(), packs.broadcasters.len());
     out
 }
 

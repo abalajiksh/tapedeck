@@ -51,9 +51,10 @@ impl<P> Track<P> {
         self.artist.eq_ignore_ascii_case(artist) && self.title.eq_ignore_ascii_case(title)
     }
 
-    /// When it ended, if it ended now: at the start of any talk over it.
+    /// When it ended, if it ended now: at the start of any talk over it. A
+    /// station that says when songs begin can put the next one before that.
     fn ended(&self, now: i64) -> i64 {
-        self.interrupted_at.unwrap_or(now)
+        self.interrupted_at.map_or(now, |i| i.min(now))
     }
 }
 
@@ -61,6 +62,7 @@ impl<P> Track<P> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpenBreak {
     pub id: u64,
+    pub at: i64,
     /// The air-log row, once it has been written.
     pub log: Option<i64>,
 }
@@ -117,7 +119,8 @@ impl<P: Clone> Machine<P> {
 
     fn close_break(&mut self, at: i64, out: &mut Vec<Effect<P>>) {
         if let Some(b) = self.break_open.take() {
-            out.push(Effect::CloseBreak { log: b.log, at });
+            // A song reported to have begun earlier can't end it before it began.
+            out.push(Effect::CloseBreak { log: b.log, at: at.max(b.at) });
         }
     }
 
@@ -134,7 +137,7 @@ impl<P: Clone> Machine<P> {
     fn open_break(&mut self, kind: BreakKind, now: i64, out: &mut Vec<Effect<P>>) {
         if self.break_open.is_none() {
             let id = self.id();
-            self.break_open = Some(OpenBreak { id, log: None });
+            self.break_open = Some(OpenBreak { id, at: now, log: None });
             out.push(Effect::OpenBreak { id, kind, at: now });
         }
     }
@@ -489,5 +492,19 @@ mod tests {
         let out = m.step(30, "A - One", track("A", "One"), false);
         assert_eq!(out[0], Effect::CloseBreak { log: None, at: 30 });
         assert!(!m.attach_break(id, 7), "already closed: the caller closes the row itself");
+    }
+
+    #[test]
+    fn a_reported_start_never_ends_something_before_it_began() {
+        let mut m = Machine::<()>::default();
+        let track = |t: &str| Line::Track { artist: "A".into(), title: t.into() };
+        m.step(100, "A - One", track("One"), false);
+        m.step(300, "", Line::Other, false);
+        // The list names the next song late, and says it began at 290.
+        let out = m.step(290, "A - Two", track("Two"), false);
+        assert!(matches!(out[0], Effect::EndTrack { ended_at: 290, natural: true, .. }), "{out:?}");
+        m.step(400, "Nachrichten", Line::Break, false);
+        let out = m.step(395, "A - Three", track("Three"), false);
+        assert!(matches!(out[0], Effect::CloseBreak { at: 400, .. }), "{out:?}");
     }
 }

@@ -66,6 +66,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "radio_answers"
+path = "fuzz_targets/radio_answers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "liner_note"
 path = "fuzz_targets/liner_note.rs"
 test = false

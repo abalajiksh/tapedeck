@@ -1,0 +1,12 @@
+{
+        "receiver": {"hardware": {"name": "RTL-SDR", "gain": 32.8}, "software": {"name": "welle.io"}},
+        "ensemble": {"label": {"label": "MDR SACHSEN", "shortlabel": "MDR", "fig2label": ""}, "id": "0x10D1", "ecc": "0xE0"},
+        "services": [
+            {"sid": "0xD3C3", "label": {"label": "MDR KULTUR      ", "fig2label": ""},
+             "components": [{"transportmode": "audio", "ascty": "DAB+", "subchannel": {"subchid": 3, "bitrate": 112}}],
+             "samplerate": 48000, "mode": "HE-AAC, SBR",
+             "dls": {"label": "Nina Simone - Sinnerman", "time": 1797918000, "lastchange": 1797918000}},
+            {"sid": "0xD3C4", "label": {"label": "MDR JUMP"}, "components": [], "samplerate": 0, "mode": "invalid", "dls": {"label": ""}}
+        ],
+        "demodulator": {"synced": true, "snr": 14.234}
+    }

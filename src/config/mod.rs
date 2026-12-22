@@ -52,6 +52,9 @@ pub struct Config {
     pub source_networks: Vec<String>,
     pub upnp_discovery: bool,
     pub upnp_callback_url: Option<String>,
+    pub radio_directory: bool,
+    pub radio_directory_url: Option<String>,
+    pub radio_packs_dir: Option<String>,
     /// Keys for the optional artist-description providers. Environment only,
     /// as they always were: `TAPEDECK_AUDIODB_KEY`,
     /// `TAPEDECK_APPLE_MUSIC_TOKEN`, `TAPEDECK_APPLE_MUSIC_STOREFRONT`.
@@ -274,6 +277,9 @@ impl Config {
             source_networks: r.list("sources.networks"),
             upnp_discovery: r.bool("upnp.discovery"),
             upnp_callback_url: r.opt("upnp.callback-url"),
+            radio_directory: r.bool("radio.directory"),
+            radio_directory_url: r.opt("radio.directory-url"),
+            radio_packs_dir: r.opt("radio.packs-dir"),
             artwork_lookups: r.bool("artwork.lookups"),
             musicbrainz: MusicBrainzConfig {
                 api_base_url: r.text("musicbrainz.api-url"),

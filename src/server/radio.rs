@@ -27,13 +27,14 @@ use super::AppState;
 use crate::db::{AirLogEntry, NewWebStation, RadioPreset, RadioSession, WebStationChange};
 use crate::openapi::{BadRequest, Forbidden, NotFound, Unauthorized};
 use crate::radio::listing::{self, ExportStation};
+use crate::radio::station::{clean_rules, StationRules, MAX_DWELL};
 use crate::radio::{self, RadioSettings, ScheduleOut, TunerStatus};
 use crate::radiodns::directory::DirectoryStation;
 use crate::radiodns::{self as rdns, Bearer, StationLookup};
 use crate::sources::egress::Egress;
 use crate::sources::NavidromeSource;
 
-fn err(code: u16, msg: impl Into<String>) -> axum::response::Response {
+pub(super) fn err(code: u16, msg: impl Into<String>) -> axum::response::Response {
     let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     (status, Json(ErrorResponse { code, error: msg.into() })).into_response()
 }
@@ -47,7 +48,7 @@ async fn today(state: &AppState, user_id: i64) -> chrono::NaiveDate {
 
 /// A dial position as typed, normalised for its band: `95,8` → `95.8`,
 /// `5c` → `5C`. Empty clears.
-fn normalise_dial(band: &str, dial: &str) -> Result<Option<String>, String> {
+pub(super) fn normalise_dial(band: &str, dial: &str) -> Result<Option<String>, String> {
     let dial = dial.trim();
     if dial.is_empty() {
         return Ok(None);
@@ -65,7 +66,7 @@ fn normalise_dial(band: &str, dial: &str) -> Result<Option<String>, String> {
     }
 }
 
-fn clean_text(s: Option<&str>, max: usize) -> Option<String> {
+pub(super) fn clean_text(s: Option<&str>, max: usize) -> Option<String> {
     s.map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(max).collect())
 }
 
@@ -124,7 +125,8 @@ async fn stations(
         stations: list.to_vec(),
         regions,
         genres: genres.into_iter().map(|(g, _)| g).collect(),
-        note: "German public radio (ARD) for now. Worldwide comes later.",
+        note: "German public radio (ARD), as its broadcasters list it. Stations from \
+               anywhere else are under Internet stations.",
     })
     .into_response()
 }
@@ -330,6 +332,13 @@ pub struct PresetUpdate {
     #[serde(default, deserialize_with = "double_option_str")]
     #[schema(value_type = Option<String>)]
     pub logo: Option<Option<String>>,
+    /// This station's own rules; the whole object.
+    pub rules: Option<StationRules>,
+    /// DAB only: the welle-cli receiver to read its text from, or `null` to go
+    /// back to its internet stream.
+    #[serde(default, deserialize_with = "double_option_str")]
+    #[schema(value_type = Option<String>)]
+    pub receiver_url: Option<Option<String>>,
 }
 
 /// A homepage or logo as sent: absent leaves it, `null` or empty clears it,
@@ -353,7 +362,7 @@ where
 }
 
 // PATCH /api/v1/radio/presets/:id — where a preset sits.
-/// Change a preset's dial position, city or order.
+/// Change a preset: where it sits, its order, its own rules, or its receiver.
 ///
 /// Scope: `write`.
 #[utoipa::path(
@@ -378,6 +387,36 @@ async fn update_preset(
 ) -> impl IntoResponse {
     let Ok(Some(current)) = state.db.radio_preset(user.user_id, id).await else {
         return err(404, "No such preset");
+    };
+    let rules = match body.rules {
+        None => None,
+        Some(r) => {
+            if r.dwell_secs.is_some_and(|d| d > MAX_DWELL) {
+                return err(400, format!("dwell_secs is at most {MAX_DWELL}"));
+            }
+            match clean_rules(&r.ignore) {
+                Ok(ignore) => Some(StationRules { ignore, ..r }),
+                Err(e) => return err(400, e),
+            }
+        }
+    };
+    let receiver_url = match body.receiver_url {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(u)) if u.trim().is_empty() => Some(None),
+        Some(Some(u)) => {
+            if current.band != "dab" {
+                return err(400, "Only a DAB station can be read from a receiver");
+            }
+            let url = match radio::receiver::mux_url(&u) {
+                Ok(u) => u,
+                Err(e) => return err(400, e),
+            };
+            if let Err(e) = Egress::for_owner(user.is_admin).check_url_resolved(&url).await {
+                return err(400, e.to_string());
+            }
+            Some(Some(url))
+        }
     };
     let names_web = body.name.is_some() || body.homepage.is_some() || body.logo.is_some();
     if current.is_web() {
@@ -422,6 +461,16 @@ async fn update_preset(
     };
     let city = body.city.map(|c| clean_text(c.as_deref(), 60));
     let position = body.position.map(|p| p.clamp(1, 999));
+    if rules.is_some() || receiver_url.is_some() {
+        let receiver = receiver_url.as_ref().map(|u| u.as_deref());
+        if let Err(e) = state.db.set_preset_rules(user.user_id, id, rules.as_ref(), receiver).await
+        {
+            return save_failed(e);
+        }
+        if let Some(r) = &rules {
+            state.radio.apply_rules(user.user_id, id, r);
+        }
+    }
     match state
         .db
         .update_radio_preset(
@@ -527,7 +576,7 @@ fn is_unavailable(e: &sqlx::Error) -> bool {
 
 /// A web station that could not be saved: 503 with the reason when the
 /// database can't hold one yet (#65), 500 otherwise.
-fn save_failed(e: sqlx::Error) -> axum::response::Response {
+pub(super) fn save_failed(e: sqlx::Error) -> axum::response::Response {
     if is_unavailable(&e) {
         return err(503, crate::db::WEB_PRESETS_UNAVAILABLE);
     }
@@ -1222,8 +1271,12 @@ async fn get_settings(
 async fn put_settings(
     State(state): State<Arc<AppState>>,
     WriteAuth { user }: WriteAuth,
-    JsonObject(body): JsonObject<RadioSettings>,
+    JsonObject(mut body): JsonObject<RadioSettings>,
 ) -> impl IntoResponse {
+    body.ignore = match clean_rules(&body.ignore) {
+        Ok(list) => list,
+        Err(e) => return err(400, e),
+    };
     if !(1..=12).contains(&body.auto_stop_hours) {
         return err(400, "auto_stop_hours must be between 1 and 12");
     }

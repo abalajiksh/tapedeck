@@ -6,13 +6,35 @@
 //! Tapedeck does not do, because that would tell a third party what somebody
 //! listens to and when.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::RwLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::sources::egress::Egress;
 
-pub const HOME: &str = "https://all.api.radio-browser.info";
+const HOME: &str = "https://all.api.radio-browser.info";
+
+/// The directory's address: the public one, or a mirror the admin runs.
+pub fn home() -> String {
+    URL.read().ok().and_then(|u| u.clone()).unwrap_or_else(|| HOME.into())
+}
+
+static ENABLED: AtomicBool = AtomicBool::new(true);
+
+static URL: RwLock<Option<String>> = RwLock::new(None);
+
+pub fn configure(on: bool, url: Option<&str>) {
+    ENABLED.store(on, Ordering::Relaxed);
+    if let Ok(mut u) = URL.write() {
+        *u = url.map(|u| u.trim_end_matches('/').to_string()).filter(|u| !u.is_empty());
+    }
+}
+
+pub fn enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
 
 const WAIT: Duration = Duration::from_secs(12);
 const MAX_BODY: usize = 4 * 1024 * 1024;
@@ -125,20 +147,34 @@ pub fn read(body: &str) -> Result<Vec<FoundStation>, String> {
         .collect())
 }
 
+/// Why there was no answer, without the address: it carries the search, and
+/// says nothing the person can act on.
+fn unanswered(e: reqwest::Error) -> String {
+    if e.is_timeout() {
+        "it took too long".into()
+    } else if e.is_connect() {
+        "no connection could be made".into()
+    } else {
+        e.without_url().to_string()
+    }
+}
+
 async fn get(base: &str, path: &str, query: &[(&str, String)]) -> Result<String, String> {
     let mut url = reqwest::Url::parse(base).map_err(|e| e.to_string())?;
-    url.set_path(path);
+    // A mirror may live under a path of its own.
+    let path = format!("{}{path}", url.path().trim_end_matches('/'));
+    url.set_path(&path);
     url.query_pairs_mut().extend_pairs(query);
     // `HOME` is ours, but its mirrors are named by DNS.
     let egress = if base == HOME { Egress::Member } else { Egress::for_owner(true) };
     egress.check_url(url.as_str()).map_err(|e| e.to_string())?;
     let read = async {
-        let mut resp = egress.client(WAIT).get(url).send().await.map_err(|e| e.to_string())?;
+        let mut resp = egress.client(WAIT).get(url).send().await.map_err(unanswered)?;
         if !resp.status().is_success() {
             return Err(format!("the directory answered {}", resp.status()));
         }
         let mut body = Vec::new();
-        while let Some(c) = resp.chunk().await.map_err(|e| e.to_string())? {
+        while let Some(c) = resp.chunk().await.map_err(unanswered)? {
             if body.len() + c.len() > MAX_BODY {
                 return Err("the directory's answer is too large".into());
             }

@@ -3452,6 +3452,7 @@ dependencies = [
  "ipnet",
  "kdl",
  "md5",
+ "memchr",
  "mimalloc",
  "mime_guess",
  "muxide",

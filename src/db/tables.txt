@@ -458,6 +458,8 @@ main radio_presets
   logo text
   name text
   position int
+  receiver_url text
+  rules text
   short_name text
   station_id text
   stream_url text
@@ -465,6 +467,7 @@ main radio_presets
 
 main radio_sessions
   band text
+  broadcast text
   chain_id int
   city text
   dial text

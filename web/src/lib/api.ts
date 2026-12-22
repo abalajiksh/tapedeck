@@ -121,6 +121,58 @@ export interface RadioPreset {
 	stream_url: string | null;
 	homepage: string | null;
 	logo: string | null;
+	rules: StationRules;
+	/** The welle-cli receiver its text is read from. DAB only. */
+	receiver_url: string | null;
+}
+
+/** One station's own rules. The whole object is sent at once. */
+export interface StationRules {
+	/** Regular expressions, in any case: lines that are never music. */
+	ignore: string[];
+	/** Seconds free text has to stand before it counts; null for the default. */
+	dwell_secs: number | null;
+	/** null: the Forward tagged tracks only rule decides. */
+	tagged_only: boolean | null;
+	/** Never forwarded. */
+	local_only: boolean;
+}
+
+/** How a broadcast reached the listener, as far as the receiver says. */
+export interface RadioBroadcast {
+	delivery: string | null;
+	frequency_mhz: number | null;
+	channel: string | null;
+	ensemble: string | null;
+	service_id: string | null;
+	codec: string | null;
+	bitrate: number | null;
+	sample_rate: number | null;
+	snr: number | null;
+	receiver: string | null;
+}
+
+/** A station from the Radio Browser directory. */
+export interface FoundStation {
+	name: string;
+	stream_url: string;
+	homepage: string | null;
+	logo: string | null;
+	country: string | null;
+	region: string | null;
+	language: string | null;
+	tags: string[];
+	codec: string | null;
+	bitrate: number | null;
+	hls: boolean;
+	/** Its own track list is known, so songs are named whatever the stream says. */
+	named: boolean;
+}
+
+export interface ReceiverServices {
+	receiver_url: string;
+	ensemble: string | null;
+	services: { sid: string; name: string; text: string | null }[];
 }
 
 export interface ImportedStations {
@@ -150,6 +202,7 @@ export interface TunerStatus {
 	now: { artist: string; title: string; since: number; tagged: boolean } | null;
 	line: string | null;
 	source: string | null;
+	broadcast: RadioBroadcast | null;
 	retry_at: number | null;
 	/** 0–5: connection health, not RF signal. */
 	signal: number;
@@ -203,9 +256,12 @@ export interface RadioSession {
 	started_at: number;
 	ended_at: number | null;
 	end_reason: string | null;
+	broadcast: RadioBroadcast | null;
 }
 
 export interface RadioSettings {
+	/** Lines that are never music, on any station: regular expressions. */
+	ignore: string[];
 	skip_breaks: boolean;
 	tagged_only: boolean;
 	review: boolean;
@@ -4465,6 +4521,8 @@ class TapedeckAPI {
 			name?: string;
 			homepage?: string | null;
 			logo?: string | null;
+			rules?: StationRules;
+			receiver_url?: string | null;
 		}
 	): Promise<RadioPreset> {
 		return this.patch(`/api/v1/radio/presets/${id}`, body);
@@ -4476,6 +4534,22 @@ class TapedeckAPI {
 		logo?: string | null;
 	}): Promise<RadioPreset> {
 		return this.post('/api/v1/radio/web-stations', body);
+	}
+	/** Asks the Radio Browser directory. At least one of the three. */
+	async searchRadioDirectory(q: { q?: string; country?: string; tag?: string; offset?: number }): Promise<{ stations: FoundStation[]; more: boolean }> {
+		const p = new URLSearchParams();
+		for (const [k, v] of Object.entries(q)) if (v) p.set(k, String(v));
+		return this.get(`/api/v1/radio/directory?${p}`);
+	}
+	async getRadioCountries(): Promise<{ countries: { code: string; name: string; stations: number }[] }> {
+		return this.get('/api/v1/radio/directory/countries');
+	}
+	/** What a welle-cli receiver is receiving. */
+	async askRadioReceiver(url: string): Promise<ReceiverServices> {
+		return this.post('/api/v1/radio/receiver', { url });
+	}
+	async addReceiverStation(body: { url: string; sid: string; dial?: string | null }): Promise<RadioPreset> {
+		return this.post('/api/v1/radio/receiver/stations', body);
 	}
 	/** `text` is an `.m3u`, `.m3u8` or `.pls` file's contents. */
 	async importWebStations(text: string): Promise<ImportedStations> {

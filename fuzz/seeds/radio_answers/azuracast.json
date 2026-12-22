@@ -1,0 +1,137 @@
+[
+ {
+  "station": {
+   "id": 1,
+   "name": "AzuraTest Radio",
+   "shortcode": "azuratest_radio",
+   "description": "A test radio station.",
+   "frontend": "icecast",
+   "backend": "liquidsoap",
+   "timezone": "UTC",
+   "listen_url": "https://demo.azuracast.com/listen/azuratest_radio/radio.mp3",
+   "url": null,
+   "public_player_url": "https://demo.azuracast.com/public/azuratest_radio",
+   "playlist_pls_url": "https://demo.azuracast.com/public/azuratest_radio/playlist.pls",
+   "playlist_m3u_url": "https://demo.azuracast.com/public/azuratest_radio/playlist.m3u",
+   "is_public": true,
+   "requests_enabled": true,
+   "mounts": [
+    {
+     "id": 1,
+     "name": "/radio.mp3 (128kbps MP3)",
+     "url": "https://demo.azuracast.com/listen/azuratest_radio/radio.mp3",
+     "bitrate": 128,
+     "format": "mp3",
+     "listeners": {
+      "total": 0,
+      "unique": 0,
+      "current": 0
+     },
+     "path": "/radio.mp3",
+     "is_default": true
+    },
+    {
+     "id": 2,
+     "name": "/mobile.mp3 (64kbps MP3)",
+     "url": "https://demo.azuracast.com/listen/azuratest_radio/mobile.mp3",
+     "bitrate": 64,
+     "format": "mp3",
+     "listeners": {
+      "total": 0,
+      "unique": 0,
+      "current": 0
+     },
+     "path": "/mobile.mp3",
+     "is_default": false
+    }
+   ],
+   "remotes": [],
+   "hls_enabled": true,
+   "hls_is_default": false,
+   "hls_url": "https://demo.azuracast.com/hls/azuratest_radio/live.m3u8",
+   "hls_listeners": 0
+  },
+  "listeners": {
+   "total": 0,
+   "unique": 0,
+   "current": 0
+  },
+  "live": {
+   "is_live": false,
+   "streamer_name": "",
+   "broadcast_start": null,
+   "art": null
+  },
+  "now_playing": {
+   "sh_id": 12,
+   "played_at": 1797918512,
+   "duration": 236,
+   "playlist": "default",
+   "playlist_chain": null,
+   "playlist_source": "songs",
+   "streamer": "",
+   "is_request": false,
+   "song": {
+    "id": "4b666835b6675c9da7b081741b3e8c41",
+    "art": "https://demo.azuracast.com/api/station/azuratest_radio/art/1e77b164e3e1d6294fc73a41-1797915661.jpg",
+    "custom_fields": [],
+    "text": "B3NJ4M1N - Blossom",
+    "artist": "B3NJ4M1N",
+    "title": "Blossom",
+    "album": "",
+    "genre": "",
+    "isrc": "",
+    "lyrics": ""
+   },
+   "elapsed": 86,
+   "remaining": 150
+  },
+  "playing_next": {
+   "cued_at": 1797918339,
+   "played_at": 1797918740,
+   "duration": 228.780375,
+   "playlist": "default",
+   "playlist_chain": null,
+   "playlist_source": "songs",
+   "is_request": false,
+   "song": {
+    "id": "0299ae3ceb62eb822a5b2ffd92f31625",
+    "art": "https://demo.azuracast.com/api/station/azuratest_radio/art/9b6e4a62dd4a45c30c6172a1-1797915664.jpg",
+    "custom_fields": [],
+    "text": "Avionics - Flipside",
+    "artist": "Avionics",
+    "title": "Flipside",
+    "album": "",
+    "genre": "",
+    "isrc": "",
+    "lyrics": ""
+   }
+  },
+  "song_history": [
+   {
+    "sh_id": 11,
+    "played_at": 1797918345,
+    "duration": 170,
+    "playlist": "default",
+    "playlist_chain": null,
+    "playlist_source": "songs",
+    "streamer": "",
+    "is_request": false,
+    "song": {
+     "id": "d0c7474f41b2a5e5e8728aca7dade6a0",
+     "art": "https://demo.azuracast.com/api/station/azuratest_radio/art/4942a844eea1ab1570e0476e-1797915660.jpg",
+     "custom_fields": [],
+     "text": "RVDEKID - LO-FI FEELS - Lowkey",
+     "artist": "RVDEKID",
+     "title": "Lowkey",
+     "album": "LO-FI FEELS",
+     "genre": "",
+     "isrc": "",
+     "lyrics": ""
+    }
+   }
+  ],
+  "is_online": true,
+  "cache": null
+ }
+]

@@ -147,6 +147,24 @@ upnp {
     // callback-url ""
 }
 
+radio {
+    // Search the world's radio stations. Lets people look for stations in the Radio
+    // Browser directory. Only what they type is sent, and only when they search.
+    // Environment: TAPEDECK_RADIO_DIRECTORY. Takes effect after a restart.
+    // directory #true
+
+    // Station directory address. Empty for the public Radio Browser. A mirror you run
+    // yourself goes here.
+    // Environment: TAPEDECK_RADIO_DIRECTORY_URL. Takes effect after a restart.
+    // directory-url ""
+
+    // Your own station packs. A folder of .kdl files describing stations and where each
+    // says what is on. A pack with a bundled one's id replaces it. The format is in
+    // integrations/radio/README.md.
+    // Environment: TAPEDECK_RADIO_PACKS_DIR. Takes effect after a restart.
+    // packs-dir ""
+}
+
 artwork {
     // Artwork lookups allowed. Off keeps every picture lookup off, whatever the Artwork
     // lookups switch in Settings → Operations says. That switch is the everyday one;

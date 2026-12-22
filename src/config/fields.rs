@@ -193,6 +193,17 @@ pub static FIELDS: &[Field] = &[
       "Sources", "Address UPnP renderers can reach",
       "This server as seen from the players' network, such as http://192.168.1.20:8080. With it, \
        players report changes at once; without it, they are asked every few seconds."),
+    f("radio.directory", None, &["TAPEDECK_RADIO_DIRECTORY"], Bool, "true", Restart, true,
+      "Sources", "Search the world's radio stations",
+      "Lets people look for stations in the Radio Browser directory. Only what they type is \
+       sent, and only when they search."),
+    f("radio.directory-url", None, &["TAPEDECK_RADIO_DIRECTORY_URL"], Url, "", Restart, true,
+      "Sources", "Station directory address",
+      "Empty for the public Radio Browser. A mirror you run yourself goes here."),
+    f("radio.packs-dir", None, &["TAPEDECK_RADIO_PACKS_DIR"], Path, "", Restart, false,
+      "Sources", "Your own station packs",
+      "A folder of .kdl files describing stations and where each says what is on. A pack with a \
+       bundled one's id replaces it. The format is in integrations/radio/README.md."),
     // ── Artwork and descriptions ──
     f("artwork.lookups", None, &["TAPEDECK_ARTWORK_LOOKUPS"], Bool, "true", Restart, false,
       "Artwork", "Artwork lookups allowed",

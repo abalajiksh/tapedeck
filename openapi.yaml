@@ -14863,7 +14863,7 @@ paths:
     patch:
       tags:
       - Radio
-      summary: Change a preset's dial position, city or order.
+      summary: 'Change a preset: where it sits, its order, its own rules, or its receiver.'
       description: 'Scope: `write`.'
       operationId: update_preset
       parameters:
@@ -15381,6 +15381,262 @@ paths:
       security:
       - apiToken:
         - write
+      - sessionCookie: []
+  /api/v1/radio/directory:
+    get:
+      tags:
+      - Radio
+      summary: Search the world's internet radio stations.
+      description: |-
+        Scope: `read`. Asks the Radio Browser directory, a list kept by its
+        community, and sends it only what is searched for. Save a result with
+        `POST /api/v1/radio/web-stations`. At least one filter is needed.
+      operationId: directory
+      parameters:
+      - name: q
+        in: query
+        description: Part of the station's name, at most 100 characters.
+        required: false
+        schema:
+          type: string
+          example: simone
+      - name: country
+        in: query
+        description: Two letters, e.g. `FR`.
+        required: false
+        schema:
+          type: string
+          pattern: ^([A-Za-z]{2})?$
+      - name: region
+        in: query
+        description: Part of the region's name, as the directory spells it.
+        required: false
+        schema:
+          type: string
+          example: DE
+      - name: language
+        in: query
+        description: e.g. `french`.
+        required: false
+        schema:
+          type: string
+          example: English/Other
+      - name: tag
+        in: query
+        description: e.g. `jazz`.
+        required: false
+        schema:
+          type: string
+          example: vocal jazz
+      - name: codec
+        in: query
+        description: e.g. `MP3`.
+        required: false
+        schema:
+          type: string
+          example: FLAC
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+          default: 30
+          example: 50
+          maximum: 100
+          minimum: 1
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+          default: 0
+          example: 0
+          maximum: 10000
+          minimum: 0
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectoryPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          description: The directory could not be asked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Switched off by the admin (`radio.directory`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/radio/directory/countries:
+    get:
+      tags:
+      - Radio
+      summary: Countries the station directory has stations for.
+      description: 'Scope: `read`.'
+      operationId: directory_countries
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CountryList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          description: The directory could not be asked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Switched off by the admin (`radio.directory`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/radio/receiver:
+    post:
+      tags:
+      - Radio
+      summary: List what a DAB receiver is receiving.
+      description: |-
+        Scope: `write`. Asks a `welle-cli` (welle.io) started with its web
+        interface for the services in the multiplex it is tuned to. Save one with
+        `POST /api/v1/radio/receiver/stations`.
+      operationId: receiver_services
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceiverBody'
+        required: true
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiverServices'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - apiToken:
+        - write
+      - sessionCookie: []
+  /api/v1/radio/receiver/stations:
+    post:
+      tags:
+      - Radio
+      summary: Save a station as your receiver hears it.
+      description: |-
+        Scope: `write`. A DAB preset whose text is read from the receiver rather
+        than from the station's internet stream. A station that is already a DAB
+        preset gains the receiver.
+      operationId: add_receiver_station
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceiverStationBody'
+        required: true
+      responses:
+        '201':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RadioPreset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: The receiver is not receiving that service.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - apiToken:
+        - write
+      - sessionCookie: []
+  /api/v1/radio/push:
+    post:
+      tags:
+      - Radio
+      summary: Send what a radio receiver decoded.
+      description: |-
+        Scope: `submit`. For receivers that have nothing to ask: redsea for FM's
+        RDS, Qt-DAB, SDR++ and the like, through a small script (see
+        `integrations/radio/`). The first line turns the tuner on, each one keeps it
+        on, and three minutes of silence turn it off, so send at least one a minute
+        even when nothing changes. The lines go through the same rules as any other
+        station's. Free text counts once it has stood unchanged for eight seconds.
+        Refused with 409 while you have the tuner on another station yourself.
+      operationId: radio_push
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushBody'
+        required: true
+      responses:
+        '200':
+          description: Taken.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TunerStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: You are tuned to something else.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - apiToken: []
       - sessionCookie: []
   /users/{name}:
     get:
@@ -18216,7 +18472,9 @@ components:
           example: album
         source:
           type: string
-          description: '`ICY` today.'
+          description: |-
+            What it was read from: `ICY` or `HLS` (the stream), `API` (the station's
+            track list), `RT` or `RT+` (FM), `DL` or `DL+` (DAB).
           example: navidrome
         status:
           type: string
@@ -20167,6 +20425,85 @@ components:
             Your play-weighted spread over the map's own spread, 0–1. Null when
             nothing played is on the map.
           example: 0.5
+    Broadcast:
+      type: object
+      description: How a broadcast reached the listener, as far as the receiver says.
+      properties:
+        delivery:
+          type:
+          - string
+          - 'null'
+          description: '`internet_radio`, `fm_rds`, `dab`, `dab_plus` or `hd_radio`.'
+          default: null
+          example: internet_radio
+          pattern: ^(internet_radio|fm_rds|dab|dab_plus|hd_radio)$
+        frequency_mhz:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: 'FM: MHz.'
+          default: null
+          example: 0.5
+        channel:
+          type:
+          - string
+          - 'null'
+          description: 'DAB: the block, e.g. `11B`.'
+          default: null
+          example: 11B
+        ensemble:
+          type:
+          - string
+          - 'null'
+          description: 'DAB: the ensemble''s name.'
+          default: null
+          example: Berliner Philharmoniker
+        service_id:
+          type:
+          - string
+          - 'null'
+          description: The station's PI code or service id, in hex.
+          default: null
+          example: 4f1c2a9e
+        codec:
+          type:
+          - string
+          - 'null'
+          description: e.g. `HE-AAC`, `MP2`, `MP3`.
+          default: null
+          example: FLAC
+        bitrate:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: kbit/s.
+          default: null
+          example: 1411
+        sample_rate:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: Hz.
+          default: null
+          example: 44100
+        snr:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: dB.
+          default: null
+          example: 0.5
+        receiver:
+          type:
+          - string
+          - 'null'
+          description: The hardware, e.g. `RTL-SDR Blog V4`.
+          default: null
+          example: RTL-SDR Blog V4
     BulkChain:
       type: object
       required:
@@ -21493,6 +21830,34 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Nearest'
+    Country:
+      type: object
+      required:
+      - code
+      - name
+      - stations
+      properties:
+        code:
+          type: string
+          example: WDJB-MJHT
+        name:
+          type: string
+          example: Desk setup
+        stations:
+          type: integer
+          format: int32
+          example: 12
+          minimum: 0
+    CountryList:
+      type: object
+      required:
+      - countries
+      properties:
+        countries:
+          type: array
+          items:
+            $ref: '#/components/schemas/Country'
+          description: Most stations first.
     CoverSet:
       type: object
       description: |-
@@ -22531,6 +22896,21 @@ components:
           format: int64
           description: No artist took as much as 40%.
           example: 1
+    DirectoryPage:
+      type: object
+      required:
+      - stations
+      - more
+      properties:
+        stations:
+          type: array
+          items:
+            $ref: '#/components/schemas/FoundStation'
+          description: Most listened to first.
+        more:
+          type: boolean
+          description: There may be more after these.
+          example: true
     DirectoryStation:
       type: object
       description: One pickable station.
@@ -24552,6 +24932,79 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/FoundRenderer'
+    FoundStation:
+      type: object
+      description: A station the directory lists.
+      required:
+      - name
+      - stream_url
+      - tags
+      - hls
+      - named
+      properties:
+        name:
+          type: string
+          example: Radio Example
+        stream_url:
+          type: string
+          description: The stream, with any redirect the directory followed already taken.
+          example: https://example.org/
+        homepage:
+          type:
+          - string
+          - 'null'
+          example: https://example.org/
+        logo:
+          type:
+          - string
+          - 'null'
+          example: https://example.org/
+        country:
+          type:
+          - string
+          - 'null'
+          description: ISO 3166-1 alpha-2.
+          example: DE
+        region:
+          type:
+          - string
+          - 'null'
+          example: DE
+        language:
+          type:
+          - string
+          - 'null'
+          example: English/Other
+        tags:
+          type: array
+          items:
+            type: string
+            example: vocal jazz
+          example:
+          - vocal jazz
+        codec:
+          type:
+          - string
+          - 'null'
+          description: As the directory measured it, e.g. `MP3`, `AAC+`.
+          example: FLAC
+        bitrate:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: kbit/s, when known.
+          example: 1411
+          minimum: 0
+        hls:
+          type: boolean
+          example: true
+        named:
+          type: boolean
+          description: |-
+            The station's own track list is known (a station pack describes it),
+            so songs are named even where the stream names none.
+          example: true
     GapChange:
       type: object
       description: A session the previewed gap would treat differently.
@@ -33376,6 +33829,19 @@ components:
           - 'null'
           description: A web station's logo, `http(s)`.
           example: https://example.org/
+        rules:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/StationRules'
+            description: This station's own rules; the whole object.
+        receiver_url:
+          type:
+          - string
+          - 'null'
+          description: |-
+            DAB only: the welle-cli receiver to read its text from, or `null` to go
+            back to its internet stream.
+          example: https://example.org/
     PressingCandidate:
       type: object
       description: A candidate pressing.
@@ -33894,6 +34360,67 @@ components:
           - string
           - 'null'
           example: Something went wrong; the server log has the cause.
+    PushBody:
+      type: object
+      description: A line from a receiver.
+      required:
+      - band
+      properties:
+        station:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The station's name, at most 60 characters. Needed when there is no
+            `service_id`.
+          example: Station
+        band:
+          type: string
+          description: '`fm` or `dab`.'
+          example: fm
+          pattern: ^(fm|dab)$
+        text:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The free text on the display: FM's RadioText, DAB's dynamic label. At
+            most 300 characters. Empty: nothing is on.
+          example: Played this one on the new amp — warmer than I remembered.
+        artist:
+          type:
+          - string
+          - 'null'
+          description: The artist, when the broadcast names it apart (RT+ or DL+).
+          example: Nina Simone
+        title:
+          type:
+          - string
+          - 'null'
+          description: The title, when the broadcast names it apart (RT+ or DL+).
+          example: Feeling Good
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        service_id:
+          type:
+          - string
+          - 'null'
+          description: The station's PI code or DAB service id, in hex, e.g. `0xD3C2`.
+          pattern: ^((0[xX])?[0-9A-Fa-f]{4,8})?$
+        broadcast:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Broadcast'
+            description: |-
+              How it is received. Only what is known; `delivery` follows from the
+              band when absent.
+        off:
+          type: boolean
+          description: 'The station has gone off, or the receiver has: turn the tuner off.'
+          example: true
     PushTarget:
       type: object
       description: A server this user can push a playlist to.
@@ -33984,6 +34511,7 @@ components:
       - name
       - band
       - position
+      - rules
       properties:
         id:
           type: integer
@@ -34045,6 +34573,15 @@ components:
           - 'null'
           description: A web station's logo, when one was given.
           example: https://example.org/
+        rules:
+          $ref: '#/components/schemas/StationRules'
+          description: This station's own rules.
+        receiver_url:
+          type:
+          - string
+          - 'null'
+          description: The welle-cli receiver its text is read from, when it has one.
+          example: https://example.org/
     RadioSession:
       type: object
       description: One stretch of listening to one station.
@@ -34099,6 +34636,11 @@ components:
           - string
           - 'null'
           example: finished
+        broadcast:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Broadcast'
+            description: How it was received, as far as the receiver said.
     RadioSettings:
       type: object
       description: |-
@@ -34152,6 +34694,17 @@ components:
           format: int64
           default: null
           example: 3
+        ignore:
+          type: array
+          items:
+            type: string
+            example: Ignore
+          description: |-
+            Lines that are never music, on any station: regular expressions, in any
+            case. At most 40, of at most 200 characters.
+          example:
+          - Ignore
+          default: []
     RangeRow:
       type: object
       required:
@@ -34809,6 +35362,78 @@ components:
           type: string
           description: Always `running`.
           example: ok
+    ReceivedService:
+      type: object
+      description: One service in a receiver's multiplex.
+      required:
+      - sid
+      - name
+      properties:
+        sid:
+          type: string
+          description: The DAB service id in hex, e.g. `d3c3`.
+          example: d3c3
+        name:
+          type: string
+          example: Desk setup
+        text:
+          type:
+          - string
+          - 'null'
+          description: What it is showing now.
+          example: Played this one on the new amp — warmer than I remembered.
+    ReceiverBody:
+      type: object
+      required:
+      - url
+      properties:
+        url:
+          type: string
+          description: Where welle-cli's web interface answers, e.g. `http://192.168.1.20:7979`.
+          example: http://192.168.1.20:7979
+          maxLength: 2048
+          pattern: ^https?://[^/?#\s]
+    ReceiverServices:
+      type: object
+      required:
+      - receiver_url
+      - services
+      properties:
+        receiver_url:
+          type: string
+          description: The address, as it is kept on a preset.
+          example: https://example.org/
+        ensemble:
+          type:
+          - string
+          - 'null'
+          example: Berliner Philharmoniker
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReceivedService'
+    ReceiverStationBody:
+      type: object
+      required:
+      - url
+      - sid
+      properties:
+        url:
+          type: string
+          example: http://192.168.1.20:7979
+          maxLength: 2048
+          pattern: ^https?://[^/?#\s]
+        sid:
+          type: string
+          description: The service's id, from the receiver's list.
+          example: d3c3
+          pattern: ^(0[xX])?[0-9A-Fa-f]{4,8}$
+        dial:
+          type:
+          - string
+          - 'null'
+          description: The block it is on, e.g. `11B`.
+          example: '95.8'
     RecentTuned:
       type: object
       required:
@@ -40746,6 +41371,50 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SpiProgramme'
+    StationRules:
+      type: object
+      description: One station's own rules, on its preset.
+      properties:
+        ignore:
+          type: array
+          items:
+            type: string
+            example: Ignore
+          description: |-
+            Lines that are never music on this station: regular expressions, in any
+            case. At most 40, of at most 200 characters.
+          example:
+          - Ignore
+          default: []
+        dwell_secs:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: |-
+            How long a line of free text has to stand before it is believed, in
+            seconds. Unset, text off the air waits 8 seconds and a stream's titles
+            none.
+          default: null
+          example: 60
+          maximum: 60
+          minimum: 0
+        tagged_only:
+          type:
+          - boolean
+          - 'null'
+          description: |-
+            Whether a track MusicBrainz does not know waits for a yes. Unset, the
+            Forward tagged tracks only rule decides.
+          default: null
+          example: true
+        local_only:
+          type: boolean
+          description: |-
+            Keep this station's listens here: never sent to Last.fm, ListenBrainz or
+            Libre.fm.
+          default: false
+          example: true
     StatsCompare:
       type: object
       description: The period against the one before it.
@@ -42664,8 +43333,15 @@ components:
           type:
           - string
           - 'null'
-          description: 'Where `line` came from: `ICY` today.'
+          description: |-
+            Where `line` came from: `ICY` or `HLS` (the stream), `API` (the
+            station's own track list), `RT` or `RT+` (FM), `DL` or `DL+` (DAB).
           example: navidrome
+        broadcast:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Broadcast'
+            description: How the station is being received, when a receiver says.
         retry_at:
           type:
           - integer

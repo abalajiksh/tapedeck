@@ -132,6 +132,32 @@ pub fn player_answers(data: &[u8]) {
     }
 }
 
+/// What a radio station or receiver sends: a track list in any pack's shape, an
+/// HLS playlist and the names inside a segment, a DAB multiplex, a pack.
+pub fn radio_answers(data: &[u8]) {
+    use crate::radio::{hls, packs, receiver, station};
+    let text = String::from_utf8_lossy(data);
+    let packs = packs::all();
+    let judge = station::Judge::default();
+    for feed in packs.stations.iter().filter_map(|s| s.now.as_ref()) {
+        if let Ok(Some(on)) = feed.read(&text, 1_797_900_000) {
+            judge.judge(&station::Said::text(on.title, "API"));
+        }
+    }
+    if hls::cheapest_variant(&text).is_none() {
+        hls::Follower::default().fresh(&hls::parse(&text));
+    }
+    let _ = hls::names_in(data);
+    if let Ok(mux) = receiver::read_mux(&text) {
+        for s in &mux.services {
+            assert!(mux.service(&s.sid).is_some(), "{} is listed but not found", s.sid);
+        }
+    }
+    let mut events = data.to_vec();
+    while packs::next_event(&mut events).is_some() {}
+    let _ = packs::parse(&text);
+}
+
 /// A liner note: shortcodes, the Markdown render, the export, the excerpt.
 ///
 /// Every shortcode is resolved to a label and href built from the note's own

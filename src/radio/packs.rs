@@ -4,7 +4,7 @@
 //! says what is on: an address that answers in JSON or XML (or streams
 //! server-sent events), and paths into the answer for the artist and title.
 //! The bundled packs are in `packs/`; `radio.packs-dir` adds the owner's own,
-//! where a pack with a bundled one's id replaces it. `docs/radio-packs.md` is
+//! where a pack with a bundled one's id replaces it. `integrations/radio/README.md` is
 //! the format, written for whoever adds a country.
 //!
 //! A pack station is matched to what somebody tunes by its stream addresses or
@@ -328,6 +328,25 @@ impl NowFeed {
             return Ok(None);
         }
         Ok(Some(on))
+    }
+}
+
+/// The next whole server-sent event in `buf`, taken out of it: its data.
+pub fn next_event(buf: &mut Vec<u8>) -> Option<String> {
+    loop {
+        let end = |sep: &[u8]| memchr::memmem::find(buf, sep).map(|i| (i, sep.len()));
+        let (at, len) = [end(b"\n\n"), end(b"\r\n\r\n")].into_iter().flatten().min()?;
+        let event: Vec<u8> = buf.drain(..at + len).collect();
+        let event = String::from_utf8_lossy(&event);
+        let data: Vec<&str> = event
+            .lines()
+            .filter_map(|l| l.strip_prefix("data:"))
+            .map(|d| d.strip_prefix(' ').unwrap_or(d))
+            .collect();
+        // A comment or a keep-alive has none.
+        if !data.is_empty() {
+            return Some(data.join("\n"));
+        }
     }
 }
 
@@ -760,6 +779,14 @@ mod tests {
         let got = f.read("<RadioInfo><Table><Now>Hyperballad - Björk</Now></Table></RadioInfo>", 0);
         assert_eq!(got.unwrap().unwrap().title, "Björk - Hyperballad");
         assert!(p.stations[0].ignore[0].is_match("PROMO: tonight"));
+    }
+
+    #[test]
+    fn events_are_taken_whole() {
+        let mut buf = b": ping\n\nevent: x\ndata: {\"a\":\ndata: 1}\n\ndata: {".to_vec();
+        assert_eq!(next_event(&mut buf).as_deref(), Some("{\"a\":\n1}"));
+        assert_eq!(next_event(&mut buf), None);
+        assert_eq!(buf, b"data: {");
     }
 
     #[test]

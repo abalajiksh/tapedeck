@@ -39,6 +39,7 @@ pub mod playlists;
 mod preferences;
 pub mod public_np;
 mod radio;
+mod radio_world;
 pub mod ratelimit;
 mod ratings;
 pub mod rediscovery;
@@ -243,6 +244,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         oauth::Api::openapi(),
         physical::Api::openapi(),
         radio::Api::openapi(),
+        radio_world::Api::openapi(),
         patch::Api::openapi(),
     ]
 }
@@ -290,6 +292,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(sessions::create_sessions_router())
         .merge(physical::create_physical_router())
         .merge(radio::create_radio_router())
+        .merge(radio_world::create_radio_world_router())
         .merge(rediscovery::create_rediscovery_router())
         .merge(insights::create_insights_router())
         .merge(playlists::create_playlists_router())
