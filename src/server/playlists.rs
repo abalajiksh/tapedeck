@@ -988,7 +988,8 @@ pub struct MatchRequest {
     pub artist: String,
     pub title: String,
     /// An `id` from a miss's `offered` list. Required to record a match;
-    /// ignored by the `DELETE`, which forgets the mapping instead.
+    /// ignored by the `DELETE`, which forgets the mapping instead. Not a
+    /// published requirement, because both read this body.
     #[serde(default)]
     pub remote_id: Option<String>,
     /// What the far end calls it, so the mapping can be shown back as something

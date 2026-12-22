@@ -224,6 +224,14 @@ pub struct SubmitQuery {
     /// Note it is genuinely read-only: a dry run looks a device up rather than
     /// upserting it, because asking what would happen must not itself be a
     /// listen.
+    ///
+    /// `0`, `false`, `no` and `off` submit for real, as leaving it out does.
+    /// Anything else is a 400 *(since v0.141.0)*: a misspelled "don't store
+    /// this" must not store it.
+    #[param(
+        pattern = "^\\s*(1|[tT][rR][uU][eE]|[yY][eE][sS]|[oO][nN]|0|[fF][aA][lL][sS][eE]|[nN][oO]|[oO][fF][fF])?\\s*$",
+        example = "true"
+    )]
     dry_run: Option<String>,
 }
 
@@ -274,14 +282,14 @@ fn submitted_artists(info: Option<&AdditionalInfo>) -> Option<Vec<String>> {
 }
 
 /// Accepts `1`, `true`, `yes`, `on` and a bare `?dry_run` — a plugin author
-/// trying this by hand shouldn't have to guess which spelling we wanted.
-fn truthy(v: &Option<String>) -> bool {
-    match v {
-        Some(s) => {
-            let s = s.trim();
-            s.is_empty() || matches!(s.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
-        }
-        None => false,
+/// trying this by hand shouldn't have to guess which spelling we wanted. `None`
+/// is a value that says neither, which the caller refuses rather than stores.
+fn truthy(v: &Option<String>) -> Option<bool> {
+    let Some(s) = v else { return Some(false) };
+    match s.trim().to_ascii_lowercase().as_str() {
+        "" | "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
     }
 }
 
@@ -345,7 +353,16 @@ pub async fn submit_listens(
     Query(q): Query<SubmitQuery>,
     JsonObject(body): JsonObject<SubmitListensRequest>,
 ) -> impl IntoResponse {
-    let dry_run = truthy(&q.dry_run);
+    let Some(dry_run) = truthy(&q.dry_run) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse {
+                code: 400,
+                error: "dry_run is true or false; nothing was stored".into(),
+            }),
+        )
+            .into_response();
+    };
     let listen_count = body.payload.len();
 
     if listen_count == 0 {
@@ -1229,6 +1246,22 @@ fn extract_audio_quality(info: Option<&AdditionalInfo>) -> AudioQuality {
 #[cfg(test)]
 mod relay_tests {
     use super::*;
+
+    /// A misspelled "don't store this" is refused, never stored (v0.141.0).
+    #[test]
+    fn a_dry_run_that_says_neither_is_no_answer() {
+        let t = |v: &str| truthy(&Some(v.into()));
+        assert_eq!(truthy(&None), Some(false));
+        for yes in ["", "1", "true", " YES ", "on"] {
+            assert_eq!(t(yes), Some(true), "{yes:?}");
+        }
+        for no in ["0", "false", "No", "off"] {
+            assert_eq!(t(no), Some(false), "{no:?}");
+        }
+        for neither in ["ture", "Dry run", "2"] {
+            assert_eq!(t(neither), None, "{neither:?}");
+        }
+    }
 
     const NOW: i64 = 1_800_000_000;
     const DAY: i64 = 24 * 60 * 60;

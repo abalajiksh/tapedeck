@@ -868,10 +868,15 @@ paths:
           Note it is genuinely read-only: a dry run looks a device up rather than
           upserting it, because asking what would happen must not itself be a
           listen.
+
+          `0`, `false`, `no` and `off` submit for real, as leaving it out does.
+          Anything else is a 400 *(since v0.141.0)*: a misspelled "don't store
+          this" must not store it.
         required: false
         schema:
           type: string
-          example: Dry run
+          pattern: ^\s*(1|[tT][rR][uU][eE]|[yY][eE][sS]|[oO][nN]|0|[fF][aA][lL][sS][eE]|[nN][oO]|[oO][fF][fF])?\s*$
+        example: 'true'
       requestBody:
         content:
           application/json:
@@ -12902,7 +12907,7 @@ paths:
         required: false
         schema:
           type: string
-          example: Dry run
+        example: 'true'
       requestBody:
         content:
           multipart/form-data:
@@ -20669,6 +20674,7 @@ components:
       properties:
         values:
           type: object
+          minProperties: 1
       additionalProperties: false
     ConfigField:
       type: object
@@ -21273,7 +21279,9 @@ components:
           example: 3
         name:
           type: string
+          description: Not blank.
           example: 'Desk: DAC into headphone amp'
+          pattern: \S
         overrides:
           type: array
           items:
@@ -29671,7 +29679,9 @@ components:
           items:
             type: string
             example: alex
-          description: Names of people in the room with no account on this instance.
+          description: |-
+            Names of people in the room with no account on this instance. Blank
+            ones are dropped.
           example:
           - alex
         started_at:
@@ -31773,7 +31783,8 @@ components:
           - 'null'
           description: |-
             An `id` from a miss's `offered` list. Required to record a match;
-            ignored by the `DELETE`, which forgets the mapping instead.
+            ignored by the `DELETE`, which forgets the mapping instead. Not a
+            published requirement, because both read this body.
           example: 4f1c2a9e
         remote_label:
           type:
@@ -32279,6 +32290,17 @@ components:
         session_headlines:
           type: object
           description: 'Session headline templates to pin or hide: `{"pinned": ["H4"], "hidden": ["H6"]}`, ids `H1`–`H14`. Pinned ones come first in the order given, hidden ones never show; both apply before the five-headline cut. Unset shows the default order.'
+          properties:
+            pinned:
+              type: array
+              items:
+                type: string
+                pattern: ^H([1-9]|1[0-4])$
+            hidden:
+              type: array
+              items:
+                type: string
+                pattern: ^H([1-9]|1[0-4])$
         theme:
           type: string
           description: '`light`, `dark` or `system`. The web UI''s.'
@@ -32881,11 +32903,11 @@ components:
           example: 7
         kind:
           type: string
-          description: '`plex`, `jellyfin`, `navidrome` or `tidal`.'
+          description: '`plex`, `jellyfin`, `emby`, `navidrome` or `tidal`.'
           example: album
         protocol:
           type: string
-          description: '`Plex`, `Jellyfin`, `Subsonic` or `TIDAL`.'
+          description: '`Plex`, `Jellyfin`, `Emby`, `Subsonic` or `TIDAL`.'
           example: https
         label:
           type: string
@@ -34357,6 +34379,7 @@ components:
             `copies` from the preview. **Required** — this deletes listens, so
             an empty body is refused rather than read as "all of them".
           example: 1
+          maximum: 9007199254740991
           minimum: 0
     RemoveSpotifyDuplicates:
       type: object
@@ -34370,6 +34393,7 @@ components:
             `copies` from the preview. **Required** — this deletes listens, so
             an empty body is refused rather than read as "all of them".
           example: 1
+          maximum: 9007199254740991
           minimum: 0
     ReofferedTo:
       type: object
@@ -35176,7 +35200,8 @@ components:
             $ref: '#/components/schemas/ChainComponent'
           description: |-
             The steps in order, as the editor wired them. Slot `options` travel
-            on the steps; leaving them out keeps the ones a step had.
+            on the steps; leaving them out keeps the ones a step had. At least one.
+          minItems: 1
         past:
           type: string
           description: |-
@@ -40340,6 +40365,7 @@ components:
           - 'null'
           description: '`week`, `month` or `year`, alongside `period_key`. Both or neither.'
           example: week
+          pattern: ^(week|month|year)$
         period_key:
           type:
           - string

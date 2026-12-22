@@ -81,6 +81,7 @@ pub struct TargetSpec {
     pub entity_id: Option<i64>,
     pub scrobble_id: Option<i64>,
     /// `week`, `month` or `year`, alongside `period_key`. Both or neither.
+    #[schema(pattern = "^(week|month|year)$")]
     pub period_unit: Option<String>,
     /// As Reports names it — `2026`, `2026-08`, `2026-W32`.
     pub period_key: Option<String>,

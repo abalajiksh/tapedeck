@@ -1733,7 +1733,7 @@ async fn spotify_duplicates_preview(
 pub struct RemoveSpotifyDuplicates {
     /// `copies` from the preview. **Required** — this deletes listens, so
     /// an empty body is refused rather than read as "all of them".
-    #[schema(required, value_type = usize)]
+    #[schema(required, value_type = usize, maximum = 9007199254740991.0)]
     pub copies: Option<usize>,
 }
 
@@ -1837,7 +1837,7 @@ async fn plex_duplicates_preview(
 pub struct RemovePlexDuplicates {
     /// `copies` from the preview. **Required** — this deletes listens, so
     /// an empty body is refused rather than read as "all of them".
-    #[schema(required, value_type = usize)]
+    #[schema(required, value_type = usize, maximum = 9007199254740991.0)]
     pub copies: Option<usize>,
 }
 

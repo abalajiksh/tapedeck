@@ -528,6 +528,9 @@ fn overlapping_unions(doc: &mut OpenApi) {
 /// because utoipa's derive does not carry `min_properties` on a struct.
 const AT_LEAST_ONE_FIELD: &[&str] = &["SpoolEdit", "SpoolPresence"];
 
+/// The same rule on a map inside a body: nothing to save is a 400.
+const AT_LEAST_ONE_ENTRY: &[(&str, &str)] = &[("ConfigChange", "values")];
+
 fn at_least_one_field(doc: &mut OpenApi) {
     use utoipa::openapi::schema::Schema;
     use utoipa::openapi::RefOr;
@@ -535,6 +538,13 @@ fn at_least_one_field(doc: &mut OpenApi) {
     for name in AT_LEAST_ONE_FIELD {
         if let Some(RefOr::T(Schema::Object(object))) = components.schemas.get_mut(*name) {
             object.min_properties = Some(1);
+        }
+    }
+    for (name, field) in AT_LEAST_ONE_ENTRY {
+        if let Some(RefOr::T(Schema::Object(object))) = components.schemas.get_mut(*name) {
+            if let Some(RefOr::T(Schema::Object(map))) = object.properties.get_mut(*field) {
+                map.min_properties = Some(1);
+            }
         }
     }
 }

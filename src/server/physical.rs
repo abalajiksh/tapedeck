@@ -3634,6 +3634,7 @@ async fn import_shelf(
 pub struct DvinylImportQuery {
     /// Any value but `0` or `false`: read the file and say what would happen,
     /// writing nothing.
+    #[param(example = "true")]
     pub dry_run: Option<String>,
 }
 

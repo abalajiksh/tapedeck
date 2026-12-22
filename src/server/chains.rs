@@ -117,6 +117,8 @@ pub struct Promoted {
 #[derive(Deserialize, ToSchema)]
 pub struct CreateVariantRequest {
     pub chain_id: i64,
+    /// Not blank.
+    #[schema(pattern = "\\S")]
     pub name: String,
     #[serde(default)]
     pub overrides: Vec<VariantOverride>,
@@ -1568,7 +1570,8 @@ async fn file_spool(
 #[derive(Deserialize, ToSchema)]
 pub struct SaveRouteRequest {
     /// The steps in order, as the editor wired them. Slot `options` travel
-    /// on the steps; leaving them out keeps the ones a step had.
+    /// on the steps; leaving them out keeps the ones a step had. At least one.
+    #[schema(min_items = 1)]
     pub components: Vec<ChainComponent>,
     /// `keep`: plays already logged keep the route they had (from now on).
     /// `rewrite`: every play ever logged here is read through the new route.
