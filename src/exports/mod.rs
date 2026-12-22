@@ -7,6 +7,7 @@
 //! imports what they return.
 
 pub mod apple;
+pub mod archive;
 pub mod takeout;
 
 use crate::models::{AudioQuality, ClientReport, ImportProvenance, Play};

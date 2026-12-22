@@ -19,6 +19,7 @@ mod feedback;
 mod feeds;
 pub mod forwarded;
 pub mod import;
+mod import_archive;
 pub mod ingest;
 pub mod insights;
 pub mod instance_config;
@@ -249,6 +250,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         sources::Api::openapi(),
         connections::Api::openapi(),
         import::Api::openapi(),
+        import_archive::Api::openapi(),
         exports::Api::openapi(),
         playlists::Api::openapi(),
         everynoise::Api::openapi(),
@@ -291,6 +293,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(sources::create_sources_router())
         .merge(export::create_export_router())
         .merge(import::create_import_router())
+        .merge(import_archive::create_import_archive_router())
         .merge(exports::create_exports_router())
         .merge(connections::create_connections_router())
         .merge(notes::create_notes_router())
