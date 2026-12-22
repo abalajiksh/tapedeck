@@ -61,7 +61,7 @@ pub struct StatCard {
 
 /// A description of the album or artist, with the attribution it must be
 /// shown with. Every field is null when no provider had one.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Default)]
 pub struct Bio {
     pub text: Option<String>,
     /// Shown with the text, always — Last.fm's is CC BY-SA, and one without the
@@ -240,24 +240,35 @@ async fn bio_for(
         artist: artist.to_string(),
         mbid: mbid.map(str::to_string),
     };
-    let outcome = fetch_bio(&state.bio_providers, &q).await;
-    let found = outcome.bio;
-
-    // A refusal with nothing else found is not "nobody has one": no tombstone,
-    // so the page asks again (and finds one once the operator sets a key of
-    // their own), and it says why (#85).
-    if found.is_none() {
-        if let Some(why) = outcome.refused {
-            return Bio {
-                text: None,
-                attribution: None,
-                provider: None,
-                url: None,
-                notice: Some(why),
-            };
-        }
+    // Asked in a task of its own: a slow provider holds the page for
+    // `BIO_WAIT` at most, and the answer is still stored for the next visit.
+    let state = state.clone();
+    let asked = tokio::spawn(async move {
+        let outcome = fetch_bio(&state.bio_providers, &q).await;
+        store_bio(&state, entity_id, outcome).await
+    });
+    match tokio::time::timeout(BIO_WAIT, asked).await {
+        Ok(Ok(bio)) => bio,
+        _ => Bio::default(),
     }
+}
 
+/// How long a page waits for a description it has never had.
+const BIO_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Keep what the providers said, and turn it into what the page shows.
+async fn store_bio(
+    state: &AppState,
+    entity_id: i64,
+    outcome: crate::metadata::bio::BioOutcome,
+) -> Bio {
+    // Nothing found because somebody could not be asked is not "nobody has
+    // one": no tombstone, so the page asks again (and finds one once the
+    // operator sets a key of their own). A refusal also says why (#85).
+    if outcome.bio.is_none() && (outcome.refused.is_some() || outcome.failed) {
+        return Bio { notice: outcome.refused, ..Default::default() };
+    }
+    let found = outcome.bio;
     // Written either way: `None` is the tombstone that stops us asking again.
     let _ = state
         .db
@@ -278,7 +289,7 @@ async fn bio_for(
             url: b.url,
             notice: None,
         },
-        None => Bio { text: None, attribution: None, provider: None, url: None, notice: None },
+        None => Bio::default(),
     }
 }
 

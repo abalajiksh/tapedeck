@@ -551,6 +551,9 @@ pub fn default_chain(
 pub struct BioOutcome {
     pub bio: Option<Bio>,
     pub refused: Option<String>,
+    /// A provider could not be asked (down, no network, an answer that isn't
+    /// one), so finding nothing here is not "nobody has one".
+    pub failed: bool,
 }
 
 /// First real answer wins. A provider erroring is logged and skipped — one
@@ -571,6 +574,8 @@ pub async fn fetch_bio(providers: &[BioProviderBox], q: &BioQuery) -> BioOutcome
                 debug!("Bio provider {} failed for '{}': {}", p.name(), q.name, e);
                 if let Some(r) = e.downcast_ref::<LastFmRefused>() {
                     out.refused = Some(r.0.clone());
+                } else {
+                    out.failed = true;
                 }
                 continue;
             }
