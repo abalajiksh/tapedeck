@@ -32,6 +32,7 @@
 	import ArtistAliases from '#lib/components/ArtistAliases.svelte';
 	import FixIds from '#lib/components/FixIds.svelte';
 	import GroupPager from '#lib/components/GroupPager.svelte';
+	import SanitiseSection from '#lib/components/SanitiseSection.svelte';
 
 	const uiVersion = __UI_VERSION__;
 	let backendVersion = '…';
@@ -392,29 +393,39 @@
 	/** What a hand split must cover — `JoinedCredit::subject` on the server. */
 	const handSubject = (j: { artist: string; credit: string | null }) => j.credit ?? j.artist;
 
+	/** Tick or clear one section, on the page of it that is showing. */
+	function selectGroup(g: Group, on: boolean) {
+		if (!sanitize) return;
+		if (g === 'mixed_albums')
+			pickedAlbums = new Set(on ? sanitize.mixed_albums.map(albumKey) : []);
+		if (g === 'featured_artists')
+			pickedCredits = new Set(on ? sanitize.featured_artists.map((a) => a.artist) : []);
+		if (g === 'artist_variants')
+			pickedVariants = new Set(
+				on
+					? sanitize.artist_variants.flatMap((v) => v.variants.map((x) => variantKey(x[0], v.primary)))
+					: []
+			);
+		if (g === 'split_attributions')
+			pickedSplits = new Set(
+				on
+					? sanitize.split_attributions.flatMap((sp) =>
+							sp.folding.map((f) => splitKey(sp.title, sp.album, f[0]))
+						)
+					: []
+			);
+		// Hand-split rows are never ticked for you: "Simon & Garfunkel" is one of them.
+		if (g === 'joined_credits')
+			pickedJoined = new Set(
+				on ? sanitize.joined_credits.filter((j) => j.names.length).map(joinedKey) : []
+			);
+	}
+	const SAN_GROUPS: Group[] = [
+		'mixed_albums', 'featured_artists', 'artist_variants', 'split_attributions', 'joined_credits'
+	];
 	/** Everything ticked, which is genuinely the common case. */
 	function selectAll(on: boolean) {
-		if (!sanitize) return;
-		pickedAlbums = new Set(on ? sanitize.mixed_albums.map(albumKey) : []);
-		pickedCredits = new Set(on ? sanitize.featured_artists.map((a) => a.artist) : []);
-		pickedVariants = new Set(
-			on
-				? sanitize.artist_variants.flatMap((v) =>
-						v.variants.map((x) => variantKey(x[0], v.primary))
-					)
-				: []
-		);
-		pickedSplits = new Set(
-			on
-				? sanitize.split_attributions.flatMap((sp) =>
-						sp.folding.map((f) => splitKey(sp.title, sp.album, f[0]))
-					)
-				: []
-		);
-		// Hand-split rows are never ticked for you: "Simon & Garfunkel" is one of them.
-		pickedJoined = new Set(
-			on ? sanitize.joined_credits.filter((j) => j.names.length).map(joinedKey) : []
-		);
+		for (const g of SAN_GROUPS) selectGroup(g, on);
 	}
 
 	$: pickedCount =
@@ -644,8 +655,15 @@
 			if (g === 'joined_credits') for (const j of sanitize.joined_credits) {
 				if (!j.names.length && !handSplit[joinedKey(j)]) handSplit[joinedKey(j)] = guessSplit(handSubject(j));
 			}
-			selectAll(true);
+			// This section only: ticks in the others are somebody's choices.
+			selectGroup(g, true);
 		} catch { /* the page stays as it was */ }
+	}
+
+	/** The first page of one section again, the others as they are. */
+	async function refreshGroup(g: Group) {
+		sanTrail = { ...sanTrail, [g]: [] };
+		await sanGo(g, undefined, true);
 	}
 
 	async function loadSanitize() {
@@ -665,34 +683,36 @@
 			selectAll(true);
 		} catch { sanitize = null; }
 	}
-	async function runSanitize() {
+	/** Apply what is ticked: one section, or every section on show. */
+	async function runSanitize(only?: Group) {
 		if (!sanitize || !pickedCount) return;
+		const on = (g: Group) => !only || only === g;
 		sanitizing = true;
 		sanitizeMsg = '';
 		try {
 			const r = await api.sanitizeApply({
 				album_edits: sanitize.mixed_albums
-					.filter((a) => pickedAlbums.has(albumKey(a)) && albumChoice[albumKey(a)])
+					.filter((a) => on('mixed_albums') && pickedAlbums.has(albumKey(a)) && albumChoice[albumKey(a)])
 					.map((a) => ({
 						artist: a.artist,
 						album: a.album,
 						mbid_release: albumChoice[albumKey(a)]
 					})),
 				credit_edits: sanitize.featured_artists
-					.filter((a) => pickedCredits.has(a.artist))
+					.filter((a) => on('featured_artists') && pickedCredits.has(a.artist))
 					.map((a) => ({ artist: a.artist })),
 				variant_edits: sanitize.artist_variants.flatMap((v) =>
 					v.variants
-						.filter((x) => pickedVariants.has(variantKey(x[0], v.primary)))
+						.filter((x) => on('artist_variants') && pickedVariants.has(variantKey(x[0], v.primary)))
 						.map((x) => ({ from: x[0], to: v.primary }))
 				),
 				split_edits: sanitize.split_attributions.flatMap((sp) =>
 					sp.folding
-						.filter((f) => pickedSplits.has(splitKey(sp.title, sp.album, f[0])))
+						.filter((f) => on('split_attributions') && pickedSplits.has(splitKey(sp.title, sp.album, f[0])))
 						.map((f) => ({ title: sp.title, album: sp.album, from: f[0], to: sp.primary }))
 				),
 				joined_edits: sanitize.joined_credits
-					.filter((j) => pickedJoined.has(joinedKey(j)))
+					.filter((j) => on('joined_credits') && pickedJoined.has(joinedKey(j)))
 					// A hand row emptied after ticking is no split at all; drop it rather than 400.
 					.filter((j) => j.names.length || parseSplit(handSplit[joinedKey(j)] ?? '').length >= 2)
 					.map((j) => ({
@@ -701,14 +721,24 @@
 						...(j.names.length ? {} : { names: parseSplit(handSplit[joinedKey(j)] ?? '') })
 					}))
 			});
-			sanitizeMsg =
-				`Fixed ${r.albums_fixed} album${r.albums_fixed === 1 ? '' : 's'} (${r.album_listens_changed} listens), ` +
-				`folded ${r.artists_folded} featured credit${r.artists_folded === 1 ? '' : 's'} (${r.artist_listens_changed} listens) ` +
-				`merged ${r.variants_merged} spelling${r.variants_merged === 1 ? '' : 's'} (${r.variant_listens_changed} listens) ` +
-				`put ${r.splits_merged ?? 0} track${(r.splits_merged ?? 0) === 1 ? '' : 's'} back on their record's artist (${r.split_listens_changed ?? 0} listens) ` +
-				`and split ${r.joined_split ?? 0} joined credit${(r.joined_split ?? 0) === 1 ? '' : 's'} (${r.joined_listens_changed ?? 0} listens). ` +
-				`Artwork will re-resolve in the background.`;
-			await loadSanitize();
+			const many = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : more}`;
+			const did = (
+				[
+					[r.albums_fixed, `fixed ${many(r.albums_fixed, 'album')}`, r.album_listens_changed],
+					[r.artists_folded, `folded ${many(r.artists_folded, 'featured credit')}`, r.artist_listens_changed],
+					[r.variants_merged, `merged ${many(r.variants_merged, 'spelling')}`, r.variant_listens_changed],
+					[r.splits_merged ?? 0, `put ${many(r.splits_merged ?? 0, 'track')} back on their record's artist`, r.split_listens_changed ?? 0],
+					[r.joined_split ?? 0, `split ${many(r.joined_split ?? 0, 'joined credit')}`, r.joined_listens_changed ?? 0]
+				] as [number, string, number][]
+			)
+				.filter(([n]) => n > 0)
+				.map(([, text, listens]) => `${text} (${many(listens, 'listen')})`)
+				.join(', ');
+			sanitizeMsg = did
+				? `Done: ${did}. Artwork is looked up again in the background.`
+				: 'Nothing needed changing.';
+			if (only) await refreshGroup(only);
+			else await loadSanitize();
 		} catch (e) {
 			sanitizeMsg = 'Failed: ' + String(e).replace(/^API \d+: /, '');
 		}
@@ -3950,6 +3980,8 @@
 									</div>
 								{/if}
 							{/each}
+							<SanitiseSection name="Albums on more than one release" picked={pickedAlbums.size} busy={sanitizing}
+								on:all={() => selectGroup('mixed_albums', true)} on:none={() => selectGroup('mixed_albums', false)} on:apply={() => runSanitize('mixed_albums')} />
 							<GroupPager page={sanPage('mixed_albums')} from={sanFrom('mixed_albums')} shown={sanitize.mixed_albums.length}
 								canBack={!!sanTrail['mixed_albums']?.length}
 								on:next={(e) => sanGo('mixed_albums', e.detail)} on:prev={() => sanGo('mixed_albums', sanTrail['mixed_albums']?.at(-1), true)} />
@@ -3967,6 +3999,8 @@
 									</span>
 								</label>
 							{/each}
+							<SanitiseSection name="Featured credits splitting an artist" picked={pickedCredits.size} busy={sanitizing}
+								on:all={() => selectGroup('featured_artists', true)} on:none={() => selectGroup('featured_artists', false)} on:apply={() => runSanitize('featured_artists')} />
 							<GroupPager page={sanPage('featured_artists')} from={sanFrom('featured_artists')} shown={sanitize.featured_artists.length}
 								canBack={!!sanTrail['featured_artists']?.length}
 								on:next={(e) => sanGo('featured_artists', e.detail)} on:prev={() => sanGo('featured_artists', sanTrail['featured_artists']?.at(-1), true)} />
@@ -4002,6 +4036,8 @@
 									</label>
 								{/each}
 							{/each}
+							<SanitiseSection name="One artist spelled several ways" picked={pickedVariants.size} busy={sanitizing}
+								on:all={() => selectGroup('artist_variants', true)} on:none={() => selectGroup('artist_variants', false)} on:apply={() => runSanitize('artist_variants')} />
 							<GroupPager page={sanPage('artist_variants')} from={sanFrom('artist_variants')} shown={sanitize.artist_variants.length}
 								canBack={!!sanTrail['artist_variants']?.length}
 								on:next={(e) => sanGo('artist_variants', e.detail)} on:prev={() => sanGo('artist_variants', sanTrail['artist_variants']?.at(-1), true)} />
@@ -4036,6 +4072,8 @@
 									</label>
 								{/each}
 							{/each}
+							<SanitiseSection name="One track credited two ways on the same record" picked={pickedSplits.size} busy={sanitizing}
+								on:all={() => selectGroup('split_attributions', true)} on:none={() => selectGroup('split_attributions', false)} on:apply={() => runSanitize('split_attributions')} />
 							<GroupPager page={sanPage('split_attributions')} from={sanFrom('split_attributions')} shown={sanitize.split_attributions.length}
 								canBack={!!sanTrail['split_attributions']?.length}
 								on:next={(e) => sanGo('split_attributions', e.detail)} on:prev={() => sanGo('split_attributions', sanTrail['split_attributions']?.at(-1), true)} />
@@ -4107,10 +4145,14 @@
 							</details>
 						{/if}
 
+						{#if sanitize.joined_credits.length}
+							<SanitiseSection name="Several artists stored as one" picked={pickedJoined.size} busy={sanitizing}
+								on:all={() => selectGroup('joined_credits', true)} on:none={() => selectGroup('joined_credits', false)} on:apply={() => runSanitize('joined_credits')} />
+						{/if}
 						<GroupPager page={sanPage('joined_credits')} from={sanFrom('joined_credits')} shown={sanitize.joined_credits.length}
 								canBack={!!sanTrail['joined_credits']?.length}
 								on:next={(e) => sanGo('joined_credits', e.detail)} on:prev={() => sanGo('joined_credits', sanTrail['joined_credits']?.at(-1), true)} />
-						<button class="btn btn-primary" style="margin-top:16px;" on:click={runSanitize}
+						<button class="btn btn-primary" style="margin-top:16px;" on:click={() => runSanitize()}
 							disabled={sanitizing || !pickedCount}>
 							{sanitizing ? 'Sanitising…' : `Apply ${pickedCount} change${pickedCount === 1 ? '' : 's'} on these pages`}
 						</button>
