@@ -86,15 +86,22 @@
 		<div class="group">Maybe the same artist · {suggestions.length}</div>
 		{#each suggestions as s (s.alias)}
 			<div class="item row">
-				<div style="flex:1;min-width:0;">
-					<div class="name">{s.alias} <span class="dim">→</span> {s.canonical}</div>
-					<div class="sub">{s.because} · {plays(s.alias_listens)} and {plays(s.canonical_listens)}</div>
+				<div class="what">
+					<div class="name">{s.alias} <span class="dim">· {plays(s.alias_listens)}</span></div>
+					<div class="name"><span class="dim">same as</span> {s.canonical} <span class="dim">· {plays(s.canonical_listens)}</span></div>
+					<div class="sub">{s.because}</div>
 				</div>
 				<div class="actions">
-					<button class="btn btn-secondary" disabled={busy[`m:${s.alias}`]} on:click={() => merge(s.alias, s.canonical)}>
-						Count as {s.canonical}
-					</button>
-					<button class="btn btn-ghost" disabled={busy[`r:${s.alias}`]} on:click={() => reject(s)}>Not the same</button>
+					<button
+						class="btn btn-secondary"
+						disabled={busy[`m:${s.alias}`]}
+						aria-label={`Count ${s.alias} as ${s.canonical}`}
+						on:click={() => merge(s.alias, s.canonical)}>Same artist</button>
+					<button
+						class="btn btn-ghost"
+						disabled={busy[`r:${s.alias}`]}
+						aria-label={`${s.alias} and ${s.canonical} are not the same`}
+						on:click={() => reject(s)}>Not the same</button>
 				</div>
 			</div>
 		{/each}
@@ -135,6 +142,7 @@
 	.row { display: flex; flex-direction: row; gap: 12px; align-items: center; flex-wrap: wrap; }
 	.name { font-size: 14px; font-weight: 600; }
 	.sub { font-size: 12.5px; color: var(--td-muted); }
+	.what { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 	.dim { color: var(--td-muted-2); font-weight: 400; }
 	.actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 	.ok { font-size: 13px; color: var(--td-good-fg); margin: 0 0 8px; }

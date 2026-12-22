@@ -16508,6 +16508,15 @@ async fn artist_aliases_fold_by_mbid_suggest_the_rest_and_undo() {
     );
     assert_eq!(db.credited_spelling(uid, "Yuja Wang").await.unwrap().as_deref(), Some("王羽佳"));
 
+    // #198: a listen of somebody else's tagged with this artist's MBID, more
+    // often than the artist's own, is not where a spelling is sent.
+    for n in 0..9 {
+        let p = listen("Sam C.S.", Some(YUJA), &format!("Score {n}"));
+        db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap();
+    }
+
     // Two spellings with no ID: suggestions. "Not the same" on one.
     for (artist, title) in [("Wang Yujia", "Etude"), ("Wang, Yuja", "Toccata")] {
         let p = listen(artist, None, title);
