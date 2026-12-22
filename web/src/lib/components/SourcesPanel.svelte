@@ -45,7 +45,7 @@
 		{
 			v: 'emby',
 			label: 'Emby',
-			blurb: 'The same protocol Jellyfin forked from, so it works the same way — mint a key under Dashboard → API Keys. Not yet tested against a real Emby server: if listens arrive without a codec or a signal chain, that is the reason.'
+			blurb: 'The same protocol Jellyfin forked from, so it works the same way: mint a key under Dashboard → API Keys, then pick your account. Emby keeps no play history, so listens start from when you connect.'
 		},
 		{
 			v: 'roon',

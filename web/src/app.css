@@ -7,6 +7,8 @@
    with a [data-theme="dark"] override (set on <html> by lib/theme.ts).
    ══════════════════════════════════════════════════════════════════ */
 :root {
+  /* What the browser draws itself: date and time pickers, checkboxes, scrollbars. */
+  color-scheme:light;
   --td-bg:#f5ead8; --td-surface:#fbf5ea; --td-sidebar:#efe2c9; --td-surface2:#f4e8d2;
   --td-track:#e4d3b3; --td-panel:#2b2721; --td-panel2:#1b1712;
   --td-text:#201e1d; --td-muted:#7a7060; --td-muted-2:#8a8172; --td-muted-3:#9a8f7d;
@@ -38,6 +40,7 @@
   --td-series-4:#a04f8a; --td-series-5:#4f9a3a; --td-series-6:#5b5fc7;
 }
 :root[data-theme="dark"] {
+  color-scheme:dark;
   --td-bg:#17120e; --td-surface:#221b15; --td-sidebar:#1c1611; --td-surface2:#2b2219;
   --td-track:#3a2f24; --td-panel:#0f0b07; --td-panel2:#070402;
   --td-text:#f3e9d6; --td-muted:#ab9c85; --td-muted-2:#9a8c74; --td-muted-3:#8a7d68;
