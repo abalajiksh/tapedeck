@@ -1,6 +1,6 @@
 [package]
 name = "tapedeck"
-version = "0.140.1"
+version = "0.141.0"
 edition = "2021"
 # Builds the SvelteKit UI into static/ before rustc runs, so `cargo build` is
 # the whole build and a fresh clone compiles. See build.rs.
@@ -50,8 +50,14 @@ reqwest = { version = "0.12.28", default-features = false, features = ["json", "
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+# `float_roundtrip`: an archive (#193) must read back the number it wrote.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 toml = "0.8"
+# Music Assistant's API is a WebSocket. Already in the tree through roon-api;
+# rustls for a server behind HTTPS, with the same roots reqwest uses.
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+# SSDP needs a shared, multicast-joined socket, which tokio cannot open itself.
+socket2 = { version = "0.6", features = ["all"] }
 quick-xml = { version = "0.31", features = ["serialize"] }
 
 # Database
@@ -81,6 +87,9 @@ urlencoding = "2.1"
 ipnet = "2"
 chrono = "0.4"
 chrono-tz = "0.9"
+# The CSV files of a service's own export (Apple, Takeout): quoted line breaks,
+# short rows.
+csv = "1"
 # RadioDNS (`src/radiodns.rs`) is CNAME and SRV records, which neither std nor
 # reqwest's resolver can ask for. The system config so it follows the host's
 # resolv.conf like everything else does; no DNSSEC, no DoH.
@@ -100,6 +109,10 @@ ammonia = "4.1.4"
 # ListenBrainz hands out its export as a zip of JSONL files, which is the form
 # people actually have. Deflate only — that's what the export uses, and the other
 # codecs pull in C libraries that would spoil cross-compiling for ARM boards.
+# The instance archive, `tapedeck archive` (#193). The C zstd rather than a pure
+# Rust one: it has the vectorised match finder and entropy coder.
+tar = { version = "0.4", default-features = false }
+zstd = { version = "0.13", default-features = false }
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 unicode-normalization = "0.1.25"
 lindera = { version = "6.2.0", default-features = false, features = ["embed-ipadic", "embed-cc-cedict"], optional = true }
@@ -136,6 +149,12 @@ utoipa = { version = "5.5", features = ["yaml", "preserve_order", "preserve_path
 # and the OpenAPI example checks. Already in the tree through
 # tracing-subscriber, so naming it adds no crate.
 regex = "1"
+memchr = "2"
+# Custom scoring (#181): Luau, built from its own C++ (`cc`), so every build
+# needs a C++ compiler. Checked with zig (arm64) and on musl, 2026-12-22.
+mlua = { version = "0.11.6", features = ["luau", "vendored", "serde"] }
+# The thread's CPU clock, which a script's time limit is measured by.
+libc = "0.2"
 # tapedeck.kdl (#142): KdlDocument keeps comments and formatting through a
 # save from Settings. ~6.5 on purpose: 6.6+ needs Rust 1.95 and a laptop on
 # an older stable would stop building; CI's 1.98 takes either.

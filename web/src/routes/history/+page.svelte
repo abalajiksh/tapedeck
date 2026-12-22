@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { HEARD_ON, heardOn, heardParam } from '#lib/medium.js';
 	import { goto } from '$app/navigation';
 	import { onMount, onDestroy } from 'svelte';
 	import { lifetime } from '#lib/lifetime.js';
@@ -38,12 +39,13 @@
 	let toDate = '';
 	let fService = '';
 	let fPlayer = '';
+	let fHeard = '';
 	let fClient = '';
 	let facets: HistoryFacets | null = null;
 	// "All N matching" instead of the ticked rows.
 	let allMatching = false;
 	let bulkNotice = '';
-	$: moreCount = [fromDate, toDate, fService, fPlayer, fClient].filter(Boolean).length;
+	$: moreCount = [fromDate, toDate, fService, fPlayer, fHeard, fClient].filter(Boolean).length;
 	let jumpDate = '';
 
 	// ── Sessions ──
@@ -105,6 +107,7 @@
 		if (toDate) q.set('to', toDate);
 		if (fService) q.set('service', fService);
 		if (fPlayer) q.set('player', fPlayer);
+		if (fHeard) q.set('heard', fHeard);
 		if (fClient) q.set('client', fClient);
 		if (PAGE !== 50) q.set('per', String(PAGE));
 		if (groupBy === 'session') {
@@ -400,12 +403,13 @@
 			before: daySecs(toDate, true),
 			music_service: fService || undefined,
 			media_player: fPlayer || undefined,
+			...heardOn(fHeard),
 			submission_client: fClient || undefined
 		};
 	}
 
 	function clearMore() {
-		fromDate = toDate = fService = fPlayer = fClient = '';
+		fromDate = toDate = fService = fPlayer = fHeard = fClient = '';
 		void load(true);
 	}
 	async function openMore() {
@@ -606,11 +610,12 @@
 		toDate = q.get('to') ?? '';
 		fService = q.get('service') ?? '';
 		fPlayer = q.get('player') ?? '';
+		fHeard = heardParam(q.get('heard'));
 		fClient = q.get('client') ?? '';
 		const per = Number(q.get('per'));
 		if ((PER_PAGE as readonly number[]).includes(per)) PAGE = per;
 		// Not `moreCount`: reactive statements have not run yet inside onMount.
-		more = [fromDate, toDate, fService, fPlayer, fClient].some(Boolean);
+		more = [fromDate, toDate, fService, fPlayer, fHeard, fClient].some(Boolean);
 		if (more) api.historyFacets().then((f) => (facets = f)).catch(() => {});
 		const p = Math.max(1, Number(q.get('page')) || 1);
 		if (q.get('view') === 'session') {
@@ -703,6 +708,12 @@
 				<option value="">Any</option>
 				{#each facets?.media_player ?? [] as f}<option value={f.value}>{f.value} ({f.listens.toLocaleString()})</option>{/each}
 				{#if fPlayer && !facets?.media_player.some((f) => f.value === fPlayer)}<option value={fPlayer}>{fPlayer}</option>{/if}
+			</select>
+		</label>
+		<label>Heard on
+			<select class="input" bind:value={fHeard} on:change={() => load(true)}>
+				<option value="">Anything</option>
+				{#each HEARD_ON as h}<option value={h.value}>{h.label}</option>{/each}
 			</select>
 		</label>
 		<label>Sent by

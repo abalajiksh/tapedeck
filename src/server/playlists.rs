@@ -62,9 +62,9 @@ pub struct TargetView {
     /// What `source_id` takes. `-1` is TIDAL, which is a connection rather
     /// than a source.
     pub source_id: i64,
-    /// `plex`, `jellyfin`, `navidrome` or `tidal`.
+    /// `plex`, `jellyfin`, `emby`, `navidrome` or `tidal`.
     pub kind: String,
-    /// `Plex`, `Jellyfin`, `Subsonic` or `TIDAL`.
+    /// `Plex`, `Jellyfin`, `Emby`, `Subsonic` or `TIDAL`.
     pub protocol: &'static str,
     /// Falls back to the protocol name when the source has none.
     pub label: String,
@@ -150,6 +150,7 @@ fn protocol_for(kind: &str) -> Option<&'static str> {
     match kind {
         "plex" => Some("Plex"),
         "jellyfin" => Some("Jellyfin"),
+        "emby" => Some("Emby"),
         // Named for the protocol: this is `search3` + `createPlaylist`, so
         // anything speaking OpenSubsonic works through the same two calls.
         "navidrome" => Some("Subsonic"),
@@ -160,7 +161,7 @@ fn protocol_for(kind: &str) -> Option<&'static str> {
 /// Build the client for one source row, or say what is missing.
 ///
 /// Mirrors `artwork.rs`'s dispatch deliberately — same rows, same credentials,
-/// same three kinds. Kept separate rather than shared because the artwork proxy
+/// same kinds. Kept separate rather than shared because the artwork proxy
 /// answers 404 for every failure (the UI falls back to a lettered tile) while a
 /// push has to report *why* it could not go.
 fn build_target(source: &UserSource) -> Result<Box<dyn PlaylistTarget>, String> {
@@ -179,6 +180,15 @@ fn build_target(source: &UserSource) -> Result<Box<dyn PlaylistTarget>, String> 
         "jellyfin" => {
             let key = source.credential("api_key").ok_or("Jellyfin API key is missing")?;
             Ok(Box::new(MediaBrowserSource::jellyfin(
+                source.url.clone(),
+                key,
+                source.remote_account.clone().unwrap_or_default(),
+                egress,
+            )))
+        }
+        "emby" => {
+            let key = source.credential("api_key").ok_or("Emby API key is missing")?;
+            Ok(Box::new(MediaBrowserSource::emby(
                 source.url.clone(),
                 key,
                 source.remote_account.clone().unwrap_or_default(),
@@ -366,6 +376,60 @@ impl From<PushError> for String {
     }
 }
 
+fn want_key(t: &PlaylistTrack) -> (String, String) {
+    (t.title.trim().to_lowercase(), t.artist.trim().to_lowercase())
+}
+
+/// The server's own ids for the tracks somebody has played from it, each checked
+/// against what the server says that id is now.
+///
+/// Never an error: anything that goes wrong here leaves the track to the search.
+async fn known_ids(
+    state: &AppState,
+    user_id: i64,
+    kind: Option<&str>,
+    target: &dyn playlists::PlaylistTarget,
+    tracks: &[PlaylistTrack],
+) -> std::collections::HashMap<(String, String), String> {
+    let mut known = std::collections::HashMap::new();
+    let Some(kind) = kind else { return known };
+    let titles: Vec<String> = tracks.iter().map(|t| t.title.clone()).collect();
+    let listens = state
+        .db
+        .listens_by_title(user_id, kind, &titles)
+        .await
+        .or_warn("push_tracks: listens_by_title")
+        .unwrap_or_default();
+    let mut guesses: Vec<(&PlaylistTrack, String)> = Vec::new();
+    for t in tracks {
+        let heard = listens.iter().find(|(title, artist, ..)| {
+            playlists::same_title(title, &t.title) && crate::db::artist_matches(artist, &t.artist)
+        });
+        let id = heard.and_then(|(_, _, name, id)| {
+            crate::server::artwork::remote_item_id(&name.to_lowercase(), id)
+        });
+        if let Some(id) = id {
+            guesses.push((t, id));
+        }
+    }
+    let mut ask: Vec<String> = guesses.iter().map(|(_, id)| id.clone()).collect();
+    ask.sort();
+    ask.dedup();
+    let there = match target.tracks_by_id(&ask).await {
+        Ok(found) => found,
+        Err(e) => {
+            debug!("Playlist push: could not check the ids in the history: {e}");
+            return known;
+        }
+    };
+    for (t, id) in guesses {
+        if there.iter().any(|c| c.id == id && playlists::same_title(&c.title, &t.title)) {
+            known.insert(want_key(t), id);
+        }
+    }
+    known
+}
+
 /// Resolve every track against one server and create the playlist from what was
 /// found.
 ///
@@ -406,10 +470,13 @@ pub async fn push_tracks(
     // Built inside whichever branch resolves the target, so the response can
     // describe it without the source row being in scope afterwards.
     let mut target_desc = tidal_target();
+    let mut source_kind: Option<String> = None;
     let (protocol, target): (&'static str, Box<dyn playlists::PlaylistTarget>) = if source_id
         == TIDAL_TARGET_ID
     {
-        let Some(app) = crate::tidal::TidalApp::resolve(&state.db).await else {
+        let Some(app) =
+            crate::tidal::TidalApp::resolve(&state.db, &state.instance_config.sources).await
+        else {
             return Err(fail(501, "TIDAL is not configured on this instance".into()));
         };
         let Some(creds) = crate::server::tidal::credentials(state, user_id).await else {
@@ -440,6 +507,7 @@ pub async fn push_tracks(
             Err(msg) => return Err(fail(400, msg)),
         };
         target_desc = target_view(&source, protocol);
+        source_kind = Some(source.kind.clone());
         (protocol, target)
     };
     // The ISRCs the history holds for these tracks, in one bounded pass. Every
@@ -478,6 +546,7 @@ pub async fn push_tracks(
     let mut search_error: Option<String> = None;
 
     let mut from_cache = 0usize;
+    let known = known_ids(state, user_id, source_kind.as_deref(), target.as_ref(), tracks).await;
 
     for want in tracks {
         // **The cheapest search is the one not made.** A re-push of a list
@@ -489,6 +558,11 @@ pub async fn push_tracks(
         {
             ids.push(id);
             from_cache += 1;
+            continue;
+        }
+        // Then the id the listen itself came with, checked against the server.
+        if let Some(id) = known.get(&want_key(want)) {
+            ids.push(id.clone());
             continue;
         }
         match target.search_tracks(want).await {
@@ -916,7 +990,8 @@ pub struct MatchRequest {
     pub artist: String,
     pub title: String,
     /// An `id` from a miss's `offered` list. Required to record a match;
-    /// ignored by the `DELETE`, which forgets the mapping instead.
+    /// ignored by the `DELETE`, which forgets the mapping instead. Not a
+    /// published requirement, because both read this body.
     #[serde(default)]
     pub remote_id: Option<String>,
     /// What the far end calls it, so the mapping can be shown back as something

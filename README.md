@@ -16,8 +16,9 @@ One binary, your data, DSD is first-class.
 
 - **Collects listens from anywhere.** It has a ListenBrainz-compatible API
   (Pano Scrobbler, fooyin, browsers, scripts), it polls Plex, Navidrome,
-  Jellyfin, Emby and Roon, and it imports Rockbox logs and exports from
-  ListenBrainz, Last.fm and Spotify.
+  Jellyfin, Emby and Roon, it watches network players directly (UPnP/DLNA, MPD,
+  Lyrion, Music Assistant), and it imports Rockbox logs and exports from
+  ListenBrainz, Last.fm, Spotify, Apple Music and YouTube Music (Google Takeout).
 - **Forwards them.** It scrobbles on to Last.fm, Libre.fm and ListenBrainz,
   using the accounts each user connected.
 - **Knows your gear.** It tracks signal chains, an audio quality score per
@@ -84,7 +85,8 @@ it exists, the setup page answers anyone who can reach the port. Then, in
 
 - **Connections**: Last.fm, Libre.fm or ListenBrainz, if you want listens
   forwarded.
-- **Sources**: Plex, Navidrome, Jellyfin, Emby or Roon.
+- **Sources**: Plex, Navidrome, Jellyfin, Emby, Roon, a UPnP/DLNA player, MPD,
+  Lyrion or Music Assistant.
 - **API Tokens**: a `td_…` token for each scrobble client.
 
 To connect Pano Scrobbler, or anything else that speaks ListenBrainz, add a
@@ -119,6 +121,10 @@ Every setting is documented in `tapedeck.kdl.example`. Stored credentials are
 encrypted with a key kept outside the database (`secret-key` in `tapedeck.kdl`,
 `tapedeck.key`, or `TAPEDECK_SECRET_KEY`).
 Back it up, but not in the same place as your database backups.
+
+`tapedeck archive export` backs up the whole instance to one file, and
+`tapedeck migrate-db` moves it between SQLite and Postgres:
+[how](docs/getting-started.md#-backing-up-and-moving-to-another-server).
 
 ## How it's built
 

@@ -1,0 +1,34 @@
+{
+ "id": 1,
+ "method": "slim.request",
+ "params": [
+  "",
+  [
+   "players",
+   "0",
+   "100"
+  ]
+ ],
+ "result": {
+  "count": 1,
+  "players_loop": [
+   {
+    "modelname": "SqueezeLite",
+    "connected": 1,
+    "isplaying": 0,
+    "canpoweroff": 1,
+    "playerid": "02:7d:00:02:46:01",
+    "seq_no": 0,
+    "power": 1,
+    "playerindex": "0",
+    "ip": "192.0.2.10:44700",
+    "uuid": null,
+    "firmware": "2.0.0-1517",
+    "isplayer": 1,
+    "displaytype": "none",
+    "name": "Lab Squeezebox",
+    "model": "squeezelite"
+   }
+  ]
+ }
+}

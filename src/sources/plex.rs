@@ -1597,7 +1597,7 @@ impl PlexSource {
         let resp = self
             .client
             .get(format!("{}/hubs/search", self.url))
-            .query(&[("query", query), ("limit", "20")])
+            .query(&[("query", query), ("limit", "50")])
             .header("X-Plex-Token", &self.token)
             .header("Accept", "application/json")
             .send()
@@ -1626,6 +1626,159 @@ impl PlexSource {
                 })
             })
             .collect())
+    }
+
+    /// The tracks behind `rating_keys`. Plex leaves out keys it no longer has,
+    /// and answers 404 when it has none of them.
+    pub async fn tracks_by_id(
+        &self,
+        rating_keys: &[String],
+    ) -> Result<Vec<crate::playlists::Candidate>, Box<dyn std::error::Error + Send + Sync>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Track {
+            #[serde(rename = "type", default)]
+            kind: Option<String>,
+            rating_key: String,
+            title: String,
+            #[serde(default)]
+            grandparent_title: Option<String>,
+            #[serde(default)]
+            original_title: Option<String>,
+            #[serde(default)]
+            parent_title: Option<String>,
+        }
+        if rating_keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let path = format!("/library/metadata/{}", rating_keys.join(","));
+        Ok(self
+            .metadata_at::<Track>(&path)
+            .await?
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| t.kind.as_deref() == Some("track"))
+            .map(|t| crate::playlists::Candidate {
+                id: t.rating_key,
+                title: t.title,
+                artist: t
+                    .original_title
+                    .filter(|s| !s.trim().is_empty())
+                    .or(t.grandparent_title)
+                    .unwrap_or_default(),
+                album: t.parent_title,
+            })
+            .collect())
+    }
+
+    /// The `Metadata` list at `path`, or `None` where Plex answers 404.
+    async fn metadata_at<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+    ) -> Result<Option<Vec<T>>, Box<dyn std::error::Error + Send + Sync>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Resp<T> {
+            media_container: Container<T>,
+        }
+        #[derive(Deserialize)]
+        struct Container<T> {
+            #[serde(rename = "Metadata", default = "Vec::new")]
+            metadata: Vec<T>,
+        }
+        let resp = self
+            .client
+            .get(format!("{}{path}", self.url))
+            .header("X-Plex-Token", &self.token)
+            .header("Accept", "application/json")
+            .send()
+            .await?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !resp.status().is_success() {
+            return Err(format!("Plex returned {} for {path}", resp.status()).into());
+        }
+        let body: Resp<T> = resp.json().await?;
+        Ok(Some(body.media_container.metadata))
+    }
+
+    /// Make an existing playlist hold exactly `rating_keys`, in that order.
+    /// `false` when it is no longer there.
+    ///
+    /// Plex will not add a track a playlist already holds (measured on
+    /// 1.42: four added to three, two of them shared, made five). So this adds
+    /// what is missing, removes what has gone, then moves what is out of place.
+    /// The playlist is never empty on the way.
+    pub async fn replace_playlist(
+        &self,
+        playlist_id: &str,
+        rating_keys: &[String],
+    ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Item {
+            rating_key: String,
+            #[serde(rename = "playlistItemID")]
+            item_id: i64,
+        }
+        let base = format!("/playlists/{playlist_id}/items");
+        let Some(old) = self.metadata_at::<Item>(&base).await? else { return Ok(false) };
+        let mut wanted: Vec<&str> = Vec::new();
+        for k in rating_keys {
+            if !wanted.contains(&k.as_str()) {
+                wanted.push(k);
+            }
+        }
+        let missing: Vec<&str> =
+            wanted.iter().filter(|k| !old.iter().any(|i| i.rating_key == **k)).copied().collect();
+        if !missing.is_empty() {
+            let uri = format!(
+                "server://{}/com.plexapp.plugins.library/library/metadata/{}",
+                self.machine_identifier().await?,
+                missing.join(",")
+            );
+            self.playlist_call(reqwest::Method::PUT, &base, &[("uri", uri.as_str())]).await?;
+        }
+        for gone in old.iter().filter(|i| !wanted.contains(&i.rating_key.as_str())) {
+            let path = format!("{base}/{}", gone.item_id);
+            self.playlist_call(reqwest::Method::DELETE, &path, &[]).await?;
+        }
+        let Some(mut now) = self.metadata_at::<Item>(&base).await? else { return Ok(false) };
+        for (at, key) in wanted.iter().enumerate() {
+            let Some(from) = now.iter().position(|i| i.rating_key == *key) else { continue };
+            if from == at || at >= now.len() {
+                continue;
+            }
+            let item = now.remove(from);
+            let path = format!("{base}/{}/move", item.item_id);
+            // Without `after`, Plex moves an item to the front.
+            let after = (at > 0).then(|| now[at - 1].item_id.to_string());
+            let query: Vec<(&str, &str)> = after.iter().map(|a| ("after", a.as_str())).collect();
+            self.playlist_call(reqwest::Method::PUT, &path, &query).await?;
+            now.insert(at, item);
+        }
+        Ok(true)
+    }
+
+    async fn playlist_call(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let resp = self
+            .client
+            .request(method, format!("{}{path}", self.url))
+            .query(query)
+            .header("X-Plex-Token", &self.token)
+            .header("Accept", "application/json")
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            return Err(format!("Plex playlist update returned {}", resp.status()).into());
+        }
+        Ok(())
     }
 
     /// Create an audio playlist holding `rating_keys`, in that order.

@@ -207,10 +207,17 @@ impl Database {
         chain_id: Option<i64>,
     ) -> Result<bool, sqlx::Error> {
         let result = sqlx::query(&crate::sql!(
-            "UPDATE devices SET default_chain_id = ? WHERE id = ? AND user_id = ?",
+            "UPDATE devices SET default_chain_id = ?
+              WHERE id = ? AND user_id = ?
+                AND (? = 0 OR EXISTS (SELECT 1 FROM signal_chains WHERE id = ? AND user_id = ?))",
         ))
+        // The chain is checked in the write itself. The handler's own check can
+        // be out of date by now, and the foreign key then answered 500.
         .bind(chain_id)
         .bind(device_id)
+        .bind(user_id)
+        .bind(chain_id.unwrap_or(0))
+        .bind(chain_id.unwrap_or(0))
         .bind(user_id)
         .execute(&self.pool)
         .await?;

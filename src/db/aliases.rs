@@ -87,6 +87,13 @@ struct Known {
 }
 
 impl Known {
+    /// Every name MusicBrainz gives the artist, its own first.
+    fn all_names(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.name).chain(&self.english).chain(&self.spellings)
+    }
+}
+
+impl Known {
     fn knows(&self, spelling: &str) -> bool {
         self.spellings.iter().any(|n| artist_matches(n, spelling))
     }
@@ -577,8 +584,18 @@ impl Database {
 
         // Each MBID's busiest key is where its listens are counted.
         let mut home: HashMap<&str, (&str, &str, i64)> = HashMap::new();
+        // Only under a name MusicBrainz lists for it: a listen tagged with the
+        // wrong artist's MBID must not make "Sam C.S." the home of Ilaiyaraaja
+        // (#198).
         for (key, name, n, mbid) in &keys {
             if let Some(m) = mbid {
+                let spelled = normalise_artist(name);
+                let its_own = names
+                    .get(m.as_str())
+                    .is_some_and(|k| k.all_names().any(|s| normalise_artist(s) == spelled));
+                if !its_own {
+                    continue;
+                }
                 let e = home.entry(m.as_str()).or_insert((key, name, *n));
                 if *n > e.2 {
                     *e = (key, name, *n);

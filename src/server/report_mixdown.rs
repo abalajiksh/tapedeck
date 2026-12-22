@@ -97,19 +97,6 @@ const MAX_PICTURE_BYTES: usize = 12 * 1024 * 1024;
 /// How long one picture may take to arrive before the video goes without it.
 const PICTURE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
-/// A stored cover as an address: the listen's own URL, else the Cover Art
-/// Archive one built from the ids enrichment left. `-1` is the tombstone for
-/// "asked, nobody has one", which is why the id must be positive.
-fn cover(row: Option<(Option<String>, Option<i64>, Option<String>)>) -> Option<String> {
-    let (url, caa_id, release) = row?;
-    url.filter(|u| !u.is_empty()).or_else(|| match (caa_id, release) {
-        (Some(id), Some(mbid)) if id > 0 && !mbid.is_empty() => {
-            Some(format!("https://coverartarchive.org/release/{mbid}/{id}-500.jpg"))
-        }
-        _ => None,
-    })
-}
-
 /// A record's cover as its own page shows it: a hand-set one first, else the
 /// one its listens carry.
 async fn album_cover(
@@ -133,7 +120,7 @@ async fn album_cover(
     };
     match chosen {
         Some(url) => Some(url),
-        None => cover(
+        None => crate::enrich::stored_cover(
             state
                 .db
                 .album_artwork(user_id, artist, album)

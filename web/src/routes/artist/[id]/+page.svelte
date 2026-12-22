@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ScriptBadge from '#lib/components/ScriptBadge.svelte';
 	import { onMount } from 'svelte';
 	import { page } from '#lib/page.js';
 	import { api } from '#lib/api.js';
@@ -11,7 +12,8 @@
 	import { openAlbum } from '#lib/entities.js';
 	import OriginLink from '#lib/components/OriginLink.svelte';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
-	import { lovedKeys, isLovedNamed, toggleEntityLove } from '#lib/loves.js';
+	import { lovedKeys, isLovedNamed, toggleEntityLove, loadLoves } from '#lib/loves.js';
+	import { showDay } from '#lib/concerts.js';
 	import StatStrip from '#lib/components/StatStrip.svelte';
 	import BioCard from '#lib/components/BioCard.svelte';
 	import BarChart from '#lib/components/BarChart.svelte';
@@ -48,10 +50,41 @@
 
 	$: loved = artist ? isLovedNamed($lovedKeys, 'artist', artist.name, artist.name) : false;
 
+	/** Marked "not for me" (#184): kept, and nothing else. */
+	let notForMe = false;
+	let nfmBusy = false;
+	let nfmFor = -1;
+	$: if (artist && artist.id !== nfmFor) readMark(artist.id);
+	async function readMark(entityId: number) {
+		nfmFor = entityId;
+		notForMe = false;
+		try {
+			const { items } = await api.getNotForMe();
+			if (nfmFor === entityId) notForMe = items.some((i) => i.id === entityId);
+		} catch {
+			/* unlit */
+		}
+	}
+	async function toggleNotForMe() {
+		if (!artist || nfmBusy) return;
+		nfmBusy = true;
+		const wanted = !notForMe;
+		notForMe = wanted;
+		try {
+			const res = await api.setNotForMe({ entity_id: artist.id }, wanted);
+			if (res.unloved) await loadLoves(true);
+		} catch {
+			notForMe = !wanted;
+		}
+		nfmBusy = false;
+	}
+
 	async function toggleLove() {
 		if (!artist || loveBusy) return;
 		loveBusy = true;
 		await toggleEntityLove(artist.id, 'artist', artist.name, artist.name);
+		// A love takes the mark back, on the server as here.
+		if (isLovedNamed($lovedKeys, 'artist', artist.name, artist.name)) notForMe = false;
 		loveBusy = false;
 	}
 
@@ -259,10 +292,17 @@
 						#{artist.rank} of {artist.artist_total} most played
 					</span>
 				{/if}
+				{#if artist.custom}<ScriptBadge {...artist.custom} full />{/if}
 				<button class="love" class:on={loved} on:click={toggleLove} disabled={loveBusy}
 					aria-pressed={loved} aria-label={loved ? 'Remove love' : 'Love this artist'}>
 					<svg viewBox="0 0 24 24" width="16" fill={loved ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>
 					{loved ? 'Loved' : 'Love'}
+				</button>
+				<button class="love nfm" class:on={notForMe} on:click={toggleNotForMe} disabled={nfmBusy}
+					aria-pressed={notForMe}
+					title={notForMe ? 'Not for you — kept, and nothing else' : 'Not for me'}
+					aria-label={notForMe ? 'Take back “not for me”' : 'Not for me'}>
+					<svg viewBox="0 0 24 24" width="15" fill={notForMe ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.7a2 2 0 0 0-2 1.7l-1.4 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h2.7A2.3 2.3 0 0 1 22 4.3v7A2.3 2.3 0 0 1 19.7 13H17"/></svg>
 				</button>
 				<a class="btn btn-secondary" style="font-size:12.5px;text-decoration:none;"
 					href={`/notes?entity=${artist.id}`}>Liner notes</a>
@@ -305,6 +345,16 @@
 	{/if}
 
 	<StatStrip stats={artist.stats} />
+
+	{#if artist.seen_live.length}
+		<div class="panel live">
+			<b>Seen live {artist.seen_live.length === 1 ? 'once' : artist.seen_live.length === 2 ? 'twice' : `${artist.seen_live.length} times`}</b>
+			{#each artist.seen_live.slice(0, 4) as c (c.id)}
+				<a href={`/concerts/${c.id}`}>{showDay(c.date)}{c.city || c.venue ? `, ${c.city ?? c.venue}` : ''}</a>
+			{/each}
+			{#if artist.seen_live.length > 4}<a href="/concerts">and {artist.seen_live.length - 4} more</a>{/if}
+		</div>
+	{/if}
 
 	<BioCard bio={artist.bio} heading="About this artist" />
 
@@ -452,6 +502,7 @@
 {/if}
 
 <style>
+	.live { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; padding: 14px 20px; margin: -12px 0 24px; font-size: 14px; }
 	.pcols {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
@@ -533,6 +584,8 @@
 		font-size: 12.5px; font-weight: 600; color: var(--td-nav-fg);
 	}
 	.love:hover, .love.on { color: #b2622d; }
+	.love.nfm:hover, .love.nfm.on { color: var(--td-accent-2); }
+	.love.nfm.on { border-color: var(--td-accent-2); }
 	.sec-head {
 		display: flex; align-items: center; justify-content: space-between;
 		gap: 12px; margin-bottom: 12px;

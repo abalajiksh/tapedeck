@@ -1,0 +1,96 @@
+// Radio France. `firstLine` is a song's title only while a song is on: during
+// a programme it is the programme's name and carries no song's id, hence the
+// test on `firstLineSongUuid` by way of the start and artist paths.
+pack "fr" country="FR" {
+    now "radiofrance" url="https://api.radiofrance.fr/livemeta/live/{id}/webrf_fip_player" every=15 {
+        needs "now.firstLineSongUuid"
+        title "now.firstLine"
+        artist "now.secondLine"
+        start "now.startTime"
+        end "now.endTime"
+    }
+    station "inter" name="France Inter" {
+        stream "https://icecast.radiofrance.fr/franceinter-midfi.mp3"
+        match "radiofrance.fr/franceinter/" "radiofrance.fr/franceinter-" "/live/franceinter-"
+        genre "Généraliste"
+        now "radiofrance" id="1"
+    }
+    station "culture" name="France Culture" {
+        stream "https://icecast.radiofrance.fr/franceculture-midfi.mp3"
+        match "radiofrance.fr/franceculture/" "radiofrance.fr/franceculture-" "/live/franceculture-"
+        genre "Culture"
+        now "radiofrance" id="5"
+    }
+    station "musique" name="France Musique" {
+        stream "https://icecast.radiofrance.fr/francemusique-midfi.mp3"
+        match "radiofrance.fr/francemusique/" "radiofrance.fr/francemusique-" "/live/francemusique-"
+        genre "Classical"
+        now "radiofrance" id="4"
+    }
+    station "mouv" name="Mouv'" {
+        stream "https://icecast.radiofrance.fr/mouv-midfi.mp3"
+        match "radiofrance.fr/mouv/" "radiofrance.fr/mouv-" "/live/mouv-"
+        genre "Hip-Hop"
+        now "radiofrance" id="6"
+    }
+    station "fip" name="FIP" {
+        stream "https://icecast.radiofrance.fr/fip-midfi.mp3"
+        match "radiofrance.fr/fip/" "radiofrance.fr/fip-" "/live/fip-"
+        genre "Eclectic"
+        now "radiofrance" id="7"
+    }
+    station "fip-rock" name="FIP Rock" {
+        stream "https://icecast.radiofrance.fr/fiprock-midfi.mp3"
+        match "radiofrance.fr/fiprock/" "radiofrance.fr/fiprock-" "/live/fiprock-"
+        genre "Rock"
+        now "radiofrance" id="64"
+    }
+    station "fip-jazz" name="FIP Jazz" {
+        stream "https://icecast.radiofrance.fr/fipjazz-midfi.mp3"
+        match "radiofrance.fr/fipjazz/" "radiofrance.fr/fipjazz-" "/live/fipjazz-"
+        genre "Jazz"
+        now "radiofrance" id="65"
+    }
+    station "fip-groove" name="FIP Groove" {
+        stream "https://icecast.radiofrance.fr/fipgroove-midfi.mp3"
+        match "radiofrance.fr/fipgroove/" "radiofrance.fr/fipgroove-" "/live/fipgroove-"
+        genre "Funk"
+        now "radiofrance" id="66"
+    }
+    station "fip-monde" name="FIP Monde" {
+        stream "https://icecast.radiofrance.fr/fipworld-midfi.mp3"
+        match "radiofrance.fr/fipworld/" "radiofrance.fr/fipworld-" "/live/fipworld-"
+        genre "World"
+        now "radiofrance" id="69"
+    }
+    station "fip-nouveautes" name="FIP Nouveautés" {
+        stream "https://icecast.radiofrance.fr/fipnouveautes-midfi.mp3"
+        match "radiofrance.fr/fipnouveautes/" "radiofrance.fr/fipnouveautes-" "/live/fipnouveautes-"
+        genre "New Music"
+        now "radiofrance" id="70"
+    }
+    station "fip-reggae" name="FIP Reggae" {
+        stream "https://icecast.radiofrance.fr/fipreggae-midfi.mp3"
+        match "radiofrance.fr/fipreggae/" "radiofrance.fr/fipreggae-" "/live/fipreggae-"
+        genre "Reggae"
+        now "radiofrance" id="71"
+    }
+    station "fip-electro" name="FIP Electro" {
+        stream "https://icecast.radiofrance.fr/fipelectro-midfi.mp3"
+        match "radiofrance.fr/fipelectro/" "radiofrance.fr/fipelectro-" "/live/fipelectro-"
+        genre "Electronic"
+        now "radiofrance" id="74"
+    }
+    station "fip-metal" name="FIP Metal" {
+        stream "https://icecast.radiofrance.fr/fipmetal-midfi.mp3"
+        match "radiofrance.fr/fipmetal/" "radiofrance.fr/fipmetal-" "/live/fipmetal-"
+        genre "Metal"
+        now "radiofrance" id="77"
+    }
+    station "fip-pop" name="FIP Pop" {
+        stream "https://icecast.radiofrance.fr/fippop-midfi.mp3"
+        match "radiofrance.fr/fippop/" "radiofrance.fr/fippop-" "/live/fippop-"
+        genre "Pop"
+        now "radiofrance" id="78"
+    }
+}

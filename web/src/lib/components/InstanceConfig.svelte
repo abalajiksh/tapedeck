@@ -60,6 +60,7 @@
 			case 'toml': return 'tapedeck.toml (deprecated)';
 			case 'dotenv': return `.env: ${f.variable} (deprecated)`;
 			case 'environment': return `environment: ${f.variable}`;
+			case 'database': return 'database';
 			default: return 'default';
 		}
 	}

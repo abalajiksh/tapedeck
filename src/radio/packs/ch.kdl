@@ -1,0 +1,15 @@
+// Swiss public radio (SRF).
+pack "ch" country="CH" {
+    now "srf" url="https://il.srgssr.ch/integrationlayer/2.0/srf/songList/radio/byChannel/{id}?pageSize=2" every=20 {
+        title "songList[isPlayingNow=true].title"
+        artist "songList[isPlayingNow=true].artist.name"
+        start "songList[isPlayingNow=true].date"
+        duration "songList[isPlayingNow=true].duration"
+    }
+    station "srf3" name="Radio SRF 3" {
+        stream "https://stream.srg-ssr.ch/m/drs3/mp3_128"
+        match "/m/drs3/" "/srgssr/srf3/"
+        genre "Pop"
+        now "srf" id="dd0fa1ba-4ff6-4e1a-ab74-d7e49057d96f"
+    }
+}

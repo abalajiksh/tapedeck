@@ -67,7 +67,7 @@ pub struct History {
     pub skips: Vec<Skip>,
 }
 
-fn parse_genres(s: Option<String>) -> Vec<String> {
+pub(super) fn parse_genres(s: Option<String>) -> Vec<String> {
     let Some(s) = s.filter(|s| !s.trim().is_empty()) else { return Vec::new() };
     let v: Vec<String> = serde_json::from_str::<Vec<String>>(&s).unwrap_or_else(|_| {
         s.split([';', ',']).map(|g| g.trim().to_string()).filter(|g| !g.is_empty()).collect()
@@ -205,13 +205,14 @@ impl Database {
             Option<String>,
             Option<String>,
         );
-        let gear: Vec<Gear> = sqlx::query_as(&crate::sql!(
+        let gear: Vec<Gear> = sqlx::query_as(&crate::sql!(&format!(
             "SELECT id, isrc, chain_id, chain_variant_id, submission_client, music_service,
                     codec, bit_depth, sample_rate, is_lossless, is_transcoded,
-                    transcode_reason, quality_score, joint_session_id, company
+                    transcode_reason, {score}, joint_session_id, company
                FROM scrobbles
-              WHERE user_id = ? AND skipped = FALSE"
-        ))
+              WHERE user_id = ? AND skipped = FALSE",
+            score = super::scripts::SCORE
+        )))
         .bind(user_id)
         .fetch_all(&self.pool)
         .await?;

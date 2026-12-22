@@ -213,6 +213,8 @@ impl Database {
                 created_at INTEGER NOT NULL,
                 settings JSON DEFAULT '{}',
                 disabled INTEGER NOT NULL DEFAULT 0,
+                -- May use a scoring script of their own (#181).
+                scripting_allowed INTEGER NOT NULL DEFAULT 0,
                 avatar_url TEXT,
                 bio TEXT,
                 -- The one deliberately public read path in this application.
@@ -224,6 +226,14 @@ impl Database {
                 -- album are the whole of the base payload; everything richer
                 -- than that is opted into one field at a time.
                 public_np_fields TEXT,
+                -- Which feeds are published, comma separated, of
+                -- `db::feeds::STREAMS`. NULL: none, which is every account
+                -- until its owner says otherwise.
+                feed_streams TEXT,
+                -- SHA-256 of the private feed address's token.
+                feed_token_hash TEXT,
+                feed_token_created_at INTEGER,
+                feed_include_private INTEGER NOT NULL DEFAULT 0,
                 -- Whether this account answers to the rest of the fediverse at
                 -- all: an actor document, a WebFinger record, an inbox that
                 -- takes deliveries.
@@ -627,6 +637,14 @@ impl Database {
                 delivery_codec TEXT, delivery_bitrate INTEGER,
                 delivery_sample_rate INTEGER, delivery_bit_depth INTEGER,
                 is_transcoded BOOLEAN, transcode_reason TEXT, quality_score REAL,
+                -- The format a rule or a listening profile declared for a
+                -- listen whose client sent none (#155), as JSON, and what said
+                -- so. Never a measurement, so never in the columns above.
+                declared_format TEXT, declared_by TEXT,
+                -- What the owner's own script said (#181), and which run of
+                -- it. NULL custom_version: the standard score stands.
+                custom_score REAL, custom_badge TEXT, custom_reason TEXT,
+                custom_version TEXT,
                 -- What kind of listen this is (#162), which decides how it is
                 -- scored: digital, video, cd, sacd, vinyl, cassette, live.
                 medium TEXT NOT NULL DEFAULT 'digital',
@@ -1134,6 +1152,30 @@ impl Database {
         )
         .await?;
 
+        // Songs out of an export that never says who made them (Apple's, #187).
+        // `scrobbles.artist` cannot be empty, so their plays wait here, whole
+        // (`exports::Heard`, JSON), until MusicBrainz or a person names the
+        // artist. Dismissed ones stay, so the next import leaves them alone.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS import_unnamed (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                source TEXT NOT NULL,
+                title_key TEXT NOT NULL,
+                album_key TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL,
+                album TEXT,
+                duration_secs INTEGER,
+                plays TEXT NOT NULL,
+                candidates TEXT NOT NULL DEFAULT '[]',
+                asked_at INTEGER,
+                dismissed BOOLEAN NOT NULL DEFAULT FALSE,
+                created_at INTEGER NOT NULL,
+                UNIQUE (user_id, source, title_key, album_key)
+            )",
+        )
+        .await?;
+
         // Artists as entities rather than bare strings on a listen. Needed for
         // anywhere an artist has properties of its own — an image today, MBIDs
         // and liner notes later. Global, not per-user: "Aphex Twin" is the same
@@ -1514,6 +1556,9 @@ impl Database {
         self.init_saved_playlists().await?;
         self.init_crate().await?;
         self.init_radio().await?;
+        self.init_concerts().await?;
+        self.init_radar().await?;
+        self.init_scripts().await?;
         self.init_artist_pictures().await?;
         self.init_artwork_lookups().await?;
         self.init_facets().await?;
@@ -1789,6 +1834,146 @@ impl Database {
     ///
     /// `chain_id` is plain for the same reason: deleting a chain must not fail
     /// because somebody once tuned in through it.
+    /// Concerts (#178). Listens they became live in `scrobbles`; the link is
+    /// `concert_songs.scrobble_id`, and deleting the listen only empties it.
+    /// The radar (#189). `radar_artists` is what MusicBrainz said, one row an
+    /// artist for everybody here; the other three are a person's own.
+    async fn init_radar(&self) -> Result<(), sqlx::Error> {
+        for sql in [
+            "CREATE TABLE IF NOT EXISTS radar_prefs (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id),
+                -- `radar::Prefs`, as JSON.
+                prefs TEXT NOT NULL,
+                -- When `radar_tracked` was last worked out from them. 0: due.
+                tracked_at INTEGER NOT NULL DEFAULT 0
+            )",
+            "CREATE TABLE IF NOT EXISTS radar_tracked (
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                artist_mbid TEXT NOT NULL,
+                name TEXT NOT NULL,
+                why TEXT NOT NULL,
+                PRIMARY KEY (user_id, artist_mbid)
+            )",
+            "CREATE TABLE IF NOT EXISTS radar_artists (
+                mbid TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                -- `radar::Release` and `radar::Event` lists, as JSON.
+                releases TEXT,
+                events TEXT,
+                checked_at INTEGER,
+                tried_at INTEGER
+            )",
+            "CREATE TABLE IF NOT EXISTS radar_items (
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                mbid TEXT NOT NULL,
+                state TEXT NOT NULL,
+                until TEXT,
+                acted_at INTEGER NOT NULL,
+                PRIMARY KEY (user_id, mbid)
+            )",
+        ] {
+            self.ddl(sql).await?;
+        }
+        Ok(())
+    }
+
+    /// Members' own scoring scripts, and what they said of sittings, albums
+    /// and artists (#181). What they said of a listen is on the listen.
+    async fn init_scripts(&self) -> Result<(), sqlx::Error> {
+        for sql in [
+            "CREATE TABLE IF NOT EXISTS user_scripts (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id),
+                kind TEXT NOT NULL DEFAULT 'scoring',
+                source TEXT NOT NULL,
+                version TEXT NOT NULL,
+                api_version INTEGER NOT NULL,
+                drifting INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'active',
+                scores TEXT NOT NULL DEFAULT '',
+                run INTEGER NOT NULL DEFAULT 0,
+                run_on TEXT,
+                done TEXT,
+                seen INTEGER NOT NULL DEFAULT 0,
+                failures INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT,
+                updated_at INTEGER NOT NULL
+            )",
+            "CREATE TABLE IF NOT EXISTS custom_scores (
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                -- session, album or artist
+                kind TEXT NOT NULL,
+                -- a sitting's id, or `match_key`
+                key TEXT NOT NULL,
+                score REAL,
+                badge TEXT,
+                reason TEXT,
+                version TEXT NOT NULL,
+                item_updated INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (user_id, kind, key)
+            )",
+        ] {
+            self.ddl(sql).await?;
+        }
+        Ok(())
+    }
+
+    async fn init_concerts(&self) -> Result<(), sqlx::Error> {
+        for sql in [
+            "CREATE TABLE IF NOT EXISTS concerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                uuid TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                kind TEXT NOT NULL DEFAULT 'show',
+                title TEXT,
+                -- The calendar and clock at the venue. `starts_at` is derived
+                -- from them, to sort by and to know whether it is over.
+                date TEXT NOT NULL,
+                doors TEXT,
+                tz TEXT NOT NULL,
+                starts_at INTEGER NOT NULL,
+                venue TEXT,
+                city TEXT,
+                country TEXT,
+                setlistfm_url TEXT,
+                mbid_event TEXT,
+                -- `going`, `interested` or `missed`.
+                plan TEXT NOT NULL DEFAULT 'going',
+                notes TEXT,
+                -- `concerts::Ticket` as JSON
+                ticket TEXT,
+                -- Under `TAPEDECK_UPLOADS_DIR`.
+                ticket_file TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )",
+            "CREATE INDEX IF NOT EXISTS idx_concerts_user ON concerts(user_id, starts_at)",
+            "CREATE TABLE IF NOT EXISTS concert_acts (
+                concert_id INTEGER NOT NULL REFERENCES concerts(id),
+                position INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'support',
+                starts TEXT,
+                PRIMARY KEY (concert_id, position)
+            )",
+            "CREATE TABLE IF NOT EXISTS concert_songs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                concert_id INTEGER NOT NULL REFERENCES concerts(id),
+                act INTEGER NOT NULL,
+                position INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                cover_of TEXT,
+                encore INTEGER NOT NULL DEFAULT 0,
+                tape INTEGER NOT NULL DEFAULT 0,
+                scrobble_id INTEGER REFERENCES scrobbles(id) ON DELETE SET NULL
+            )",
+            "CREATE INDEX IF NOT EXISTS idx_concert_songs ON concert_songs(concert_id, act, position)",
+            "CREATE INDEX IF NOT EXISTS idx_concert_songs_listen ON concert_songs(scrobble_id)",
+        ] {
+            self.ddl(sql).await?;
+        }
+        Ok(())
+    }
+
     async fn init_radio(&self) -> Result<(), sqlx::Error> {
         self.ddl(
             "CREATE TABLE IF NOT EXISTS radio_presets (
@@ -1816,7 +2001,13 @@ impl Database {
                 -- whose stream and logo come from the directory.
                 stream_url TEXT,
                 homepage TEXT,
-                logo TEXT
+                logo TEXT,
+                -- This station's own rules (`radio::station::StationRules`),
+                -- as JSON. NULL: none.
+                rules TEXT,
+                -- A welle-cli receiver its text is read from, in place of the
+                -- station's internet stream.
+                receiver_url TEXT
             )",
         )
         .await?;
@@ -1838,8 +2029,11 @@ impl Database {
                 chain_id INTEGER,
                 started_at INTEGER NOT NULL,
                 ended_at INTEGER,
-                -- 'off', 'auto_stop', 'retuned', 'restart'.
-                end_reason TEXT
+                -- 'off', 'auto_stop', 'retuned', 'restart', and 'silent' for
+                -- a bridge that stopped sending.
+                end_reason TEXT,
+                -- How it was received (`radio::station::Broadcast`), as JSON.
+                broadcast TEXT
             )",
         )
         .await?;
@@ -2630,6 +2824,59 @@ impl Database {
                 created_at INTEGER NOT NULL,
                 UNIQUE (user_id, field, value)
             )",
+        )
+        .await?;
+
+        // #155: what became of `chain_rules`, which is copied here once and
+        // then left alone. Player and service may both be named; '' is any.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS listen_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                media_player TEXT NOT NULL DEFAULT '',
+                music_service TEXT NOT NULL DEFAULT '',
+                chain_id INTEGER REFERENCES signal_chains(id) ON DELETE SET NULL,
+                preset TEXT,
+                created_at INTEGER NOT NULL,
+                CHECK (media_player <> '' OR music_service <> ''),
+                UNIQUE (user_id, media_player, music_service)
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS format_presets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                codec TEXT NOT NULL,
+                bitrate INTEGER, sample_rate INTEGER, bit_depth INTEGER,
+                created_at INTEGER NOT NULL
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS listening_profiles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                preset TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )",
+        )
+        .await?;
+        // When each profile was on; the one that is on has no end.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS listening_profile_spans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                profile_id INTEGER NOT NULL REFERENCES listening_profiles(id) ON DELETE CASCADE,
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE INDEX IF NOT EXISTS idx_profile_spans_user ON listening_profile_spans(user_id, started_at)",
         )
         .await?;
 

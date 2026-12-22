@@ -29,7 +29,7 @@ use crate::server::JsonObject;
 use axum::{
     extract::{ConnectInfo, Path, State},
     http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Json},
+    response::{IntoResponse, Json, Response},
     routing::{get, post},
     Router,
 };
@@ -326,8 +326,9 @@ pub struct PairingPending {
     /// Always 400.
     pub code: u16,
     /// `authorization_pending` — nobody has approved it yet, keep polling —
-    /// or `expired_token`, which is also what an unknown device code gets.
-    #[schema(pattern = "^(authorization_pending|expired_token)$")]
+    /// or `expired_token`, which is also what an unknown device code gets —
+    /// or `invalid_request`, for a body that can't be read.
+    #[schema(pattern = "^(authorization_pending|expired_token|invalid_request)$")]
     pub error: &'static str,
     /// Human-readable.
     pub error_description: &'static str,
@@ -353,7 +354,7 @@ pub struct PairingPending {
         (status = 200, description = "Approved. The token is in this body and nowhere else.",
             body = PairingApproved),
         (status = 400, description = "`authorization_pending` (keep polling) or `expired_token` \
-            (start again).", body = PairingPending),
+            (start again), or `invalid_request`.", body = PairingPending),
         (status = 429, description = "Polling too fast. Back off and keep the pairing alive.",
             body = ErrorResponse),
     )
@@ -362,8 +363,25 @@ pub async fn poll(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    JsonObject(body): JsonObject<PollBody>,
+    body: Result<JsonObject<PollBody>, Response>,
 ) -> impl IntoResponse {
+    let body = match body {
+        Ok(JsonObject(body)) => body,
+        Err(refused) if refused.status() == StatusCode::UNSUPPORTED_MEDIA_TYPE => return refused,
+        // One vocabulary for every 400 here, so a client can always read `error`.
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(PairingPending {
+                    code: 400,
+                    error: "invalid_request",
+                    error_description: "Send a JSON object with the device_code you were given.",
+                    interval: None,
+                }),
+            )
+                .into_response()
+        }
+    };
     let key = format!("pair-poll:{}", client_key(&state, &headers, peer));
     if let Some(retry) = state.login_limiter.blocked_for(&key) {
         return err(429, format!("Polling too fast. Try again in {retry}s"));

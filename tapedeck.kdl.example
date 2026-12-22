@@ -133,6 +133,47 @@ sources {
     // networks "192.168.178.0/24"
 }
 
+upnp {
+    // Look for UPnP renderers. Lets people search the network for UPnP/DLNA players, and
+    // finds a player again after its address changed. In a container this needs host
+    // networking; without it, add a player by the address of its description.
+    // Environment: TAPEDECK_UPNP_DISCOVERY. Takes effect after a restart.
+    // discovery #true
+
+    // Address UPnP renderers can reach. This server as seen from the players' network,
+    // such as http://192.168.1.20:8080. With it, players report changes at once; without
+    // it, they are asked every few seconds.
+    // Environment: TAPEDECK_UPNP_CALLBACK_URL. Takes effect after a restart.
+    // callback-url ""
+}
+
+radio {
+    // Search the world's radio stations. Lets people look for stations in the Radio
+    // Browser directory. Only what they type is sent, and only when they search.
+    // Environment: TAPEDECK_RADIO_DIRECTORY. Takes effect after a restart.
+    // directory #true
+
+    // Station directory address. Empty for the public Radio Browser. A mirror you run
+    // yourself goes here.
+    // Environment: TAPEDECK_RADIO_DIRECTORY_URL. Takes effect after a restart.
+    // directory-url ""
+
+    // Your own station packs. A folder of .kdl files describing stations and where each
+    // says what is on. A pack with a bundled one's id replaces it. The format is in
+    // integrations/radio/README.md.
+    // Environment: TAPEDECK_RADIO_PACKS_DIR. Takes effect after a restart.
+    // packs-dir ""
+}
+
+scoring {
+    // Who may use a scoring script. off, chosen or everyone. A script is a member's own
+    // Luau program that scores their own listens. It runs sandboxed, one at a time, with
+    // up to an eighth of this machine's memory. chosen leaves it to an admin, member by
+    // member, on the Users page.
+    // Environment: TAPEDECK_SCORING_SCRIPTS. Takes effect after a restart.
+    // scripts "chosen"
+}
+
 artwork {
     // Artwork lookups allowed. Off keeps every picture lookup off, whatever the Artwork
     // lookups switch in Settings → Operations says. That switch is the everyday one;
@@ -153,4 +194,49 @@ bio {
     // Apple Music storefront. A country code, such as de or us.
     // Environment: TAPEDECK_APPLE_MUSIC_STOREFRONT. Takes effect after a restart.
     // apple-music-storefront ""
+}
+
+discogs {
+    // Discogs personal token. For barcode lookups. Either this or the key and secret; this
+    // wins when both are set.
+    // Environment: TAPEDECK_DISCOGS_TOKEN. Used as soon as it's saved in Settings.
+    // token ""
+
+    // Discogs consumer key. An application's key and secret, from
+    // discogs.com/settings/developers.
+    // Environment: TAPEDECK_DISCOGS_KEY or Consumer_Key. Used as soon as it's saved in Settings.
+    // key ""
+
+    // Discogs consumer secret.
+    // Environment: TAPEDECK_DISCOGS_SECRET or Consumer_Secret. Used as soon as it's saved in Settings.
+    // secret ""
+}
+
+tidal {
+    // TIDAL client ID. This instance's own application, from developer.tidal.com. Changing
+    // it disconnects every TIDAL account here.
+    // Environment: TAPEDECK_TIDAL_CLIENT_ID or TIDAL_CLIENTID or TIDAL_CLIENT_ID. Used as soon as it's saved in Settings.
+    // client-id ""
+
+    // TIDAL client secret.
+    // Environment: TAPEDECK_TIDAL_CLIENT_SECRET or TIDAL_CLIENTSECRET or TIDAL_CLIENT_SECRET. Used as soon as it's saved in Settings.
+    // client-secret ""
+}
+
+setlistfm {
+    // setlist.fm API key. Lets anyone here fill in a concert from its setlist.fm page.
+    // Free, from setlist.fm/settings/api.
+    // Environment: TAPEDECK_SETLISTFM_API_KEY or SETLISTFM_API_KEY. Takes effect after a restart.
+    // api-key ""
+
+    // setlist.fm API address. Empty for setlist.fm's own. The key is sent here.
+    // Environment: TAPEDECK_SETLISTFM_API_URL. Takes effect after a restart.
+    // api-url ""
+}
+
+everynoise {
+    // Genre map contact. An email address sent with the genre-map scrape, so the site's
+    // owner can reach you. The scrape doesn't start without one.
+    // Environment: TAPEDECK_EVERYNOISE_CONTACT. Used as soon as it's saved in Settings.
+    // contact ""
 }

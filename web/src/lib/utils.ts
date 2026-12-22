@@ -24,6 +24,15 @@ export function formatDateTime(timestamp: number): string {
 	});
 }
 
+/** The day alone: "9 Apr 2026". */
+export function formatDate(timestamp: number): string {
+	return new Date(timestamp * 1000).toLocaleDateString('en-GB', {
+		day: 'numeric',
+		month: 'short',
+		year: 'numeric',
+	});
+}
+
 /**
  * Format duration in seconds to mm:ss or h:mm:ss.
  * Zero is a real value here (a track that just started), so only missing or
@@ -122,9 +131,11 @@ const MEDIA = ['Vinyl', 'Cassette', 'CD', 'SACD'] as const;
  * now-playing entry carries it as `listening_context`.
  */
 export function mediumLabel(x: {
+	medium?: string;
 	submission_client?: string | null;
 	listening_context?: string | null;
 }): string | null {
+	if (x.medium === 'live') return 'Concert';
 	const claimed = (x.submission_client ?? x.listening_context ?? '').trim();
 	return MEDIA.find((m) => m.toLowerCase() === claimed.toLowerCase()) ?? null;
 }
@@ -166,6 +177,20 @@ export function qualityLabel(scrobble: {
 	}
 
 	return { text: '', tier: 'lossy' };
+}
+
+/** The badge for a format somebody declared (#155), never mistaken for one a
+ *  player reported: it says so, and has no tier colour. */
+export function declaredLabel(f: {
+	codec: string;
+	bitrate?: number;
+	sample_rate?: number;
+	bit_depth?: number;
+}): string {
+	const shape = f.bit_depth && f.sample_rate
+		? ` ${f.bit_depth}/${Math.round(f.sample_rate / 100) / 10}`
+		: f.bitrate ? ` ${f.bitrate}` : '';
+	return `${f.codec.toUpperCase()}${shape} declared`;
 }
 
 /** Map a quality tier to the DS tag class used for badges. */

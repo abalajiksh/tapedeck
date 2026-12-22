@@ -224,6 +224,14 @@ pub struct SubmitQuery {
     /// Note it is genuinely read-only: a dry run looks a device up rather than
     /// upserting it, because asking what would happen must not itself be a
     /// listen.
+    ///
+    /// `0`, `false`, `no` and `off` submit for real, as leaving it out does.
+    /// Anything else is a 400 *(since v0.141.0)*: a misspelled "don't store
+    /// this" must not store it.
+    #[param(
+        pattern = "^\\s*(1|[tT][rR][uU][eE]|[yY][eE][sS]|[oO][nN]|0|[fF][aA][lL][sS][eE]|[nN][oO]|[oO][fF][fF])?\\s*$",
+        example = "true"
+    )]
     dry_run: Option<String>,
 }
 
@@ -274,14 +282,14 @@ fn submitted_artists(info: Option<&AdditionalInfo>) -> Option<Vec<String>> {
 }
 
 /// Accepts `1`, `true`, `yes`, `on` and a bare `?dry_run` — a plugin author
-/// trying this by hand shouldn't have to guess which spelling we wanted.
-fn truthy(v: &Option<String>) -> bool {
-    match v {
-        Some(s) => {
-            let s = s.trim();
-            s.is_empty() || matches!(s.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
-        }
-        None => false,
+/// trying this by hand shouldn't have to guess which spelling we wanted. `None`
+/// is a value that says neither, which the caller refuses rather than stores.
+fn truthy(v: &Option<String>) -> Option<bool> {
+    let Some(s) = v else { return Some(false) };
+    match s.trim().to_ascii_lowercase().as_str() {
+        "" | "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
     }
 }
 
@@ -345,7 +353,16 @@ pub async fn submit_listens(
     Query(q): Query<SubmitQuery>,
     JsonObject(body): JsonObject<SubmitListensRequest>,
 ) -> impl IntoResponse {
-    let dry_run = truthy(&q.dry_run);
+    let Some(dry_run) = truthy(&q.dry_run) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse {
+                code: 400,
+                error: "dry_run is true or false; nothing was stored".into(),
+            }),
+        )
+            .into_response();
+    };
     let listen_count = body.payload.len();
 
     if listen_count == 0 {
@@ -659,7 +676,7 @@ pub async fn submit_listens(
         //   1. explicit chain name from the client
         //   2. an output of the reporter's box (when it is tied to one)
         //   3. an output by name, from anything (the bindings before boxes)
-        //   3½. a chain rule for the player, then the service (#155)
+        //   3½. a rule for the player and service, the player, or the service (#155)
         //   4. the submitting token's default chain
         //   5. source device's default chain
         //   none: stored with no chain, and asked about in the inbox
@@ -676,6 +693,34 @@ pub async fn submit_listens(
         // the hardware rather than evidence of it, so a binding still wins.
         let explicit_chain_name =
             info_ref.and_then(|ai| ai.tapedeck_chain.as_ref()).and_then(|tc| tc.chain_id.as_ref());
+        // What the rules say about this listen's player and service (#155):
+        // the chain is a rung below; the format is declared further down.
+        let ruled = match info_ref.map(|ai| &ai.report) {
+            Some(r) => state
+                .db
+                .rules_for(
+                    user.user_id,
+                    r.media_player.as_deref(),
+                    r.music_service_name.as_deref(),
+                    r.music_service.as_deref(),
+                )
+                .await
+                .or_warn("submit_listens: rules_for")
+                .unwrap_or_default(),
+            None => Default::default(),
+        };
+        // Declared only where the client said nothing at all: part of a
+        // format is still its claim.
+        let declared = if quality_opt.is_none_or(|q| q.is_blank()) {
+            state
+                .db
+                .format_to_declare(user.user_id, timestamp, ruled.preset.as_ref())
+                .await
+                .or_warn("submit_listens: format_to_declare")
+                .flatten()
+        } else {
+            None
+        };
         // `chain_source` names the rung that won, which is only reported by the
         // dry run — but it is the single most useful thing to see there, since
         // a chain arriving from the wrong rung looks identical to one arriving
@@ -717,20 +762,7 @@ pub async fn submit_listens(
                 None => None,
             } {
                 (Some(bound), variant, "output_binding")
-            } else if let Some((ruled, _)) = match info_ref.map(|ai| &ai.report) {
-                Some(r) => state
-                    .db
-                    .chain_by_rule(
-                        user.user_id,
-                        r.media_player.as_deref(),
-                        r.music_service_name.as_deref(),
-                        r.music_service.as_deref(),
-                    )
-                    .await
-                    .or_warn("submit_listens: chain_by_rule")
-                    .flatten(),
-                None => None,
-            } {
+            } else if let Some(ruled) = ruled.chain {
                 (Some(ruled), None, "source_rule")
             } else if let Some(tc) = token_chain_id {
                 (Some(tc), None, "token_default")
@@ -814,6 +846,7 @@ pub async fn submit_listens(
                 album: play.album.clone(),
                 timestamp,
                 quality_score: quality.quality_score,
+                declared_format: declared.map(|(format, _)| format),
                 chain_id,
                 chain_variant_id,
                 chain_name,
@@ -1005,6 +1038,13 @@ pub async fn submit_listens(
                             .await
                         {
                             debug!("Could not record the notes about a listen: {}", e);
+                        }
+                        if let Some(d) = &declared {
+                            state
+                                .db
+                                .declare_format(user.user_id, &play.source_id, &play.source_name, d)
+                                .await
+                                .or_warn("submit_listens: declare_format");
                         }
 
                         // Its sitting is the settler's business (#102): the
@@ -1229,6 +1269,22 @@ fn extract_audio_quality(info: Option<&AdditionalInfo>) -> AudioQuality {
 #[cfg(test)]
 mod relay_tests {
     use super::*;
+
+    /// A misspelled "don't store this" is refused, never stored (v0.141.0).
+    #[test]
+    fn a_dry_run_that_says_neither_is_no_answer() {
+        let t = |v: &str| truthy(&Some(v.into()));
+        assert_eq!(truthy(&None), Some(false));
+        for yes in ["", "1", "true", " YES ", "on"] {
+            assert_eq!(t(yes), Some(true), "{yes:?}");
+        }
+        for no in ["0", "false", "No", "off"] {
+            assert_eq!(t(no), Some(false), "{no:?}");
+        }
+        for neither in ["ture", "Dry run", "2"] {
+            assert_eq!(t(neither), None, "{neither:?}");
+        }
+    }
 
     const NOW: i64 = 1_800_000_000;
     const DAY: i64 = 24 * 60 * 60;

@@ -61,7 +61,7 @@ pub struct StatCard {
 
 /// A description of the album or artist, with the attribution it must be
 /// shown with. Every field is null when no provider had one.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Default)]
 pub struct Bio {
     pub text: Option<String>,
     /// Shown with the text, always — Last.fm's is CC BY-SA, and one without the
@@ -103,6 +103,9 @@ pub struct AlbumPage {
     /// A cover was chosen by hand, so offer "reset to the cover from your
     /// listens" rather than only "clear".
     pub cover_override: bool,
+    /// What your own scoring script made of this album, when it scores
+    /// albums.
+    pub custom: Option<crate::db::scripts::CustomScore>,
     pub loved: bool,
     pub bio: Bio,
     /// Four cards: plays, hours, first heard, and this record's share of the
@@ -141,6 +144,11 @@ pub struct ArtistPage {
     pub plays: i64,
     pub album_count: i64,
     pub track_count: i64,
+    /// Concerts of theirs you were at, latest first.
+    pub seen_live: Vec<crate::db::concerts::SeenLive>,
+    /// What your own scoring script made of this artist, when it scores
+    /// artists.
+    pub custom: Option<crate::db::scripts::CustomScore>,
     pub loved: bool,
     pub bio: Bio,
     /// Four cards: plays, hours, first heard, and this artist's share of all
@@ -240,24 +248,35 @@ async fn bio_for(
         artist: artist.to_string(),
         mbid: mbid.map(str::to_string),
     };
-    let outcome = fetch_bio(&state.bio_providers, &q).await;
-    let found = outcome.bio;
-
-    // A refusal with nothing else found is not "nobody has one": no tombstone,
-    // so the page asks again (and finds one once the operator sets a key of
-    // their own), and it says why (#85).
-    if found.is_none() {
-        if let Some(why) = outcome.refused {
-            return Bio {
-                text: None,
-                attribution: None,
-                provider: None,
-                url: None,
-                notice: Some(why),
-            };
-        }
+    // Asked in a task of its own: a slow provider holds the page for
+    // `BIO_WAIT` at most, and the answer is still stored for the next visit.
+    let state = state.clone();
+    let asked = tokio::spawn(async move {
+        let outcome = fetch_bio(&state.bio_providers, &q).await;
+        store_bio(&state, entity_id, outcome).await
+    });
+    match tokio::time::timeout(BIO_WAIT, asked).await {
+        Ok(Ok(bio)) => bio,
+        _ => Bio::default(),
     }
+}
 
+/// How long a page waits for a description it has never had.
+const BIO_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Keep what the providers said, and turn it into what the page shows.
+async fn store_bio(
+    state: &AppState,
+    entity_id: i64,
+    outcome: crate::metadata::bio::BioOutcome,
+) -> Bio {
+    // Nothing found because somebody could not be asked is not "nobody has
+    // one": no tombstone, so the page asks again (and finds one once the
+    // operator sets a key of their own). A refusal also says why (#85).
+    if outcome.bio.is_none() && (outcome.refused.is_some() || outcome.failed) {
+        return Bio { notice: outcome.refused, ..Default::default() };
+    }
+    let found = outcome.bio;
     // Written either way: `None` is the tombstone that stops us asking again.
     let _ = state
         .db
@@ -278,7 +297,7 @@ async fn bio_for(
             url: b.url,
             notice: None,
         },
-        None => Bio { text: None, attribution: None, provider: None, url: None, notice: None },
+        None => Bio::default(),
     }
 }
 
@@ -364,6 +383,12 @@ pub async fn album_detail(
         .await
         .or_warn("album_detail: upsert_entity");
 
+    let custom = state
+        .db
+        .custom_score(user.user_id, "album", &crate::luau::world::album_key(&artist, &album))
+        .await
+        .or_warn("album_detail: custom_score")
+        .flatten();
     let loved = state
         .db
         .is_loved(user.user_id, id)
@@ -458,6 +483,7 @@ pub async fn album_detail(
             // So the page can offer "reset to the cover from your listens"
             // rather than only "clear", which would read as "no cover at all".
             cover_override: override_url.is_some(),
+            custom,
             loved,
             bio,
             stats,
@@ -571,12 +597,24 @@ pub async fn artist_detail(
         .unwrap_or((0, 0));
     let all_plays =
         state.db.total_plays(user.user_id).await.or_warn("artist_detail: total_plays").unwrap_or(0);
+    let custom = state
+        .db
+        .custom_score(user.user_id, "artist", &crate::luau::world::artist_key(&name))
+        .await
+        .or_warn("artist_detail: custom_score")
+        .flatten();
     let loved = state
         .db
         .is_loved(user.user_id, id)
         .await
         .or_warn("artist_detail: is_loved")
         .unwrap_or(false);
+    let seen_live = state
+        .db
+        .seen_live(user.user_id, &name)
+        .await
+        .or_warn("artist_detail: seen_live")
+        .unwrap_or_default();
     // Same portrait the top-artist charts use — the enrichment chain already
     // stores it on the artist row, it just had nowhere to be shown here.
     let image_url = state
@@ -696,7 +734,9 @@ pub async fn artist_detail(
             plays: summary.as_ref().map(|s| s.plays).unwrap_or(0),
             album_count: summary.as_ref().map(|s| s.album_count).unwrap_or(0),
             track_count: summary.as_ref().map(|s| s.track_count).unwrap_or(0),
+            custom,
             loved,
+            seen_live,
             bio,
             stats,
             albums,
@@ -785,6 +825,15 @@ pub struct ChartQuery {
     pub music_service: Option<String>,
     /// Only listens on this player.
     pub media_player: Option<String>,
+    /// What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+    /// `vinyl`, `cassette`, or `live` for a concert.
+    #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    #[serde(default, deserialize_with = "super::scrobbles::medium_named")]
+    pub medium: Option<String>,
+    /// Leave out what was heard on this.
+    #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    #[serde(default, deserialize_with = "super::scrobbles::medium_named")]
+    pub without_medium: Option<String>,
 }
 
 /// Ranked chart over one window. The Statistics page shows the head of these
@@ -853,6 +902,8 @@ pub async fn charts(
     let src = crate::db::ChartSource {
         music_service: blank(&q.music_service),
         media_player: blank(&q.media_player),
+        medium: blank(&q.medium),
+        without_medium: blank(&q.without_medium),
     };
 
     let by_hours = q.metric.as_deref() == Some("hours");

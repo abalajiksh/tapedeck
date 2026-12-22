@@ -1,0 +1,107 @@
+// KEXP and SomaFM. SomaFM's streams name their songs already; its list adds
+// the album.
+pack "us" country="US" {
+    now "somafm" url="https://somafm.com/songs/{id}.json" every=20 {
+        title "songs[0].title"
+        artist "songs[0].artist"
+        album "songs[0].album"
+        start "songs[0].date"
+    }
+    station "kexp" name="KEXP" region="Seattle" {
+        stream "https://kexp.streamguys1.com/kexp160.aac"
+        match "kexp.streamguys1.com/kexp" "kexp.org/kexp" "kexp-mp3-128.streamguys1.com"
+        homepage "https://www.kexp.org/"
+        genre "Alternative"
+        now url="https://api.kexp.org/v2/plays/?limit=1" every=20 {
+            title "results[0].song"
+            artist "results[0].artist"
+            album "results[0].album"
+            artwork "results[0].image_uri"
+            start "results[0].airdate"
+        }
+    }
+    station "somafm-groovesalad" name="SomaFM Groove Salad" region="San Francisco" {
+        stream "https://ice6.somafm.com/groovesalad-128-mp3"
+        match "somafm.com/groovesalad-" "somafm.com/hls/groovesalad/"
+        homepage "https://somafm.com/groovesalad/"
+        genre "Ambient"
+        now "somafm" id="groovesalad"
+    }
+    station "somafm-dronezone" name="SomaFM Drone Zone" region="San Francisco" {
+        stream "https://ice6.somafm.com/dronezone-128-mp3"
+        match "somafm.com/dronezone-" "somafm.com/hls/dronezone/"
+        homepage "https://somafm.com/dronezone/"
+        genre "Ambient"
+        now "somafm" id="dronezone"
+    }
+    station "somafm-indiepop" name="SomaFM Indie Pop Rocks!" region="San Francisco" {
+        stream "https://ice6.somafm.com/indiepop-128-mp3"
+        match "somafm.com/indiepop-" "somafm.com/hls/indiepop/"
+        homepage "https://somafm.com/indiepop/"
+        genre "Indie"
+        now "somafm" id="indiepop"
+    }
+    station "somafm-secretagent" name="SomaFM Secret Agent" region="San Francisco" {
+        stream "https://ice6.somafm.com/secretagent-128-mp3"
+        match "somafm.com/secretagent-" "somafm.com/hls/secretagent/"
+        homepage "https://somafm.com/secretagent/"
+        genre "Lounge"
+        now "somafm" id="secretagent"
+    }
+    station "somafm-defcon" name="SomaFM DEF CON Radio" region="San Francisco" {
+        stream "https://ice6.somafm.com/defcon-128-mp3"
+        match "somafm.com/defcon-" "somafm.com/hls/defcon/"
+        homepage "https://somafm.com/defcon/"
+        genre "Electronic"
+        now "somafm" id="defcon"
+    }
+    station "somafm-lush" name="SomaFM Lush" region="San Francisco" {
+        stream "https://ice6.somafm.com/lush-128-mp3"
+        match "somafm.com/lush-" "somafm.com/hls/lush/"
+        homepage "https://somafm.com/lush/"
+        genre "Electronic"
+        now "somafm" id="lush"
+    }
+    station "somafm-deepspaceone" name="SomaFM Deep Space One" region="San Francisco" {
+        stream "https://ice6.somafm.com/deepspaceone-128-mp3"
+        match "somafm.com/deepspaceone-" "somafm.com/hls/deepspaceone/"
+        homepage "https://somafm.com/deepspaceone/"
+        genre "Ambient"
+        now "somafm" id="deepspaceone"
+    }
+    station "somafm-beatblender" name="SomaFM Beat Blender" region="San Francisco" {
+        stream "https://ice6.somafm.com/beatblender-128-mp3"
+        match "somafm.com/beatblender-" "somafm.com/hls/beatblender/"
+        homepage "https://somafm.com/beatblender/"
+        genre "House"
+        now "somafm" id="beatblender"
+    }
+    station "somafm-spacestation" name="SomaFM Space Station Soma" region="San Francisco" {
+        stream "https://ice6.somafm.com/spacestation-128-mp3"
+        match "somafm.com/spacestation-" "somafm.com/hls/spacestation/"
+        homepage "https://somafm.com/spacestation/"
+        genre "Electronic"
+        now "somafm" id="spacestation"
+    }
+    station "somafm-folkfwd" name="SomaFM Folk Forward" region="San Francisco" {
+        stream "https://ice6.somafm.com/folkfwd-128-mp3"
+        match "somafm.com/folkfwd-" "somafm.com/hls/folkfwd/"
+        homepage "https://somafm.com/folkfwd/"
+        genre "Folk"
+        now "somafm" id="folkfwd"
+    }
+    station "somafm-bootliquor" name="SomaFM Boot Liquor" region="San Francisco" {
+        stream "https://ice6.somafm.com/bootliquor-128-mp3"
+        match "somafm.com/bootliquor-" "somafm.com/hls/bootliquor/"
+        homepage "https://somafm.com/bootliquor/"
+        genre "Country"
+        now "somafm" id="bootliquor"
+    }
+    station "somafm-sonicuniverse" name="SomaFM Sonic Universe" region="San Francisco" {
+        stream "https://ice6.somafm.com/sonicuniverse-128-mp3"
+        match "somafm.com/sonicuniverse-" "somafm.com/hls/sonicuniverse/"
+        homepage "https://somafm.com/sonicuniverse/"
+        genre "Jazz"
+        now "somafm" id="sonicuniverse"
+    }
+}

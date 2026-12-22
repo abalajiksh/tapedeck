@@ -132,6 +132,7 @@ pub struct PictureChoices {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct PictureChoose {
     /// A candidate's `source`, or `link` for a URL of your own.
+    #[schema(pattern = "^(link|deezer|plex|jellyfin|emby|navidrome)$")]
     pub source: String,
     /// A candidate's `source_ref`. Required for a library source.
     #[serde(default)]
@@ -824,7 +825,7 @@ async fn preview_picture(
         return not_found("That server is not connected");
     };
     if library_key(&source.kind, &q.key) != Some(false) {
-        return bad(StatusCode::BAD_REQUEST, "That is not a picture that server holds");
+        return not_found("That is not a picture that server holds");
     }
     match fetch_library_image(&source, &q.key, max_px(&kind, true)).await {
         Ok((bytes, ct)) => image_response(bytes, ct, "private, max-age=3600"),

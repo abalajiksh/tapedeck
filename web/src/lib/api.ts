@@ -1,14 +1,15 @@
 /** Tapedeck API client — cookie-based session auth for browser, Token header for external clients. */
 
+import type { MediumFilter } from '#lib/medium.js';
 import { ApiError } from './errors.js';
 export { ApiError } from './errors.js';
 
 const BASE = '';
 
-/** A track or album marked "not for me" (#171). */
+/** A track, album or artist marked "not for me" (#171, #184). */
 export interface NotForMe {
 	id: number;
-	kind: 'recording' | 'release';
+	kind: 'recording' | 'release' | 'artist';
 	name: string;
 	artist_name: string;
 	marked_at: number;
@@ -25,6 +26,10 @@ export interface Scrobble {
 	/** Who the album is filed under — what opens it. Null means `artist`. */
 	album_filed_under?: string | null;
 	album: string | null;
+	/** What it was heard on; `live` is a concert. */
+	medium?: string;
+	/** The concert it was heard at. */
+	concert?: { id: number; title: string | null; venue: string | null; city: string | null };
 	/** Who this was heard with, or null for not marked. Null means nobody
 	 *  recorded it — never that they were definitely alone. */
 	company: string | null;
@@ -53,6 +58,15 @@ export interface Scrobble {
 	delivery_sample_rate: number | null;
 	delivery_bit_depth: number | null;
 	quality_score: number | null;
+	/** The format a rule or profile said, for a listen nothing reported one for. */
+	declared_format?: DeclaredFormat | null;
+	declared_by?: string | null;
+	/** What your own scoring script said. `custom_version` is null until one has
+	 *  been over the listen, and ends in `!` where it failed on it. */
+	custom_score?: number | null;
+	custom_badge?: string | null;
+	custom_reason?: string | null;
+	custom_version?: string | null;
 	chain_id: number | null;
 	/** Which setup of that chain was fitted, when one was named. */
 	chain_variant_id: number | null;
@@ -118,6 +132,58 @@ export interface RadioPreset {
 	stream_url: string | null;
 	homepage: string | null;
 	logo: string | null;
+	rules: StationRules;
+	/** The welle-cli receiver its text is read from. DAB only. */
+	receiver_url: string | null;
+}
+
+/** One station's own rules. The whole object is sent at once. */
+export interface StationRules {
+	/** Regular expressions, in any case: lines that are never music. */
+	ignore: string[];
+	/** Seconds free text has to stand before it counts; null for the default. */
+	dwell_secs: number | null;
+	/** null: the Forward tagged tracks only rule decides. */
+	tagged_only: boolean | null;
+	/** Never forwarded. */
+	local_only: boolean;
+}
+
+/** How a broadcast reached the listener, as far as the receiver says. */
+export interface RadioBroadcast {
+	delivery: string | null;
+	frequency_mhz: number | null;
+	channel: string | null;
+	ensemble: string | null;
+	service_id: string | null;
+	codec: string | null;
+	bitrate: number | null;
+	sample_rate: number | null;
+	snr: number | null;
+	receiver: string | null;
+}
+
+/** A station from the Radio Browser directory. */
+export interface FoundStation {
+	name: string;
+	stream_url: string;
+	homepage: string | null;
+	logo: string | null;
+	country: string | null;
+	region: string | null;
+	language: string | null;
+	tags: string[];
+	codec: string | null;
+	bitrate: number | null;
+	hls: boolean;
+	/** Its own track list is known, so songs are named whatever the stream says. */
+	named: boolean;
+}
+
+export interface ReceiverServices {
+	receiver_url: string;
+	ensemble: string | null;
+	services: { sid: string; name: string; text: string | null }[];
 }
 
 export interface ImportedStations {
@@ -147,6 +213,7 @@ export interface TunerStatus {
 	now: { artist: string; title: string; since: number; tagged: boolean } | null;
 	line: string | null;
 	source: string | null;
+	broadcast: RadioBroadcast | null;
 	retry_at: number | null;
 	/** 0–5: connection health, not RF signal. */
 	signal: number;
@@ -200,9 +267,12 @@ export interface RadioSession {
 	started_at: number;
 	ended_at: number | null;
 	end_reason: string | null;
+	broadcast: RadioBroadcast | null;
 }
 
 export interface RadioSettings {
+	/** Lines that are never music, on any station: regular expressions. */
+	ignore: string[];
 	skip_breaks: boolean;
 	tagged_only: boolean;
 	review: boolean;
@@ -311,11 +381,106 @@ export interface ArtworkLookups {
 	off_by_environment: boolean;
 }
 
+export type ConcertPlan = 'going' | 'interested' | 'missed';
+export type ActRole = 'headliner' | 'support' | 'act';
+export interface Ticket {
+	price_cents?: number | null;
+	fees_cents?: number | null;
+	currency?: string | null;
+	vendor?: string | null;
+	order_ref?: string | null;
+	seat?: string | null;
+	admit?: number | null;
+	bought_on?: string | null;
+}
+export interface ConcertRow {
+	id: number;
+	kind: 'show' | 'festival';
+	title: string | null;
+	/** The day at the venue, YYYY-MM-DD. */
+	date: string;
+	doors: string | null;
+	tz: string;
+	starts_at: number;
+	venue: string | null;
+	city: string | null;
+	country: string | null;
+	setlistfm_url: string | null;
+	mbid_event: string | null;
+	plan: ConcertPlan;
+	notes: string | null;
+}
+export interface ConcertSummary extends ConcertRow {
+	acts: { name: string; role: ActRole }[];
+	songs: number;
+	listens: number;
+	seat: string | null;
+	admit: number | null;
+	has_ticket: boolean;
+}
+export interface ConcertList {
+	concerts: ConcertSummary[];
+	stats: { seen: number; listens: number; artists: number; venues: number; cities: number };
+	setlistfm: boolean;
+}
+export interface SetlistSong {
+	id: number;
+	title: string;
+	cover_of: string | null;
+	encore: boolean;
+	tape: boolean;
+	in_library: boolean;
+	album: string | null;
+	duration: number | null;
+	at: number;
+	listen_id: number | null;
+}
+export interface ConcertDetail extends ConcertRow {
+	acts: { name: string; role: ActRole; starts: string | null; songs: SetlistSong[] }[];
+	ticket: Ticket | null;
+	ticket_type: string | null;
+	around: { weeks: number[]; show: number };
+	past: boolean;
+}
+export interface ConcertSave {
+	kind: 'show' | 'festival';
+	title?: string;
+	date: string;
+	doors?: string;
+	tz?: string;
+	venue?: string;
+	city?: string;
+	country?: string;
+	setlistfm_url?: string;
+	mbid_event?: string;
+	plan: ConcertPlan;
+	notes?: string;
+	ticket?: Ticket;
+	acts: {
+		name: string;
+		role?: ActRole;
+		starts?: string;
+		songs: { id?: number; title: string; cover_of?: string; encore: boolean; tape: boolean }[];
+	}[];
+}
+export interface FoundSetlist {
+	artist: string;
+	date: string | null;
+	title: string | null;
+	venue: string | null;
+	city: string | null;
+	country: string | null;
+	setlistfm_url: string | null;
+	songs: { title: string; cover_of: string | null; encore: boolean; tape: boolean; in_library: boolean }[];
+}
+
 /** The source and free-text filters History adds (#155). */
 export interface HistorySourceFilter {
 	music_service?: string;
 	media_player?: string;
 	submission_client?: string;
+	medium?: string;
+	without_medium?: string;
 	/** Anywhere in the title, release or anyone credited. */
 	q?: string;
 }
@@ -346,14 +511,47 @@ export interface AliasSuggestion {
 	because: string;
 }
 
-export interface ChainRule {
+/** A rule (#155): listens from a player, through a service, or both. */
+export interface ListenRule {
 	id: number;
-	field: 'media_player' | 'music_service';
-	value: string;
-	chain_id: number;
-	chain_name: string;
+	/** Empty: any. */
+	media_player: string;
+	music_service: string;
+	chain_id: number | null;
+	chain_name: string | null;
+	preset: string | null;
 	created_at: number;
 }
+/** A format somebody said, as opposed to one a player reported. */
+export interface DeclaredFormat {
+	codec: string;
+	bitrate?: number;
+	sample_rate?: number;
+	bit_depth?: number;
+}
+export interface FormatPreset extends DeclaredFormat {
+	id: string;
+	name: string;
+	own: boolean;
+	is_lossless: boolean;
+}
+export interface ListeningProfile {
+	id: number;
+	name: string;
+	preset: string;
+	/** When it was switched on; null when it is off. */
+	active_since: number | null;
+}
+/** Which listens Statistics counts (#155). Empty: all of them. */
+export interface SourceScope extends MediumFilter { music_service?: string; media_player?: string }
+const scoped = (q: Record<string, string>, src: SourceScope = {}): string => {
+	const p = new URLSearchParams(q);
+	if (src.music_service) p.set('music_service', src.music_service);
+	if (src.media_player) p.set('media_player', src.media_player);
+	if (src.medium) p.set('medium', src.medium);
+	if (src.without_medium) p.set('without_medium', src.without_medium);
+	return p.toString();
+};
 export interface FacetValue { value: string; listens: number }
 export interface HistoryFacets {
 	music_service: FacetValue[];
@@ -880,6 +1078,44 @@ export interface ReportGraphs {
 	throne: { start: string; label: string; artist?: string; plays: number; listens: number }[];
 }
 
+/** What an Apple Music or Google Takeout export holds. */
+export interface ExportPreview {
+	/** `other`: a format that is imported whole. */
+	format: 'apple_music' | 'google_takeout' | 'other';
+	groups: ExportGroup[];
+	left_out: { why: string; count: number }[];
+	notes: string[];
+}
+export interface ExportGroup {
+	id: string;
+	label: string;
+	included: boolean;
+	plays: number;
+	skips: number;
+	already_held: number;
+	no_artist: number;
+	first?: number;
+	last?: number;
+}
+/** An imported song whose export never said who made it. */
+export interface UnnamedSong {
+	id: number;
+	source: string;
+	title: string;
+	album?: string;
+	duration_secs?: number;
+	plays: number;
+	skips: number;
+	first: number;
+	last: number;
+	candidates: MatchReview['candidates'];
+	asked: boolean;
+}
+export interface SongNamed {
+	artist?: string;
+	added: number;
+	already_held: number;
+}
 export interface ImportJob {
 	job_id: string; source: string; state: 'running' | 'done' | 'error';
 	fetched: number; imported: number; total: number | null; status: string; date: number;
@@ -1031,6 +1267,13 @@ export interface PublishSwitch {
 	fields: string[];
 	known_fields: string[];
 	path: string;
+}
+
+export interface FeedSettings {
+	streams: { name: string; published: boolean; entries: number }[];
+	public_url: string;
+	private_since: number | null;
+	include_private: boolean;
 }
 
 /** An artist seen across the decks you've patched into. */
@@ -1797,6 +2040,10 @@ export interface UserSource {
 	devices_block: string[];
 	/** Plex: concerts with named chapters (a listen per song) and music videos count. */
 	music_videos: boolean;
+	/** Lyrion / Music Assistant player ids, or MPD partitions. */
+	players?: string[];
+	/** A watched player's state right now; null for the other kinds. */
+	live?: { state: 'playing' | 'idle' | 'unreachable' | 'connecting'; transport: 'events' | 'polling' } | null;
 	last_polled_at: number | null;
 	last_error: string | null;
 	updated_at: number;
@@ -1807,7 +2054,7 @@ export interface UserSource {
 
 /** Partial update. Omitting `token` keeps the stored one. */
 export type UserSourceUpdate = Partial<
-	Omit<UserSource, 'id' | 'kind' | 'has_token' | 'remote_account' | 'last_polled_at' | 'last_error' | 'updated_at' | 'plugin'>
+	Omit<UserSource, 'id' | 'kind' | 'has_token' | 'remote_account' | 'last_polled_at' | 'last_error' | 'updated_at' | 'plugin' | 'live'>
 > & {
 	kind?: string; token?: string; username?: string; password?: string; api_key?: string;
 	/** Plex only. Which account on the server to scrobble. Omit for "whoever
@@ -1818,7 +2065,7 @@ export type UserSourceUpdate = Partial<
 
 // ── Instance configuration, tapedeck.kdl (#142) ──
 
-export type ConfigOrigin = 'file' | 'toml' | 'dotenv' | 'environment' | 'default';
+export type ConfigOrigin = 'file' | 'toml' | 'dotenv' | 'environment' | 'database' | 'default';
 export type ConfigKind = 'text' | 'int' | 'bool' | 'list' | 'path' | 'url' | 'secret' | 'secret_url';
 export type ConfigValue = string | number | boolean | string[];
 
@@ -1880,6 +2127,8 @@ export interface ArtistMapNode {
 	shared?: string[];
 	/** Neighbourhood view only: 0 the centre, 1 or 2 hops out. */
 	hop?: number;
+	/** Your own artists only, when they have a portrait. */
+	image_url?: string;
 }
 
 export interface ArtistMapData {
@@ -2210,7 +2459,18 @@ export interface SourceTestResult {
 	 *  Jellyfin needs this more than Plex: a dashboard API key belongs to no
 	 *  user, so the server cannot name an account on its own. */
 	accounts?: PlexAccount[];
+	/** The players, partitions or renderer at the address. */
+	players?: SourcePlayer[];
 	error?: string;
+}
+
+export interface SourcePlayer { id: string; name: string; model?: string | null }
+
+/** A UPnP/DLNA renderer that answered a search. */
+export interface FoundRenderer {
+	url: string; udn: string; name: string;
+	manufacturer?: string | null; model?: string | null;
+	added: boolean;
 }
 
 export interface HealthStatus {
@@ -2232,6 +2492,8 @@ export interface User {
 	role: string;
 	created_at: number;
 	disabled: boolean;
+	/** May use a scoring script, where that is left to an admin. */
+	scripting_allowed: boolean;
 }
 
 export interface UserInfo {
@@ -2357,6 +2619,8 @@ export interface AlbumView {
 	 *  derived from the listens rather than sitting in front of it. */
 	cover_override: boolean;
 	loved: boolean;
+	/** From your own scoring script. */
+	custom?: CustomScore | null;
 	bio: BioBlock;
 	stats: StatCard[];
 	tracks: TrackAggregate[];
@@ -2478,6 +2742,154 @@ export interface ArtistDossier {
 	capped: boolean;
 }
 
+/** What a member's own scoring script said of an album or an artist. */
+export interface CustomScore {
+	score: number | null;
+	badge: string | null;
+	reason: string | null;
+}
+export interface ScoringScript {
+	allowed: boolean;
+	api_version: number;
+	/** The standard score, written out: something to start from. */
+	starter: string;
+	script: {
+		source: string;
+		version: string;
+		status: 'active' | 'paused';
+		drifting: boolean;
+		scores: string[];
+		up_to_date: boolean;
+		failures: number;
+		last_error: string | null;
+		updated_at: number;
+	} | null;
+}
+export interface ScriptSample {
+	listen_id: number;
+	at: number;
+	title: string;
+	artist: string;
+	standard: number | null;
+	score: number | null;
+	badge: string | null;
+	reason: string | null;
+}
+export interface ScriptPreview {
+	id: string;
+	state: 'queued' | 'running' | 'ready' | 'failed' | 'broken';
+	total: number;
+	done: number;
+	result: {
+		listens: number;
+		sessions: number;
+		albums: number;
+		artists: number;
+		scores: string[];
+		/** Listens in each ten points, 0–9 to 90–100. */
+		standard: number[];
+		custom: number[];
+		standard_unscored: number;
+		custom_unscored: number;
+		movers: ScriptSample[];
+		sample: ScriptSample[];
+		drifting: boolean;
+		prepare_ms: number;
+		took_ms: number;
+		memory: number;
+		failed: number;
+		failures: { kind: string; item: string; error: string; line: number | null }[];
+	} | null;
+}
+export interface RadarSettings {
+	enabled: boolean;
+	top: number;
+	/** 0 is all time. */
+	top_days: number;
+	min_plays: number;
+	loved: boolean;
+	shelf: boolean;
+	albums: boolean;
+	eps: boolean;
+	singles: boolean;
+	live: boolean;
+	compilations: boolean;
+	remixes: boolean;
+	days: number;
+	concerts: boolean;
+	places: { name: string; latitude: number | null; longitude: number | null; km: number | null }[];
+}
+type RadarState = 'open' | 'snoozed' | 'dismissed';
+export interface RadarRelease {
+	mbid: string;
+	title: string;
+	artist: string;
+	because: string[];
+	kind: string;
+	secondary: string[];
+	/** A year, a month or a day. */
+	date: string;
+	upcoming: boolean;
+	in_crate: boolean;
+	state: RadarState;
+	until: string | null;
+	found_at: number;
+}
+export interface RadarConcert {
+	mbid: string;
+	name: string;
+	festival: boolean;
+	because: string[];
+	acts: string[];
+	date: string;
+	end: string | null;
+	time: string | null;
+	venue: string | null;
+	area: string | null;
+	cancelled: boolean;
+	concert_id: number | null;
+	state: RadarState;
+	until: string | null;
+	found_at: number;
+}
+export interface Radar {
+	settings: RadarSettings;
+	lookups: 'ok' | 'no_contact' | 'replica';
+	artists: number;
+	checked: number;
+	releases: RadarRelease[];
+	concerts: RadarConcert[];
+	/** Concerts in none of your places. */
+	elsewhere: number;
+}
+export interface RadarArtist {
+	mbid: string;
+	name: string;
+	why: 'followed' | 'loved' | 'played' | 'shelf' | 'muted';
+	checked_at: number | null;
+}
+export type RackSort = 'plays' | 'hours' | 'az' | 'first_heard';
+export type RackFamilyKey = 'french' | 'pop' | 'tamil' | 'rock' | 'other';
+export interface RackArtist {
+	name: string;
+	plays: number;
+	seconds: number;
+	/** By plays, over the whole history. */
+	rank: number;
+	family: RackFamilyKey;
+	first_heard: number;
+}
+export interface RackPage {
+	total: number;
+	artists: number;
+	offset: number;
+	items: RackArtist[];
+	/** Where the artist asked for is, from 0. */
+	found: number | null;
+	families: { family: RackFamilyKey; artists: number }[];
+	min_plays: number;
+	max_plays: number;
+}
 export interface ArtistView {
 	id: number;
 	name: string;
@@ -2497,12 +2909,16 @@ export interface ArtistView {
 	 *  `id` which is this user's entity. Addresses the portrait proxy and the
 	 *  picture picker. */
 	artist_row_id: number | null;
+	/** Concerts of theirs you were at, latest first. */
+	seen_live: { id: number; date: string; title: string | null; venue: string | null; city: string | null }[];
 	rank: number;
 	artist_total: number;
 	plays: number;
 	album_count: number;
 	track_count: number;
 	loved: boolean;
+	/** From your own scoring script. */
+	custom?: CustomScore | null;
 	bio: BioBlock;
 	stats: StatCard[];
 	albums: AlbumAggregate[];
@@ -2699,6 +3115,10 @@ export interface Session {
 	track_count: number;
 	total_duration: number;
 	avg_quality_score: number | null;
+	/** From your own scoring script, when it scores sittings. */
+	custom_score?: number | null;
+	custom_badge?: string | null;
+	custom_reason?: string | null;
 	listening_context: string | null;
 	chain_id: number | null;
 	chain_name: string | null;
@@ -3465,6 +3885,9 @@ class TapedeckAPI {
 			throw ApiError.unreachable(e);
 		}
 		if (!res.ok) throw await ApiError.from(res);
+		// Done, with nothing to say: parsing that body as JSON would throw, and
+		// a removal that worked would read as one that failed.
+		if (res.status === 204) return undefined as T;
 		return res.json();
 	}
 
@@ -3581,6 +4004,10 @@ class TapedeckAPI {
 		return this.post('/api/v1/sources/test', body);
 	}
 
+	async discoverRenderers(): Promise<{ renderers: FoundRenderer[] }> {
+		return this.post('/api/v1/sources/discover', {});
+	}
+
 	// ── Scrobbles ──
 	async getScrobbles(params?: {
 		limit?: number; offset?: number; artist?: string;
@@ -3590,7 +4017,7 @@ class TapedeckAPI {
 		social?: boolean;
 	} & HistorySourceFilter): Promise<{ scrobbles: Scrobble[]; count: number; total: number }> {
 		const query = new URLSearchParams();
-		for (const k of ['music_service', 'media_player', 'submission_client', 'q'] as const) {
+		for (const k of ['music_service', 'media_player', 'medium', 'without_medium', 'submission_client', 'q'] as const) {
 			const v = params?.[k]?.trim();
 			if (v) query.set(k, v);
 		}
@@ -3615,26 +4042,27 @@ class TapedeckAPI {
 	/** `metric` decides how the three top lists are *ranked*, not only what
 	 *  number is displayed — they are cut to 50 rows server-side, so sorting in
 	 *  the browser would only reorder the top 50 by plays. */
-	async getRangedStats(range: StatsRange = 'all', metric: 'plays' | 'hours' = 'plays'): Promise<RangedStats> {
-		return this.get(`/api/v1/stats?range=${range}&metric=${metric}`);
+	async getRangedStats(range: StatsRange = 'all', metric: 'plays' | 'hours' = 'plays', src?: SourceScope): Promise<RangedStats> {
+		return this.get(`/api/v1/stats?${scoped({ range, metric }, src)}`);
 	}
 	/** The range against the equal period before it, track lengths, rising and falling artists (#173). */
-	async getStatsCompare(range: StatsRange): Promise<StatsCompare> {
-		return this.get(`/api/v1/stats/compare?range=${range}`);
+	async getStatsCompare(range: StatsRange, src?: SourceScope): Promise<StatsCompare> {
+		return this.get(`/api/v1/stats/compare?${scoped({ range }, src)}`);
 	}
 	/** Genres with their artist counts (#173). `pct` is of tag mentions, not listens. */
-	async getStatsGenres(range: StatsRange): Promise<{ genres: GenreDetail[] }> {
-		return this.get(`/api/v1/stats/genres?range=${range}`);
+	async getStatsGenres(range: StatsRange, src?: SourceScope): Promise<{ genres: GenreDetail[] }> {
+		return this.get(`/api/v1/stats/genres?${scoped({ range }, src)}`);
 	}
-	async getStatsGenreArtists(range: StatsRange, genre: string): Promise<{ artists: { name: string; plays: number }[] }> {
-		return this.get(`/api/v1/stats/genre-artists?${new URLSearchParams({ range, genre })}`);
+	async getStatsGenreArtists(range: StatsRange, genre: string, src?: SourceScope): Promise<{ artists: { name: string; plays: number }[] }> {
+		return this.get(`/api/v1/stats/genre-artists?${scoped({ range, genre }, src)}`);
 	}
 	/** The tracks behind one top artist, or one album, in the range (#173). */
 	async getStatsTracks(
 		range: StatsRange,
-		of: { artist: string } | { album: string; album_artist: string }
+		of: { artist: string } | { album: string; album_artist: string },
+		src?: SourceScope
 	): Promise<{ tracks: StatsPeriodTrack[] }> {
-		return this.get(`/api/v1/stats/songs?${new URLSearchParams({ range, ...of })}`);
+		return this.get(`/api/v1/stats/songs?${scoped({ range, ...of }, src)}`);
 	}
 
 	/** Same tracks, two chains (#166). A side is `chain:<id>` or `gear:<id>`. */
@@ -3706,14 +4134,14 @@ class TapedeckAPI {
 		return res.blob();
 	}
 
-	async getPersonality(range: StatsRange = 'all'): Promise<Personality> {
-		return this.get(`/api/v1/personality?range=${range}`);
+	async getPersonality(range: StatsRange = 'all', src?: SourceScope): Promise<Personality> {
+		return this.get(`/api/v1/personality?${scoped({ range }, src)}`);
 	}
 
 	/** The eight Statistics graphs for one range. A whole-history fold on the
 	 *  server, so it is fetched apart from the stats and may arrive later. */
-	async getStatsGraphs(range: StatsRange = 'all'): Promise<StatsGraphs> {
-		return this.get(`/api/v1/stats/graphs?range=${range}`);
+	async getStatsGraphs(range: StatsRange = 'all', src?: SourceScope): Promise<StatsGraphs> {
+		return this.get(`/api/v1/stats/graphs?${scoped({ range }, src)}`);
 	}
 
 	/** The graphs for one report period, by the period's `key`. */
@@ -4289,6 +4717,22 @@ class TapedeckAPI {
 		return this.get('/api/v1/profile/public-now-playing');
 	}
 
+	async getFeeds(): Promise<FeedSettings> {
+		return this.get('/api/v1/profile/feeds');
+	}
+
+	async setFeeds(body: { streams: string[]; include_private: boolean }): Promise<FeedSettings> {
+		return this.request('PUT', '/api/v1/profile/feeds', body);
+	}
+
+	async makePrivateFeed(): Promise<{ url: string }> {
+		return this.request('POST', '/api/v1/profile/feeds/private');
+	}
+
+	async removePrivateFeed(): Promise<void> {
+		return this.request('DELETE', '/api/v1/profile/feeds/private');
+	}
+
 	async setPublicNowPlaying(body: {
 		enabled: boolean;
 		fields: string[];
@@ -4310,16 +4754,37 @@ class TapedeckAPI {
 	async importLastfm(username: string): Promise<{ job_id: string }> {
 		return this.post('/api/v1/import/lastfm', { username });
 	}
-	/** `timezone` is only consulted for a Rockbox log whose header says #TZ/UNKNOWN. */
-	async importFile(file: File, timezone?: string): Promise<{ job_id: string }> {
+	/** `timezone` is for a Rockbox log whose header says #TZ/UNKNOWN, and a
+	 *  Takeout page whose times name a zone nobody knows. `include`: the groups
+	 *  of an Apple or Takeout export, from `previewImport`. */
+	async importFile(files: File[], timezone?: string, include?: string[]): Promise<{ job_id: string }> {
+		return this.upload('/api/v1/import/file', files, timezone, include);
+	}
+	/** What an export holds. Stores nothing. */
+	async previewImport(files: File[], timezone?: string): Promise<ExportPreview> {
+		return this.upload('/api/v1/import/file/preview', files, timezone);
+	}
+	private async upload<T>(path: string, files: File[], timezone?: string, include?: string[]): Promise<T> {
 		const form = new FormData();
 		if (timezone) form.append('timezone', timezone);
-		form.append('file', file);
-		const res = await fetch(`${BASE}/api/v1/import/file`, {
+		if (include) form.append('include', include.join(','));
+		for (const f of files) form.append('file', f);
+		const res = await fetch(`${BASE}${path}`, {
 			method: 'POST', credentials: 'same-origin', body: form
 		});
 		if (!res.ok) throw await ApiError.from(res);
 		return res.json();
+	}
+	/** Imported songs waiting for an artist. */
+	async unnamedSongs(): Promise<{ songs: UnnamedSong[] }> { return this.get('/api/v1/import/unnamed'); }
+	async nameUnnamedSong(id: number, artist: string): Promise<SongNamed> {
+		return this.post(`/api/v1/import/unnamed/${id}/name`, { artist });
+	}
+	async lookUpUnnamedSong(id: number): Promise<SongNamed> {
+		return this.post(`/api/v1/import/unnamed/${id}/lookup`, {});
+	}
+	async dismissUnnamedSong(id: number): Promise<void> {
+		await this.request('DELETE', `/api/v1/import/unnamed/${id}`);
 	}
 	/** Jobs still running for this user — lets the page pick a live import back
 	 *  up after you navigate away and return. */
@@ -4349,6 +4814,8 @@ class TapedeckAPI {
 			name?: string;
 			homepage?: string | null;
 			logo?: string | null;
+			rules?: StationRules;
+			receiver_url?: string | null;
 		}
 	): Promise<RadioPreset> {
 		return this.patch(`/api/v1/radio/presets/${id}`, body);
@@ -4360,6 +4827,22 @@ class TapedeckAPI {
 		logo?: string | null;
 	}): Promise<RadioPreset> {
 		return this.post('/api/v1/radio/web-stations', body);
+	}
+	/** Asks the Radio Browser directory. At least one of the three. */
+	async searchRadioDirectory(q: { q?: string; country?: string; tag?: string; offset?: number }): Promise<{ stations: FoundStation[]; more: boolean }> {
+		const p = new URLSearchParams();
+		for (const [k, v] of Object.entries(q)) if (v) p.set(k, String(v));
+		return this.get(`/api/v1/radio/directory?${p}`);
+	}
+	async getRadioCountries(): Promise<{ countries: { code: string; name: string; stations: number }[] }> {
+		return this.get('/api/v1/radio/directory/countries');
+	}
+	/** What a welle-cli receiver is receiving. */
+	async askRadioReceiver(url: string): Promise<ReceiverServices> {
+		return this.post('/api/v1/radio/receiver', { url });
+	}
+	async addReceiverStation(body: { url: string; sid: string; dial?: string | null }): Promise<RadioPreset> {
+		return this.post('/api/v1/radio/receiver/stations', body);
 	}
 	/** `text` is an `.m3u`, `.m3u8` or `.pls` file's contents. */
 	async importWebStations(text: string): Promise<ImportedStations> {
@@ -5250,6 +5733,37 @@ class TapedeckAPI {
 		return this.patch(`/api/v1/sessions/${id}`, data);
 	}
 
+	// ── Concerts (#178) ──
+	async concerts(): Promise<ConcertList> {
+		return this.get('/api/v1/concerts');
+	}
+	async concert(id: number): Promise<ConcertDetail> {
+		return this.get(`/api/v1/concerts/${id}`);
+	}
+	async saveConcert(id: number | null, body: ConcertSave, listens: 'keep' | 'delete' = 'keep'): Promise<ConcertDetail> {
+		return id === null
+			? this.post('/api/v1/concerts', body)
+			: this.put(`/api/v1/concerts/${id}?listens=${listens}`, body);
+	}
+	async deleteConcert(id: number, listens: 'keep' | 'delete'): Promise<void> {
+		return this.delNoBody(`/api/v1/concerts/${id}?listens=${listens}`);
+	}
+	async concertListens(id: number, forward: boolean): Promise<{ added: number; already: number; forwarding: number }> {
+		return this.post(`/api/v1/concerts/${id}/listens`, { forward });
+	}
+	async readSetlist(url: string): Promise<FoundSetlist> {
+		return this.post('/api/v1/concerts/setlistfm', { url });
+	}
+	async uploadTicket(id: number, file: File): Promise<ConcertDetail> {
+		return this.upload(`/api/v1/concerts/${id}/ticket`, [file]);
+	}
+	async deleteTicket(id: number): Promise<void> {
+		return this.delNoBody(`/api/v1/concerts/${id}/ticket`);
+	}
+	ticketUrl(id: number): string {
+		return `${BASE}/api/v1/concerts/${id}/ticket`;
+	}
+
 	// ── Charts ──
 	async getChart(
 		kind: ChartKind,
@@ -5257,13 +5771,15 @@ class TapedeckAPI {
 		limit = 100,
 		metric: 'plays' | 'hours' = 'plays',
 		/** From/to (Unix seconds) replace `range`; service and player narrow it (#155). */
-		scope: { from?: number; to?: number; music_service?: string; media_player?: string } = {}
+		scope: { from?: number; to?: number } & SourceScope = {}
 	): Promise<{ kind: ChartKind; range: string; rows: ChartRow[]; split_out: number }> {
 		const q = new URLSearchParams({ kind, range, limit: String(limit), metric });
 		if (scope.from !== undefined) q.set('from', String(scope.from));
 		if (scope.to !== undefined) q.set('to', String(scope.to));
 		if (scope.music_service) q.set('music_service', scope.music_service);
 		if (scope.media_player) q.set('media_player', scope.media_player);
+		if (scope.medium) q.set('medium', scope.medium);
+		if (scope.without_medium) q.set('without_medium', scope.without_medium);
 		return this.get(`/api/v1/charts?${q}`);
 	}
 
@@ -5337,8 +5853,8 @@ class TapedeckAPI {
 		return this.get(`/api/v1/insights/anniversaries${year ? `?year=${year}` : ''}`);
 	}
 
-	async getComposition(range: 'year' | 'all'): Promise<{ months: CompositionMonth[]; capped: boolean; pending: number }> {
-		return this.get(`/api/v1/insights/composition?range=${range}`);
+	async getComposition(range: 'year' | 'all', src?: SourceScope): Promise<{ months: CompositionMonth[]; capped: boolean; pending: number }> {
+		return this.get(`/api/v1/insights/composition?${scoped({ range }, src)}`);
 	}
 
 	/** Correct what kind of listen something is. `value: null` removes your
@@ -5393,6 +5909,51 @@ class TapedeckAPI {
 	/** Similar artists by genre (#160): yours first, then up to four "New to you". */
 	async getSimilarArtists(id: number, limit = 12): Promise<{ status: ArtistMapStatus; similar: SimilarArtist[]; exemplars_available: boolean }> {
 		return this.get(`/api/v1/artists/${id}/similar?limit=${limit}`);
+	}
+	async getScoringScript(): Promise<ScoringScript> {
+		return this.get('/api/v1/scoring/script');
+	}
+	/** Runs in the background and changes nothing: poll `getScoringPreview`. */
+	async previewScoringScript(source: string): Promise<ScriptPreview> {
+		return this.post('/api/v1/scoring/script/preview', { source });
+	}
+	async getScoringPreview(id: string): Promise<ScriptPreview> {
+		return this.get(`/api/v1/scoring/preview/${id}`);
+	}
+	async applyScoringScript(preview_id: string): Promise<ScoringScript> {
+		return this.put('/api/v1/scoring/script', { preview_id });
+	}
+	async deleteScoringScript(): Promise<void> {
+		return this.delNoBody('/api/v1/scoring/script');
+	}
+	async getRadar(away = false): Promise<Radar> {
+		return this.get(`/api/v1/radar${away ? '?show=away' : ''}`);
+	}
+	async saveRadarSettings(s: RadarSettings): Promise<Radar> {
+		return this.put('/api/v1/radar/settings', s);
+	}
+	async getRadarArtists(): Promise<{ artists: RadarArtist[] }> {
+		return this.get('/api/v1/radar/artists');
+	}
+	/** By name, or by MusicBrainz id or link for someone not in the history. */
+	async setRadarArtist(artist: string, mode: 'follow' | 'mute' | 'auto'): Promise<{ artists: RadarArtist[] }> {
+		return this.post('/api/v1/radar/artists', { artist, mode });
+	}
+	async refreshRadarArtist(mbid: string): Promise<void> {
+		return this.post(`/api/v1/radar/artists/${mbid}/refresh`, {});
+	}
+	async setRadarItem(mbid: string, state: RadarState, until?: string): Promise<void> {
+		return this.put(`/api/v1/radar/items/${mbid}`, { state, until });
+	}
+	/** The rack: your artists, a page at a time, in the order asked for. */
+	async getRack(q: { sort?: RackSort; family?: RackFamilyKey | ''; offset?: number; limit?: number; find?: string } = {}): Promise<RackPage> {
+		const p = new URLSearchParams();
+		if (q.sort) p.set('sort', q.sort);
+		if (q.family) p.set('family', q.family);
+		if (q.offset) p.set('offset', String(q.offset));
+		if (q.limit) p.set('limit', String(q.limit));
+		if (q.find) p.set('find', q.find);
+		return this.get(`/api/v1/artists?${p}`);
 	}
 	/** The Artist Map, or with `center` and `hops` one artist's neighbourhood. */
 	async getArtistMap(q: { scope?: 'mine' | 'near' | 'all'; center?: string | null; hops?: 1 | 2; limit?: number } = {}): Promise<ArtistMapData> {
@@ -5480,7 +6041,6 @@ class TapedeckAPI {
 	async deleteBinding(id: number): Promise<void> { return this.delNoBody(`/api/v1/bindings/${id}`); }
 
 	// ── Bulk chain reassignment (History) ──
-	/** Chain rules (#155): a player or service files new listens under a chain. */
 	/** Artist aliases and suggestions (#154). */
 	async artistAliases(
 		artist?: string
@@ -5497,11 +6057,37 @@ class TapedeckAPI {
 	async removeArtistAlias(alias: string): Promise<{ moved: number }> {
 		return this.del(`/api/v1/artist-aliases?${new URLSearchParams({ alias })}`);
 	}
-	async chainRules(): Promise<{ rules: ChainRule[] }> { return this.get('/api/v1/chains/rules'); }
-	async putChainRule(field: 'media_player' | 'music_service', value: string, chain_id: number): Promise<{ id: number }> {
-		return this.post('/api/v1/chains/rules', { field, value, chain_id });
+	/** Rules by player and service (#155): a chain, a format, or both. */
+	async listenRules(): Promise<{ rules: ListenRule[] }> { return this.get('/api/v1/chains/rules'); }
+	async putListenRule(r: {
+		media_player: string;
+		music_service: string;
+		chain_id: number | null;
+		preset: string | null;
+	}): Promise<{ id: number }> {
+		return this.post('/api/v1/chains/rules', r);
 	}
-	async deleteChainRule(id: number): Promise<void> { await this.del(`/api/v1/chains/rules/${id}`); }
+	async deleteListenRule(id: number): Promise<void> { await this.del(`/api/v1/chains/rules/${id}`); }
+	/** Declare a rule's format for the listens already here, or take it back. */
+	async ruleFormats(id: number, action: 'apply' | 'clear', dry_run = false): Promise<{ listens: number }> {
+		return this.post(`/api/v1/chains/rules/${id}/formats`, { action, dry_run });
+	}
+	async formatPresets(): Promise<{ presets: FormatPreset[] }> { return this.get('/api/v1/formats/presets'); }
+	async addFormatPreset(p: DeclaredFormat & { name?: string }): Promise<{ id: string }> {
+		return this.post('/api/v1/formats/presets', p);
+	}
+	async deleteFormatPreset(id: string): Promise<void> {
+		await this.del(`/api/v1/formats/presets/${encodeURIComponent(id)}`);
+	}
+	async listeningProfiles(): Promise<{ profiles: ListeningProfile[] }> { return this.get('/api/v1/now-playing/profile'); }
+	async addListeningProfile(name: string, preset: string): Promise<{ id: number }> {
+		return this.post('/api/v1/formats/profiles', { name, preset });
+	}
+	async deleteListeningProfile(id: number): Promise<void> { await this.del(`/api/v1/formats/profiles/${id}`); }
+	/** Null switches the current one off. */
+	async switchListeningProfile(profile_id: number | null): Promise<void> {
+		await this.post('/api/v1/now-playing/profile', { profile_id });
+	}
 	/** The services, players and clients your listens came through (#155). */
 	async historyFacets(): Promise<HistoryFacets> {
 		return this.get('/api/v1/scrobbles/facets');
@@ -5587,11 +6173,11 @@ class TapedeckAPI {
 	async setLove(target: NoteTarget, loved: boolean): Promise<{ entity: Entity; loved: boolean }> {
 		return this.post('/api/v1/loves', { ...target, loved });
 	}
-	/** Tracks and albums marked "not for me" (#171), newest first. */
+	/** Tracks, albums and artists marked "not for me", newest first. */
 	async getNotForMe(): Promise<{ items: NotForMe[] }> {
 		return this.get('/api/v1/not-for-me');
 	}
-	/** Mark a track or album "not for me", or take it back. Marking takes back a love. */
+	/** Mark a track, album or artist "not for me", or take it back. Marking takes back a love. */
 	async setNotForMe(
 		target: NoteTarget,
 		notForMe: boolean
@@ -5613,7 +6199,7 @@ class TapedeckAPI {
 	async createUser(username: string, display_name?: string, password?: string): Promise<{ user_id: number; username: string; token: string; message: string }> {
 		return this.post('/admin/users', { username, display_name, password });
 	}
-	async updateUser(id: number, changes: { role?: string; password?: string; disabled?: boolean }): Promise<{ status: string }> {
+	async updateUser(id: number, changes: { role?: string; password?: string; disabled?: boolean; scripting_allowed?: boolean }): Promise<{ status: string }> {
 		return this.patch(`/admin/users/${id}`, changes);
 	}
 	async deleteUser(id: number): Promise<void> {

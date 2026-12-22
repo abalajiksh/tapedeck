@@ -85,6 +85,13 @@ pub trait PlaylistTarget: Send + Sync {
     /// caller decides which (if any) is really it.
     async fn search_tracks(&self, want: &PlaylistTrack) -> Result<Vec<Candidate>, String>;
 
+    /// The tracks behind ids the history already holds. An id the server no
+    /// longer knows is left out rather than an error. Defaulted to "none", for
+    /// a target whose ids no listen carries.
+    async fn tracks_by_id(&self, _ids: &[String]) -> Result<Vec<Candidate>, String> {
+        Ok(Vec::new())
+    }
+
     /// Create the playlist and return the server's id for it.
     async fn create_playlist(&self, name: &str, ids: &[String]) -> Result<String, String>;
 
@@ -298,21 +305,74 @@ pub fn pick(want: &PlaylistTrack, candidates: &[Candidate]) -> Option<String> {
         .map(|(_, _, c)| c.id.clone())
 }
 
-/// The search string sent to the far end.
+/// Is this still the track a listen's own item id pointed at?
 ///
-/// Artist *and* title, because every one of these engines ranks across fields
-/// and a bare title on a large library buries the right hit under covers. The
-/// qualifier is dropped: a server holding the plain "Xtal" will not match a
-/// query carrying "(Remastered 2008)", while a server holding the remaster
-/// still matches the stem.
-pub fn search_query(want: &PlaylistTrack) -> String {
-    // The **primary** artist, for the same reason the qualifier is dropped from
-    // the title: a library filed under "Low Roar" will not answer a query
-    // carrying "Low Roar feat. Jófríður Ákadóttir", and the extra words are the
-    // half least likely to be spelled the same at both ends. `score` still sees
-    // the full credit and prefers an exact match on it.
-    let artist = crate::db::split_featured(&want.artist).unwrap_or_else(|| want.artist.clone());
-    format!("{} {}", stem(&want.title), artist).trim().to_string()
+/// Title only. The id came from this server, so the artist has nothing to add,
+/// and Tapedeck may have re-credited the listen since ("Various Artists" to
+/// whoever is singing). What it guards against is a rebuilt library handing an
+/// old id to a different song.
+pub fn same_title(a: &str, b: &str) -> bool {
+    let norm = crate::db::normalise_artist;
+    !norm(a).is_empty() && (norm(a) == norm(b) || norm(&stem(a)) == norm(&stem(b)))
+}
+
+/// What to search the far end for, best first.
+///
+/// **Plex, Jellyfin and Emby match a query against the title.** Until v0.141.0
+/// they were sent "title artist", which no title contains, so nothing was ever
+/// found (#202): 1 of 120 tracks across the three lab servers, against 120 of
+/// 120 for the title alone. Subsonic searches every field, and there the artist
+/// keeps the right hit from being buried under covers.
+///
+/// The qualifier is dropped first: a server holding the plain "Xtal" will not
+/// match "Xtal (Remastered 2008)", while one holding the remaster still matches
+/// the stem. The title as given is the second try.
+pub fn search_queries(want: &PlaylistTrack, every_field: bool) -> Vec<String> {
+    let short = stem(&want.title);
+    let mut queries = Vec::new();
+    if every_field {
+        // The primary artist: a library filed under "Low Roar" will not answer
+        // "Low Roar feat. Jófríður Ákadóttir". `score` still sees the credit.
+        let artist = crate::db::split_featured(&want.artist).unwrap_or_else(|| want.artist.clone());
+        queries.push(format!("{short} {artist}"));
+    }
+    queries.push(short);
+    queries.push(want.title.clone());
+    let mut seen: Vec<String> = Vec::new();
+    for q in queries {
+        let q = q.trim().to_string();
+        if !q.is_empty() && !seen.contains(&q) {
+            seen.push(q);
+        }
+    }
+    seen
+}
+
+/// Run a target's own search over [`search_queries`] until something offered is
+/// the track. Everything offered on the way is returned, so a miss can still say
+/// what the server had.
+async fn search_until_found<F, Fut, E>(
+    want: &PlaylistTrack,
+    every_field: bool,
+    search: F,
+) -> Result<Vec<Candidate>, String>
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<Candidate>, E>>,
+    E: std::fmt::Display,
+{
+    let mut offered: Vec<Candidate> = Vec::new();
+    for query in search_queries(want, every_field) {
+        for c in search(query).await.map_err(|e| e.to_string())? {
+            if !offered.iter().any(|o| o.id == c.id) {
+                offered.push(c);
+            }
+        }
+        if pick(want, &offered).is_some() {
+            break;
+        }
+    }
+    Ok(offered)
 }
 
 // ── The three targets ──
@@ -325,30 +385,50 @@ pub fn search_query(want: &PlaylistTrack) -> String {
 #[async_trait]
 impl PlaylistTarget for crate::sources::PlexSource {
     async fn search_tracks(&self, want: &PlaylistTrack) -> Result<Vec<Candidate>, String> {
-        Self::search_tracks(self, &search_query(want)).await.map_err(|e| e.to_string())
+        search_until_found(want, false, |q| async move { Self::search_tracks(self, &q).await })
+            .await
+    }
+    async fn tracks_by_id(&self, ids: &[String]) -> Result<Vec<Candidate>, String> {
+        Self::tracks_by_id(self, ids).await.map_err(|e| e.to_string())
     }
     async fn create_playlist(&self, name: &str, ids: &[String]) -> Result<String, String> {
         Self::create_playlist(self, name, ids).await.map_err(|e| e.to_string())
+    }
+    async fn replace_playlist(&self, remote_id: &str, ids: &[String]) -> Result<bool, String> {
+        Self::replace_playlist(self, remote_id, ids).await.map_err(|e| e.to_string())
     }
 }
 
 #[async_trait]
 impl PlaylistTarget for crate::sources::MediaBrowserSource {
     async fn search_tracks(&self, want: &PlaylistTrack) -> Result<Vec<Candidate>, String> {
-        Self::search_tracks(self, &search_query(want)).await.map_err(|e| e.to_string())
+        search_until_found(want, false, |q| async move { Self::search_tracks(self, &q).await })
+            .await
+    }
+    async fn tracks_by_id(&self, ids: &[String]) -> Result<Vec<Candidate>, String> {
+        Self::tracks_by_id(self, ids).await.map_err(|e| e.to_string())
     }
     async fn create_playlist(&self, name: &str, ids: &[String]) -> Result<String, String> {
         Self::create_playlist(self, name, ids).await.map_err(|e| e.to_string())
+    }
+    async fn replace_playlist(&self, remote_id: &str, ids: &[String]) -> Result<bool, String> {
+        Self::replace_playlist(self, remote_id, ids).await.map_err(|e| e.to_string())
     }
 }
 
 #[async_trait]
 impl PlaylistTarget for crate::sources::NavidromeSource {
     async fn search_tracks(&self, want: &PlaylistTrack) -> Result<Vec<Candidate>, String> {
-        Self::search_tracks(self, &search_query(want)).await.map_err(|e| e.to_string())
+        search_until_found(want, true, |q| async move { Self::search_tracks(self, &q).await }).await
+    }
+    async fn tracks_by_id(&self, ids: &[String]) -> Result<Vec<Candidate>, String> {
+        Self::tracks_by_id(self, ids).await.map_err(|e| e.to_string())
     }
     async fn create_playlist(&self, name: &str, ids: &[String]) -> Result<String, String> {
         Self::create_playlist(self, name, ids).await.map_err(|e| e.to_string())
+    }
+    async fn replace_playlist(&self, remote_id: &str, ids: &[String]) -> Result<bool, String> {
+        Self::replace_playlist(self, remote_id, ids).await.map_err(|e| e.to_string())
     }
 }
 
@@ -451,17 +531,47 @@ mod tests {
     /// never gets a chance.
     #[test]
     fn the_search_asks_for_the_primary_artist() {
-        assert_eq!(
-            search_query(&want("Bones", "Low Roar feat. Jófríður Ákadóttir")),
-            "Bones Low Roar"
-        );
+        let first = |t: &str, a: &str| search_queries(&want(t, a), true).remove(0);
+        assert_eq!(first("Bones", "Low Roar feat. Jófríður Ákadóttir"), "Bones Low Roar");
         // A qualifier on the title goes as well, which is the existing rule.
-        assert_eq!(search_query(&want("Xtal (Remastered 2008)", "Aphex Twin")), "Xtal Aphex Twin");
+        assert_eq!(first("Xtal (Remastered 2008)", "Aphex Twin"), "Xtal Aphex Twin");
         // And a dash suffix (v0.139.0), which a library's own title rarely has.
         assert_eq!(
-            search_query(&want("Here Comes the Sun - Remastered 2009", "The Beatles")),
+            first("Here Comes the Sun - Remastered 2009", "The Beatles"),
             "Here Comes the Sun The Beatles"
         );
+    }
+
+    /// #202: Plex, Jellyfin and Emby match the title, so the artist never goes.
+    #[test]
+    fn a_title_search_never_names_the_artist() {
+        assert_eq!(
+            search_queries(&want("Xtal (Remastered 2008)", "Aphex Twin"), false),
+            ["Xtal", "Xtal (Remastered 2008)"]
+        );
+        assert_eq!(search_queries(&want("School", "Supertramp"), false), ["School"]);
+    }
+
+    #[test]
+    fn an_id_is_trusted_only_for_the_same_title() {
+        assert!(same_title("I'm a Believer", "I’m a Believer"));
+        assert!(same_title("Hotel California (2013 Remaster)", "Hotel California"));
+        assert!(!same_title("School", "Crime of the Century"));
+        assert!(!same_title("", ""));
+    }
+
+    #[tokio::test]
+    async fn the_search_stops_at_the_first_real_hit() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let w = want("Xtal (Remastered 2008)", "Aphex Twin");
+        let offered = search_until_found(&w, false, |q| {
+            asked.borrow_mut().push(q);
+            async { Ok::<_, String>(vec![cand("1", "Xtal", "Aphex Twin", None)]) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(pick(&w, &offered), Some("1".into()));
+        assert_eq!(*asked.borrow(), ["Xtal"]);
     }
 
     /// A dash-suffixed remaster in the history finds the library's plain
@@ -556,7 +666,7 @@ mod tests {
     #[test]
     fn the_query_drops_the_qualifier_but_keeps_the_artist() {
         let w = want("Xtal (Remastered 2008)", "Aphex Twin");
-        assert_eq!(search_query(&w), "Xtal Aphex Twin");
+        assert_eq!(search_queries(&w, true)[0], "Xtal Aphex Twin");
     }
 
     #[test]

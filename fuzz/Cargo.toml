@@ -52,6 +52,27 @@ doc = false
 bench = false
 
 [[bin]]
+name = "service_export"
+path = "fuzz_targets/service_export.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "player_answers"
+path = "fuzz_targets/player_answers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "radio_answers"
+path = "fuzz_targets/radio_answers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "liner_note"
 path = "fuzz_targets/liner_note.rs"
 test = false

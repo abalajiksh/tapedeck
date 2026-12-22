@@ -3,11 +3,12 @@
 	// (#173). Counted as the top list counts, so the plays add up to the row
 	// that was opened. The artist or album page is one link away.
 	import { createEventDispatcher } from 'svelte';
-	import { api, type StatsPeriodTrack, type StatsRange } from '#lib/api.js';
+	import { api, type StatsPeriodTrack, type SourceScope, type StatsRange } from '#lib/api.js';
 	import { openAlbum, openArtist } from '#lib/entities.js';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
 
 	export let range: StatsRange;
+	export let src: SourceScope = {};
 	/** What to list: an artist, or an album and who it is filed under. */
 	export let of: { kind: 'artist'; name: string } | { kind: 'album'; name: string; artist: string };
 	/** "in the last 7 days" and so on. */
@@ -19,7 +20,7 @@
 	let failed = false;
 	let key = '';
 
-	$: want = `${range}|${of.kind}|${of.name}|${of.kind === 'album' ? of.artist : ''}`;
+	$: want = `${JSON.stringify(src)}|${range}|${of.kind}|${of.name}|${of.kind === 'album' ? of.artist : ''}`;
 	$: if (want !== key) load(want);
 
 	async function load(k: string) {
@@ -29,7 +30,8 @@
 		try {
 			const r = await api.getStatsTracks(
 				range,
-				of.kind === 'artist' ? { artist: of.name } : { album: of.name, album_artist: of.artist }
+				of.kind === 'artist' ? { artist: of.name } : { album: of.name, album_artist: of.artist },
+				src
 			);
 			if (key === k) tracks = r.tracks;
 		} catch {

@@ -81,6 +81,7 @@ pub struct TargetSpec {
     pub entity_id: Option<i64>,
     pub scrobble_id: Option<i64>,
     /// `week`, `month` or `year`, alongside `period_key`. Both or neither.
+    #[schema(pattern = "^(week|month|year)$")]
     pub period_unit: Option<String>,
     /// As Reports names it — `2026`, `2026-08`, `2026-W32`.
     pub period_key: Option<String>,
@@ -110,6 +111,17 @@ fn entity_kind(raw: &str) -> Option<&'static str> {
     RefKind::parse(raw).and_then(|k| k.entity_kind())
 }
 
+/// The words a spec may only take from a short list, right or absent.
+fn check_words(spec: &TargetSpec) -> Result<(), String> {
+    if spec.kind.as_deref().is_some_and(|k| entity_kind(k).is_none()) {
+        return Err("kind must be one of track, album or artist".into());
+    }
+    if spec.period_unit.as_deref().is_some_and(|u| !matches!(u, "week" | "month" | "year")) {
+        return Err("period_unit must be week, month or year".into());
+    }
+    Ok(())
+}
+
 /// Turn a spec into a concrete target, creating the entity if that's what was
 /// asked for. Returns a message rather than an id when the spec doesn't name
 /// anything resolvable.
@@ -121,9 +133,7 @@ pub(super) async fn resolve_target(
     // A `kind` that names no entity is refused whatever else is sent: with an
     // `entity_id` it used to be ignored, so `kind: ""` was accepted against
     // the published pattern (Schemathesis, v0.140.0).
-    if spec.kind.as_deref().is_some_and(|k| entity_kind(k).is_none()) {
-        return Err("kind must be one of track, album or artist".into());
-    }
+    check_words(spec)?;
     if let Some(id) = spec.entity_id {
         return match db.get_entity(id).await {
             Ok(Some(_)) => Ok(NoteTarget::Entity(id)),
@@ -407,7 +417,7 @@ pub struct NoteCtx {
     pub track: Option<String>,
 }
 
-async fn note_context(db: &Database, user_id: i64, note: &NoteRow) -> NoteCtx {
+pub(super) async fn note_context(db: &Database, user_id: i64, note: &NoteRow) -> NoteCtx {
     // A pin is about a line of a track, so that track is what its own prose is
     // read against — which is what makes "and line 11 sets it up" work inside a
     // footnote without naming the track a second time.
@@ -626,7 +636,7 @@ async fn pin_footnotes(
 /// The same string names the note in a listing, titles its exported file and is
 /// what a wikilink in another exported note points at — so it is computed once,
 /// here, rather than three times in three shapes.
-fn entity_title(e: &EntityRow) -> String {
+pub(super) fn entity_title(e: &EntityRow) -> String {
     if e.artist_name.trim().is_empty() {
         e.name.clone()
     } else {
@@ -1160,6 +1170,7 @@ struct PreviewRequest {
     request_body = PreviewRequest,
     responses(
         (status = 200, description = "Rendered.", body = Preview),
+        (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
         (status = 422, description = "The body is not a note — `body_md` missing or not a string."),
@@ -1170,6 +1181,10 @@ async fn preview(
     WriteAuth { user }: WriteAuth,
     JsonObject(body): JsonObject<PreviewRequest>,
 ) -> impl IntoResponse {
+    if let Err(e) = check_words(&body.target) {
+        return (StatusCode::BAD_REQUEST, Json(ErrorResponse { code: 400, error: e }))
+            .into_response();
+    }
     // The target only supplies context here; a preview never creates a note,
     // and an unresolvable target just means no album/artist in scope.
     let ctx = match resolve_target(&state.db, user.user_id, &body.target).await {
@@ -1930,7 +1945,7 @@ fn yaml(key: &str, value: &str) -> String {
 /// ISO key: turning it into a date range here would be a second implementation
 /// of `reports::period_of`'s label, free to disagree with the one the Reports
 /// page shows above the very note being exported.
-fn period_title(period_key: &str) -> String {
+pub(super) fn period_title(period_key: &str) -> String {
     let (unit, key) = period_key.split_once(':').unwrap_or(("", period_key));
     match unit {
         "month" => match key.split_once('-') {

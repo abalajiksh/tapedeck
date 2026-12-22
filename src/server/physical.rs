@@ -12,6 +12,7 @@
 //! deliberately separate: a listen is about the music, this is about the object
 //! and the equipment wearing out.
 
+use crate::instance_credentials;
 use crate::logging::OrWarn;
 use crate::server::JsonObject;
 use axum::{
@@ -308,9 +309,6 @@ pub struct ShelfImported {
     pub note: &'static str,
 }
 
-/// Where an admin-set Discogs token lives.
-pub const DISCOGS_TOKEN_KEY: &str = "discogs_token";
-
 fn err(code: u16, msg: impl Into<String>) -> axum::response::Response {
     let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     (status, Json(ErrorResponse { code, error: msg.into() })).into_response()
@@ -333,6 +331,7 @@ async fn refuse_foreign_gear(
     user_id: i64,
     chain_id: Option<i64>,
     equipment_id: Option<i64>,
+    chain_variant_id: Option<i64>,
 ) -> Option<axum::response::Response> {
     if let Some(cid) = chain_id {
         match state.db.get_chain(user_id, cid).await {
@@ -348,22 +347,18 @@ async fn refuse_foreign_gear(
             Err(e) => return Some(err(500, e.to_string())),
         }
     }
+    if let Some(vid) = chain_variant_id {
+        match state.db.list_variants(user_id).await {
+            Ok(options) if options.iter().any(|v| v.id == vid) => {}
+            Ok(_) => return Some(err(404, "No such option")),
+            Err(e) => return Some(err(500, e.to_string())),
+        }
+    }
     None
 }
 
-/// Where an admin-set consumer key/secret pair lives.
-pub const DISCOGS_KEY_KEY: &str = "discogs_key";
-pub const DISCOGS_SECRET_KEY: &str = "discogs_secret";
-
-fn env_nonempty(name: &str) -> Option<String> {
-    std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
-}
-
-/// The configured Discogs credential, if there is one.
-///
-/// Database first, environment second — the env var is the deployment-time
-/// answer (matching how the Apple Music token is supplied) and the setting is
-/// the one an admin can paste in without a restart.
+/// The configured Discogs credential, if there is one, and whether it is from
+/// the environment.
 ///
 /// Two credential shapes are accepted because Discogs issues two. Registering
 /// an application gives a **consumer key and secret**, which is what the
@@ -374,47 +369,23 @@ fn env_nonempty(name: &str) -> Option<String> {
 ///
 /// A token wins when both are set: it is the narrower credential, scoped to one
 /// account rather than to an application.
-async fn discogs_auth(state: &AppState) -> Option<release_lookup::DiscogsAuth> {
-    if let Ok(Some(t)) = state.db.get_app_setting(DISCOGS_TOKEN_KEY).await {
-        if !t.trim().is_empty() {
-            return Some(release_lookup::DiscogsAuth::Token(t.trim().to_string()));
-        }
+async fn discogs_credential(
+    state: &AppState,
+) -> Result<Option<(release_lookup::DiscogsAuth, bool)>, sqlx::Error> {
+    let read = |key| instance_credentials::get(&state.db, &state.instance_config.sources, key);
+    if let Some(t) = read(instance_credentials::DISCOGS_TOKEN).await? {
+        return Ok(Some((release_lookup::DiscogsAuth::Token(t.value), t.from.is_environment())));
     }
-    let stored_key = state
-        .db
-        .get_app_setting(DISCOGS_KEY_KEY)
-        .await
-        .or_warn("discogs_auth: get_app_setting")
-        .flatten();
-    let stored_secret = state
-        .db
-        .get_app_setting(DISCOGS_SECRET_KEY)
-        .await
-        .or_warn("discogs_auth: get_app_setting")
-        .flatten();
-    if let (Some(k), Some(s)) = (&stored_key, &stored_secret) {
-        if !k.trim().is_empty() && !s.trim().is_empty() {
-            return Some(release_lookup::DiscogsAuth::KeySecret {
-                key: k.trim().to_string(),
-                secret: s.trim().to_string(),
-            });
-        }
-    }
+    let key = read(instance_credentials::DISCOGS_KEY).await?;
+    let secret = read(instance_credentials::DISCOGS_SECRET).await?;
+    Ok(key.zip(secret).map(|(k, s)| {
+        let from_env = k.from.is_environment() || s.from.is_environment();
+        (release_lookup::DiscogsAuth::KeySecret { key: k.value, secret: s.value }, from_env)
+    }))
+}
 
-    if let Some(t) = env_nonempty("TAPEDECK_DISCOGS_TOKEN") {
-        return Some(release_lookup::DiscogsAuth::Token(t));
-    }
-    // The namespaced names first. `Consumer_Key`/`Consumer_Secret` are what
-    // Discogs' own docs call them and what people therefore export, but they
-    // are generic enough to belong to some other application on the same host —
-    // so they are accepted as a fallback rather than looked for first.
-    let key = env_nonempty("TAPEDECK_DISCOGS_KEY").or_else(|| env_nonempty("Consumer_Key"));
-    let secret =
-        env_nonempty("TAPEDECK_DISCOGS_SECRET").or_else(|| env_nonempty("Consumer_Secret"));
-    match (key, secret) {
-        (Some(key), Some(secret)) => Some(release_lookup::DiscogsAuth::KeySecret { key, secret }),
-        _ => None,
-    }
+async fn discogs_auth(state: &AppState) -> Option<release_lookup::DiscogsAuth> {
+    discogs_credential(state).await.or_warn("discogs_auth").flatten().map(|(auth, _)| auth)
 }
 
 // ════════════════════════════════════════════════════════════
@@ -947,6 +918,7 @@ async fn update_release(
         user.user_id,
         body.chain_id.flatten(),
         body.equipment_id.flatten(),
+        body.chain_variant_id.flatten(),
     )
     .await
     {
@@ -2311,7 +2283,7 @@ async fn play_side(
     // Before anything is written: these land on every listen below and are
     // then remembered on the pressing.
     if let Some(refused) =
-        refuse_foreign_gear(&state, user.user_id, body.chain_id, body.equipment_id).await
+        refuse_foreign_gear(&state, user.user_id, body.chain_id, body.equipment_id, None).await
     {
         return refused;
     }
@@ -2953,7 +2925,7 @@ async fn put_spin(
         Err(e) => return err(500, e.to_string()),
     }
     if let Some(refused) =
-        refuse_foreign_gear(&state, user.user_id, body.chain_id, body.equipment_id).await
+        refuse_foreign_gear(&state, user.user_id, body.chain_id, body.equipment_id, None).await
     {
         return refused;
     }
@@ -3077,40 +3049,25 @@ async fn get_discogs(State(state): State<Arc<AppState>>, user: AuthUser) -> impl
     if !user.is_admin {
         return err(403, "Admin only");
     }
-    let token_env = env_nonempty("TAPEDECK_DISCOGS_TOKEN").is_some();
-    let key_env = env_nonempty("TAPEDECK_DISCOGS_KEY").or_else(|| env_nonempty("Consumer_Key"));
-    let secret_env =
-        env_nonempty("TAPEDECK_DISCOGS_SECRET").or_else(|| env_nonempty("Consumer_Secret"));
-    let pair_env = key_env.is_some() && secret_env.is_some();
-
-    // What is stored is the answer: unread, it would say "not configured".
-    let mut stored_settings = Vec::with_capacity(3);
-    for key in [DISCOGS_TOKEN_KEY, DISCOGS_KEY_KEY, DISCOGS_SECRET_KEY] {
-        match state.db.get_app_setting(key).await {
-            Ok(v) => stored_settings.push(v.filter(|v| !v.trim().is_empty())),
-            Err(e) => return super::read_failed("the Discogs settings", &e).into_response(),
-        }
-    }
-    let stored_token = stored_settings[0].is_some();
-    let stored_pair = stored_settings[1].is_some() && stored_settings[2].is_some();
-
-    let from_env = token_env || pair_env;
-    let stored = stored_token || stored_pair;
+    // What is set is the answer: unread, it would say "not configured".
+    let found = match discogs_credential(&state).await {
+        Ok(f) => f,
+        Err(e) => return super::read_failed("the Discogs settings", &e).into_response(),
+    };
+    let from_env = found.as_ref().is_some_and(|(_, env)| *env);
     (
         StatusCode::OK,
         Json(DiscogsSettings {
             // Never the credential itself, the same rule source credentials follow.
-            configured: stored || from_env,
+            configured: found.is_some(),
             from_env,
-            stored,
+            stored: found.is_some() && !from_env,
             // Which shape is in use, so the UI can say so rather than leaving
             // someone guessing which of the two fields took effect.
-            kind: if stored_token || (!stored && token_env) {
-                "token"
-            } else if stored_pair || (!stored && pair_env) {
-                "key_secret"
-            } else {
-                "none"
+            kind: match found {
+                Some((release_lookup::DiscogsAuth::Token(_), _)) => "token",
+                Some((release_lookup::DiscogsAuth::KeySecret { .. }, _)) => "key_secret",
+                None => "none",
             },
         }),
     )
@@ -3136,7 +3093,8 @@ pub struct DiscogsUpdate {
 /// consumer key/secret pair — either is enough, since Tapedeck only reads
 /// the public database. The three-legged OAuth flow is deliberately not
 /// implemented: it exists so an app can act *as a user*, and registering an
-/// app hands you a key and secret that work directly. Stored encrypted.
+/// app hands you a key and secret that work directly. Saved in
+/// `tapedeck.kdl`, or encrypted in the database when there is no such file.
 #[utoipa::path(
     put,
     path = "/api/v1/physical/settings/discogs",
@@ -3146,6 +3104,8 @@ pub struct DiscogsUpdate {
         (status = 200, description = "Saved.", body = DiscogsConfigured),
         (status = 401, response = Unauthorized),
         (status = 403, description = "Admin only.", body = ErrorResponse),
+        (status = 409, description = "Set by the environment, or the file can't be written.",
+            body = ErrorResponse),
     )
 )]
 async fn set_discogs(
@@ -3159,16 +3119,19 @@ async fn set_discogs(
     // Each field is written only when present, so saving a key/secret pair does
     // not silently wipe a token that was already working — and clearing one is
     // an explicit empty string rather than an omission.
-    for (key, value) in [
-        (DISCOGS_TOKEN_KEY, &body.token),
-        (DISCOGS_KEY_KEY, &body.key),
-        (DISCOGS_SECRET_KEY, &body.secret),
-    ] {
-        if let Some(v) = value {
-            if let Err(e) = state.db.set_app_setting(key, v.trim()).await {
-                return err(500, e.to_string());
-            }
-        }
+    let values: Vec<_> = [
+        (instance_credentials::DISCOGS_TOKEN, body.token),
+        (instance_credentials::DISCOGS_KEY, body.key),
+        (instance_credentials::DISCOGS_SECRET, body.secret),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| v.map(|v| (k, v)))
+    .collect();
+    let sources = &state.instance_config.sources;
+    match instance_credentials::put(&state.db, sources, &values).await {
+        Ok(()) => {}
+        Err(instance_credentials::PutError::Locked(why)) => return err(409, why),
+        Err(instance_credentials::PutError::Failed(why)) => return err(500, why),
     }
     let configured = discogs_auth(&state).await.is_some();
     (StatusCode::OK, Json(DiscogsConfigured { configured })).into_response()
@@ -3634,6 +3597,7 @@ async fn import_shelf(
 pub struct DvinylImportQuery {
     /// Any value but `0` or `false`: read the file and say what would happen,
     /// writing nothing.
+    #[param(example = "true")]
     pub dry_run: Option<String>,
 }
 

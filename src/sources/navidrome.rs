@@ -332,6 +332,8 @@ struct SubsonicResponse {
     /// optional rather than the id being required.
     #[serde(default)]
     playlist: Option<SubsonicPlaylist>,
+    #[serde(default)]
+    song: Option<SubsonicSong>,
     /// `getInternetRadioStations`. An empty list comes as
     /// `"internetRadioStations": {}` with no inner array at all (captured from
     /// Navidrome 0.65.0), which is why the inner field is defaulted too.
@@ -932,6 +934,52 @@ impl NavidromeSource {
                 album: s.album,
             })
             .collect())
+    }
+
+    /// The tracks behind `ids`, one `getSong` each. An id that does not resolve
+    /// is left out: the search that follows says so if the server is down.
+    pub async fn tracks_by_id(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<crate::playlists::Candidate>, Box<dyn std::error::Error + Send + Sync>> {
+        let mut found = Vec::new();
+        for id in ids {
+            let answer = self
+                .subsonic_get_with("getSong", &[("id".into(), id.clone())])
+                .await
+                .map_err(stringify);
+            if let Ok(Some(s)) = answer.map(|r| r.song) {
+                found.push(crate::playlists::Candidate {
+                    id: s.id,
+                    title: s.title.unwrap_or_default(),
+                    artist: s.artist.unwrap_or_default(),
+                    album: s.album,
+                });
+            }
+        }
+        Ok(found)
+    }
+
+    /// Make an existing playlist hold exactly `song_ids`, in that order:
+    /// `createPlaylist` with a `playlistId` replaces what it holds. `false` when
+    /// the playlist is no longer there.
+    pub async fn replace_playlist(
+        &self,
+        playlist_id: &str,
+        song_ids: &[String],
+    ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+        // `create_playlist` files an empty id for a server that gave none.
+        if playlist_id.is_empty() {
+            return Ok(false);
+        }
+        let id = [("id".to_string(), playlist_id.to_string())];
+        if self.subsonic_get_with("getPlaylist", &id).await.map_err(stringify).is_err() {
+            return Ok(false);
+        }
+        let mut params = vec![("playlistId".to_string(), playlist_id.to_string())];
+        params.extend(song_ids.iter().map(|id| ("songId".to_string(), id.clone())));
+        self.subsonic_get_with("createPlaylist", &params).await.map_err(stringify)?;
+        Ok(true)
     }
 
     /// Create a playlist holding `song_ids`, in that order.

@@ -87,7 +87,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.140.1
+  version: 0.141.0
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -868,10 +868,15 @@ paths:
           Note it is genuinely read-only: a dry run looks a device up rather than
           upserting it, because asking what would happen must not itself be a
           listen.
+
+          `0`, `false`, `no` and `off` submit for real, as leaving it out does.
+          Anything else is a 400 *(since v0.141.0)*: a misspelled "don't store
+          this" must not store it.
         required: false
         schema:
           type: string
-          example: Dry run
+          pattern: ^\s*(1|[tT][rR][uU][eE]|[yY][eE][sS]|[oO][nN]|0|[fF][aA][lL][sS][eE]|[nN][oO]|[oO][fF][fF])?\s*$
+        example: 'true'
       requestBody:
         content:
           application/json:
@@ -1272,7 +1277,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PairingApproved'
         '400':
-          description: '`authorization_pending` (keep polling) or `expired_token` (start again).'
+          description: '`authorization_pending` (keep polling) or `expired_token` (start again), or `invalid_request`.'
           content:
             application/json:
               schema:
@@ -1460,6 +1465,24 @@ paths:
         schema:
           type: string
           example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       - name: submission_client
         in: query
         description: The program that submitted the listen. Exact.
@@ -2016,6 +2039,40 @@ paths:
           default: plays
           example: plays
           pattern: ^(plays|hours)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -2059,6 +2116,40 @@ paths:
           default: all
           example: week
           pattern: ^(week|month|last30|year|all)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -2110,6 +2201,40 @@ paths:
           default: plays
           example: plays
           pattern: ^(plays|hours)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -5214,6 +5339,40 @@ paths:
         schema:
           type: string
           example: month
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -5752,6 +5911,24 @@ paths:
         schema:
           type: string
           example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -6482,36 +6659,43 @@ paths:
     get:
       tags:
       - Chains
-      summary: Your chain rules.
+      summary: Your rules for listens by player and service.
       description: |-
-        Session-only. A rule files new listens from a player, or through a
-        service, under one of your chains: a rung of the chain ladder below the
-        output bindings and above the submitting token's default chain, with a
-        player's rule beating a service's. It changes no listen already saved;
-        History's filters and "assign all matching" do that.
-      operationId: list_chain_rules
+        Session-only. A rule files new listens from a player, through a service,
+        or both at once under one of your chains, declares their format, or does
+        both. A rule naming both beats a player's, which beats a service's; the
+        chain and the format are chosen separately. For the chain it is a rung of
+        the ladder below the output bindings and above the submitting token's
+        default chain. A format is only declared for a listen whose client sent
+        none, and never counted as a measured one.
+      operationId: list_listen_rules
       responses:
         '200':
           description: OK.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ChainRules'
+                $ref: '#/components/schemas/ListenRules'
         '401':
           $ref: '#/components/responses/Unauthorized'
     post:
       tags:
       - Chains
-      summary: Add a chain rule, or point an existing one at another chain.
+      summary: Add a rule, or change an existing one.
       description: |-
-        Session-only. One rule per player or service: sending the same field and
-        value again moves it to the new chain.
-      operationId: put_chain_rule
+        Session-only. One rule per pair of player and service: sending the same
+        pair again replaces its chain and format. **400** without a player or a
+        service, or without a chain or a format.
+      operationId: put_listen_rule
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PutChainRule'
+              $ref: '#/components/schemas/PutListenRule'
+            example:
+              media_player: Sonora
+              music_service: YouTube Music
+              preset: opus-128
         required: true
       responses:
         '200':
@@ -6525,7 +6709,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          description: The chain is not yours.
+          description: No such chain or preset.
           content:
             application/json:
               schema:
@@ -6538,9 +6722,9 @@ paths:
     delete:
       tags:
       - Chains
-      summary: Remove a chain rule.
-      description: Session-only. Listens it already filed keep their chain.
-      operationId: delete_chain_rule
+      summary: Remove a rule.
+      description: Session-only. Listens it already filed keep their chain and format.
+      operationId: delete_listen_rule
       parameters:
       - name: id
         in: path
@@ -6558,6 +6742,248 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/chains/rules/{id}/formats:
+    post:
+      tags:
+      - Chains
+      summary: Declare a rule's format for listens already here, or take it back.
+      description: |-
+        Session-only. Listens with a format, reported or declared, are never
+        touched by `apply`, and `clear` only undoes what this rule declared.
+      operationId: rule_formats
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleFormats'
+        required: true
+      responses:
+        '200':
+          description: Done, or counted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuleFormatsDone'
+        '400':
+          description: An unknown action, or the rule names no format.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/formats/presets:
+    get:
+      tags:
+      - Chains
+      summary: The format presets.
+      description: |-
+        Session-only. The usual bitrates of MP3, AAC, Opus and Ogg Vorbis, the
+        usual depths and rates of FLAC, ALAC, WAV and AIFF, and your own.
+      operationId: list_format_presets
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FormatPresets'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Chains
+      summary: Add a format preset of your own.
+      description: Session-only.
+      operationId: add_format_preset
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewFormatPreset'
+        required: true
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FormatPresetId'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/formats/presets/{id}:
+    delete:
+      tags:
+      - Chains
+      summary: Remove one of your format presets.
+      description: |-
+        Session-only. Formats already declared with it stay. **409** while a rule
+        or a listening profile uses it.
+      operationId: delete_format_preset
+      parameters:
+      - name: id
+        in: path
+        description: Such as `own-7`. A built-in one can't be removed.
+        required: true
+        schema:
+          type: string
+          example: 4f1c2a9e
+      responses:
+        '204':
+          description: Removed.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: In use.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/formats/profiles:
+    post:
+      tags:
+      - Chains
+      summary: Add a listening profile.
+      description: Session-only. It starts switched off.
+      operationId: add_listening_profile
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewListeningProfile'
+        required: true
+      responses:
+        '200':
+          description: Saved; the profile's id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChainRuleId'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such preset.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/formats/profiles/{id}:
+    delete:
+      tags:
+      - Chains
+      summary: Remove a listening profile.
+      description: Session-only. Switches it off if it is on; formats it declared stay.
+      operationId: delete_listening_profile
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      responses:
+        '204':
+          description: Removed.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/now-playing/profile:
+    get:
+      tags:
+      - Listens
+      summary: Your listening profiles, and which one is on.
+      description: |-
+        Scope: `read`. While a profile is on, every listen played then whose
+        client sent no format gets the profile's, declared rather than measured.
+      operationId: listening_profiles
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListeningProfiles'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+    post:
+      tags:
+      - Listens
+      summary: Switch to a listening profile, or switch the current one off.
+      description: |-
+        Scope: `write`. It stays on until you switch it off or to another. It beats
+        a rule's format, and never replaces one the player reported.
+      operationId: switch_listening_profile
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SwitchProfile'
+            example:
+              profile_id: null
+        required: true
+      responses:
+        '200':
+          description: Switched.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListeningProfiles'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - apiToken:
+        - write
+      - sessionCookie: []
   /api/v1/chains:
     get:
       tags:
@@ -6959,6 +7385,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           description: No such option.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: That chain already has a variant of this name.
           content:
             application/json:
               schema:
@@ -8708,8 +9140,8 @@ paths:
       summary: Store the TIDAL app registration.
       description: |-
         **Admin only.** Each field is written only when present, so saving one
-        does not wipe the other; clearing is an explicit empty string. Stored
-        encrypted at rest.
+        does not wipe the other; clearing is an explicit empty string. Saved in
+        `tapedeck.kdl`, or encrypted in the database when there is no such file.
 
         **Changing the client id disconnects every account on the instance** —
         the stored tokens were issued by the old app and are meaningless to a
@@ -8735,6 +9167,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Set by the environment, or the file can't be written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -9795,7 +10233,7 @@ paths:
     get:
       tags:
       - Loves
-      summary: Every track and album marked "not for me".
+      summary: Every track, album and artist marked "not for me".
       description: |-
         Scope: `read` *(since v0.140)*. Newest first. A mark is stored and does
         nothing else: nothing is hidden, ranked down or forwarded.
@@ -9818,12 +10256,13 @@ paths:
     post:
       tags:
       - Loves
-      summary: Mark a track or an album "not for me", or take the mark back.
+      summary: Mark a track, an album or an artist "not for me", or take the mark back.
       description: |-
         Scope: `write` *(since v0.140)*. The same mark as the deck's thumbs-down,
-        for an album as well as a track. One standing answer: marking something
+        for an album as well as a track, and *(since v0.141)* an artist. One standing answer: marking something
         takes back its love (mirrored outward for a track, as un-loving is), and
-        loving it later takes the mark back. Artists can't be marked.
+        loving it later takes the mark back. An artist's mark says nothing about
+        their tracks and albums, which keep their own.
       operationId: set_not_for_me
       requestBody:
         content:
@@ -9881,6 +10320,40 @@ paths:
           default: all
           example: today
           pattern: ^(today|d7|week|month|last30|year|all)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -9920,6 +10393,40 @@ paths:
           default: all
           example: today
           pattern: ^(today|d7|week|month|last30|year|all)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -9963,6 +10470,40 @@ paths:
           default: all
           example: today
           pattern: ^(today|d7|week|month|last30|year|all)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -10021,6 +10562,40 @@ paths:
           default: all
           example: today
           pattern: ^(today|d7|week|month|last30|year|all)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -10034,63 +10609,6 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
-      security:
-      - apiToken:
-        - read
-      - sessionCookie: []
-  /api/v1/stats/tracks:
-    get:
-      tags:
-      - Statistics
-      summary: The tracks behind one top artist or album — the old path.
-      description: |-
-        Deprecated: use `GET /api/v1/stats/songs`, which answers the same. Ad
-        blockers refuse this path, and it goes in a later release.
-      operationId: stats_tracks_v0_140_0
-      parameters:
-      - name: artist
-        in: query
-        description: 'An artist (any of its names): the tracks crediting them.'
-        required: false
-        schema:
-          type: string
-          example: Nina Simone
-      - name: album
-        in: query
-        description: 'An album, with `album_artist`: its tracks.'
-        required: false
-        schema:
-          type: string
-          example: I Put a Spell on You
-      - name: album_artist
-        in: query
-        description: Who the album is filed under, as Top Albums gives it.
-        required: false
-        schema:
-          type: string
-          example: Nina Simone
-      - name: range
-        in: query
-        required: false
-        schema:
-          type: string
-          default: all
-          example: today
-          pattern: ^(today|d7|week|month|last30|year|all)$
-      responses:
-        '200':
-          description: OK.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PeriodTracks'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-      deprecated: true
       security:
       - apiToken:
         - read
@@ -10310,12 +10828,14 @@ paths:
         required: true
         schema:
           type: string
+          pattern: \S
         example: Victorious Cast
       - name: album
         in: query
         required: true
         schema:
           type: string
+          pattern: \S
         example: 'Victorious: Music from the Hit TV Show'
       - name: stage
         in: query
@@ -10517,6 +11037,38 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/sources/discover:
+    post:
+      tags:
+      - Sources
+      summary: Search the network for UPnP/DLNA renderers.
+      description: |-
+        Session-only. Takes about three seconds. Finds only what is on the same
+        network as this server, so nothing in a container without host networking;
+        add a player there by the address of its description. Nothing is added by
+        searching. A member sees only players on networks their sources may reach.
+      operationId: discover_renderers
+      responses:
+        '200':
+          description: What answered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FoundRenderers'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Searching is switched off on this instance (`upnp.discovery`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: This server cannot search its network.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/sources:
     get:
       tags:
@@ -10569,6 +11121,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: That UPnP renderer is already one of your sources.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -11073,8 +11631,12 @@ paths:
         Session-only. Sniffs the **content**, not the filename — people rename
         downloads. Accepts a ListenBrainz export zip (JSONL, and its
         `feedback.jsonl` becomes loves), a Spotify Extended Streaming History
-        zip, a CSV, or a Rockbox `.scrobbler.log`. The two zip formats are told
-        apart by their entry names, since both are plain zips.
+        zip, a CSV, a Rockbox `.scrobbler.log`, Apple's "Apple Media Services
+        information" copy, or a Google Takeout holding the YouTube history. The
+        last two may be sent as several files in one request, and
+        `/import/file/preview` says what they hold first. An Apple export does not
+        say who made a song: those MusicBrainz can't settle wait under
+        `/import/unnamed`.
 
         A ListenBrainz export carries a full `mbid_mapping`, so those listens
         skip MusicBrainz enrichment *and* the artwork chain — for a 20k history
@@ -11303,6 +11865,152 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/import/file/preview:
+    post:
+      tags:
+      - Import & export
+      summary: See what an export holds.
+      description: |-
+        Session-only. Takes the same body as `/import/file` and stores nothing.
+        Reads Apple's "Apple Media Services information" copy and Google Takeout's
+        YouTube history (HTML or JSON), zipped or not, in one file or several.
+      operationId: preview_file
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ImportUpload'
+        required: true
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/import/unnamed:
+    get:
+      tags:
+      - Import & export
+      summary: Imported songs waiting for an artist.
+      description: |-
+        Session-only. An Apple export names a song and its album and not who made
+        them. Their plays are not listens yet: they become listens when an artist
+        is given, by MusicBrainz or by you.
+      operationId: unnamed_songs
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnnamedSongs'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/import/unnamed/{id}/name:
+    post:
+      tags:
+      - Import & export
+      summary: Say who made a song.
+      description: Session-only. Its plays become listens and it leaves the list.
+      operationId: name_song
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NameSong'
+        required: true
+      responses:
+        '200':
+          description: Named.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SongNamed'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/import/unnamed/{id}/lookup:
+    post:
+      tags:
+      - Import & export
+      summary: Ask MusicBrainz who made a song.
+      description: |-
+        Session-only. When one artist fits, its plays become listens; otherwise
+        `artist` is missing and the song's `candidates` are refreshed.
+      operationId: look_up_song
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      responses:
+        '200':
+          description: Asked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SongNamed'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          description: MusicBrainz could not be asked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/import/unnamed/{id}:
+    delete:
+      tags:
+      - Import & export
+      summary: Leave a song out.
+      description: |-
+        Session-only. Its plays are never imported, by a later import of the same
+        export either.
+      operationId: dismiss_song
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      responses:
+        '204':
+          description: Left out.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/playlist-targets:
     get:
       tags:
@@ -11745,6 +12453,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Set by the environment, or the file can't be written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -12074,6 +12788,502 @@ paths:
       - apiToken:
         - read
       - sessionCookie: []
+  /api/v1/artists:
+    get:
+      tags:
+      - Library
+      summary: Every artist you have played.
+      description: |-
+        Scope: `read`. Everyone credited on a listen counts, not only its first
+        artist. Skips are not counted. A first page (`offset` 0) is always read
+        afresh; later pages belong to the same reading for up to ten minutes, so
+        scrolling does not shift under you when a listen arrives.
+      operationId: list_artists
+      parameters:
+      - name: sort
+        in: query
+        description: |-
+          `plays` (the default) or `hours`, most first; `az`, with accented
+          letters filed under the plain one; or `first_heard`, earliest first.
+        required: false
+        schema:
+          type: string
+          default: plays
+          example: plays
+          pattern: ^(plays|hours|az|first_heard)$
+      - name: family
+        in: query
+        description: 'One genre family only: `french`, `pop`, `tamil`, `rock` or `other`.'
+        required: false
+        schema:
+          type: string
+          example: french
+          pattern: ^(french|pop|tamil|rock|other)$
+      - name: offset
+        in: query
+        description: How many artists to pass over.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          default: 0
+          example: 0
+          minimum: 0
+      - name: limit
+        in: query
+        description: 120 by default, at most 480.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          default: 120
+          example: 50
+          maximum: 480
+          minimum: 1
+      - name: find
+        in: query
+        description: 'An artist to look for: `found` says where in this order they are.'
+        required: false
+        schema:
+          type: string
+          example: Find
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RackPage'
+        '400':
+          description: An unknown order or family, or a number out of range.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The token lacks the `read` scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/radar:
+    get:
+      tags:
+      - Radar
+      summary: New records and concerts by the artists you play.
+      description: |-
+        Scope: `read`. From MusicBrainz, which each watched artist is asked about
+        once a week, or once a day if you follow them by hand. Nothing here is
+        presented as yours: a record leaves once you have heard it or have it on
+        your shelf.
+      operationId: get_radar
+      parameters:
+      - name: show
+        in: query
+        description: '`open` (the default), or `away` for what you dismissed or snoozed.'
+        required: false
+        schema:
+          type: string
+          default: open
+          example: open
+          pattern: ^(open|away)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Radar'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+  /api/v1/radar/settings:
+    put:
+      tags:
+      - Radar
+      summary: Set what the radar watches and shows.
+      description: |-
+        Scope: `write`. The whole of it: a setting left out goes back to its
+        default. The places you name are compared here and sent nowhere.
+      operationId: save_radar_settings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Settings'
+            example:
+              enabled: true
+              places:
+              - name: Mannheim
+              top: 50
+        required: true
+      responses:
+        '200':
+          description: 'Saved: the radar as it now is.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Radar'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/radar/artists:
+    get:
+      tags:
+      - Radar
+      summary: The artists the radar watches, and those you muted.
+      description: 'Scope: `read`.'
+      operationId: list_radar_artists
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RadarArtists'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+    post:
+      tags:
+      - Radar
+      summary: Follow or mute an artist.
+      description: 'Scope: `write`.'
+      operationId: set_radar_artist
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RadarArtistSet'
+        required: true
+      responses:
+        '200':
+          description: The artists as they now are.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RadarArtists'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Nobody by that name in your history has a MusicBrainz id yet, or MusicBrainz knows no such artist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '502':
+          description: MusicBrainz could not be asked who that id is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/radar/artists/{mbid}/refresh:
+    post:
+      tags:
+      - Radar
+      summary: Ask MusicBrainz about an artist again.
+      description: |-
+        Scope: `write`. Puts them at the head of the queue, which the server works
+        through in the background; usually under a minute.
+      operationId: refresh_radar_artist
+      parameters:
+      - name: mbid
+        in: path
+        description: One of your watched artists.
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+      responses:
+        '204':
+          description: In the queue.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: This instance may not ask MusicBrainz.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/radar/items/{mbid}:
+    put:
+      tags:
+      - Radar
+      summary: Put a record or a concert away, or bring it back.
+      description: 'Scope: `write`.'
+      operationId: set_radar_item
+      parameters:
+      - name: mbid
+        in: path
+        description: Of the release group or event.
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RadarItemSet'
+        required: true
+      responses:
+        '204':
+          description: Done.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/scoring/script:
+    get:
+      tags:
+      - Scoring
+      summary: Your scoring script.
+      description: |-
+        Scope: `read`. Answers for a member who may not use one too, with `allowed`
+        false.
+      operationId: get_scoring_script
+      responses:
+        '200':
+          description: The script in use, if any, and one to start from.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScoringScript'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+    put:
+      tags:
+      - Scoring
+      summary: Put a previewed script in use.
+      description: |-
+        Scope: `write`. Your whole history is scored with it in the background;
+        until that is done, what has not been reached keeps the score it had.
+      operationId: save_scoring_script
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplyScript'
+        required: true
+      responses:
+        '200':
+          description: In use.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScoringScript'
+        '400':
+          description: The preview has not finished, or the script failed in it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+    delete:
+      tags:
+      - Scoring
+      summary: Remove your script and go back to the standard score.
+      description: 'Scope: `write`. Everything it scored is forgotten at once.'
+      operationId: delete_scoring_script
+      responses:
+        '204':
+          description: Removed.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/scoring/script/export:
+    get:
+      tags:
+      - Scoring
+      summary: Your script as a file.
+      description: 'Scope: `read`.'
+      operationId: export_scoring_script
+      responses:
+        '200':
+          description: An attachment, `scoring.luau`.
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: text
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+  /api/v1/scoring/script/preview:
+    post:
+      tags:
+      - Scoring
+      summary: Try a script on your whole history.
+      description: |-
+        Scope: `write`. It runs in the background and changes nothing: poll the
+        preview it answers with. Starting another gives up the last. One script
+        runs at a time on the whole instance.
+      operationId: preview_scoring_script
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreviewScript'
+            example:
+              source: return { score_listen = function(listen) return listen.standard_score end }
+        required: true
+      responses:
+        '202':
+          description: Started.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScriptPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/scoring/preview/{id}:
+    get:
+      tags:
+      - Scoring
+      summary: How a preview is getting on, and what it found.
+      description: 'Scope: `write`, as for starting one.'
+      operationId: get_scoring_preview
+      parameters:
+      - name: id
+        in: path
+        description: The preview.
+        required: true
+        schema:
+          type: string
+          example: 4f1c2a9e
+      responses:
+        '200':
+          description: Where it is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScriptPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
   /mcp:
     get:
       tags:
@@ -12902,7 +14112,7 @@ paths:
         required: false
         schema:
           type: string
-          example: Dry run
+        example: 'true'
       requestBody:
         content:
           multipart/form-data:
@@ -13036,7 +14246,8 @@ paths:
         consumer key/secret pair — either is enough, since Tapedeck only reads
         the public database. The three-legged OAuth flow is deliberately not
         implemented: it exists so an app can act *as a user*, and registering an
-        app hands you a key and secret that work directly. Stored encrypted.
+        app hands you a key and secret that work directly. Saved in
+        `tapedeck.kdl`, or encrypted in the database when there is no such file.
       operationId: set_discogs
       requestBody:
         content:
@@ -13057,6 +14268,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: Admin only.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Set by the environment, or the file can't be written.
           content:
             application/json:
               schema:
@@ -14068,6 +15285,673 @@ paths:
       - apiToken:
         - write
       - sessionCookie: []
+  /api/v1/concerts:
+    get:
+      tags:
+      - Concerts
+      summary: Your concerts, seen and still to come.
+      description: 'Scope: `read`.'
+      operationId: list_concerts
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConcertList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+    post:
+      tags:
+      - Concerts
+      summary: Log a concert.
+      description: |-
+        Scope: `write`. Its setlist becomes listens only when you ask, with
+        `POST /api/v1/concerts/{id}/listens`.
+      operationId: create_concert
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConcertSave'
+        required: true
+      responses:
+        '201':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConcertDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/concerts/{id}:
+    get:
+      tags:
+      - Concerts
+      summary: One concert, with its setlist and ticket.
+      description: 'Scope: `read`.'
+      operationId: get_concert
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConcertDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+    put:
+      tags:
+      - Concerts
+      summary: Replace a concert.
+      description: |-
+        Scope: `write`. The whole of it: what is not sent is taken out. A song sent
+        with its `id` keeps its listen, and a listen is never rewritten by an edit.
+      operationId: update_concert
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      - name: listens
+        in: query
+        description: '`keep` (the default) leaves them in your history; `delete` removes them.'
+        required: false
+        schema:
+          type: string
+          default: keep
+          example: keep
+          pattern: ^(keep|delete)$
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConcertSave'
+        required: true
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConcertDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+    delete:
+      tags:
+      - Concerts
+      summary: Delete a concert and its ticket.
+      description: 'Scope: `write`. Its listens stay in your history unless you say otherwise.'
+      operationId: delete_concert
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      - name: listens
+        in: query
+        description: '`keep` (the default) leaves them in your history; `delete` removes them.'
+        required: false
+        schema:
+          type: string
+          default: keep
+          example: keep
+          pattern: ^(keep|delete)$
+      responses:
+        '204':
+          description: Deleted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/concerts/{id}/listens:
+    post:
+      tags:
+      - Concerts
+      summary: Turn a setlist into listens.
+      description: |-
+        Scope: `write`. Every song but the tapes, timed from when each act went on
+        by the songs' lengths, credited to whoever played it. They carry the medium
+        `live` and no signal chain, format or score. Asking again adds only what is
+        missing.
+      operationId: make_listens
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MakeListens'
+        required: true
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MadeListens'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: It has no setlist, or isn't over.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/concerts/setlistfm:
+    post:
+      tags:
+      - Concerts
+      summary: Read a setlist from setlist.fm.
+      description: |-
+        Scope: `write`. Answers with what to fill in and saves nothing. Needs the
+        instance's setlist.fm key.
+      operationId: read_setlistfm
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetlistAddress'
+        required: true
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FoundSetlist'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '502':
+          description: setlist.fm gave no setlist; `error` says why.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: This instance has no setlist.fm key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/concerts/{id}/ticket:
+    get:
+      tags:
+      - Concerts
+      summary: A concert's ticket.
+      description: 'Scope: `read`. The file itself, only ever to its owner.'
+      operationId: get_ticket
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      responses:
+        '200':
+          description: The file.
+          content:
+            image/png:
+              schema:
+                type: string
+                example: text
+            image/jpeg:
+              schema:
+                type: string
+                example: text
+            image/webp:
+              schema:
+                type: string
+                example: text
+            application/pdf:
+              schema:
+                type: string
+                example: text
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+    post:
+      tags:
+      - Concerts
+      summary: Add or replace a concert's ticket.
+      description: |-
+        Scope: `write`. PNG, JPEG, WebP or PDF, at most 10 MB. A picture's own
+        record of where and when it was taken is removed. Kept with your uploads,
+        which a database backup does not hold.
+      operationId: put_ticket
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TicketUpload'
+        required: true
+      responses:
+        '200':
+          description: Stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConcertDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          description: Larger than 10 MB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Not a picture or a PDF.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+    delete:
+      tags:
+      - Concerts
+      summary: Remove a concert's ticket file, keeping what you wrote about it.
+      description: 'Scope: `write`.'
+      operationId: delete_ticket
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      responses:
+        '204':
+          description: Removed, or there was none.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /u/{username}/feeds/{file}:
+    get:
+      tags:
+      - Feeds
+      summary: A published feed.
+      description: |-
+        **Unauthenticated.** `journal` is everything its owner publishes; `notes`,
+        `reviews` (notes about an album or a track), `shelf` and `concerts` are one
+        kind each.
+        Only notes marked public appear. RSS 2.0, Atom 1.0 and JSON Feed 1.1 carry
+        the same entries, the last changed first, with ids that never change.
+
+        Sends an `ETag` and `Last-Modified`, and answers 304 to a reader that is up
+        to date. A name that does not exist, one that publishes nothing and a feed
+        that is off are all the same 404.
+      operationId: public_feed
+      parameters:
+      - name: username
+        in: path
+        required: true
+        schema:
+          type: string
+          example: alex
+      - name: file
+        in: path
+        description: The feed and its format, e.g. `journal.atom`.
+        required: true
+        schema:
+          type: string
+          pattern: ^(journal|notes|reviews|shelf|concerts)\.(rss|atom|json)$
+        example: journal.atom
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+          default: 30
+          example: 50
+          maximum: 100
+          minimum: 1
+      responses:
+        '200':
+          description: The feed, in the format its name ends in.
+          content:
+            application/rss+xml:
+              schema:
+                type: string
+                example: text
+            application/atom+xml:
+              schema:
+                type: string
+                example: text
+            application/feed+json:
+              schema: {}
+        '304':
+          description: Unchanged.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: No such feed, or it is not published. Identical answers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many requests; `Retry-After` says when.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /feeds/private/{token}/{file}:
+    get:
+      tags:
+      - Feeds
+      summary: Your own feed, by its private address.
+      description: |-
+        **No credential but the address itself.** Holds every kind of entry
+        whatever is published, and private notes only when that is switched on.
+        `radar` is what is new on your radar; it is not in `journal`.
+        Making a new address, or removing it, ends the old one at once.
+      operationId: private_feed
+      parameters:
+      - name: token
+        in: path
+        description: From `POST /api/v1/profile/feeds/private`.
+        required: true
+        schema:
+          type: string
+          example: td_8c1f0e6b2a9d4e7f3a5b
+      - name: file
+        in: path
+        description: The feed and its format, e.g. `journal.atom`.
+        required: true
+        schema:
+          type: string
+          pattern: ^(journal|notes|reviews|shelf|concerts|radar)\.(rss|atom|json)$
+        example: journal.atom
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+          default: 30
+          example: 50
+          maximum: 100
+          minimum: 1
+      responses:
+        '200':
+          description: The feed, in the format its name ends in.
+          content:
+            application/rss+xml:
+              schema:
+                type: string
+                example: text
+            application/atom+xml:
+              schema:
+                type: string
+                example: text
+            application/feed+json:
+              schema: {}
+        '304':
+          description: Unchanged.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: No such address, or no longer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many requests; `Retry-After` says when.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /u/{username}:
+    get:
+      tags:
+      - Feeds
+      summary: 'A person''s page: the feeds they publish.'
+      description: |-
+        **Unauthenticated.** The app's own shell, with a `<link rel="alternate">` in
+        its head for each published feed, so a feed reader given this address finds
+        them. A name nobody has gets the same page as one that publishes nothing.
+      operationId: feeds_page
+      parameters:
+      - name: username
+        in: path
+        required: true
+        schema:
+          type: string
+          example: alex
+      responses:
+        '200':
+          description: OK.
+          content:
+            text/html:
+              schema:
+                type: string
+                example: text
+        '400':
+          $ref: '#/components/responses/BadRequest'
+      security: []
+  /api/v1/profile/feeds:
+    get:
+      tags:
+      - Feeds
+      summary: Which of your feeds are published.
+      description: |-
+        **Session-only.** What is public is not a scrobble client's to read or
+        decide.
+      operationId: get_feeds
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedSettings'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      security:
+      - sessionCookie: []
+    put:
+      tags:
+      - Feeds
+      summary: Choose which of your feeds are published.
+      description: |-
+        **Session-only.** Both fields are required: a body that misspelled one must
+        not be read as an answer.
+      operationId: put_feeds
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FeedChange'
+        required: true
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+  /api/v1/profile/feeds/private:
+    post:
+      tags:
+      - Feeds
+      summary: Make a private address for your feeds.
+      description: |-
+        **Session-only.** Shown once; only a hash of it is kept. An earlier address
+        stops working at once.
+      operationId: make_private_feed
+      responses:
+        '201':
+          description: Made.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrivateFeed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      security:
+      - sessionCookie: []
+    delete:
+      tags:
+      - Feeds
+      summary: Remove your private feed address.
+      description: '**Session-only.** It stops answering at once.'
+      operationId: remove_private_feed
+      responses:
+        '204':
+          description: Removed, or there was none.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      security:
+      - sessionCookie: []
   /api/v1/radio/stations:
     get:
       tags:
@@ -14250,7 +16134,7 @@ paths:
     patch:
       tags:
       - Radio
-      summary: Change a preset's dial position, city or order.
+      summary: 'Change a preset: where it sits, its order, its own rules, or its receiver.'
       description: 'Scope: `write`.'
       operationId: update_preset
       parameters:
@@ -14768,6 +16652,278 @@ paths:
       security:
       - apiToken:
         - write
+      - sessionCookie: []
+  /api/v1/radio/directory:
+    get:
+      tags:
+      - Radio
+      summary: Search the world's internet radio stations.
+      description: |-
+        Scope: `read`. Asks the Radio Browser directory, a list kept by its
+        community, and sends it only what is searched for. Save a result with
+        `POST /api/v1/radio/web-stations`. At least one filter is needed.
+      operationId: directory
+      parameters:
+      - name: q
+        in: query
+        description: Part of the station's name, at most 100 characters.
+        required: false
+        schema:
+          type: string
+          example: simone
+      - name: country
+        in: query
+        description: Two letters, e.g. `FR`.
+        required: false
+        schema:
+          type: string
+          pattern: ^([A-Za-z]{2})?$
+      - name: region
+        in: query
+        description: Part of the region's name, as the directory spells it.
+        required: false
+        schema:
+          type: string
+          example: DE
+      - name: language
+        in: query
+        description: e.g. `french`.
+        required: false
+        schema:
+          type: string
+          example: English/Other
+      - name: tag
+        in: query
+        description: e.g. `jazz`.
+        required: false
+        schema:
+          type: string
+          example: vocal jazz
+      - name: codec
+        in: query
+        description: e.g. `MP3`.
+        required: false
+        schema:
+          type: string
+          example: FLAC
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+          default: 30
+          example: 50
+          maximum: 100
+          minimum: 1
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+          default: 0
+          example: 0
+          maximum: 10000
+          minimum: 0
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectoryPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          description: The directory could not be asked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Switched off by the admin (`radio.directory`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/radio/directory/countries:
+    get:
+      tags:
+      - Radio
+      summary: Countries the station directory has stations for.
+      description: 'Scope: `read`.'
+      operationId: directory_countries
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CountryList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          description: The directory could not be asked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Switched off by the admin (`radio.directory`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/radio/receiver:
+    post:
+      tags:
+      - Radio
+      summary: List what a DAB receiver is receiving.
+      description: |-
+        Scope: `write`. Asks a `welle-cli` (welle.io) started with its web
+        interface for the services in the multiplex it is tuned to. Save one with
+        `POST /api/v1/radio/receiver/stations`.
+      operationId: receiver_services
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceiverBody'
+        required: true
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiverServices'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '502':
+          description: Nothing answered there, or it is not a receiver.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - write
+      - sessionCookie: []
+  /api/v1/radio/receiver/stations:
+    post:
+      tags:
+      - Radio
+      summary: Save a station as your receiver hears it.
+      description: |-
+        Scope: `write`. A DAB preset whose text is read from the receiver rather
+        than from the station's internet stream. A station that is already a DAB
+        preset gains the receiver.
+      operationId: add_receiver_station
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceiverStationBody'
+        required: true
+      responses:
+        '201':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RadioPreset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: The receiver is not receiving that service.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '502':
+          description: Nothing answered there, or it is not a receiver.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - write
+      - sessionCookie: []
+  /api/v1/radio/push:
+    post:
+      tags:
+      - Radio
+      summary: Send what a radio receiver decoded.
+      description: |-
+        Scope: `submit`. For receivers that have nothing to ask: redsea for FM's
+        RDS, Qt-DAB, SDR++ and the like, through a small script (see
+        `integrations/radio/`). The first line turns the tuner on, each one keeps it
+        on, and three minutes of silence turn it off, so send at least one a minute
+        even when nothing changes. The lines go through the same rules as any other
+        station's. Free text counts once it has stood unchanged for eight seconds.
+        Refused with 409 while you have the tuner on another station yourself.
+      operationId: radio_push
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushBody'
+        required: true
+      responses:
+        '200':
+          description: Taken.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TunerStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: You are tuned to something else.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - apiToken: []
       - sessionCookie: []
   /users/{name}:
     get:
@@ -17246,6 +19402,73 @@ components:
             one of the candidates' `mbid`, or any MusicBrainz id or musicbrainz.org
             link of that kind.
           example: https://musicbrainz.org/release/79457e73-1ea6-4dc4-bdf5-3a0f2bcd6f1e
+    Act:
+      type: object
+      required:
+      - name
+      - role
+      - songs
+      properties:
+        name:
+          type: string
+          example: Desk setup
+        role:
+          type: string
+          description: '`headliner`, `support` or `act`.'
+          example: member
+        starts:
+          type:
+          - string
+          - 'null'
+          description: When they went on, `HH:MM`, if you said.
+          example: Starts
+        songs:
+          type: array
+          items:
+            $ref: '#/components/schemas/SetlistSong'
+    ActName:
+      type: object
+      required:
+      - name
+      - role
+      properties:
+        name:
+          type: string
+          example: Desk setup
+        role:
+          type: string
+          description: '`headliner`, `support` or, at a festival, `act`.'
+          example: member
+    ActSave:
+      type: object
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          description: Not blank.
+          example: Aphex Twin
+          pattern: \S
+        role:
+          type:
+          - string
+          - 'null'
+          description: |-
+            `headliner`, `support` or `act`. Left out, the first act of a show is
+            its headliner and the rest support; at a festival everyone is an `act`.
+          example: headliner
+          pattern: ^(headliner|support|act)$
+        starts:
+          type:
+          - string
+          - 'null'
+          description: When they went on, `HH:MM`.
+          pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+        songs:
+          type: array
+          items:
+            $ref: '#/components/schemas/SongSave'
+      additionalProperties: false
     AdditionalInfo:
       type: object
       description: |-
@@ -17603,7 +19826,9 @@ components:
           example: album
         source:
           type: string
-          description: '`ICY` today.'
+          description: |-
+            What it was read from: `ICY` or `HLS` (the stream), `API` (the station's
+            track list), `RT` or `RT+` (FM), `DL` or `DL+` (DAB).
           example: navidrome
         status:
           type: string
@@ -17707,7 +19932,7 @@ components:
             The release: a MusicBrainz id, or a musicbrainz.org release link. A
             link to a recording, release group or artist is refused.
           example: https://musicbrainz.org/release/79457e73-1ea6-4dc4-bdf5-3a0f2bcd6f1e
-          pattern: '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|(https?://)?([a-z]+\.)?musicbrainz\.org/release/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}([/?#].*)?)$
         pairs:
           type: array
           items:
@@ -17850,6 +20075,13 @@ components:
             A cover was chosen by hand, so offer "reset to the cover from your
             listens" rather than only "clear".
           example: true
+        custom:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/CustomScore'
+            description: |-
+              What your own scoring script made of this album, when it scores
+              albums.
         loved:
           type: boolean
           example: true
@@ -18573,6 +20805,17 @@ components:
           type: boolean
           description: Store the rule as well as applying it.
           example: true
+    ApplyScript:
+      type: object
+      required:
+      - preview_id
+      properties:
+        preview_id:
+          type: string
+          description: |-
+            A preview of yours that ended `ready`. The script it ran is what is put
+            in use.
+          example: 5f0c2a9be1d74c6f8a3b90d2e47c1f65
     ApproveBody:
       type: object
       description: The body is optional.
@@ -18626,6 +20869,28 @@ components:
           - 'null'
           format: double
           example: 0.5
+    AroundTheShow:
+      type: object
+      required:
+      - weeks
+      - show
+      properties:
+        weeks:
+          type: array
+          items:
+            type: integer
+            format: int64
+            example: 50
+          description: |-
+            Your plays of the first act week by week, concerts left out: six weeks
+            before the show's, that week, and seven after.
+          example:
+          - 50
+        show:
+          type: integer
+          description: Which of them is the week of the show.
+          example: 1
+          minimum: 0
     ArtHeld:
       type: object
       description: Whether the album already has a cover.
@@ -18934,6 +21199,14 @@ components:
           description: 'On the neighbourhood view: 0 the centre, 1 or 2 hops out.'
           example: 1
           minimum: 0
+        image_url:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The portrait you see for this artist, as on the artist page. Left out
+            when there is none, and always for "New to you" *(since v0.141)*.
+          example: https://example.org/cover.jpg
     ArtistPage:
       type: object
       description: 'An artist page: your listening of one artist.'
@@ -18948,6 +21221,7 @@ components:
       - plays
       - album_count
       - track_count
+      - seen_live
       - loved
       - bio
       - stats
@@ -19033,6 +21307,18 @@ components:
           type: integer
           format: int64
           example: 128
+        seen_live:
+          type: array
+          items:
+            $ref: '#/components/schemas/SeenLive'
+          description: Concerts of theirs you were at, latest first.
+        custom:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/CustomScore'
+            description: |-
+              What your own scoring script made of this artist, when it scores
+              artists.
         loved:
           type: boolean
           example: true
@@ -19554,6 +21840,85 @@ components:
             Your play-weighted spread over the map's own spread, 0–1. Null when
             nothing played is on the map.
           example: 0.5
+    Broadcast:
+      type: object
+      description: How a broadcast reached the listener, as far as the receiver says.
+      properties:
+        delivery:
+          type:
+          - string
+          - 'null'
+          description: '`internet_radio`, `fm_rds`, `dab`, `dab_plus` or `hd_radio`.'
+          default: null
+          example: internet_radio
+          pattern: ^(internet_radio|fm_rds|dab|dab_plus|hd_radio)$
+        frequency_mhz:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: 'FM: MHz.'
+          default: null
+          example: 0.5
+        channel:
+          type:
+          - string
+          - 'null'
+          description: 'DAB: the block, e.g. `11B`.'
+          default: null
+          example: 11B
+        ensemble:
+          type:
+          - string
+          - 'null'
+          description: 'DAB: the ensemble''s name.'
+          default: null
+          example: Berliner Philharmoniker
+        service_id:
+          type:
+          - string
+          - 'null'
+          description: The station's PI code or service id, in hex.
+          default: null
+          example: 4f1c2a9e
+        codec:
+          type:
+          - string
+          - 'null'
+          description: e.g. `HE-AAC`, `MP2`, `MP3`.
+          default: null
+          example: FLAC
+        bitrate:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: kbit/s.
+          default: null
+          example: 1411
+        sample_rate:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: Hz.
+          default: null
+          example: 44100
+        snr:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: dB.
+          default: null
+          example: 0.5
+        receiver:
+          type:
+          - string
+          - 'null'
+          description: The hardware, e.g. `RTL-SDR Blog V4`.
+          default: null
+          example: RTL-SDR Blog V4
     BulkChain:
       type: object
       required:
@@ -19966,39 +22331,6 @@ components:
             The chain Shared Spool plays land on instead, when one was named the
             old way (`PUT /api/v1/profile/spool-chain`).
           example: 7
-    ChainRule:
-      type: object
-      description: One rule, as the settings list shows it.
-      required:
-      - id
-      - field
-      - value
-      - chain_id
-      - chain_name
-      - created_at
-      properties:
-        id:
-          type: integer
-          format: int64
-          example: 42
-        field:
-          type: string
-          description: '`music_service` or `media_player`.'
-          example: music_service
-        value:
-          type: string
-          example: Value
-        chain_id:
-          type: integer
-          format: int64
-          example: 3
-        chain_name:
-          type: string
-          example: 'Desk: DAC into headphone amp'
-        created_at:
-          type: integer
-          format: int64
-          example: 1765520716
     ChainRuleId:
       type: object
       required:
@@ -20008,16 +22340,6 @@ components:
           type: integer
           format: int64
           example: 42
-    ChainRules:
-      type: object
-      description: Every chain rule of yours.
-      required:
-      - rules
-      properties:
-        rules:
-          type: array
-          items:
-            $ref: '#/components/schemas/ChainRule'
     ChainShareSwitch:
       type: object
       required:
@@ -20659,6 +22981,310 @@ components:
           type: integer
           format: int64
           example: 1
+    ConcertDetail:
+      allOf:
+      - $ref: '#/components/schemas/ConcertRow'
+      - type: object
+        required:
+        - acts
+        - around
+        - past
+        properties:
+          acts:
+            type: array
+            items:
+              $ref: '#/components/schemas/Act'
+          ticket:
+            oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/Ticket'
+          ticket_type:
+            type:
+            - string
+            - 'null'
+            description: The stored ticket's type, when there is one.
+            example: Ticket type
+          around:
+            $ref: '#/components/schemas/AroundTheShow'
+          past:
+            type: boolean
+            description: It has started, so its setlist can become listens.
+            example: true
+    ConcertList:
+      type: object
+      required:
+      - concerts
+      - stats
+      - setlistfm
+      properties:
+        concerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConcertSummary'
+          description: Latest first, the ones still to come among them.
+        stats:
+          $ref: '#/components/schemas/ConcertStats'
+        setlistfm:
+          type: boolean
+          description: Whether a concert can be filled in from its setlist.fm page here.
+          example: true
+    ConcertRow:
+      type: object
+      required:
+      - id
+      - kind
+      - date
+      - tz
+      - starts_at
+      - plan
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        kind:
+          type: string
+          description: '`show` or `festival`.'
+          example: album
+        title:
+          type:
+          - string
+          - 'null'
+          description: The tour or the festival.
+          example: Feeling Good
+        date:
+          type: string
+          description: The local day, `YYYY-MM-DD`.
+          example: 2026-12-12
+        doors:
+          type:
+          - string
+          - 'null'
+          description: Local time, `HH:MM`.
+          example: Doors
+        tz:
+          type: string
+          description: The venue's IANA time zone.
+          example: Europe/Berlin
+        starts_at:
+          type: integer
+          format: int64
+          description: 'Unix seconds: the doors, else 20:00.'
+          example: 1765520716
+        venue:
+          type:
+          - string
+          - 'null'
+          example: Venue
+        city:
+          type:
+          - string
+          - 'null'
+          example: Berlin
+        country:
+          type:
+          - string
+          - 'null'
+          description: ISO 3166-1 alpha-2.
+          example: DE
+        setlistfm_url:
+          type:
+          - string
+          - 'null'
+          example: https://example.org/
+        mbid_event:
+          type:
+          - string
+          - 'null'
+          description: The MusicBrainz event it was saved from.
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        plan:
+          type: string
+          description: |-
+            `going`, `interested` or `missed`. A past concert you were `going` to
+            is one you saw.
+          example: going
+        notes:
+          type:
+          - string
+          - 'null'
+          example: Played this one on the new amp — warmer than I remembered.
+        created_at:
+          type: integer
+          format: int64
+          example: 1765520716
+        updated_at:
+          type: integer
+          format: int64
+          example: 1765520716
+    ConcertSave:
+      type: object
+      description: |-
+        A whole concert. Saving one replaces everything in it, so send back what
+        should stay.
+      required:
+      - date
+      - acts
+      properties:
+        kind:
+          type:
+          - string
+          - 'null'
+          description: '`show` (the default) or `festival`.'
+          example: show
+          pattern: ^(show|festival)$
+        title:
+          type:
+          - string
+          - 'null'
+          description: The tour or the festival.
+          example: Feeling Good
+        date:
+          type: string
+          format: date
+          description: The day at the venue, `YYYY-MM-DD`, from 1850 to 2199.
+          example: 2026-03-14
+          pattern: ^(18[5-9][0-9]|19[0-9]{2}|2[01][0-9]{2})-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|[12][0-9]))$
+        doors:
+          type:
+          - string
+          - 'null'
+          description: Local time, `HH:MM`.
+          pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+        tz:
+          type:
+          - string
+          - 'null'
+          description: The venue's IANA time zone. Yours, when not given.
+          example: Europe/Berlin
+        venue:
+          type:
+          - string
+          - 'null'
+          example: Venue
+        city:
+          type:
+          - string
+          - 'null'
+          example: Berlin
+        country:
+          type:
+          - string
+          - 'null'
+          description: ISO 3166-1 alpha-2.
+          pattern: ^[A-Za-z]{2}$
+        setlistfm_url:
+          type:
+          - string
+          - 'null'
+          description: The setlist.fm page it was filled in from.
+          pattern: ^https://www\.setlist\.fm/
+        mbid_event:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: A MusicBrainz event.
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        plan:
+          type:
+          - string
+          - 'null'
+          description: '`going` (the default), `interested` or `missed`.'
+          example: going
+          pattern: ^(going|interested|missed)$
+        notes:
+          type:
+          - string
+          - 'null'
+          example: Played this one on the new amp — warmer than I remembered.
+        ticket:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Ticket'
+        acts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActSave'
+          description: Who played, the headliner first.
+          example:
+          - name: Aphex Twin
+          maxItems: 100
+          minItems: 1
+      additionalProperties: false
+    ConcertStats:
+      type: object
+      required:
+      - seen
+      - listens
+      - artists
+      - venues
+      - cities
+      properties:
+        seen:
+          type: integer
+          description: Shows you saw.
+          example: 1
+          minimum: 0
+        listens:
+          type: integer
+          description: Listens from them.
+          example: 128
+          minimum: 0
+        artists:
+          type: integer
+          example: 128
+          minimum: 0
+        venues:
+          type: integer
+          example: 12
+          minimum: 0
+        cities:
+          type: integer
+          example: 12
+          minimum: 0
+    ConcertSummary:
+      allOf:
+      - $ref: '#/components/schemas/ConcertRow'
+      - type: object
+        required:
+        - acts
+        - songs
+        - listens
+        - has_ticket
+        properties:
+          acts:
+            type: array
+            items:
+              $ref: '#/components/schemas/ActName'
+            description: Who played, the headliner first.
+          songs:
+            type: integer
+            description: Songs on the setlist, tapes left out.
+            example: 12
+            minimum: 0
+          listens:
+            type: integer
+            description: How many of them are listens.
+            example: 128
+            minimum: 0
+          seat:
+            type:
+            - string
+            - 'null'
+            example: Seat
+          admit:
+            type:
+            - integer
+            - 'null'
+            format: int64
+            example: 1
+          has_ticket:
+            type: boolean
+            example: true
+      description: A concert as the list shows it.
     ConfigChange:
       type: object
       description: |-
@@ -20669,6 +23295,7 @@ components:
       properties:
         values:
           type: object
+          minProperties: 1
       additionalProperties: false
     ConfigField:
       type: object
@@ -20713,7 +23340,10 @@ components:
           example: true
         origin:
           type: string
-          description: '`file`, `toml`, `dotenv`, `environment` or `default`.'
+          description: |-
+            `file`, `toml`, `dotenv`, `environment`, `database` or `default`.
+            `database` is a value saved while there was no `tapedeck.kdl`; it is
+            copied into the file at the first start that finds one.
           example: https://deck.example
         variable:
           type:
@@ -20919,6 +23549,34 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Nearest'
+    Country:
+      type: object
+      required:
+      - code
+      - name
+      - stations
+      properties:
+        code:
+          type: string
+          example: WDJB-MJHT
+        name:
+          type: string
+          example: Desk setup
+        stations:
+          type: integer
+          format: int32
+          example: 12
+          minimum: 0
+    CountryList:
+      type: object
+      required:
+      - countries
+      properties:
+        countries:
+          type: array
+          items:
+            $ref: '#/components/schemas/Country'
+          description: Most stations first.
     CoverSet:
       type: object
       description: |-
@@ -21273,7 +23931,9 @@ components:
           example: 3
         name:
           type: string
+          description: Not blank.
           example: 'Desk: DAC into headphone amp'
+          pattern: \S
         overrides:
           type: array
           items:
@@ -21356,6 +24016,27 @@ components:
           type: number
           format: double
           example: 0.42
+    CustomScore:
+      type: object
+      description: What a script said about a sitting, an album or an artist.
+      properties:
+        score:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: 0–100; null when the script leaves it unscored.
+          example: 0.87
+        badge:
+          type:
+          - string
+          - 'null'
+          example: Badge
+        reason:
+          type:
+          - string
+          - 'null'
+          example: Nothing new since the last run.
     DailyHour:
       type: object
       description: |-
@@ -21955,6 +24636,21 @@ components:
           format: int64
           description: No artist took as much as 40%.
           example: 1
+    DirectoryPage:
+      type: object
+      required:
+      - stations
+      - more
+      properties:
+        stations:
+          type: array
+          items:
+            $ref: '#/components/schemas/FoundStation'
+          description: Most listened to first.
+        more:
+          type: boolean
+          description: There may be more after these.
+          example: true
     DirectoryStation:
       type: object
       description: One pickable station.
@@ -22424,6 +25120,13 @@ components:
             a Bluetooth codec or transcode in `delivery_codec` caps it as the
             weakest link.
           example: 0.5
+        declared_format:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Format'
+            description: |-
+              The format a listening profile or one of your rules would declare,
+              because the client sent none.
         chain_id:
           type:
           - integer
@@ -23110,6 +25813,95 @@ components:
         source:
           type: string
           example: navidrome
+    ExportGroup:
+      type: object
+      description: Plays to take or leave together.
+      required:
+      - id
+      - label
+      - included
+      - plays
+      - skips
+      - already_held
+      - no_artist
+      properties:
+        id:
+          type: string
+          description: For `include`.
+          example: 4f1c2a9e
+        label:
+          type: string
+          example: Living room
+        included:
+          type: boolean
+          description: Imported unless `include` says otherwise.
+          example: true
+        plays:
+          type: integer
+          description: Plays that count as listens.
+          example: 128
+          minimum: 0
+        skips:
+          type: integer
+          example: 128
+          minimum: 0
+        already_held:
+          type: integer
+          description: Of all of these, already here from an earlier import.
+          example: 1
+          minimum: 0
+        no_artist:
+          type: integer
+          description: |-
+            Plays of songs the export names no artist for. MusicBrainz is asked;
+            what it can't settle waits under `/import/unnamed`.
+          example: 1
+          minimum: 0
+        first:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: First and last of them, Unix seconds.
+          example: 1765520716
+        last:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 1765520716
+    ExportPreview:
+      type: object
+      description: What an upload holds, before any of it is imported.
+      required:
+      - format
+      - groups
+      - left_out
+      - notes
+      properties:
+        format:
+          type: string
+          description: |-
+            `apple_music`, `google_takeout`, or `other` for the formats that are
+            imported whole; those have no groups.
+          example: FLAC
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExportGroup'
+        left_out:
+          type: array
+          items:
+            $ref: '#/components/schemas/LeftOut'
+          description: Why entries were not read as plays, most first.
+        notes:
+          type: array
+          items:
+            type: string
+            example: Played this one on the new amp — warmer than I remembered.
+          description: Worth knowing before importing.
+          example:
+          - Played this one on the new amp — warmer than I remembered.
     FacetValue:
       type: object
       required:
@@ -23234,6 +26026,76 @@ components:
             Once set, the username is load-bearing for other servers and cannot be
             renamed.
           example: 1765520716
+    FeedChange:
+      type: object
+      required:
+      - streams
+      - include_private
+      properties:
+        streams:
+          type: array
+          items:
+            $ref: '#/components/schemas/FeedName'
+          description: |-
+            Every feed to publish, of `notes`, `reviews`, `shelf` and `concerts`;
+            the others are off. Unknown names are refused.
+          example:
+          - notes
+        include_private:
+          type: boolean
+          description: Whether private notes are in the private feed.
+          example: true
+    FeedName:
+      type: string
+      example: notes
+      pattern: ^(notes|reviews|shelf|concerts)$
+    FeedSettings:
+      type: object
+      required:
+      - streams
+      - public_url
+      - include_private
+      properties:
+        streams:
+          type: array
+          items:
+            $ref: '#/components/schemas/FeedStream'
+        public_url:
+          type: string
+          description: |-
+            Where the feeds are, e.g. `https://tapedeck.example/u/ashwin/feeds/`.
+            Add `journal.atom` and the like.
+          example: https://tapedeck.example/u/ashwin/feeds/
+        private_since:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When the private address was made. It is shown once, then.
+          example: 1765520716
+        include_private:
+          type: boolean
+          description: Whether private notes are in the private feed.
+          example: true
+    FeedStream:
+      type: object
+      required:
+      - name
+      - published
+      - entries
+      properties:
+        name:
+          type: string
+          description: '`notes`, `reviews`, `shelf` or `concerts`.'
+          example: Desk setup
+        published:
+          type: boolean
+          example: true
+        entries:
+          type: integer
+          format: int64
+          description: How many entries publishing it makes public today.
+          example: 12
     FetchLyricsRequest:
       type: object
       required:
@@ -23733,6 +26595,36 @@ components:
             This one carries variants of its own, so it cannot be the side that
             folds. Surfaced here rather than left for the fold to refuse.
           example: true
+    Format:
+      type: object
+      description: A format to declare.
+      required:
+      - codec
+      properties:
+        codec:
+          type: string
+          description: 'Lowercase: `opus`, `flac`.'
+          example: FLAC
+        bitrate:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: kbps.
+          example: 1411
+        sample_rate:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: Hz.
+          example: 44100
+        bit_depth:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          example: 16
     FormatCount:
       type: object
       required:
@@ -23760,6 +26652,239 @@ components:
           format: int32
           example: 128
           minimum: 0
+    FormatPreset:
+      allOf:
+      - $ref: '#/components/schemas/Format'
+      - type: object
+        required:
+        - id
+        - name
+        - own
+        - is_lossless
+        properties:
+          id:
+            type: string
+            description: |-
+              What a rule or a profile names it by: `opus-128`, `flac-24-96000`, or
+              `own-7` for one of yours.
+            example: opus-128
+          name:
+            type: string
+            example: Radio Example
+          own:
+            type: boolean
+            description: One you made, rather than built in.
+            example: true
+          is_lossless:
+            type: boolean
+            description: Worked out from the codec.
+            example: true
+      description: One preset.
+    FormatPresetId:
+      type: object
+      description: The id a new preset got.
+      required:
+      - id
+      properties:
+        id:
+          type: string
+          example: 4f1c2a9e
+    FormatPresets:
+      type: object
+      description: Every format preset you can use.
+      required:
+      - presets
+      properties:
+        presets:
+          type: array
+          items:
+            $ref: '#/components/schemas/FormatPreset'
+          description: The built-in ones, then yours.
+    FoundRenderer:
+      type: object
+      description: A UPnP/DLNA renderer found on the network.
+      required:
+      - url
+      - udn
+      - name
+      - added
+      properties:
+        url:
+          type: string
+          description: 'The address of its description: the `url` to add it with.'
+          example: https://example.org/
+        udn:
+          type: string
+          example: Udn
+        name:
+          type: string
+          example: Desk setup
+        manufacturer:
+          type:
+          - string
+          - 'null'
+          example: Acme Audio
+        model:
+          type:
+          - string
+          - 'null'
+          example: DAC-1
+        added:
+          type: boolean
+          description: It is one of your sources already.
+          example: true
+    FoundRenderers:
+      type: object
+      required:
+      - renderers
+      properties:
+        renderers:
+          type: array
+          items:
+            $ref: '#/components/schemas/FoundRenderer'
+    FoundSetlist:
+      type: object
+      description: What setlist.fm says about a concert. Nothing is saved.
+      required:
+      - artist
+      - songs
+      properties:
+        artist:
+          type: string
+          example: Nina Simone
+        date:
+          type:
+          - string
+          - 'null'
+          format: date
+          example: 2026-12-12
+        title:
+          type:
+          - string
+          - 'null'
+          example: Feeling Good
+        venue:
+          type:
+          - string
+          - 'null'
+          example: Venue
+        city:
+          type:
+          - string
+          - 'null'
+          example: Berlin
+        country:
+          type:
+          - string
+          - 'null'
+          example: DE
+        setlistfm_url:
+          type:
+          - string
+          - 'null'
+          example: https://example.org/
+        songs:
+          type: array
+          items:
+            $ref: '#/components/schemas/FoundSong'
+    FoundSong:
+      type: object
+      required:
+      - title
+      - encore
+      - tape
+      - in_library
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        cover_of:
+          type:
+          - string
+          - 'null'
+          example: Cover of
+        encore:
+          type: boolean
+          example: true
+        tape:
+          type: boolean
+          example: true
+        in_library:
+          type: boolean
+          example: true
+    FoundStation:
+      type: object
+      description: A station the directory lists.
+      required:
+      - name
+      - stream_url
+      - tags
+      - hls
+      - named
+      properties:
+        name:
+          type: string
+          example: Radio Example
+        stream_url:
+          type: string
+          description: The stream, with any redirect the directory followed already taken.
+          example: https://example.org/
+        homepage:
+          type:
+          - string
+          - 'null'
+          example: https://example.org/
+        logo:
+          type:
+          - string
+          - 'null'
+          example: https://example.org/
+        country:
+          type:
+          - string
+          - 'null'
+          description: ISO 3166-1 alpha-2.
+          example: DE
+        region:
+          type:
+          - string
+          - 'null'
+          example: DE
+        language:
+          type:
+          - string
+          - 'null'
+          example: English/Other
+        tags:
+          type: array
+          items:
+            type: string
+            example: vocal jazz
+          example:
+          - vocal jazz
+        codec:
+          type:
+          - string
+          - 'null'
+          description: As the directory measured it, e.g. `MP3`, `AAC+`.
+          example: FLAC
+        bitrate:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: kbit/s, when known.
+          example: 1411
+          minimum: 0
+        hls:
+          type: boolean
+          example: true
+        named:
+          type: boolean
+          description: |-
+            The station's own track list is known (a station pack describes it),
+            so songs are named even where the stream names none.
+          example: true
     GapChange:
       type: object
       description: A session the previewed gap would treat differently.
@@ -24719,7 +27844,7 @@ components:
         version:
           type: string
           description: The running binary's version.
-          example: 0.140.1
+          example: 0.141.0
         replica:
           type: boolean
           description: |-
@@ -24919,6 +28044,16 @@ components:
           - string
           - 'null'
           example: Example Player
+        medium:
+          type:
+          - string
+          - 'null'
+          example: Medium
+        without_medium:
+          type:
+          - string
+          - 'null'
+          example: Without medium
         submission_client:
           type:
           - string
@@ -25210,6 +28345,16 @@ components:
             IANA region. Required for a Rockbox log whose header says
             `#TZ/UNKNOWN`; anything that is not a zone is a 400.
           example: Europe/Berlin
+        include:
+          type:
+          - string
+          - 'null'
+          description: |-
+            For an Apple Music or Google Takeout export: the groups to import, by
+            the ids `/import/file/preview` gave, comma separated. Left out, the
+            ones it marks `included`.
+          example: plays,videos
+          pattern: ^\s*(plays|videos|daily|music)?\s*(,\s*(plays|videos|daily|music)?\s*)*$
     ImportedStations:
       type: object
       required:
@@ -26181,6 +29326,14 @@ components:
           - string
           - 'null'
           example: The client asked for a lower bitrate.
+        declared:
+          type:
+          - boolean
+          - 'null'
+          description: |-
+            `true` when nothing reported this format: you declared it, with a rule
+            or a listening profile. Omitted for a reported one.
+          example: true
     LbConnect:
       type: object
       required:
@@ -26353,6 +29506,19 @@ components:
           example: I Put a Spell on You
         additional_info:
           $ref: '#/components/schemas/LbAdditionalInfo'
+    LeftOut:
+      type: object
+      required:
+      - why
+      - count
+      properties:
+        why:
+          type: string
+          example: Nothing new since the last run.
+        count:
+          type: integer
+          example: 128
+          minimum: 0
     LengthBucket:
       type: object
       required:
@@ -26778,6 +29944,11 @@ components:
             The words, when this instance still holds the lyric. A pin outlives the
             lyric it points at, so null is not an error.
           example: Played this one on the new amp — warmer than I remembered.
+    LineRule:
+      type: string
+      examples:
+      - ^Now on air
+      maxLength: 200
     Listen:
       type: object
       description: |-
@@ -26799,6 +29970,7 @@ components:
       - source_id
       - source_name
       - status
+      - medium
       - skipped
       properties:
         id:
@@ -27072,6 +30244,50 @@ components:
             imported, so an average over it has the same narrow population as the
             audio fields.
           example: 0.5
+        declared_format:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Format'
+            description: |-
+              The format you said this was, through a rule or a listening profile:
+              only ever for a listen whose client sent none, and never counted as
+              measured.
+        declared_by:
+          type:
+          - string
+          - 'null'
+          description: 'What said so: `rule:<id>` or `profile:<id>`.'
+          example: rule:<id>
+        custom_score:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: |-
+            What your own scoring script made of it, 0–100. Null when it left the
+            listen unscored, and when no script has been over it: `custom_version`
+            tells the two apart. `quality_score` stays the standard score.
+          example: 0.5
+        custom_badge:
+          type:
+          - string
+          - 'null'
+          description: The script's short label for it.
+          example: Custom badge
+        custom_reason:
+          type:
+          - string
+          - 'null'
+          description: Why, in the script's words.
+          example: Custom reason
+        custom_version:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Which run of the script scored it. Ends in `!` where the script failed
+            and this is the standard score instead. Null: not scored by a script.
+          example: Custom version
         device_id:
           type:
           - integer
@@ -27109,6 +30325,17 @@ components:
           - string
           - 'null'
           example: Tapedeck Android
+        medium:
+          type: string
+          description: |-
+            What it was heard on: `digital`, `video`, `cd`, `sacd`, `vinyl`,
+            `cassette`, or `live` for a concert.
+          example: digital
+        concert:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ListenConcert'
+            description: The concert it was heard at.
         track_number:
           type:
           - integer
@@ -27246,6 +30473,31 @@ components:
             and a single listen read by id ever return one; every list of listens
             leaves skips out.
           example: false
+    ListenConcert:
+      type: object
+      description: The concert a listen comes from, for its row in History.
+      required:
+      - id
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        title:
+          type:
+          - string
+          - 'null'
+          example: Feeling Good
+        venue:
+          type:
+          - string
+          - 'null'
+          example: Venue
+        city:
+          type:
+          - string
+          - 'null'
+          example: Berlin
     ListenPage:
       type: object
       description: A page of the history, newest first.
@@ -27278,6 +30530,58 @@ components:
           type: integer
           format: int64
           example: 0
+    ListenRule:
+      type: object
+      description: One rule, as the settings list shows it.
+      required:
+      - id
+      - media_player
+      - music_service
+      - created_at
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        media_player:
+          type: string
+          description: Empty when the rule is about any player.
+          example: Example Player
+        music_service:
+          type: string
+          description: Empty when the rule is about any service.
+          example: spotify.com
+        chain_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 3
+        chain_name:
+          type:
+          - string
+          - 'null'
+          example: 'Desk: DAC into headphone amp'
+        preset:
+          type:
+          - string
+          - 'null'
+          description: A format preset's id.
+          example: Preset
+        created_at:
+          type: integer
+          format: int64
+          example: 1765520716
+    ListenRules:
+      type: object
+      description: Every rule of yours.
+      required:
+      - rules
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListenRule'
     ListenType:
       type: string
       description: |-
@@ -27316,6 +30620,42 @@ components:
       - background
       - unknown
       example: active
+    ListeningProfile:
+      type: object
+      description: A listening profile.
+      required:
+      - id
+      - name
+      - preset
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        name:
+          type: string
+          example: alex
+        preset:
+          type: string
+          description: A format preset's id.
+          example: Preset
+        active_since:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When it was switched on, epoch seconds; null when it is off.
+          example: 1765520716
+    ListeningProfiles:
+      type: object
+      description: Your listening profiles.
+      required:
+      - profiles
+      properties:
+        profiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListeningProfile'
     LiveDeck:
       allOf:
       - $ref: '#/components/schemas/SharedFormat'
@@ -28041,6 +31381,39 @@ components:
           format: int64
           description: Tracks still filed under `English/Other` that the pass could try.
           example: 1
+    MadeListens:
+      type: object
+      required:
+      - added
+      - already
+      - forwarding
+      properties:
+        added:
+          type: integer
+          example: 1
+          minimum: 0
+        already:
+          type: integer
+          description: Songs that were listens before.
+          example: 1
+          minimum: 0
+        forwarding:
+          type: integer
+          description: Of those added, how many are waiting to be sent on.
+          example: 1
+          minimum: 0
+    MakeListens:
+      type: object
+      required:
+      - forward
+      properties:
+        forward:
+          type: boolean
+          description: |-
+            **Required.** Whether to send them to your connected services too.
+            Songs that aren't in your library are never sent.
+          example: false
+      additionalProperties: false
     MapBackdrop:
       type: object
       required:
@@ -29278,6 +32651,19 @@ components:
         color:
           type: string
           example: '#a18430'
+    NameSong:
+      type: object
+      description: Who made it.
+      required:
+      - artist
+      properties:
+        artist:
+          type: string
+          description: Several are separated with ";", the main one first.
+          example: Adele
+          maxLength: 500
+          minLength: 1
+          pattern: '[^;\s]'
     NamedCount:
       type: object
       required:
@@ -29467,6 +32853,68 @@ components:
           description: '**Required** — what in *their* listening prompted this.'
           example: Nothing new since the last run.
           pattern: \S
+    NewFormatPreset:
+      type: object
+      description: A preset of your own.
+      required:
+      - codec
+      properties:
+        name:
+          type:
+          - string
+          - 'null'
+          description: 'Empty or absent: named after the format, such as "Opus 510 kbps".'
+          example: Radio Example
+          maxLength: 100
+        codec:
+          type: string
+          example: opus
+          maxLength: 32
+          pattern: \S
+        bitrate:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: kbps.
+          example: 1411
+          maximum: 50000
+          minimum: 8
+        sample_rate:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: Hz.
+          example: 44100
+          maximum: 50000000
+          minimum: 8000
+        bit_depth:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          example: 16
+          maximum: 64
+          minimum: 1
+      additionalProperties: false
+    NewListeningProfile:
+      type: object
+      description: A new listening profile.
+      required:
+      - name
+      - preset
+      properties:
+        name:
+          type: string
+          example: Tidal on the kitchen player
+          maxLength: 100
+          pattern: \S
+        preset:
+          type: string
+          description: A format preset's id.
+          example: flac-16-44100
+      additionalProperties: false
     NewMcpConnection:
       type: object
       properties:
@@ -29671,7 +33119,9 @@ components:
           items:
             type: string
             example: alex
-          description: Names of people in the room with no account on this instance.
+          description: |-
+            Names of people in the room with no account on this instance. Blank
+            ones are dropped.
           example:
           - alex
         started_at:
@@ -29752,7 +33202,7 @@ components:
           example: 128
     NotForMe:
       type: object
-      description: A track or album marked "not for me".
+      description: A track, album or artist marked "not for me".
       required:
       - id
       - kind
@@ -29767,7 +33217,7 @@ components:
           example: 42
         kind:
           type: string
-          description: '`recording` or `release`.'
+          description: '`recording`, `release` or `artist`.'
           example: album
         name:
           type: string
@@ -29782,7 +33232,7 @@ components:
           example: 1765520716
     NotForMeList:
       type: object
-      description: The tracks and albums marked "not for me".
+      description: The tracks, albums and artists marked "not for me".
       required:
       - items
       properties:
@@ -29801,7 +33251,7 @@ components:
             - 'null'
             description: Omitted means "mark it"; `false` takes the mark back.
             example: true
-      description: Mark a track or an album "not for me", or take the mark back.
+      description: Mark a track, an album or an artist "not for me", or take the mark back.
     NotForMeSet:
       type: object
       description: What a mark did.
@@ -30384,7 +33834,7 @@ components:
       properties:
         version:
           type: string
-          example: 0.140.1
+          example: 0.141.0
         uptime_secs:
           type: integer
           format: int64
@@ -30614,9 +34064,10 @@ components:
           type: string
           description: |-
             `authorization_pending` — nobody has approved it yet, keep polling —
-            or `expired_token`, which is also what an unknown device code gets.
+            or `expired_token`, which is also what an unknown device code gets —
+            or `invalid_request`, for a body that can't be read.
           example: authorization_pending
-          pattern: ^(authorization_pending|expired_token)$
+          pattern: ^(authorization_pending|expired_token|invalid_request)$
         error_description:
           type: string
           description: Human-readable.
@@ -31631,7 +35082,8 @@ components:
         source:
           type: string
           description: A candidate's `source`, or `link` for a URL of your own.
-          example: navidrome
+          example: link
+          pattern: ^(link|deezer|plex|jellyfin|emby|navidrome)$
         source_ref:
           type:
           - integer
@@ -31711,6 +35163,46 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PinnedLine'
+    Place:
+      type: object
+      description: Somewhere a person would go to a concert.
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          description: |-
+            A town, region or country, matched against where MusicBrainz says the
+            venue is. Not blank.
+          example: Mannheim
+          maxLength: 100
+          pattern: \S
+        latitude:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: 'With `longitude` and `km`: any venue within that distance also counts.'
+          example: 52.52
+          maximum: 90
+          minimum: -90
+        longitude:
+          type:
+          - number
+          - 'null'
+          format: double
+          example: 13.405
+          maximum: 180
+          minimum: -180
+        km:
+          type:
+          - number
+          - 'null'
+          format: double
+          example: 1.0
+          maximum: 2000
+          minimum: 1
+      additionalProperties: false
     PlaylistDeleted:
       type: object
       required:
@@ -31773,7 +35265,8 @@ components:
           - 'null'
           description: |-
             An `id` from a miss's `offered` list. Required to record a match;
-            ignored by the `DELETE`, which forgets the mapping instead.
+            ignored by the `DELETE`, which forgets the mapping instead. Not a
+            published requirement, because both read this body.
           example: 4f1c2a9e
         remote_label:
           type:
@@ -32276,9 +35769,36 @@ components:
         scoring:
           type: object
           description: 'How analog listens are scored (#162): `{"count_analog": false, "vinyl": 0.9, "cassette": 0.75}`. With `count_analog` off (the default) vinyl and cassette listens have no score and sit in their own Analog bucket; on, they score 100 × their multiplier (0.5–1.0). Changing it re-scores your history in the background.'
+          properties:
+            count_analog:
+              type: boolean
+              example: true
+            vinyl:
+              type: number
+              example: 0.5
+              maximum: 1
+              minimum: 0.5
+            cassette:
+              type: number
+              example: 0.5
+              maximum: 1
+              minimum: 0.5
+          additionalProperties: false
         session_headlines:
           type: object
           description: 'Session headline templates to pin or hide: `{"pinned": ["H4"], "hidden": ["H6"]}`, ids `H1`–`H14`. Pinned ones come first in the order given, hidden ones never show; both apply before the five-headline cut. Unset shows the default order.'
+          properties:
+            pinned:
+              type: array
+              items:
+                type: string
+                pattern: ^H([1-9]|1[0-4])$
+            hidden:
+              type: array
+              items:
+                type: string
+                pattern: ^H([1-9]|1[0-4])$
+          additionalProperties: false
         theme:
           type: string
           description: '`light`, `dark` or `system`. The web UI''s.'
@@ -32344,6 +35864,19 @@ components:
           - string
           - 'null'
           description: A web station's logo, `http(s)`.
+          example: https://example.org/
+        rules:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/StationRules'
+            description: This station's own rules; the whole object.
+        receiver_url:
+          type:
+          - string
+          - 'null'
+          description: |-
+            DAB only: the welle-cli receiver to read its text from, or `null` to go
+            back to its internet stream.
           example: https://example.org/
     PressingCandidate:
       type: object
@@ -32502,6 +36035,35 @@ components:
           body_md:
             type: string
             example: Played this one on the new amp — warmer than I remembered.
+    PreviewScript:
+      type: object
+      required:
+      - source
+      properties:
+        source:
+          type: string
+          description: The whole script, at most 256 KB.
+          example: navidrome
+          maxLength: 262144
+          minLength: 1
+    PreviewState:
+      type: string
+      enum:
+      - queued
+      - running
+      - ready
+      - failed
+      - broken
+      example: queued
+    PrivateFeed:
+      type: object
+      required:
+      - url
+      properties:
+        url:
+          type: string
+          description: The whole address up to the feed's name. Only this answer has it.
+          example: https://example.org/
     Profile:
       type: object
       description: Your own account, as the profile screen shows it.
@@ -32863,6 +36425,67 @@ components:
           - string
           - 'null'
           example: Something went wrong; the server log has the cause.
+    PushBody:
+      type: object
+      description: A line from a receiver.
+      required:
+      - band
+      properties:
+        station:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The station's name, at most 60 characters. Needed when there is no
+            `service_id`.
+          example: Station
+        band:
+          type: string
+          description: '`fm` or `dab`.'
+          example: fm
+          pattern: ^(fm|dab)$
+        text:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The free text on the display: FM's RadioText, DAB's dynamic label. At
+            most 300 characters. Empty: nothing is on.
+          example: Played this one on the new amp — warmer than I remembered.
+        artist:
+          type:
+          - string
+          - 'null'
+          description: The artist, when the broadcast names it apart (RT+ or DL+).
+          example: Nina Simone
+        title:
+          type:
+          - string
+          - 'null'
+          description: The title, when the broadcast names it apart (RT+ or DL+).
+          example: Feeling Good
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        service_id:
+          type:
+          - string
+          - 'null'
+          description: The station's PI code or DAB service id, in hex, e.g. `0xD3C2`.
+          pattern: ^((0[xX])?[0-9A-Fa-f]{4,8})?$
+        broadcast:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Broadcast'
+            description: |-
+              How it is received. Only what is known; `delivery` follows from the
+              band when absent.
+        off:
+          type: boolean
+          description: 'The station has gone off, or the receiver has: turn the tuner off.'
+          example: true
     PushTarget:
       type: object
       description: A server this user can push a playlist to.
@@ -32881,11 +36504,11 @@ components:
           example: 7
         kind:
           type: string
-          description: '`plex`, `jellyfin`, `navidrome` or `tidal`.'
+          description: '`plex`, `jellyfin`, `emby`, `navidrome` or `tidal`.'
           example: album
         protocol:
           type: string
-          description: '`Plex`, `Jellyfin`, `Subsonic` or `TIDAL`.'
+          description: '`Plex`, `Jellyfin`, `Emby`, `Subsonic` or `TIDAL`.'
           example: https
         label:
           type: string
@@ -32908,34 +36531,434 @@ components:
           description: |-
             Enabled, writable sources, and TIDAL when it is connected. Empty is a
             normal answer.
-    PutChainRule:
+    PutListenRule:
       type: object
-      description: A new rule, or a new chain for an existing one.
-      required:
-      - field
-      - value
-      - chain_id
+      description: |-
+        What a listen's player and service decide. Name a player, a service or
+        both; give a chain, a format or both.
       properties:
-        field:
-          type: string
-          description: '`music_service` or `media_player`.'
-          example: music_service
-          pattern: ^(music_service|media_player)$
-        value:
-          type: string
+        media_player:
+          type:
+          - string
+          - 'null'
           description: |-
-            The player or service as listens name it (History's facets list
-            them). Matched case-insensitively; a service matches the name the
-            client sent or its domain. At most 200 characters.
-          example: Value
+            The player as listens name it (History's facets list them). Matched
+            case-insensitively. At most 200 characters.
+          example: Example Player
           maxLength: 200
-          pattern: \S
+        music_service:
+          type:
+          - string
+          - 'null'
+          description: 'The service: the name the client sent, or its domain.'
+          example: spotify.com
+          maxLength: 200
         chain_id:
-          type: integer
+          type:
+          - integer
+          - 'null'
           format: int64
           description: One of your chains.
           example: 3
+        preset:
+          type:
+          - string
+          - 'null'
+          description: A format preset's id, from `GET /api/v1/formats/presets`.
+          example: opus-128
       additionalProperties: false
+    RackArtist:
+      type: object
+      required:
+      - name
+      - plays
+      - seconds
+      - rank
+      - family
+      - first_heard
+      properties:
+        name:
+          type: string
+          example: Nina Simone
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        seconds:
+          type: integer
+          format: int64
+          description: Seconds of listening.
+          example: 245
+        rank:
+          type: integer
+          format: int64
+          description: Their place by plays in your whole history, whatever the order here.
+          example: 1
+        family:
+          type: string
+          description: |-
+            `french`, `pop`, `tamil`, `rock` or `other`, from the genre tags on
+            your listens.
+          example: french
+        first_heard:
+          type: integer
+          format: int64
+          description: Unix seconds.
+          example: 1
+    RackFamily:
+      type: object
+      required:
+      - family
+      - artists
+      properties:
+        family:
+          type: string
+          example: Family
+        artists:
+          type: integer
+          format: int64
+          example: 128
+    RackPage:
+      type: object
+      required:
+      - total
+      - artists
+      - offset
+      - items
+      - families
+      - min_plays
+      - max_plays
+      properties:
+        total:
+          type: integer
+          format: int64
+          description: Artists in this order, the `family` filter applied.
+          example: 128
+        artists:
+          type: integer
+          format: int64
+          description: Artists in the whole history.
+          example: 128
+        offset:
+          type: integer
+          format: int64
+          example: 0
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RackArtist'
+        found:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            Where `find` is, counted from 0. Null when they are not in this order,
+            or nobody was asked for.
+          example: 128
+        families:
+          type: array
+          items:
+            $ref: '#/components/schemas/RackFamily'
+          description: How many artists each family has.
+        min_plays:
+          type: integer
+          format: int64
+          description: The fewest and the most plays any artist has.
+          example: 128
+        max_plays:
+          type: integer
+          format: int64
+          example: 128
+    Radar:
+      type: object
+      required:
+      - settings
+      - lookups
+      - artists
+      - checked
+      - releases
+      - concerts
+      - elsewhere
+      properties:
+        settings:
+          $ref: '#/components/schemas/Settings'
+        lookups:
+          type: string
+          description: |-
+            `ok`; `no_contact`, when this instance has no contact address for
+            MusicBrainz and so may not ask it; or `replica`, when it is a copy that
+            asks nobody.
+          example: Lookups
+        artists:
+          type: integer
+          format: int64
+          description: Artists watched, and how many of them have been asked about yet.
+          example: 128
+        checked:
+          type: integer
+          format: int64
+          example: 1
+        releases:
+          type: array
+          items:
+            $ref: '#/components/schemas/RadarRelease'
+          description: |-
+            What is coming, soonest first, then what is out, newest first. What
+            you have listened to or have on your shelf is left out.
+        concerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/RadarConcert'
+          description: Soonest first.
+        elsewhere:
+          type: integer
+          format: int64
+          description: Concerts left out because they are in none of your places.
+          example: 1
+    RadarArtist:
+      type: object
+      required:
+      - mbid
+      - name
+      - why
+      properties:
+        mbid:
+          type: string
+          format: uuid
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        name:
+          type: string
+          example: Nina Simone
+        why:
+          type: string
+          description: |-
+            `followed`, `loved`, `played` or `shelf`: why they are watched. `muted`
+            ones are not.
+          example: Nothing new since the last run.
+        checked_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When MusicBrainz was last asked about them, Unix seconds.
+          example: 1765520716
+    RadarArtistSet:
+      type: object
+      required:
+      - artist
+      - mode
+      properties:
+        artist:
+          type: string
+          description: |-
+            An artist in your history, by name; or anyone, by their MusicBrainz
+            artist id or the address of their page there.
+          example: Low Water
+          pattern: \S
+        mode:
+          type: string
+          description: |-
+            `follow`, to watch them and ask daily; `mute`, never to; or `auto`, to
+            leave it to the settings.
+          example: follow
+          pattern: ^(follow|mute|auto)$
+      additionalProperties: false
+    RadarArtists:
+      type: object
+      required:
+      - artists
+      properties:
+        artists:
+          type: array
+          items:
+            $ref: '#/components/schemas/RadarArtist'
+    RadarConcert:
+      type: object
+      required:
+      - mbid
+      - name
+      - festival
+      - because
+      - acts
+      - date
+      - cancelled
+      - state
+      - found_at
+      properties:
+        mbid:
+          type: string
+          format: uuid
+          description: The MusicBrainz event.
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        name:
+          type: string
+          example: Desk setup
+        festival:
+          type: boolean
+          example: true
+        because:
+          type: array
+          items:
+            type: string
+            example: Nothing new since the last run.
+          description: Which of your watched artists are playing.
+          example:
+          - Nothing new since the last run.
+        acts:
+          type: array
+          items:
+            type: string
+            example: Act
+          description: Everyone playing, as far as MusicBrainz knows, main acts first.
+          example:
+          - Act
+        date:
+          type: string
+          description: '`YYYY`, `YYYY-MM` or `YYYY-MM-DD`.'
+          example: 2026-12-12
+        end:
+          type:
+          - string
+          - 'null'
+          description: The last day, when there is more than one.
+          example: End
+        time:
+          type:
+          - string
+          - 'null'
+          description: Local time, `HH:MM`.
+          example: Time
+        venue:
+          type:
+          - string
+          - 'null'
+          example: Venue
+        area:
+          type:
+          - string
+          - 'null'
+          description: The town or region.
+          example: Area
+        cancelled:
+          type: boolean
+          example: true
+        concert_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Your own concert made from it.
+          example: 7
+        state:
+          type: string
+          description: '`open`, `snoozed` or `dismissed`.'
+          example: ok
+        until:
+          type:
+          - string
+          - 'null'
+          format: date
+          example: 2026-12-12
+        found_at:
+          type: integer
+          format: int64
+          example: 1765520716
+    RadarItemSet:
+      type: object
+      required:
+      - state
+      properties:
+        state:
+          type: string
+          description: '`dismissed`, `snoozed`, or `open` to bring it back.'
+          example: dismissed
+          pattern: ^(dismissed|snoozed|open)$
+        until:
+          type:
+          - string
+          - 'null'
+          format: date
+          description: |-
+            The day a snoozed one comes back. Left out, the day it is released or
+            takes place.
+          example: 2027-01-15
+      additionalProperties: false
+    RadarRelease:
+      type: object
+      required:
+      - mbid
+      - title
+      - artist
+      - because
+      - kind
+      - secondary
+      - date
+      - upcoming
+      - in_crate
+      - state
+      - found_at
+      properties:
+        mbid:
+          type: string
+          format: uuid
+          description: The MusicBrainz release group.
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          description: The credit as printed.
+          example: Nina Simone
+        because:
+          type: array
+          items:
+            type: string
+            example: Nothing new since the last run.
+          description: Which of your watched artists are on it.
+          example:
+          - Nothing new since the last run.
+        kind:
+          type: string
+          description: '`album`, `ep` or `single`.'
+          example: album
+        secondary:
+          type: array
+          items:
+            type: string
+            example: live
+          description: '`live`, `compilation`, `remix`, `soundtrack` and the like.'
+          example:
+          - live
+        date:
+          type: string
+          description: '`YYYY`, `YYYY-MM` or `YYYY-MM-DD`: as much as is known.'
+          example: 2026-12-12
+        upcoming:
+          type: boolean
+          description: Not out yet.
+          example: true
+        in_crate:
+          type: boolean
+          description: Already in your Crate.
+          example: true
+        state:
+          type: string
+          description: '`open`, `snoozed` or `dismissed`.'
+          example: ok
+        until:
+          type:
+          - string
+          - 'null'
+          format: date
+          description: The day a snoozed one comes back.
+          example: 2026-12-12
+        found_at:
+          type: integer
+          format: int64
+          description: When this instance first saw it, Unix seconds.
+          example: 1765520716
     RadioPreset:
       type: object
       description: A station the listener saved, where it sits on their dial.
@@ -32945,6 +36968,7 @@ components:
       - name
       - band
       - position
+      - rules
       properties:
         id:
           type: integer
@@ -33006,6 +37030,15 @@ components:
           - 'null'
           description: A web station's logo, when one was given.
           example: https://example.org/
+        rules:
+          $ref: '#/components/schemas/StationRules'
+          description: This station's own rules.
+        receiver_url:
+          type:
+          - string
+          - 'null'
+          description: The welle-cli receiver its text is read from, when it has one.
+          example: https://example.org/
     RadioSession:
       type: object
       description: One stretch of listening to one station.
@@ -33060,6 +37093,11 @@ components:
           - string
           - 'null'
           example: finished
+        broadcast:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Broadcast'
+            description: How it was received, as far as the receiver said.
     RadioSettings:
       type: object
       description: |-
@@ -33113,6 +37151,15 @@ components:
           format: int64
           default: null
           example: 3
+        ignore:
+          type: array
+          items:
+            $ref: '#/components/schemas/LineRule'
+          description: |-
+            Lines that are never music, on any station: regular expressions, in any
+            case. At most 40, of at most 200 characters.
+          default: []
+          maxItems: 40
     RangeRow:
       type: object
       required:
@@ -33770,6 +37817,79 @@ components:
           type: string
           description: Always `running`.
           example: ok
+    ReceivedService:
+      type: object
+      description: One service in a receiver's multiplex.
+      required:
+      - sid
+      - name
+      properties:
+        sid:
+          type: string
+          description: The DAB service id in hex, e.g. `d3c3`.
+          example: d3c3
+        name:
+          type: string
+          example: Desk setup
+        text:
+          type:
+          - string
+          - 'null'
+          description: What it is showing now.
+          example: Played this one on the new amp — warmer than I remembered.
+    ReceiverBody:
+      type: object
+      required:
+      - url
+      properties:
+        url:
+          type: string
+          description: Where welle-cli's web interface answers, e.g. `http://192.168.1.20:7979`.
+          example: http://192.168.1.20:7979
+          maxLength: 2048
+          pattern: ^https?://[^/?#\s]
+    ReceiverServices:
+      type: object
+      required:
+      - receiver_url
+      - services
+      properties:
+        receiver_url:
+          type: string
+          description: The address, as it is kept on a preset.
+          example: https://example.org/
+        ensemble:
+          type:
+          - string
+          - 'null'
+          example: Berliner Philharmoniker
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReceivedService'
+    ReceiverStationBody:
+      type: object
+      required:
+      - url
+      - sid
+      properties:
+        url:
+          type: string
+          example: http://192.168.1.20:7979
+          maxLength: 2048
+          pattern: ^https?://[^/?#\s]
+        sid:
+          type: string
+          description: The service's id, from the receiver's list.
+          example: d3c3
+          pattern: ^(0[xX])?[0-9A-Fa-f]{4,8}$
+        dial:
+          type:
+          - string
+          - 'null'
+          description: The block it is on, e.g. `11B`.
+          example: 11B
+          pattern: ^\s*(([5-9]|1[0-2])[A-Da-d]|13[A-Fa-f])?\s*$
     RecentTuned:
       type: object
       required:
@@ -34357,6 +38477,7 @@ components:
             `copies` from the preview. **Required** — this deletes listens, so
             an empty body is refused rather than read as "all of them".
           example: 1
+          maximum: 9007199254740991
           minimum: 0
     RemoveSpotifyDuplicates:
       type: object
@@ -34370,6 +38491,7 @@ components:
             `copies` from the preview. **Required** — this deletes listens, so
             an empty body is refused rather than read as "all of them".
           example: 1
+          maximum: 9007199254740991
           minimum: 0
     ReofferedTo:
       type: object
@@ -34951,6 +39073,34 @@ components:
           type: string
           description: '`updated`.'
           example: ok
+    RuleFormats:
+      type: object
+      description: What to do about the listens already here.
+      required:
+      - action
+      properties:
+        action:
+          type: string
+          description: |-
+            `apply` declares the rule's format for every listen it matches that
+            has none. `clear` takes back every format this rule declared.
+          example: apply
+          pattern: ^(apply|clear)$
+        dry_run:
+          type: boolean
+          description: 'With `apply`: count the listens and change nothing.'
+          example: false
+      additionalProperties: false
+    RuleFormatsDone:
+      type: object
+      description: How many listens.
+      required:
+      - listens
+      properties:
+        listens:
+          type: integer
+          format: int64
+          example: 128
     Run:
       type: object
       description: |-
@@ -35176,7 +39326,8 @@ components:
             $ref: '#/components/schemas/ChainComponent'
           description: |-
             The steps in order, as the editor wired them. Slot `options` travel
-            on the steps; leaving them out keeps the ones a step had.
+            on the steps; leaving them out keeps the ones a step had. At least one.
+          minItems: 1
         past:
           type: string
           description: |-
@@ -35466,6 +39617,34 @@ components:
           type: integer
           format: int64
           example: 128
+    ScoringScript:
+      type: object
+      description: Your scoring script and how it is doing.
+      required:
+      - allowed
+      - api_version
+      - starter
+      properties:
+        allowed:
+          type: boolean
+          description: |-
+            Whether you may use one here. An admin decides, for the instance and
+            for each member.
+          example: true
+        api_version:
+          type: integer
+          format: int64
+          description: The data API scripts are written against.
+          example: 1
+        starter:
+          type: string
+          description: 'A script to start from: the standard score, written out in Luau.'
+          example: Starter
+        script:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ScriptInUse'
+            description: The one in use; null when there is none.
     ScrapeProgress:
       type: object
       description: The running or most recent scrape.
@@ -35546,6 +39725,286 @@ components:
       - map
       - pages
       example: map
+    ScriptFailure:
+      type: object
+      description: Something the script failed on.
+      required:
+      - kind
+      - item
+      - error
+      properties:
+        kind:
+          type: string
+          description: '`prepare`, `listen`, `session`, `album` or `artist`.'
+          example: album
+        item:
+          type: string
+          description: What it was, in words.
+          example: Item
+        error:
+          type: string
+          example: Something went wrong; the server log has the cause.
+        line:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: The line of the script.
+          example: 12
+          minimum: 0
+    ScriptInUse:
+      type: object
+      required:
+      - source
+      - version
+      - api_version
+      - status
+      - drifting
+      - scores
+      - up_to_date
+      - failures
+      - updated_at
+      properties:
+        source:
+          type: string
+          example: navidrome
+        version:
+          type: string
+          description: The start of its SHA-256.
+          example: 0.141.0
+        api_version:
+          type: integer
+          format: int64
+          description: The data API it is written against.
+          example: 1
+        status:
+          type: string
+          description: |-
+            `active`, or `paused` after 20 failures in a row, when the standard
+            score is used until you apply a script again.
+          example: ok
+        drifting:
+          type: boolean
+          description: It reads `ctx.now`, so everything is scored again each night.
+          example: true
+        scores:
+          type: array
+          items:
+            type: string
+            example: listen
+          description: Which of `listen`, `session`, `album` and `artist` it scores.
+          example:
+          - listen
+        up_to_date:
+          type: boolean
+          description: |-
+            It has been over the whole history. Until then what it has not reached
+            keeps the score it had.
+          example: true
+        failures:
+          type: integer
+          format: int64
+          description: Failures in a row.
+          example: 12
+        last_error:
+          type:
+          - string
+          - 'null'
+          description: 'The last failure: what it was scoring, the line and the error.'
+          example: Connection refused
+        updated_at:
+          type: integer
+          format: int64
+          description: When it was applied, Unix seconds.
+          example: 1765520716
+    ScriptPreview:
+      type: object
+      description: A preview, running or done.
+      required:
+      - id
+      - state
+      - total
+      - done
+      properties:
+        id:
+          type: string
+          example: 4f1c2a9e
+        state:
+          $ref: '#/components/schemas/PreviewState'
+        total:
+          type: integer
+          description: |-
+            How many things there are to score, and how many have been. 0 until
+            `prepare()` is through.
+          example: 128
+          minimum: 0
+        done:
+          type: integer
+          example: 1
+          minimum: 0
+        result:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ScriptPreviewResult'
+            description: Null until it has run.
+    ScriptPreviewResult:
+      type: object
+      required:
+      - listens
+      - sessions
+      - albums
+      - artists
+      - scores
+      - standard
+      - custom
+      - standard_unscored
+      - custom_unscored
+      - movers
+      - sample
+      - drifting
+      - prepare_ms
+      - took_ms
+      - memory
+      - failed
+      - failures
+      properties:
+        listens:
+          type: integer
+          description: Listens it ran over, skips included.
+          example: 128
+          minimum: 0
+        sessions:
+          type: integer
+          example: 128
+          minimum: 0
+        albums:
+          type: integer
+          example: 128
+          minimum: 0
+        artists:
+          type: integer
+          example: 128
+          minimum: 0
+        scores:
+          type: array
+          items:
+            type: string
+            example: listen
+          description: Which of `listen`, `session`, `album` and `artist` it scores.
+          example:
+          - listen
+        standard:
+          type: array
+          items:
+            type: integer
+            example: 1
+            minimum: 0
+          description: |-
+            How many listens fall in each ten points, 0–9 to 90–100, by the
+            standard score and by the script.
+          example:
+          - 1
+        custom:
+          type: array
+          items:
+            type: integer
+            example: 1
+            minimum: 0
+          example:
+          - 1
+        standard_unscored:
+          type: integer
+          description: Listens without a score, by each.
+          example: 1
+          minimum: 0
+        custom_unscored:
+          type: integer
+          example: 1
+          minimum: 0
+        movers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScriptSample'
+          description: The songs that moved furthest, one listen each.
+        sample:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScriptSample'
+          description: The latest listens given a badge or a reason.
+        drifting:
+          type: boolean
+          description: It reads `ctx.now`, so everything would be scored again each night.
+          example: true
+        prepare_ms:
+          type: integer
+          format: int64
+          example: 245000
+          minimum: 0
+        took_ms:
+          type: integer
+          format: int64
+          example: 245000
+          minimum: 0
+        memory:
+          type: integer
+          description: Bytes held once it was done.
+          example: 1
+          minimum: 0
+        failed:
+          type: integer
+          example: 1
+          minimum: 0
+        failures:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScriptFailure'
+          description: The first of them. A script with any can't be put in use.
+    ScriptSample:
+      type: object
+      description: A listen, with both scores.
+      required:
+      - listen_id
+      - at
+      - title
+      - artist
+      properties:
+        listen_id:
+          type: integer
+          format: int64
+          example: 7
+        at:
+          type: integer
+          format: int64
+          description: Unix seconds.
+          example: 1765520716
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        standard:
+          type:
+          - number
+          - 'null'
+          format: double
+          example: 0.5
+        score:
+          type:
+          - number
+          - 'null'
+          format: double
+          example: 0.87
+        badge:
+          type:
+          - string
+          - 'null'
+          example: Badge
+        reason:
+          type:
+          - string
+          - 'null'
+          example: Nothing new since the last run.
     ScrobbleSettings:
       type: object
       description: When a listen counts, as the server applies it.
@@ -35731,6 +40190,37 @@ components:
           type: integer
           format: int64
           example: 128
+    SeenLive:
+      type: object
+      description: A show an artist played and you saw.
+      required:
+      - id
+      - date
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: The concert's id.
+          example: 42
+        date:
+          type: string
+          description: The day at the venue, `YYYY-MM-DD`.
+          example: 2026-12-12
+        title:
+          type:
+          - string
+          - 'null'
+          example: Feeling Good
+        venue:
+          type:
+          - string
+          - 'null'
+          example: Venue
+        city:
+          type:
+          - string
+          - 'null'
+          example: Berlin
     SentSitting:
       type: object
       description: One sitting **you** passed on, for the sender's own list.
@@ -36083,6 +40573,25 @@ components:
           - 'null'
           format: double
           example: 0.5
+        custom_score:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: |-
+            What your own scoring script made of the sitting, 0–100, when it
+            scores sittings. Null otherwise: `avg_quality_score` stands.
+          example: 0.5
+        custom_badge:
+          type:
+          - string
+          - 'null'
+          example: Custom badge
+        custom_reason:
+          type:
+          - string
+          - 'null'
+          example: Custom reason
         listening_context:
           type:
           - string
@@ -36374,6 +40883,164 @@ components:
             **Required: `null` clears it; absent is a 400.** Must be one of your
             chains.
           example: 3
+    SetlistAddress:
+      type: object
+      required:
+      - url
+      properties:
+        url:
+          type: string
+          description: A setlist's address on setlist.fm, or its id.
+          example: https://www.setlist.fm/setlist/the-beatles/1964/hollywood-bowl-hollywood-ca-63de4613.html
+          pattern: ^\s*([^?#]*[/-])?[0-9A-Fa-f]{6,10}(\.html)?/*([?#][\s\S]*)?\s*$
+      additionalProperties: false
+    SetlistSong:
+      type: object
+      required:
+      - id
+      - title
+      - encore
+      - tape
+      - in_library
+      - at
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        title:
+          type: string
+          example: Feeling Good
+        cover_of:
+          type:
+          - string
+          - 'null'
+          description: Whose song it is, when it is a cover.
+          example: Cover of
+        encore:
+          type: boolean
+          example: true
+        tape:
+          type: boolean
+          description: Played from tape, such as an intro. Never a listen.
+          example: true
+        in_library:
+          type: boolean
+          description: Whether you have played it from something you have.
+          example: true
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        duration:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Seconds.
+          example: 245
+        at:
+          type: integer
+          format: int64
+          description: 'When it was played: its listen''s time, else where the setlist puts it.'
+          example: 1765520716
+        listen_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The listen it became.
+          example: 7
+    Settings:
+      type: object
+      description: What the radar watches, and what of it is shown.
+      properties:
+        enabled:
+          type: boolean
+          description: |-
+            Off until you turn it on. On, MusicBrainz is asked about the artists
+            below, by their ids.
+          default: false
+          example: true
+        top:
+          type: integer
+          format: int64
+          description: How many of your most played artists to watch. 0 for none.
+          default: 50
+          example: 50
+          maximum: 200
+          minimum: 0
+        top_days:
+          type: integer
+          format: int64
+          description: Most played over how many days. 0 is all time.
+          default: 365
+          example: 30
+          maximum: 3650
+          minimum: 0
+        min_plays:
+          type: integer
+          format: int64
+          description: Fewer plays than this and an artist is not one of them.
+          default: 10
+          example: 128
+          maximum: 10000
+          minimum: 1
+        loved:
+          type: boolean
+          description: Watch the artists you love.
+          default: true
+          example: true
+        shelf:
+          type: boolean
+          description: Watch the artists on your shelf.
+          default: true
+          example: true
+        albums:
+          type: boolean
+          default: true
+          example: true
+        eps:
+          type: boolean
+          default: true
+          example: true
+        singles:
+          type: boolean
+          default: false
+          example: true
+        live:
+          type: boolean
+          default: false
+          example: true
+        compilations:
+          type: boolean
+          default: false
+          example: true
+        remixes:
+          type: boolean
+          default: false
+          example: true
+        days:
+          type: integer
+          format: int64
+          description: How many days a record stays on the radar once it is out.
+          default: 90
+          example: 30
+          maximum: 365
+          minimum: 1
+        concerts:
+          type: boolean
+          default: true
+          example: true
+        places:
+          type: array
+          items:
+            $ref: '#/components/schemas/Place'
+          description: Where you would go. Empty shows every concert there is.
+          default: []
+          maxItems: 20
+      additionalProperties: false
     SettingsUpdate:
       type: object
       description: |-
@@ -37700,6 +42367,58 @@ components:
             says which earbuds), by their reported name.
           example:
           - Picked by
+    SongNamed:
+      type: object
+      description: What naming a song did.
+      required:
+      - added
+      - already_held
+      properties:
+        artist:
+          type:
+          - string
+          - 'null'
+          description: Its artist, or none when MusicBrainz could not settle it.
+          example: Nina Simone
+        added:
+          type: integer
+          description: Listens added.
+          example: 1
+          minimum: 0
+        already_held:
+          type: integer
+          description: Plays that were already here.
+          example: 1
+          minimum: 0
+    SongSave:
+      type: object
+      required:
+      - title
+      properties:
+        id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The song's id, to keep it and the listen it became.
+          example: 42
+        title:
+          type: string
+          description: Not blank.
+          example: Xtal
+          pattern: \S
+        cover_of:
+          type:
+          - string
+          - 'null'
+          example: Cover of
+        encore:
+          type: boolean
+          example: true
+        tape:
+          type: boolean
+          example: true
+      additionalProperties: false
     Source:
       type: object
       description: A configured source, without its credentials.
@@ -37715,6 +42434,7 @@ components:
       - devices_allow
       - devices_block
       - music_videos
+      - players
       - updated_at
       properties:
         id:
@@ -37723,7 +42443,9 @@ components:
           example: 42
         kind:
           type: string
-          description: '`plex`, `navidrome`, `jellyfin`, `emby` or `roon`.'
+          description: |-
+            `plex`, `navidrome`, `jellyfin`, `emby`, `roon`, `mpd`, `lyrion`,
+            `music_assistant` or `upnp`.
           example: album
         label:
           type: string
@@ -37743,7 +42465,9 @@ components:
           type:
           - string
           - 'null'
-          description: The account on the server whose plays are scrobbled, resolved on save.
+          description: |-
+            The account on the server whose plays are scrobbled, resolved on save.
+            For a UPnP renderer, its UDN.
           example: Remote account
         username:
           type:
@@ -37790,6 +42514,23 @@ components:
           type: boolean
           description: 'Plex: concerts with named chapters and music videos count as listens.'
           example: true
+        players:
+          type: array
+          items:
+            type: string
+            example: Living room streamer
+          description: |-
+            The players whose listens are yours: Lyrion and Music Assistant player
+            ids, or MPD partitions (none means the default one).
+          example:
+          - Living room streamer
+        live:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SourceLive'
+            description: |-
+              How a watched player is doing right now. Only for `mpd`, `lyrion`,
+              `music_assistant` and `upnp`, while enabled.
         last_polled_at:
           type:
           - integer
@@ -37866,6 +42607,15 @@ components:
           description: Plex's music libraries.
           example:
           - Library
+        players:
+          type:
+          - array
+          - 'null'
+          items:
+            $ref: '#/components/schemas/SourcePlayer'
+          description: |-
+            The server's players, to pick `players` from: Lyrion and Music
+            Assistant players, MPD partitions, or the one renderer at the address.
         error:
           type:
           - string
@@ -37884,7 +42634,7 @@ components:
           - 'null'
           description: Required unless `id` is given.
           example: plex
-          pattern: ^(plex|navidrome|jellyfin|emby|roon)$
+          pattern: ^(plex|navidrome|jellyfin|emby|roon|mpd|lyrion|music_assistant|upnp)$
         id:
           type:
           - integer
@@ -37990,6 +42740,44 @@ components:
           description: The kinds a source can be created as.
           example:
           - album
+    SourceLive:
+      type: object
+      description: How a source is doing, for Settings. Runtime only, by `user_sources.id`.
+      required:
+      - state
+      - transport
+      properties:
+        state:
+          type: string
+          description: |-
+            `playing`, `idle`, `unreachable`, or `connecting` before the first
+            answer.
+          example: ok
+        transport:
+          type: string
+          description: |-
+            `events` when the player tells Tapedeck about changes, `polling` when
+            it is asked every few seconds.
+          example: Transport
+    SourcePlayer:
+      type: object
+      description: A player the owner can pick, from a source's test.
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+          description: What `players` in the source's settings holds.
+          example: 4f1c2a9e
+        name:
+          type: string
+          example: Navidrome
+        model:
+          type:
+          - string
+          - 'null'
+          example: DAC-1
     SourcePull:
       type: object
       description: |-
@@ -38037,9 +42825,10 @@ components:
           - string
           - 'null'
           description: |-
-            `plex`, `navidrome`, `jellyfin`, `emby` or `roon`. Required on create
-            and ignored afterwards; a source cannot change kind. Not a published
-            pattern: this body is also the `PUT`'s, which reads no kind at all.
+            `plex`, `navidrome`, `jellyfin`, `emby`, `roon`, `mpd`, `lyrion`,
+            `music_assistant` or `upnp`. Required on create and ignored
+            afterwards; a source cannot change kind. Not a published pattern: this
+            body is also the `PUT`'s, which reads no kind at all.
           example: album
         label:
           type:
@@ -38058,18 +42847,23 @@ components:
           type:
           - string
           - 'null'
+          description: |-
+            The server's address. `host[:port]` for Roon and MPD; for a UPnP
+            renderer, the address of its device description.
           example: https://example.org/
         token:
           type:
           - string
           - 'null'
-          description: Plex.
+          description: Plex and Music Assistant.
           example: td_8c1f0e6b2a9d4e7f3a5b
         username:
           type:
           - string
           - 'null'
-          description: Navidrome logs in as a user.
+          description: |-
+            Navidrome logs in as a user. Lyrion may ask for a login too, and MPD
+            for a password alone.
           example: alex
         password:
           type:
@@ -38132,6 +42926,20 @@ components:
             Plex: count concerts (one listen per named chapter) and music videos.
             Omitted keeps what is stored; off on create.
           example: true
+        players:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+            example: Living room streamer
+          description: |-
+            Whose listens to take: Lyrion and Music Assistant player ids, at least
+            one to enable the source, or MPD partitions. Omitted keeps what is
+            stored.
+          example:
+          - Living room streamer
+          maxItems: 64
         plex_account:
           type:
           - string
@@ -39564,6 +44372,48 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SpiProgramme'
+    StationRules:
+      type: object
+      description: One station's own rules, on its preset.
+      properties:
+        ignore:
+          type: array
+          items:
+            $ref: '#/components/schemas/LineRule'
+          description: |-
+            Lines that are never music on this station: regular expressions, in any
+            case. At most 40, of at most 200 characters.
+          default: []
+          maxItems: 40
+        dwell_secs:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: |-
+            How long a line of free text has to stand before it is believed, in
+            seconds. Unset, text off the air waits 8 seconds and a stream's titles
+            none.
+          default: null
+          example: 60
+          maximum: 60
+          minimum: 0
+        tagged_only:
+          type:
+          - boolean
+          - 'null'
+          description: |-
+            Whether a track MusicBrainz does not know waits for a yes. Unset, the
+            Forward tagged tracks only rule decides.
+          default: null
+          example: true
+        local_only:
+          type: boolean
+          description: |-
+            Keep this station's listens here: never sent to Last.fm, ListenBrainz or
+            Libre.fm.
+          default: false
+          example: true
     StatsCompare:
       type: object
       description: The period against the one before it.
@@ -39934,6 +44784,20 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ClassicalShare'
+    SwitchProfile:
+      type: object
+      description: The profile to switch to.
+      required:
+      - profile_id
+      properties:
+        profile_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: A profile's id, or `null` to switch the current one off. Required.
+          example: 7
+      additionalProperties: false
     Takeaways:
       type: object
       properties:
@@ -40340,6 +45204,7 @@ components:
           - 'null'
           description: '`week`, `month` or `year`, alongside `period_key`. Both or neither.'
           example: week
+          pattern: ^(week|month|year)$
         period_key:
           type:
           - string
@@ -40512,6 +45377,79 @@ components:
             The last tick took longer than its own interval: source polling and
             the deck are that late. The number that matters.
           example: true
+    Ticket:
+      type: object
+      description: 'What a ticket says. Kept as one value: nothing asks a question of a part.'
+      properties:
+        price_cents:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: In the currency's smallest unit.
+          example: 12
+          maximum: 100000000
+          minimum: 0
+        fees_cents:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 12
+          maximum: 100000000
+          minimum: 0
+        currency:
+          type:
+          - string
+          - 'null'
+          description: ISO 4217.
+          pattern: ^[A-Z]{3}$
+        vendor:
+          type:
+          - string
+          - 'null'
+          description: Who sold it.
+          example: Vendor
+        order_ref:
+          type:
+          - string
+          - 'null'
+          example: Order ref
+        seat:
+          type:
+          - string
+          - 'null'
+          description: Where you were, e.g. `Floor` or `Row 14, seat 22`.
+          example: Floor
+        admit:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: How many it let in.
+          example: 1
+          maximum: 99
+          minimum: 1
+        bought_on:
+          type:
+          - string
+          - 'null'
+          format: date
+          description: '`YYYY-MM-DD`, from 1850 to 2199.'
+          example: 2025-12-12
+          pattern: ^(18[5-9][0-9]|19[0-9]{2}|2[01][0-9]{2})-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|[12][0-9]))$
+      additionalProperties: false
+    TicketUpload:
+      type: object
+      description: A ticket's scan or PDF, as `multipart/form-data`.
+      required:
+      - file
+      properties:
+        file:
+          type: string
+          format: binary
+          description: PNG, JPEG, WebP or PDF, at most 10 MB.
+          contentMediaType: application/octet-stream
     TidalConfigured:
       type: object
       description: Whether TIDAL is configured now.
@@ -40558,15 +45496,19 @@ components:
           example: true
         stored:
           type: boolean
-          description: A client id is stored in the database — which wins over the environment.
+          description: |-
+            The client id was saved here: in `tapedeck.kdl`, or in the database when
+            there is no such file.
           example: true
         has_secret:
           type: boolean
-          description: A stored client id has a stored secret beside it.
+          description: The client id has a secret beside it.
           example: true
         from_env:
           type: boolean
-          description: '`TAPEDECK_TIDAL_CLIENT_ID` and its secret are set.'
+          description: |-
+            The client id comes from the environment, which wins, so it can't be
+            changed here.
           example: false
         redirect_uri:
           type: string
@@ -40893,7 +45835,7 @@ components:
             So a client shipped against one version can tell which extensions this
             instance understands without parsing this document to find out. Present
             only when `valid`.
-          example: 0.140.1
+          example: 0.141.0
     TopAlbum:
       type: object
       required:
@@ -41463,8 +46405,15 @@ components:
           type:
           - string
           - 'null'
-          description: 'Where `line` came from: `ICY` today.'
+          description: |-
+            Where `line` came from: `ICY` or `HLS` (the stream), `API` (the
+            station's own track list), `RT` or `RT+` (FM), `DL` or `DL+` (DAB).
           example: navidrome
+        broadcast:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Broadcast'
+            description: How the station is being received, when a receiver says.
         retry_at:
           type:
           - integer
@@ -41587,6 +46536,81 @@ components:
           description: Listens whose IDs changed again after this edit, left as they are.
           example: 1765520716
           minimum: 0
+    UnnamedSong:
+      type: object
+      description: A song whose artist the export did not say.
+      required:
+      - id
+      - source
+      - title
+      - plays
+      - skips
+      - first
+      - last
+      - candidates
+      - asked
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        source:
+          type: string
+          description: '`apple_music`, `youtube_music` or `youtube`.'
+          example: navidrome
+        title:
+          type: string
+          example: Feeling Good
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        duration_secs:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 245
+        plays:
+          type: integer
+          format: int64
+          description: Plays waiting, not counting skips.
+          example: 128
+        skips:
+          type: integer
+          format: int64
+          example: 128
+        first:
+          type: integer
+          format: int64
+          description: First and last of them, Unix seconds.
+          example: 1765520716
+        last:
+          type: integer
+          format: int64
+          example: 1765520716
+        candidates:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewCandidate'
+          description: |-
+            Who MusicBrainz thinks it could be, likeliest first. Empty before it
+            has been asked, or when it knows nobody.
+        asked:
+          type: boolean
+          description: Has MusicBrainz been asked?
+          example: true
+    UnnamedSongs:
+      type: object
+      required:
+      - songs
+      properties:
+        songs:
+          type: array
+          items:
+            $ref: '#/components/schemas/UnnamedSong'
+          description: Most played first.
     Unpatched:
       type: object
       required:
@@ -41904,6 +46928,14 @@ components:
             Block or allow sign-in without deleting anything. You cannot disable
             yourself, or the last active admin.
           example: false
+        scripting_allowed:
+          type:
+          - boolean
+          - 'null'
+          description: |-
+            Let them use a scoring script of their own, or stop them. It decides
+            where the instance leaves it to an admin (`scoring.scripts "chosen"`).
+          example: true
     UpdateVariantRequest:
       type: object
       properties:
@@ -41937,6 +46969,7 @@ components:
       - role
       - created_at
       - disabled
+      - scripting_allowed
       properties:
         id:
           type: integer
@@ -41963,6 +46996,12 @@ components:
           type: boolean
           description: Blocked from signing in; nothing is deleted.
           example: false
+        scripting_allowed:
+          type: boolean
+          description: |-
+            May use a scoring script of their own, where the instance leaves that
+            to an admin (`scoring.scripts "chosen"`).
+          example: true
     Variant:
       type: object
       description: |-
@@ -42637,7 +47676,15 @@ tags:
 - name: Shelf
   description: Records, tapes and discs — a shelf you catalogue and sides you play.
 - name: Radio
-  description: Stations, presets and the tuner that logs what they play. German public radio, via RadioDNS.
+  description: 'Stations, presets and the tuner that logs what they play: German public radio through RadioDNS, any station with a stream, and your own FM or DAB+ receiver.'
+- name: Concerts
+  description: 'Shows you went to or are going to: who played, the setlist and the listens it became, and your ticket.'
+- name: Radar
+  description: New records and concerts by the artists you play, from MusicBrainz. Off until switched on.
+- name: Scoring
+  description: 'Your own scoring script, in Luau: try it on your whole history, then put it in use.'
+- name: Feeds
+  description: RSS, Atom and JSON feeds of the notes and records you choose to publish, and a private address for your own reader. All off until switched on.
 - name: Genre map
   description: Every Noise at Once — coverage, colour, trajectory, neighbours.
 - name: Rediscovery

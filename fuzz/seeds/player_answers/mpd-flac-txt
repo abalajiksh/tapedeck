@@ -1,0 +1,50 @@
+repeat: 0
+random: 0
+single: 0
+consume: 0
+partition: default
+playlist: 3
+playlistlength: 13
+mixrampdb: 0
+state: play
+lastloadedplaylist: 
+song: 0
+songid: 1
+time: 4:45
+elapsed: 4.014
+bitrate: 240
+duration: 45.000
+audio: 44100:16:2
+nextsong: 1
+nextsongid: 2
+OK
+file: generated/The Test Signals/Codec Matrix/01 FLAC 16_44.1.flac
+Last-Modified: 2026-11-20T19:44:03Z
+Added: 2026-12-22T04:45:20Z
+Format: 44100:16:2
+Album: Codec Matrix
+AlbumArtist: The Test Signals
+Artist: The Test Signals
+Date: 2026
+Genre: Electronic
+Title: FLAC 16/44.1
+Track: 1
+Disc: 1
+Time: 45
+duration: 45.000
+Pos: 0
+Id: 1
+OK
+outputid: 0
+outputname: Lab DAC
+plugin: null
+outputenabled: 1
+outputid: 1
+outputname: Lab Headphones
+plugin: null
+outputenabled: 0
+OK
+replay_gain_mode: off
+OK
+partition: default
+OK

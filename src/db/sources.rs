@@ -319,6 +319,16 @@ impl Database {
         .await?;
         Ok(())
     }
+    /// A renderer's new address. Leaves `updated_at` alone: the source that
+    /// found it is already using it, and must not be rebuilt for it.
+    pub async fn set_source_url(&self, id: i64, url: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(&crate::sql!("UPDATE user_sources SET url = ? WHERE id = ?"))
+            .bind(url)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
     /// Merge one key into a source's sealed credential blob, leaving the rest
     /// alone.
     ///

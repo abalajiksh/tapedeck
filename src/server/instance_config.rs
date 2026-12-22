@@ -25,6 +25,7 @@ use crate::config::fields::{field, Applies, Field, Kind, FIELDS};
 use crate::config::file::{self, Change, Migration, SaveError};
 use crate::config::layers::{writable, Layers, Origin, Sources, Val};
 use crate::config::{deprecations, Deprecation, LastFmApp, DEPRECATED_UNTIL};
+use crate::instance_credentials;
 use crate::openapi::{Forbidden, Unauthorized};
 use crate::server::JsonObject;
 
@@ -78,7 +79,9 @@ pub struct ConfigField {
     pub value: Option<serde_json::Value>,
     /// Set anywhere, rather than the default. What a secret shows.
     pub is_set: bool,
-    /// `file`, `toml`, `dotenv`, `environment` or `default`.
+    /// `file`, `toml`, `dotenv`, `environment`, `database` or `default`.
+    /// `database` is a value saved while there was no `tapedeck.kdl`; it is
+    /// copied into the file at the first start that finds one.
     pub origin: &'static str,
     /// The variable, when the value comes from the environment or `.env`.
     pub variable: Option<&'static str>,
@@ -196,6 +199,29 @@ pub(crate) fn view(cfg: &InstanceConfig) -> ConfigView {
     }
 }
 
+/// The view, with what is still only in the database: an instance without a
+/// `tapedeck.kdl` keeps its Discogs and TIDAL registrations there (#194).
+async fn with_stored(state: &AppState, mut view: ConfigView) -> ConfigView {
+    for f in view.fields.iter_mut().filter(|f| !f.is_set) {
+        if !instance_credentials::ROWS.iter().any(|(k, _)| *k == f.key) {
+            continue;
+        }
+        let sources = &state.instance_config.sources;
+        match instance_credentials::get(&state.db, sources, f.key).await {
+            Ok(Some(found)) => {
+                f.is_set = true;
+                f.origin = "database";
+                if f.kind != "secret" {
+                    f.value = Some(found.value.into());
+                }
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!("⚙️ {} could not be read from the database: {e}", f.key),
+        }
+    }
+    view
+}
+
 /// A value from the browser as a change, or why it can't be one.
 fn to_change(f: &'static Field, v: &serde_json::Value) -> Result<Change, String> {
     use serde_json::Value as J;
@@ -281,6 +307,12 @@ fn to_change(f: &'static Field, v: &serde_json::Value) -> Result<Change, String>
             match f.key {
                 "logging.level" => {
                     crate::logging::check_level(&s)?;
+                }
+                "scoring.scripts" if crate::luau::Policy::parse(&s).is_none() => {
+                    return Err("Scoring scripts are off, chosen or everyone".into());
+                }
+                "everynoise.contact" if !super::everynoise::looks_like_an_address(&s) => {
+                    return Err("That doesn't look like an email address".into());
                 }
                 "musicbrainz.contact" => {
                     if crate::musicbrainz::contact_is_placeholder(
@@ -384,6 +416,10 @@ async fn save(
         return err(400, "Set the Last.fm API key and shared secret together, or clear both");
     }
 
+    let tidal_before = match super::tidal::registration(&state).await {
+        Ok(v) => v,
+        Err(e) => return super::read_failed("the TIDAL settings", &e).into_response(),
+    };
     let path = cfg.sources.kdl_path.clone();
     let to_save = changes.clone();
     let saved = tokio::task::spawn_blocking(move || file::save(&path, &to_save)).await;
@@ -401,6 +437,15 @@ async fn save(
         keys.join(", "),
         cfg.sources.kdl_path.display()
     );
+
+    if let Err(e) = instance_credentials::mark_carried(&state.db, &keys).await {
+        tracing::warn!("⚙️ Saved settings were not marked in the database: {e}");
+    }
+    if keys.contains(&instance_credentials::TIDAL_CLIENT_ID) {
+        if let Err(e) = super::tidal::drop_stale_connections(&state, tidal_before).await {
+            tracing::warn!("Could not compare the TIDAL registration after saving it: {e}");
+        }
+    }
 
     // Use what applies now. Read back from the layers, so an environment
     // variable keeps winning even here.
@@ -420,7 +465,7 @@ async fn save(
             tracing::warn!("⚠️ Saved log level {level:?} could not be applied: {e}");
         }
     }
-    (StatusCode::OK, Json(view(cfg))).into_response()
+    (StatusCode::OK, Json(with_stored(&state, view(cfg)).await)).into_response()
 }
 
 /// The instance's settings and where each came from.
@@ -445,7 +490,7 @@ async fn show(State(state): State<Arc<AppState>>, user: AuthUser) -> Response {
     }
     let cfg = state.instance_config.clone();
     match tokio::task::spawn_blocking(move || view(&cfg)).await {
-        Ok(v) => (StatusCode::OK, Json(v)).into_response(),
+        Ok(v) => (StatusCode::OK, Json(with_stored(&state, v).await)).into_response(),
         Err(e) => err(500, format!("could not read the settings: {e}")),
     }
 }
@@ -516,6 +561,12 @@ async fn migrate(State(state): State<Arc<AppState>>, user: AuthUser) -> Response
                     migration.renamed.join(", ")
                 }
             );
+            // The converted value wins over the row from here on, cleared or not.
+            let wrote: Vec<&str> = migration.written.iter().map(String::as_str).collect();
+            if let Err(e) = instance_credentials::mark_carried(&state.db, &wrote).await {
+                tracing::warn!("⚙️ Converted settings were not marked in the database: {e}");
+            }
+            let config = with_stored(&state, config).await;
             (StatusCode::OK, Json(ConfigMigrated { migration, config })).into_response()
         }
         Ok(Err(e)) => err(409, e),

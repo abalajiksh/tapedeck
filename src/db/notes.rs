@@ -13,6 +13,9 @@ pub struct ChartSource {
     /// The service's name as the client sent it, else its domain.
     pub music_service: Option<String>,
     pub media_player: Option<String>,
+    /// What it was heard on, exactly: `live` is a concert (#178).
+    pub medium: Option<String>,
+    pub without_medium: Option<String>,
 }
 
 impl Database {
@@ -150,15 +153,28 @@ impl Database {
                 // was created with, and only gains an id it did not have.
                 // `COALESCE` for the same reason the insert used it: a later
                 // lookup that finds nothing must not erase one we already had.
-                let _ = sqlx::query(&crate::sql!(
-                    "UPDATE entities SET mbid = COALESCE(mbid, ?),
-                            match_key = COALESCE(match_key, ?) WHERE id = ?"
+                //
+                // Asked first whether there is anything to gain: every album
+                // page comes through here, and an UPDATE that changes nothing
+                // still waits for SQLite's write lock, up to `busy_timeout`,
+                // behind whatever import is running (fuzz 45: 10.7 s).
+                let (no_mbid, no_key): (bool, bool) = sqlx::query_as(&crate::sql!(
+                    "SELECT mbid IS NULL, match_key IS NULL FROM entities WHERE id = ?"
                 ))
-                .bind(mbid)
-                .bind(&folded)
                 .bind(id)
-                .execute(&self.pool)
-                .await;
+                .fetch_one(&self.pool)
+                .await?;
+                if no_key || (no_mbid && mbid.is_some()) {
+                    let _ = sqlx::query(&crate::sql!(
+                        "UPDATE entities SET mbid = COALESCE(mbid, ?),
+                                match_key = COALESCE(match_key, ?) WHERE id = ?"
+                    ))
+                    .bind(mbid)
+                    .bind(&folded)
+                    .bind(id)
+                    .execute(&self.pool)
+                    .await;
+                }
                 id
             }
             None => {
@@ -189,6 +205,17 @@ impl Database {
         };
 
         if let Some(mbid) = mbid.filter(|m| !m.trim().is_empty()) {
+            let known: Option<(i64,)> = sqlx::query_as(&crate::sql!(
+                "SELECT entity_id FROM entity_aliases
+                  WHERE entity_id = ? AND alias_kind = 'mbid' AND value = ?"
+            ))
+            .bind(id)
+            .bind(mbid.trim())
+            .fetch_optional(&self.pool)
+            .await?;
+            if known.is_some() {
+                return Ok(id);
+            }
             let _ = sqlx::query(&crate::sql!("INSERT INTO entity_aliases (entity_id, alias_kind, value) VALUES (?, 'mbid', ?) ON CONFLICT DO NOTHING")).bind(id).bind(mbid.trim()).execute(&self.pool).await;
         }
         Ok(id)
@@ -460,11 +487,12 @@ impl Database {
         changed: bool,
     ) -> Result<bool, sqlx::Error> {
         let agg: Option<(i64, Option<i64>, Option<i64>, Option<i64>, Option<f64>)> =
-            sqlx::query_as(&crate::sql!(
+            sqlx::query_as(&crate::sql!(&format!(
                 "SELECT COUNT(*), MIN(timestamp), MAX(timestamp + COALESCE(duration, 0)),
-                        CAST(SUM(COALESCE(duration, 0)) AS BIGINT), AVG(quality_score)
+                        CAST(SUM(COALESCE(duration, 0)) AS BIGINT), AVG({score})
                  FROM scrobbles WHERE session_id = ?",
-            ))
+                score = super::scripts::SCORE
+            )))
             .bind(session_id)
             .fetch_optional(&mut *conn)
             .await?;
@@ -659,7 +687,7 @@ impl Database {
                     SET format_type = ?, is_lossless = ?,
                         dsd_rate = COALESCE(?, dsd_rate),
                         dsd_multiplier = COALESCE(?, dsd_multiplier),
-                        quality_score = ?
+                        quality_score = ?, custom_version = NULL
                   WHERE id = ?"
             ))
             .bind(&q.format_type)
@@ -761,7 +789,7 @@ impl Database {
                 score
             };
             sqlx::query(&crate::sql!(
-                "UPDATE scrobbles SET bitrate = ?, quality_score = ? WHERE id = ?"
+                "UPDATE scrobbles SET bitrate = ?, quality_score = ?, custom_version = NULL WHERE id = ?"
             ))
             .bind(kbps)
             .bind(score)
@@ -830,7 +858,7 @@ impl Database {
             sqlx::query(&crate::sql!(
                 "UPDATE scrobbles
                     SET format_type = ?, is_lossless = ?, dsd_rate = COALESCE(?, dsd_rate),
-                        dsd_multiplier = COALESCE(?, dsd_multiplier), quality_score = ?
+                        dsd_multiplier = COALESCE(?, dsd_multiplier), quality_score = ?, custom_version = NULL
                   WHERE id = ?"
             ))
             .bind(&q.format_type)
@@ -936,6 +964,8 @@ impl Database {
         sqlx::query_as(&crate::sql!(
             "SELECT s.id, s.uuid, s.title, s.notes, s.started_at, s.ended_at, s.track_count,
                     s.total_duration, s.avg_quality_score, s.listening_context,
+                    cs.score AS custom_score, cs.badge AS custom_badge,
+                    cs.reason AS custom_reason,
                     s.chain_id, c.name AS chain_name,
                     -- One correlated subquery, not three. The variant *name*
                     -- used to re-nest the id lookup inside itself, so every
@@ -950,6 +980,8 @@ impl Database {
                LEFT JOIN signal_chains c ON c.id = s.chain_id
                LEFT JOIN devices d ON d.id = s.device_id
                LEFT JOIN tokens t ON t.id = s.token_id
+               LEFT JOIN custom_scores cs ON cs.user_id = s.user_id AND cs.kind = 'session'
+                                         AND cs.key = CAST(s.id AS TEXT)
                LEFT JOIN (
                     SELECT session_id, MIN(chain_variant_id) AS chain_variant_id
                       FROM scrobbles
@@ -983,6 +1015,8 @@ impl Database {
         sqlx::query_as(&crate::sql!(
             "SELECT s.id, s.uuid, s.title, s.notes, s.started_at, s.ended_at, s.track_count,
                     s.total_duration, s.avg_quality_score, s.listening_context,
+                    cs.score AS custom_score, cs.badge AS custom_badge,
+                    cs.reason AS custom_reason,
                     s.chain_id, c.name AS chain_name,
                     -- One correlated subquery, not three. The variant *name*
                     -- used to re-nest the id lookup inside itself, so every
@@ -997,6 +1031,8 @@ impl Database {
                LEFT JOIN signal_chains c ON c.id = s.chain_id
                LEFT JOIN devices d ON d.id = s.device_id
                LEFT JOIN tokens t ON t.id = s.token_id
+               LEFT JOIN custom_scores cs ON cs.user_id = s.user_id AND cs.kind = 'session'
+                                         AND cs.key = CAST(s.id AS TEXT)
                -- One row, so this is a seek on `idx_scrobbles_session` rather
                -- than the grouped pass `list_sessions` uses — that one answers
                -- for a whole page at once, this one for a single session.
@@ -1185,6 +1221,7 @@ impl Database {
                    AND (facets & ?) = 0 AND (? = 0 OR (facets & ?) != 0)
                    AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                    AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                    AND album IS NOT NULL AND TRIM(album) != ''
                  GROUP BY LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist)))
                  ORDER BY {order}, LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist))) LIMIT ?"
@@ -1203,6 +1240,7 @@ impl Database {
                    AND (facets & ?) = 0 AND (? = 0 OR (facets & ?) != 0)
                    AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                    AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                  GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
                  ORDER BY {order}, LOWER(TRIM(title)), LOWER(TRIM(artist)) LIMIT ?"
                 )
@@ -1226,6 +1264,7 @@ impl Database {
                    AND (s.facets & ?) = 0 AND (? = 0 OR (s.facets & ?) != 0)
                    AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
                    AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium
                  GROUP BY sa.artist_key
                  ORDER BY {order}, sa.artist_key LIMIT ?"
                 )
@@ -1244,6 +1283,8 @@ impl Database {
             .bind(src.music_service.as_deref())
             .bind(src.media_player.as_deref())
             .bind(src.media_player.as_deref())
+            .bind(src.medium.as_deref())
+            .bind(src.without_medium.as_deref())
             .bind(limit)
             .fetch_all(&self.pool)
             .await?;

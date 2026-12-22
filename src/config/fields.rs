@@ -184,6 +184,32 @@ pub static FIELDS: &[Field] = &[
       Restart, true, "Sources", "Networks members' sources may reach",
       "Private networks, such as 192.168.178.0/24, a member's media server may be on. Admins' \
        sources reach anywhere; members' reach only the internet and these."),
+    f("upnp.discovery", None, &["TAPEDECK_UPNP_DISCOVERY"], Bool, "true", Restart, true,
+      "Sources", "Look for UPnP renderers",
+      "Lets people search the network for UPnP/DLNA players, and finds a player again after its \
+       address changed. In a container this needs host networking; without it, add a player by \
+       the address of its description."),
+    f("upnp.callback-url", None, &["TAPEDECK_UPNP_CALLBACK_URL"], Url, "", Restart, true,
+      "Sources", "Address UPnP renderers can reach",
+      "This server as seen from the players' network, such as http://192.168.1.20:8080. With it, \
+       players report changes at once; without it, they are asked every few seconds."),
+    f("radio.directory", None, &["TAPEDECK_RADIO_DIRECTORY"], Bool, "true", Restart, true,
+      "Sources", "Search the world's radio stations",
+      "Lets people look for stations in the Radio Browser directory. Only what they type is \
+       sent, and only when they search."),
+    f("radio.directory-url", None, &["TAPEDECK_RADIO_DIRECTORY_URL"], Url, "", Restart, true,
+      "Sources", "Station directory address",
+      "Empty for the public Radio Browser. A mirror you run yourself goes here."),
+    f("radio.packs-dir", None, &["TAPEDECK_RADIO_PACKS_DIR"], Path, "", Restart, false,
+      "Sources", "Your own station packs",
+      "A folder of .kdl files describing stations and where each says what is on. A pack with a \
+       bundled one's id replaces it. The format is in integrations/radio/README.md."),
+    // ── Custom scoring (#181) ──
+    f("scoring.scripts", None, &["TAPEDECK_SCORING_SCRIPTS"], Text, "chosen", Restart, true,
+      "Custom scoring", "Who may use a scoring script",
+      "off, chosen or everyone. A script is a member's own Luau program that scores their own \
+       listens. It runs sandboxed, one at a time, with up to an eighth of this machine's memory. \
+       chosen leaves it to an admin, member by member, on the Users page."),
     // ── Artwork and descriptions ──
     f("artwork.lookups", None, &["TAPEDECK_ARTWORK_LOOKUPS"], Bool, "true", Restart, false,
       "Artwork", "Artwork lookups allowed",
@@ -196,6 +222,36 @@ pub static FIELDS: &[Field] = &[
       "Artwork", "Apple Music developer token", "For artist descriptions from Apple Music."),
     f("bio.apple-music-storefront", None, &["TAPEDECK_APPLE_MUSIC_STOREFRONT"], Text, "", Restart,
       true, "Artwork", "Apple Music storefront", "A country code, such as de or us."),
+    // ── Metadata services: this instance's own applications (#194) ──
+    // `app_settings` rows until v0.141.0, still read last: see
+    // `instance_credentials`. A person's own account link is not one of these.
+    f("discogs.token", None, &["TAPEDECK_DISCOGS_TOKEN"], Secret, "", Now, true,
+      "Metadata services", "Discogs personal token",
+      "For barcode lookups. Either this or the key and secret; this wins when both are set."),
+    f("discogs.key", None, &["TAPEDECK_DISCOGS_KEY", "Consumer_Key"], Secret, "", Now, true,
+      "Metadata services", "Discogs consumer key",
+      "An application's key and secret, from discogs.com/settings/developers."),
+    f("discogs.secret", None, &["TAPEDECK_DISCOGS_SECRET", "Consumer_Secret"], Secret, "", Now,
+      true, "Metadata services", "Discogs consumer secret", ""),
+    f("tidal.client-id", None,
+      &["TAPEDECK_TIDAL_CLIENT_ID", "TIDAL_CLIENTID", "TIDAL_CLIENT_ID"], Secret, "", Now, true,
+      "Metadata services", "TIDAL client ID",
+      "This instance's own application, from developer.tidal.com. Changing it disconnects every \
+       TIDAL account here."),
+    f("tidal.client-secret", None,
+      &["TAPEDECK_TIDAL_CLIENT_SECRET", "TIDAL_CLIENTSECRET", "TIDAL_CLIENT_SECRET"], Secret, "",
+      Now, true, "Metadata services", "TIDAL client secret", ""),
+    f("setlistfm.api-key", None, &["TAPEDECK_SETLISTFM_API_KEY", "SETLISTFM_API_KEY"], Secret, "",
+      Restart, true, "Metadata services", "setlist.fm API key",
+      "Lets anyone here fill in a concert from its setlist.fm page. Free, from \
+       setlist.fm/settings/api."),
+    f("setlistfm.api-url", None, &["TAPEDECK_SETLISTFM_API_URL"], Url, "", Restart, true,
+      "Metadata services", "setlist.fm API address",
+      "Empty for setlist.fm's own. The key is sent here."),
+    f("everynoise.contact", None, &["TAPEDECK_EVERYNOISE_CONTACT"], Text, "", Now, true,
+      "Metadata services", "Genre map contact",
+      "An email address sent with the genre-map scrape, so the site's owner can reach you. The \
+       scrape doesn't start without one."),
     // ── Legacy: server-wide Plex, long since moved into the database ──
     legacy_plex("plex.enabled", "sources.plex.enabled", &["PLEX_ENABLED"], Bool),
     legacy_plex("plex.url", "sources.plex.url", &["PLEX_URL"], Url),
@@ -243,7 +299,6 @@ pub const ENV_ONLY: &[&str] = &[
     "TAPEDECK_METRICS_TOKEN",
     "TAPEDECK_CARD_DIR",
     "TAPEDECK_LRCLIB_URL",
-    "TAPEDECK_EVERYNOISE_CONTACT",
     "TAPEDECK_DISABLE_LYRICS_BACKFILL",
     "TAPEDECK_MIXDOWN_STYLE",
     "TAPEDECK_CONFIG",

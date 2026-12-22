@@ -45,6 +45,10 @@ pub(crate) fn build(config: &Config, services: Services) -> Arc<AppState> {
             super::oauth::REGISTRATIONS_PER_HOUR,
             std::time::Duration::from_secs(3600),
         )),
+        feed_limiter: Arc::new(super::ratelimit::RateLimiter::new(
+            super::feeds::ASKS,
+            std::time::Duration::from_secs(600),
+        )),
         analytics_row_cap: analytics_row_cap(),
         proxy: super::forwarded::ProxyTrust::new(
             config.server.trust_proxy,
@@ -63,6 +67,7 @@ pub(crate) fn build(config: &Config, services: Services) -> Arc<AppState> {
         everynoise,
         everynoise_jobs: Default::default(),
         video_jobs: Default::default(),
+        script_previews: Default::default(),
         log_dir: if config.logging.file_enabled {
             config.logging.dir.clone()
         } else {
@@ -73,6 +78,7 @@ pub(crate) fn build(config: &Config, services: Services) -> Arc<AppState> {
         },
         uploads_dir: std::path::PathBuf::from(&config.database.uploads_dir),
         radio: Default::default(),
+        walls: Default::default(),
         instance_config: Arc::new(super::instance_config::InstanceConfig {
             sources: config.sources.clone(),
             at_start: config.at_start.clone(),

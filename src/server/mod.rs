@@ -6,13 +6,16 @@ pub mod artist_map;
 pub(crate) mod artwork;
 pub mod auth;
 pub mod chains;
+mod concerts;
 mod connections;
 pub mod crate_shelf;
 mod deck;
 mod delete_last;
 pub mod everynoise;
 mod export;
+mod exports;
 mod feedback;
+mod feeds;
 pub mod forwarded;
 pub mod import;
 pub mod ingest;
@@ -37,11 +40,15 @@ mod playlist_lab;
 pub mod playlists;
 mod preferences;
 pub mod public_np;
+pub mod rack;
+pub mod radar;
 mod radio;
+mod radio_world;
 pub mod ratelimit;
 mod ratings;
 pub mod rediscovery;
 mod rejections;
+pub mod scoring;
 mod stats_detail;
 /// Every JSON request body is read through this, not axum's `Json` (#114).
 pub(crate) use rejections::{speaks_oauth, JsonObject};
@@ -149,6 +156,8 @@ pub struct AppState {
     pub login_limiter: Arc<ratelimit::RateLimiter>,
     /// Anonymous OAuth client registrations per address (`oauth::register`).
     pub oauth_register_limiter: Arc<ratelimit::RateLimiter>,
+    /// Asks for a feed, by address. Every one counts, not only failures.
+    pub feed_limiter: Arc<ratelimit::RateLimiter>,
     /// Max rows an in-memory analytics pass will load (scaled to host RAM).
     pub analytics_row_cap: i64,
     /// Which forwarded headers to believe: none unless `trust_proxy` is on,
@@ -171,6 +180,8 @@ pub struct AppState {
     pub everynoise_jobs: crate::everynoise::scrape::ScrapeRegistry,
     /// Report-mixdown video exports: one render at a time, kept for an hour.
     pub video_jobs: crate::report_video::VideoJobs,
+    /// Each member's latest scoring-script preview (#181).
+    pub script_previews: crate::luau::preview::Previews,
     /// Where uploaded sleeve and booklet scans live on disk. Outside the
     /// database on purpose — see `DatabaseConfig::uploads_dir`.
     pub uploads_dir: std::path::PathBuf,
@@ -185,6 +196,8 @@ pub struct AppState {
     /// The station list and every running radio tuner. Tuners live here and
     /// nowhere else, like now-playing: a restart ends them.
     pub radio: crate::radio::Radio,
+    /// The artist walls being scrolled along.
+    pub walls: rack::Walls,
 }
 
 /// Every module's slice of the OpenAPI document, in the order the reference
@@ -234,13 +247,20 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         sources::Api::openapi(),
         connections::Api::openapi(),
         import::Api::openapi(),
+        exports::Api::openapi(),
         playlists::Api::openapi(),
         everynoise::Api::openapi(),
         artist_map::Api::openapi(),
+        rack::Api::openapi(),
+        radar::Api::openapi(),
+        scoring::Api::openapi(),
         mcp::Api::openapi(),
         oauth::Api::openapi(),
         physical::Api::openapi(),
+        concerts::Api::openapi(),
+        feeds::Api::openapi(),
         radio::Api::openapi(),
+        radio_world::Api::openapi(),
         patch::Api::openapi(),
     ]
 }
@@ -269,6 +289,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(sources::create_sources_router())
         .merge(export::create_export_router())
         .merge(import::create_import_router())
+        .merge(exports::create_exports_router())
         .merge(connections::create_connections_router())
         .merge(notes::create_notes_router())
         .merge(library::create_library_router())
@@ -286,13 +307,19 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(matching::create_matching_router())
         .merge(sessions::create_sessions_router())
         .merge(physical::create_physical_router())
+        .merge(concerts::create_concerts_router())
+        .merge(feeds::create_feeds_router())
         .merge(radio::create_radio_router())
+        .merge(radio_world::create_radio_world_router())
         .merge(rediscovery::create_rediscovery_router())
         .merge(insights::create_insights_router())
         .merge(playlists::create_playlists_router())
         .merge(playlist_lab::create_playlist_lab_router())
         .merge(everynoise::create_everynoise_router())
         .merge(artist_map::create_artist_map_router())
+        .merge(rack::create_rack_router())
+        .merge(radar::create_radar_router())
+        .merge(scoring::create_scoring_router())
         .merge(pairing::create_pairing_router())
         .merge(patch::create_patch_router())
         .merge(reports::create_reports_router())

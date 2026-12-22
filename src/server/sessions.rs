@@ -397,10 +397,14 @@ pub struct MergeRequest {
 async fn merge(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    JsonObject(body): JsonObject<MergeRequest>,
+    JsonObject(mut body): JsonObject<MergeRequest>,
 ) -> impl IntoResponse {
+    // The same sitting named twice is one sitting. Merging it with itself
+    // would mark a join on every listen in it, which outlives any later split.
+    body.ids.sort_unstable();
+    body.ids.dedup();
     if body.ids.len() < 2 {
-        return err(StatusCode::BAD_REQUEST, "Merging takes at least two sessions");
+        return err(StatusCode::BAD_REQUEST, "Merging takes at least two different sessions");
     }
     match state.db.merge_sessions(user.user_id, &body.ids).await {
         // `None` means one of the ids wasn't the caller's — nothing was moved.

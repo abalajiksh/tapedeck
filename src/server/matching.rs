@@ -262,9 +262,9 @@ impl LookupStage {
 #[into_params(parameter_in = Query)]
 pub struct AlbumQuery {
     /// The album's artist as the Sanitiser lists it.
-    #[param(example = "Victorious Cast")]
+    #[param(example = "Victorious Cast", pattern = "\\S")]
     pub artist: String,
-    #[param(example = "Victorious: Music from the Hit TV Show")]
+    #[param(example = "Victorious: Music from the Hit TV Show", pattern = "\\S")]
     pub album: String,
     /// Which search to run: `as_sent` (the default), `no_edition`,
     /// `one_artist` or `title_only`.
@@ -426,7 +426,7 @@ pub struct AlbumIds {
     /// link to a recording, release group or artist is refused.
     #[schema(
         example = "https://musicbrainz.org/release/79457e73-1ea6-4dc4-bdf5-3a0f2bcd6f1e",
-        pattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+        pattern = "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|(https?://)?([a-z]+\\.)?musicbrainz\\.org/release/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}([/?#].*)?)$"
     )]
     pub release: String,
     /// Titles paired with a track of the release by hand, for a title the

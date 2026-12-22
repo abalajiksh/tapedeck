@@ -82,6 +82,19 @@ impl Database {
             .collect())
     }
 
+    /// Seconds heard and the first listen, per artist key.
+    pub async fn artist_times(&self, user_id: i64) -> Result<Vec<(String, i64, i64)>, sqlx::Error> {
+        sqlx::query_as(&crate::sql!(
+            "SELECT sa.artist_key, CAST(COALESCE(SUM(s.duration), 0) AS BIGINT), MIN(s.timestamp)
+               FROM scrobbles s JOIN scrobble_artists sa ON sa.scrobble_id = s.id
+              WHERE s.user_id = ? AND s.skipped = FALSE
+              GROUP BY sa.artist_key"
+        ))
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await
+    }
+
     /// What the map was computed from: counted listens, tagged listens, and
     /// the newest listen. A change in any of them is a reason to recompute.
     pub async fn artist_map_fingerprint(&self, user_id: i64) -> Result<String, sqlx::Error> {

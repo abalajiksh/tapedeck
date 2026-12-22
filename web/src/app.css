@@ -7,6 +7,8 @@
    with a [data-theme="dark"] override (set on <html> by lib/theme.ts).
    ══════════════════════════════════════════════════════════════════ */
 :root {
+  /* What the browser draws itself: date and time pickers, checkboxes, scrollbars. */
+  color-scheme:light;
   --td-bg:#f5ead8; --td-surface:#fbf5ea; --td-sidebar:#efe2c9; --td-surface2:#f4e8d2;
   --td-track:#e4d3b3; --td-panel:#2b2721; --td-panel2:#1b1712;
   --td-text:#201e1d; --td-muted:#7a7060; --td-muted-2:#8a8172; --td-muted-3:#9a8f7d;
@@ -23,6 +25,13 @@
      named so new components stop repeating the hex. Theme-independent, like
      the accent under it. */
   --td-on-accent:#fbf5ea;
+  /* The rack: a cassette's five colours by genre family, its paper label and
+     the ink on it, and the raised keys of the deck. Theme-independent: a tape
+     is the same tape at night. */
+  --td-tape-french:#c67139; --td-tape-pop:#d9a441; --td-tape-tamil:#7a8a5e;
+  --td-tape-rock:#4a3f37; --td-tape-other:#5f7c86;
+  --td-label:#f4e7cf; --td-label-ink:#201e1d; --td-key:#3a3128;
+  --td-wall:linear-gradient(#e4d3b3,#d9c5a1); --td-shelf:#f4e8d2;
   /* Categorical series for charts with several artists on one plot — rust,
      slate, ochre, plum, moss, iris, always assigned in this order and never
      cycled. Checked for colour-blind separation and contrast against
@@ -31,6 +40,7 @@
   --td-series-4:#a04f8a; --td-series-5:#4f9a3a; --td-series-6:#5b5fc7;
 }
 :root[data-theme="dark"] {
+  color-scheme:dark;
   --td-bg:#17120e; --td-surface:#221b15; --td-sidebar:#1c1611; --td-surface2:#2b2219;
   --td-track:#3a2f24; --td-panel:#0f0b07; --td-panel2:#070402;
   --td-text:#f3e9d6; --td-muted:#ab9c85; --td-muted-2:#9a8c74; --td-muted-3:#8a7d68;
@@ -39,6 +49,7 @@
   --td-bad-bg:rgba(235,111,146,.16); --td-bad-fg:#eb6f92;
   --td-border:rgba(244,231,207,.12); --td-topbar:rgba(23,18,14,.92);
   --td-series-1:#d27b45; --td-series-2:#4a8ec4; --td-series-3:#a8900e;
+  --td-wall:linear-gradient(#2b2219,#221b15); --td-shelf:#3a2f24; --td-tape-rock:#75665a;
   --td-series-4:#b862a0; --td-series-5:#62a84c; --td-series-6:#7478dc;
 }
 
@@ -128,7 +139,13 @@
     border-color: color-mix(in srgb, var(--td-muted) 45%, transparent);
     color: var(--td-muted); letter-spacing: .06em;
   }
+  /* Heard at a concert (#178): a medium too, but one you went to. */
+  .tag-concert { border-color: var(--td-accent); color: color-mix(in srgb, var(--td-accent) 62%, var(--td-text)); letter-spacing: .06em; gap: 5px; }
+  .tag-concert::before {
+    content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--td-accent); flex: none;
+  }
   :root[data-theme="dark"] .tag { color: var(--td-text); border-color: rgba(244,231,207,.16); }
+  :root[data-theme="dark"] .tag-concert { border-color: var(--td-accent); }
   :root[data-theme="dark"] .tag-accent { background: rgba(198,113,57,.24); color: #eab488; }
   :root[data-theme="dark"] .tag-accent-2 { background: rgba(122,138,94,.24); color: #bacb9b; }
   :root[data-theme="dark"] .tag-neutral { background: rgba(244,231,207,.1); color: #cabda5; }

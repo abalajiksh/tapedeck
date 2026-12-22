@@ -1323,16 +1323,26 @@ impl Database {
         user_id: i64,
         after: Option<i64>,
         limit: i64,
+        src: &ChartSource,
     ) -> Result<Vec<(i64, String, String, Option<String>, Option<i32>)>, sqlx::Error> {
         let rows: Vec<(i64, String, String, Option<String>, super::dialect::Int32)> =
             sqlx::query_as(&crate::sql!(
                 "SELECT timestamp, artist, title, album, track_number FROM scrobbles
                  WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
+                AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                  ORDER BY timestamp DESC LIMIT ?"
             ))
             .bind(user_id)
             .bind(after)
             .bind(after)
+            .bind(&src.music_service)
+            .bind(&src.music_service)
+            .bind(&src.media_player)
+            .bind(&src.media_player)
+            .bind(&src.medium)
+            .bind(&src.without_medium)
             .bind(limit)
             .fetch_all(&self.pool)
             .await?;
@@ -1688,17 +1698,27 @@ impl Database {
         &self,
         user_id: i64,
         after: Option<i64>,
+        src: &ChartSource,
     ) -> Result<Vec<(String, i64)>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
             "SELECT MAX(g.value) AS name, COUNT(*) AS plays
                FROM scrobbles s, json_each(s.genres) g
               WHERE s.user_id = ? AND s.skipped = FALSE AND s.genres IS NOT NULL
                 AND (? IS NULL OR s.timestamp >= ?)
+                AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
+                AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium
               GROUP BY LOWER(g.value) ORDER BY plays DESC"
         ))
         .bind(user_id)
         .bind(after)
         .bind(after)
+        .bind(&src.music_service)
+        .bind(&src.music_service)
+        .bind(&src.media_player)
+        .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .fetch_all(&self.pool)
         .await
     }
@@ -2322,8 +2342,9 @@ impl Database {
                         SUM(CASE WHEN is_lossless = TRUE THEN 1 ELSE 0 END),
                         SUM(CASE WHEN {FIDELITY_KNOWN} THEN 1 ELSE 0 END),
                         CAST(SUM(duration) AS BIGINT),
-                        AVG(quality_score)
-                   FROM scrobbles WHERE user_id = ? AND skipped = FALSE"
+                        AVG({})
+                   FROM scrobbles WHERE user_id = ? AND skipped = FALSE",
+                super::scripts::SCORE
             )))
             .bind(user_id)
             .fetch_one(&self.pool)
@@ -2448,7 +2469,8 @@ fn period_binds(tz_offset_hours: f64, by_month: bool) -> (&'static str, String) 
 
 /// Where a listen's cover can come from its own media server, through the
 /// proxy, with no lookup. Must agree with `enrich::backfill_artwork`'s step 0a.
-pub(crate) const LIBRARY_ART_SOURCES: &str = "'navidrome', 'Plex', 'plex', 'jellyfin', 'Jellyfin'";
+pub(crate) const LIBRARY_ART_SOURCES: &str =
+    "'navidrome', 'Plex', 'plex', 'jellyfin', 'Jellyfin', 'emby', 'Emby'";
 /// The release a listen's cover belongs to, as `artwork_lookups` keys it:
 /// the artist, and the album — or the title, for a listen that names none.
 /// SQL rather than Rust, so the key written and the key read are the same

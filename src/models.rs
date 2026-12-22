@@ -318,6 +318,9 @@ impl ScrobbleThreshold {
 // Not PartialEq: `AudioQuality` is not, and nothing compares two of these.
 #[derive(Debug, Clone, Default)]
 pub struct ImportProvenance {
+    /// The format a Tapedeck export says was declared for the listen (#155),
+    /// and by what. Only its own export carries one.
+    pub declared: Option<(crate::formats::Format, String)>,
     /// The app the listen was played in, when the export names it. Falls back
     /// to `"import"` — what every imported row said before this existed.
     pub submission_client: Option<String>,

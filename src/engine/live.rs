@@ -45,6 +45,9 @@ pub struct LiveReading {
     /// The deck's source label (`Plex`, `Jellyfin`, `Emby`, `Navidrome`,
     /// `Roon`), which is also the key a stop clears by.
     pub label: &'static str,
+    /// `user_sources.id`. Two servers of one kind share a label, and one of
+    /// them falling silent says nothing about the other.
+    pub source_ref: i64,
     /// Unix milliseconds when the request went out: the earliest moment the
     /// answer can describe.
     pub measured_at_ms: i64,
@@ -57,11 +60,11 @@ pub struct LiveReading {
 /// Put a reading on the deck. Returns the plays whose track changed, which are
 /// the only ones the user's sinks are told about.
 pub fn apply(registry: &NowPlayingRegistry, reading: LiveReading) -> Vec<Play> {
-    let LiveReading { user_id, label, measured_at_ms, entries } = reading;
+    let LiveReading { user_id, label, source_ref, measured_at_ms, entries } = reading;
     if entries.is_empty() {
         // Authoritative "stopped" for this source only, so an ingest client
         // reporting for the same user survives it.
-        registry.stop_at(user_id, Some(label), measured_at_ms);
+        registry.stop_source(user_id, label, source_ref, measured_at_ms);
         return Vec::new();
     }
     let mut changed = Vec::new();
@@ -71,6 +74,7 @@ pub fn apply(registry: &NowPlayingRegistry, reading: LiveReading) -> Vec<Play> {
             NowPlaying::from_play(&entry.play, label, entry.quality.as_ref(), entry.progress);
         np.paused = entry.paused;
         np.polled = true;
+        np.source_ref = Some(source_ref);
         np.chain_id = entry.chain_id;
         np.updated_at_ms = measured_at_ms;
         np.updated_at = measured_at_ms / 1000;
@@ -169,7 +173,7 @@ mod tests {
     }
 
     fn reading(measured_at_ms: i64, entries: Vec<LiveEntry>) -> LiveReading {
-        LiveReading { user_id: USER, label: "Plex", measured_at_ms, entries }
+        LiveReading { user_id: USER, label: "Plex", source_ref: 1, measured_at_ms, entries }
     }
 
     /// A base far enough in the past that `is_live` keeps the entry: the deck
@@ -205,6 +209,22 @@ mod tests {
             }
             assert_eq!(forwarded, 1, "A's start is forwarded once, not every tick");
         }
+    }
+
+    /// Two renderers are two sources with one label. The quiet one used to
+    /// wipe the one that was playing at every poll.
+    #[test]
+    fn a_second_source_of_the_same_kind_leaves_the_first_alone() {
+        let r = NowPlayingRegistry::default();
+        let t = base();
+        let other = |at, entries| LiveReading { source_ref: 2, ..reading(at, entries) };
+        apply(&r, reading(t, vec![entry("A", 1_000, false)]));
+        apply(&r, other(t + 10, vec![]));
+        assert_eq!(deck(&r).unwrap().title, "A", "nothing on the other one");
+        apply(&r, other(t + 20, vec![entry("B", 1_000, true)]));
+        assert_eq!(deck(&r).unwrap().title, "A", "something paused on the other one");
+        apply(&r, reading(t + 30, vec![]));
+        assert!(deck(&r).is_none(), "its own stop still counts");
     }
 
     #[test]
@@ -425,6 +445,7 @@ mod tests {
             LiveReading {
                 user_id: USER + 1,
                 label: "Navidrome",
+                source_ref: 1,
                 measured_at_ms: t + 1_000,
                 entries: vec![entry("Other", 0, false)],
             }

@@ -1,10 +1,11 @@
 <script lang="ts">
 	import type { Scrobble } from '#lib/api.js';
-	import { qualityLabel, tierTagClass, mediumLabel, formatDuration, timeAgo } from '#lib/utils.js';
+	import { declaredLabel, qualityLabel, tierTagClass, mediumLabel, formatDuration, timeAgo } from '#lib/utils.js';
 	import CoverArt from './CoverArt.svelte';
 	import SourceIcon from './SourceIcon.svelte';
 	import ChainIcon from './ChainIcon.svelte';
 	import ArtistLinks from './ArtistLinks.svelte';
+	import ScriptBadge from './ScriptBadge.svelte';
 	import { createEventDispatcher } from 'svelte';
 	import { lovedKeys, isLoved, toggleLove, albumArtistOf, notForMeKeys, isNotForMe, toggleNotForMe } from '#lib/loves.js';
 	import { openAlbum } from '#lib/entities.js';
@@ -28,10 +29,17 @@
 	const dispatch = createEventDispatcher<{ menu: { scrobble: Scrobble; rect: DOMRect }; toggle: Scrobble }>();
 
 	$: q = qualityLabel(scrobble);
+	/** Said by a rule or a profile (#155), so its badge says so. */
+	$: declared = !q.text && scrobble.declared_format ? declaredLabel(scrobble.declared_format) : '';
 	// A side of vinyl has no codec, so the fidelity badge is empty for one and the
 	// slot sat blank — a record and an unlabelled import looked the same. The two
 	// never both apply: a listen either came off an object or out of a file.
 	$: medium = mediumLabel(scrobble);
+	/** Their own scoring script has been over it (#181). */
+	$: scripted = scrobble.custom_version != null;
+	$: concert = scrobble.medium === 'live';
+	/** Where it was, for the way back to the night itself. */
+	$: at = scrobble.concert && ([scrobble.concert.venue, scrobble.concert.city].filter(Boolean).join(', ') || scrobble.concert.title || 'the concert');
 	$: seed = scrobble.artist || scrobble.title || '?';
 	// One link per credited artist, primary first; a listen with no credit is
 	// just its artist.
@@ -79,8 +87,10 @@
 			     viewports move it down here so the title keeps the whole first
 			     line. Rendering it twice and letting CSS choose is what avoids a
 			     resize listener for something that is purely a layout question. -->
-			{#if medium}<span class="tag tag-medium qtag-inline">{medium}</span>
-			{:else if q.text}<span class="{tierTagClass(q.tier)} qtag-inline">{q.text}</span>{/if}
+			{#if scripted}<span class="qtag-inline"><ScriptBadge score={scrobble.custom_score} badge={scrobble.custom_badge} reason={scrobble.custom_reason} fallback={scrobble.custom_version?.endsWith('!')} /></span>{/if}
+			{#if medium}<span class="tag {concert ? 'tag-concert' : 'tag-medium'} qtag-inline">{medium}</span>
+			{:else if q.text}<span class="{tierTagClass(q.tier)} qtag-inline">{q.text}</span>
+			{:else if declared}<span class="tag tag-declared qtag-inline" title="Your player sent no format; a rule or listening profile says this">{declared}</span>{/if}
 			<!--
 				Who it was heard with. On the subline beside the source and chain
 				icons, never on the title line — that line was only just rescued
@@ -98,6 +108,9 @@
 					</svg>
 					{scrobble.company}
 				</span>
+			{/if}
+			{#if scrobble.concert && linkable}
+				<a class="onservice" href={`/concerts/${scrobble.concert.id}`} on:click|stopPropagation>at {at}</a>
 			{/if}
 			{#if service && linkable}
 				<a
@@ -143,8 +156,10 @@
 			</svg>
 		</button>
 	{/if}
-	{#if medium}<span class="tag tag-medium qtag-row">{medium}</span>
-	{:else if q.text}<span class="{tierTagClass(q.tier)} qtag-row">{q.text}</span>{/if}
+	{#if scripted}<span class="qtag-row"><ScriptBadge score={scrobble.custom_score} badge={scrobble.custom_badge} reason={scrobble.custom_reason} fallback={scrobble.custom_version?.endsWith('!')} /></span>{/if}
+	{#if medium}<span class="tag {concert ? 'tag-concert' : 'tag-medium'} qtag-row">{medium}</span>
+	{:else if q.text}<span class="{tierTagClass(q.tier)} qtag-row">{q.text}</span>
+			{:else if declared}<span class="tag tag-declared qtag-row" title="Your player sent no format; a rule or listening profile says this">{declared}</span>{/if}
 	<span class="dur">{formatDuration(scrobble.duration)}</span>
 	<span class="when">{showMenu ? time : timeAgo(scrobble.timestamp)}</span>
 	{#if showMenu && !selectable}
@@ -155,6 +170,7 @@
 </div>
 
 <style>
+	.tag-declared { border: 1px dashed var(--td-border); color: var(--td-muted); }
 	/* The page the client said it came from: as quiet as who it was heard
 	   with, and only coloured on hover, so it never reads as a second title. */
 	.onservice {

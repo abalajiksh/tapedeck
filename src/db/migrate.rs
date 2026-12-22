@@ -183,6 +183,21 @@ impl Database {
             warn!("Could not rescale Jellyfin/Emby bitrates: {}", e);
         }
 
+        // Feeds (v0.141.0, #188). Nobody publishes one by upgrading.
+        for (column, kind) in [
+            ("feed_streams", "TEXT"),
+            ("feed_token_hash", "TEXT"),
+            ("feed_token_created_at", "BIGINT"),
+            ("feed_include_private", "BIGINT NOT NULL DEFAULT 0"),
+        ] {
+            if !has_column(&self.pool, "users", column).await? {
+                info!("⚙️ Migrating: users.{column}...");
+                sqlx::query(&format!("ALTER TABLE users ADD COLUMN {column} {kind}"))
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+
         // v0.137.0: web stations on the Radio page. Three plain columns, and
         // the band's CHECK gains `web`. The constraint is the one `init()`
         // names implicitly, `<table>_<column>_check`; it is replaced only
@@ -213,6 +228,21 @@ impl Database {
             )
             .execute(&self.pool)
             .await?;
+        }
+
+        // v0.141.0: a station's own rules and receiver, and how a radio
+        // session was received (#186).
+        for (table, column) in [
+            ("radio_presets", "rules"),
+            ("radio_presets", "receiver_url"),
+            ("radio_sessions", "broadcast"),
+        ] {
+            if !has_column(&self.pool, table, column).await? {
+                info!("⚙️ Migrating: {table}.{column}...");
+                sqlx::query(&format!("ALTER TABLE {table} ADD COLUMN {column} TEXT"))
+                    .execute(&self.pool)
+                    .await?;
+            }
         }
 
         // v0.137.7: a listen a service declined for good keeps the reason
@@ -246,6 +276,32 @@ impl Database {
                 .await?;
             self.backfill_listen_mediums().await?;
         }
+
+        // v0.141.0 (#155): a format said rather than measured.
+        for column in ["declared_format", "declared_by"] {
+            if !has_column(&self.pool, "scrobbles", column).await? {
+                info!("⚙️ Migrating: scrobbles.{column}...");
+                sqlx::query(&format!("ALTER TABLE scrobbles ADD COLUMN {column} TEXT"))
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+        // v0.141.0 (#181): what the owner's own script said, and who may have one.
+        for (table, column, ty) in [
+            ("scrobbles", "custom_score", "DOUBLE PRECISION"),
+            ("scrobbles", "custom_badge", "TEXT"),
+            ("scrobbles", "custom_reason", "TEXT"),
+            ("scrobbles", "custom_version", "TEXT"),
+            ("users", "scripting_allowed", "BIGINT NOT NULL DEFAULT 0"),
+        ] {
+            if !has_column(&self.pool, table, column).await? {
+                info!("⚙️ Migrating: {table}.{column}...");
+                sqlx::query(&format!("ALTER TABLE {table} ADD COLUMN {column} {ty}"))
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+        self.carry_chain_rules_once().await?;
 
         Ok(())
     }
@@ -1251,6 +1307,22 @@ impl Database {
                 .await;
         }
 
+        // Feeds (v0.141.0, #188). Nobody publishes one by upgrading.
+        for (column, kind) in [
+            ("feed_streams", "TEXT"),
+            ("feed_token_hash", "TEXT"),
+            ("feed_token_created_at", "INTEGER"),
+            ("feed_include_private", "INTEGER NOT NULL DEFAULT 0"),
+        ] {
+            if !has_column(&self.pool, "users", column).await {
+                info!("⚙️ Migrating: users.{column}...");
+                let add = format!("ALTER TABLE users ADD COLUMN {column} {kind}");
+                if let Err(e) = sqlx::query(&add).execute(&self.pool).await {
+                    warn!("Could not add users.{column}: {e}");
+                }
+            }
+        }
+
         if !has_column(&self.pool, "users", "forward_spool_listens").await {
             info!("⚙️ Migrating: adding the Shared Spool forwarding switch...");
             let _ = sqlx::query(
@@ -1974,6 +2046,21 @@ impl Database {
             }
         }
 
+        // v0.141.0: a station's own rules and receiver, and how a radio
+        // session was received (#186).
+        for (table, column) in [
+            ("radio_presets", "rules"),
+            ("radio_presets", "receiver_url"),
+            ("radio_sessions", "broadcast"),
+        ] {
+            if !has_column(&self.pool, table, column).await {
+                info!("⚙️ Migrating: {table}.{column}...");
+                let add = format!("ALTER TABLE {table} ADD COLUMN {column} TEXT");
+                if let Err(e) = sqlx::query(&add).execute(&self.pool).await {
+                    warn!("Could not add {table}.{column}: {e}");
+                }
+            }
+        }
         // ── A listen a service declined for good keeps the reason (#85) ──
         if !has_column(&self.pool, "scrobbles", "refused_sinks").await {
             info!("⚙️ Migrating: recording listens a service declined...");
@@ -1993,6 +2080,34 @@ impl Database {
                 .await?;
             self.backfill_listen_mediums().await?;
         }
+
+        // v0.141.0 (#181): what the owner's own script said, and who may have one.
+        for (table, column, ty) in [
+            ("scrobbles", "custom_score", "REAL"),
+            ("scrobbles", "custom_badge", "TEXT"),
+            ("scrobbles", "custom_reason", "TEXT"),
+            ("scrobbles", "custom_version", "TEXT"),
+            ("users", "scripting_allowed", "INTEGER NOT NULL DEFAULT 0"),
+        ] {
+            if !has_column(&self.pool, table, column).await {
+                info!("⚙️ Migrating: {table}.{column}...");
+                sqlx::query(&format!("ALTER TABLE {table} ADD COLUMN {column} {ty}"))
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+
+        // ── A format said rather than measured, and rules that name both a
+        // player and a service (#155) ──
+        for column in ["declared_format", "declared_by"] {
+            if !has_column(&self.pool, "scrobbles", column).await {
+                info!("⚙️ Migrating: scrobbles.{column}...");
+                sqlx::query(&format!("ALTER TABLE scrobbles ADD COLUMN {column} TEXT"))
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+        self.carry_chain_rules_once().await?;
 
         // ── A corrected capture remembers the play it came from (#130) ──
         //

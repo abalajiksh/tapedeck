@@ -24,7 +24,7 @@
 	// `/authorize` is public *to the layout gate only* — the OAuth consent page
 	// gates itself. Letting the gate hard-redirect would throw away the query
 	// string the whole authorization request lives in.
-	const isPublic = path === '/login' || path === '/setup' || path === '/authorize';
+	const isPublic = path === '/login' || path === '/setup' || path === '/authorize' || path.startsWith('/u/');
 	if (isPublic) state = 'public';
 
 	// Pages that share one sidebar entry. Each keeps its own URL; the group
@@ -53,9 +53,11 @@
 			label: 'Discover',
 			tabs: [
 				{ href: '/rediscover', label: 'Rediscovery' },
+				{ href: '/radar', label: 'Radar' },
 				{ href: '/playlists/saved', label: 'Playlists' },
 				{ href: '/playlists', label: 'Playlist Lab' },
 				{ href: '/map', label: 'Genre Map' },
+				{ href: '/artists', label: 'Artists' },
 				{ href: '/artist-map', label: 'Artist Map' }
 			]
 		}
@@ -73,6 +75,7 @@
 		{ href: '/radio', label: 'Radio', icon: 'radio' },
 		{ href: '/crate', label: 'The Crate', icon: 'crate' },
 		{ href: '/rediscover', label: 'Discover', icon: 'discover', group: 'discover' },
+		{ href: '/concerts', label: 'Concerts', icon: 'concerts' },
 		{ href: '/patch', label: 'Patch', icon: 'patch', badge: 'patch' },
 		{ href: '/chains', label: 'Signal Chains', icon: 'chains' },
 		{ href: '/settings', label: 'Settings', icon: 'settings' }
@@ -265,6 +268,7 @@
 						{:else if item.icon === 'stats'}<svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V4"/><path d="M4 20h16"/><rect x="7" y="11" width="3.2" height="6" rx="1"/><rect x="13.5" y="7" width="3.2" height="10" rx="1"/></svg>
 						{:else if item.icon === 'notes'}<svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h9l4 4v12H6z"/><path d="M9 12h7"/><path d="M9 16h5"/></svg>
 						{:else if item.icon === 'loved'}<svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 6.6a5 5 0 0 0-7.3-.5L12 7.6l-1.5-1.5a5 5 0 0 0-7.3 6.8L12 21l8.8-8.1a5 5 0 0 0 0-6.3z"/></svg>
+						{:else if item.icon === 'concerts'}<svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5V6.6A1.6 1.6 0 0 1 4.6 5h14.8A1.6 1.6 0 0 1 21 6.6v1.9a3.5 3.5 0 0 0 0 7v1.9a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 17.4v-1.9a3.5 3.5 0 0 0 0-7z"/><path d="M14 9.5v5"/></svg>
 						{:else if item.icon === 'patch'}<svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="8" cy="12" r="4.4"/><circle cx="16" cy="12" r="4.4"/></svg>
 						{:else if item.icon === 'shelf'}<svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
 						{:else if item.icon === 'radio'}<svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="12" rx="2.5"/><path d="M7 8l9-5"/><circle cx="15.5" cy="14" r="2.6"/><path d="M6.5 12.5h3"/><path d="M6.5 15.5h3"/></svg>

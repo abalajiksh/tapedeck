@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { HEARD_ON, heardOn, heardParam } from '#lib/medium.js';
 	import { onMount } from 'svelte';
 	import { syncUrl } from '#lib/url.js';
 	import { api } from '#lib/api.js';
@@ -37,6 +38,7 @@
 	let toDate = '';
 	let fService = '';
 	let fPlayer = '';
+	let fHeard = '';
 	let facets: HistoryFacets | null = null;
 	$: dated = !!(fromDate || toDate);
 	const day = (d: string, end = false) => {
@@ -80,7 +82,8 @@
 				from: fromDate ? day(fromDate) : undefined,
 				to: toDate ? day(toDate, true) : undefined,
 				music_service: fService || undefined,
-				media_player: fPlayer || undefined
+				media_player: fPlayer || undefined,
+				...heardOn(fHeard)
 			});
 			rows = c.rows;
 			splitOut = c.split_out ?? 0;
@@ -95,12 +98,13 @@
 		if (toDate) u.set('to', toDate);
 		if (fService) u.set('service', fService);
 		if (fPlayer) u.set('player', fPlayer);
+		if (fHeard) u.set('heard', fHeard);
 		syncUrl(`/charts?${u}`);
 	}
 
 	function setKind(k: ChartKind) { kind = k; load(); }
 	function setRange(r: ChartRange) { range = r; fromDate = toDate = ''; load(); }
-	function clearScope() { fromDate = toDate = fService = fPlayer = ''; load(); }
+	function clearScope() { fromDate = toDate = fService = fPlayer = fHeard = ''; load(); }
 	/** Refetches, like the range does — the chart is cut to 100 rows, so the
 	 *  ranking has to come back from the server. */
 	function setMetric(m: 'plays' | 'hours') { metric = m; load(); }
@@ -121,6 +125,7 @@
 		toDate = q.get('to') ?? '';
 		fService = q.get('service') ?? '';
 		fPlayer = q.get('player') ?? '';
+		fHeard = heardParam(q.get('heard'));
 		load();
 		api.historyFacets().then((f) => (facets = f)).catch(() => {});
 	});
@@ -177,7 +182,13 @@
 			{#if fPlayer && !facets?.media_player.some((f) => f.value === fPlayer)}<option value={fPlayer}>{fPlayer}</option>{/if}
 		</select>
 	</label>
-	{#if dated || fService || fPlayer}<button class="btn btn-ghost" style="font-size:12.5px;" on:click={clearScope}>Clear</button>{/if}
+	<label>Heard on
+		<select class="input" bind:value={fHeard} on:change={load}>
+			<option value="">Anything</option>
+			{#each HEARD_ON as h}<option value={h.value}>{h.label}</option>{/each}
+		</select>
+	</label>
+	{#if dated || fService || fPlayer || fHeard}<button class="btn btn-ghost" style="font-size:12.5px;" on:click={clearScope}>Clear</button>{/if}
 </div>
 
 {#if loading}

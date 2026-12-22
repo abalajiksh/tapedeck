@@ -174,7 +174,11 @@ the credential it authenticates with."#,
     ("Sessions", "Contiguous listening, grouped."),
     ("Chains", "Signal chains, gear, devices and bindings."),
     ("Shelf", "Records, tapes and discs — a shelf you catalogue and sides you play."),
-    ("Radio", "Stations, presets and the tuner that logs what they play. German public radio, via RadioDNS."),
+    ("Radio", "Stations, presets and the tuner that logs what they play: German public radio through RadioDNS, any station with a stream, and your own FM or DAB+ receiver."),
+    ("Concerts", "Shows you went to or are going to: who played, the setlist and the listens it became, and your ticket."),
+    ("Radar", "New records and concerts by the artists you play, from MusicBrainz. Off until switched on."),
+    ("Scoring", "Your own scoring script, in Luau: try it on your whole history, then put it in use."),
+    ("Feeds", "RSS, Atom and JSON feeds of the notes and records you choose to publish, and a private address for your own reader. All off until switched on."),
     ("Genre map", "Every Noise at Once — coverage, colour, trajectory, neighbours."),
     ("Rediscovery", "Five lists, all built from your own history."),
     ("Sources", "Where listens are polled from. Session-only — holds credentials."),
@@ -528,6 +532,9 @@ fn overlapping_unions(doc: &mut OpenApi) {
 /// because utoipa's derive does not carry `min_properties` on a struct.
 const AT_LEAST_ONE_FIELD: &[&str] = &["SpoolEdit", "SpoolPresence"];
 
+/// The same rule on a map inside a body: nothing to save is a 400.
+const AT_LEAST_ONE_ENTRY: &[(&str, &str)] = &[("ConfigChange", "values")];
+
 fn at_least_one_field(doc: &mut OpenApi) {
     use utoipa::openapi::schema::Schema;
     use utoipa::openapi::RefOr;
@@ -535,6 +542,13 @@ fn at_least_one_field(doc: &mut OpenApi) {
     for name in AT_LEAST_ONE_FIELD {
         if let Some(RefOr::T(Schema::Object(object))) = components.schemas.get_mut(*name) {
             object.min_properties = Some(1);
+        }
+    }
+    for (name, field) in AT_LEAST_ONE_ENTRY {
+        if let Some(RefOr::T(Schema::Object(object))) = components.schemas.get_mut(*name) {
+            if let Some(RefOr::T(Schema::Object(map))) = object.properties.get_mut(*field) {
+                map.min_properties = Some(1);
+            }
         }
     }
 }

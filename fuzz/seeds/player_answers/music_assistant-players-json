@@ -1,0 +1,143 @@
+[
+ {
+  "player_id": "pl1beb670f8c73",
+  "provider": "squeezelite",
+  "type": "player",
+  "name": "Lab Speaker",
+  "available": true,
+  "device_info": {
+   "model": "SqueezeLite",
+   "manufacturer": "squeezeplay",
+   "software_version": null,
+   "model_id": null,
+   "manufacturer_id": null,
+   "identifiers": {
+    "ip_address": "192.0.2.10",
+    "mac_address": "02:7D:00:02:46:02",
+    "uuid": "02:7d:00:02:46:02"
+   }
+  },
+  "supported_features": [
+   "play_media",
+   "enqueue",
+   "gapless_playback",
+   "volume_mute",
+   "multi_device_dsp",
+   "power",
+   "set_members",
+   "volume_set",
+   "pause"
+  ],
+  "playback_state": "playing",
+  "elapsed_time": 0.0,
+  "elapsed_time_last_updated": 1797915121.5832353,
+  "powered": true,
+  "volume_level": 20,
+  "volume_muted": false,
+  "group_members": [],
+  "static_group_members": [],
+  "can_group_with": [],
+  "synced_to": null,
+  "active_sound_mode": null,
+  "sound_mode_list": [],
+  "options": [],
+  "active_source": "pl1beb670f8c73",
+  "source_list": [
+   {
+    "id": "pl1beb670f8c73",
+    "name": "Music Assistant Queue",
+    "passive": false,
+    "is_input": false,
+    "owner_player_id": null,
+    "can_play_pause": true,
+    "can_seek": true,
+    "can_next_previous": true,
+    "can_shuffle": false,
+    "can_repeat": false,
+    "shuffle_enabled": null,
+    "repeat_mode": null,
+    "account_id": null
+   }
+  ],
+  "active_group": null,
+  "current_media": {
+   "uri": "library://track/19",
+   "media_type": "track",
+   "title": "FLAC 16/44.1",
+   "artist": "The Test Signals",
+   "album": "Codec Matrix",
+   "album_artist": "The Test Signals",
+   "image_url": null,
+   "palette": null,
+   "duration": 45.0,
+   "stream_duration": null,
+   "source_id": "pl1beb670f8c73",
+   "queue_item_id": "ba189af73bbc4deeb1057f9d60f5a752",
+   "custom_data": null,
+   "elapsed_time": 0,
+   "elapsed_time_last_updated": 1797915121.576247
+  },
+  "enabled": true,
+  "hide_in_ui": false,
+  "private": false,
+  "expose_to_ha": true,
+  "icon": "speaker",
+  "group_volume": 20,
+  "group_volume_muted": false,
+  "extra_attributes": {},
+  "power_control": "native",
+  "volume_control": "native",
+  "mute_control": "native",
+  "output_protocols": [
+   {
+    "output_protocol_id": "native",
+    "name": "Squeezelite",
+    "protocol_domain": "squeezelite",
+    "is_native": true,
+    "priority": 0,
+    "available": true,
+    "derived_from": null
+   },
+   {
+    "output_protocol_id": "spb_027d00024602",
+    "name": "Sendspin",
+    "protocol_domain": "sendspin",
+    "is_native": false,
+    "priority": 40,
+    "available": true,
+    "derived_from": "native"
+   }
+  ],
+  "active_output_protocol": "native",
+  "needs_setup": false,
+  "setup_reason": null,
+  "has_setup_flow": false,
+  "sleep_timer_expires_at": null,
+  "sleep_timer_mode": null,
+  "active_source_audio": null,
+  "legacy_ids": [],
+  "last_seen": 1797915044.3992383,
+  "unavailable_since": null,
+  "protocols": [
+   {
+    "protocol_id": "02:7d:00:02:46:02",
+    "domain": "squeezelite",
+    "provider": "squeezelite",
+    "role": "native",
+    "available": true,
+    "active": true
+   },
+   {
+    "protocol_id": "spb_027d00024602",
+    "domain": "sendspin",
+    "provider": "sendspin",
+    "role": "audio",
+    "available": true,
+    "active": false
+   }
+  ],
+  "channel_layout": null,
+  "display_name": "Lab Speaker",
+  "state": "playing"
+ }
+]

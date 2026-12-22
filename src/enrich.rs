@@ -918,7 +918,7 @@ pub async fn backfill_artwork(
         // The list is `db::LIBRARY_ART_SOURCES`; keep the two in step.
         if matches!(
             row.source_name.as_str(),
-            "navidrome" | "Plex" | "plex" | "jellyfin" | "Jellyfin"
+            "navidrome" | "Plex" | "plex" | "jellyfin" | "Jellyfin" | "emby" | "Emby"
         ) {
             let url = format!("/api/v1/art/{id}");
             if db.set_scrobble_artwork(id, &url, None, None).await.is_ok() {
@@ -1120,6 +1120,21 @@ async fn settle_none(
 
 fn caa_url(release_mbid: &str, caa_id: i64) -> String {
     format!("https://coverartarchive.org/release/{release_mbid}/{caa_id}-250.jpg")
+}
+
+/// A stored cover as an address: the listen's own URL, else the Cover Art
+/// Archive one built from the ids enrichment left. `-1` is the tombstone for
+/// "asked, nobody has one", which is why the id must be positive.
+pub(crate) fn stored_cover(
+    row: Option<(Option<String>, Option<i64>, Option<String>)>,
+) -> Option<String> {
+    let (url, caa_id, release) = row?;
+    url.filter(|u| !u.is_empty()).or_else(|| match (caa_id, release) {
+        (Some(id), Some(mbid)) if id > 0 && !mbid.is_empty() => {
+            Some(format!("https://coverartarchive.org/release/{mbid}/{id}-500.jpg"))
+        }
+        _ => None,
+    })
 }
 
 /// The lyrics queue walked end to end against a stub LRCLIB, shared by the

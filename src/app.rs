@@ -29,6 +29,8 @@ use crate::{crypto, replica, server, sources};
 pub struct App {
     router: Router,
     db: Arc<Database>,
+    /// For the radar, which asks it in the background.
+    mb_client: Arc<MusicBrainzClient>,
     engine: ScrobbleEngine,
     /// `host:port` from the configuration, bound by [`App::run`].
     addr: String,
@@ -216,6 +218,10 @@ pub async fn build(
     // edits from the UI. Startup only migrates the old server-wide Plex row.
     crate::db::migrations::migrate_global_plex(&db, &config.plex).await?;
 
+    // ── Instance credentials (#194) ──
+    // Rows until v0.141.0, copied into an existing `tapedeck.kdl` once.
+    crate::instance_credentials::carry_over(&db, &config.sources).await;
+
     // ── Sessions ──
     // Every history not yet grouped by the current rules is marked for the
     // settler, which `run` starts beside the engine (#102). Only marks: the
@@ -289,15 +295,32 @@ pub async fn build(
     );
     let router = server::build_app(app_state);
 
-    let mut engine =
-        ScrobbleEngine::new(db.clone(), mb_client, now_playing, config.listenbrainz_url.clone());
+    let mut engine = ScrobbleEngine::new(
+        db.clone(),
+        mb_client.clone(),
+        now_playing,
+        config.listenbrainz_url.clone(),
+    );
     if let Some(l) = lyrics {
         engine = engine.with_lyrics(l);
     }
+    crate::sources::upnp::discovery::set_enabled(config.upnp_discovery);
+    crate::luau::set_policy(crate::luau::Policy::parse(&config.scoring_scripts).unwrap_or_else(
+        || {
+            // Off rather than the default: whoever wrote it meant to say something.
+            warn!("scoring.scripts must be off, chosen or everyone; taking it as off");
+            crate::luau::Policy::Off
+        },
+    ));
+    crate::setlistfm::configure(config.setlistfm_key.as_deref(), config.setlistfm_url.as_deref());
+    crate::radio::browser::configure(config.radio_directory, config.radio_directory_url.as_deref());
+    crate::radio::packs::install(config.radio_packs_dir.as_deref().map(std::path::Path::new));
+    engine = engine.with_upnp_callback(config.upnp_callback_url.clone());
 
     Ok(App {
         router,
         db,
+        mb_client,
         engine,
         everynoise: everynoise_for_stats,
         addr: format!("{}:{}", config.server.host, config.server.port),
@@ -328,7 +351,7 @@ impl App {
     where
         F: Future<Output = ()> + Send + 'static,
     {
-        let App { router, db, mut engine, addr, everynoise } = self;
+        let App { router, db, mb_client, mut engine, addr, everynoise } = self;
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
         // ── Session settler (background) ── keeps every listen in its sitting.
@@ -339,6 +362,10 @@ impl App {
         // ── Artist Map (background) ── similar artists from genres (#160).
         let artist_map =
             crate::artist_map::spawn_worker(db.clone(), everynoise.clone(), shutdown_rx.clone());
+        // ── Radar (background) ── new records and concerts (#189).
+        let radar = crate::radar::spawn_worker(db.clone(), mb_client.clone(), shutdown_rx.clone());
+        // ── Custom scoring (background) ── members' own scripts (#181).
+        let scripts = crate::luau::worker::spawn(db.clone(), shutdown_rx.clone());
         let stats = crate::db::spawn_stats_worker(db, Some(everynoise), shutdown_rx.clone());
 
         // ── HTTP server (background task; drains in-flight requests on shutdown) ──
@@ -370,8 +397,10 @@ impl App {
         engine.run(shutdown_rx).await;
         let _ = server_task.await;
         let _ = settler.await;
+        let _ = scripts.await;
         let _ = stats.await;
         let _ = rescorer.await;
         let _ = artist_map.await;
+        let _ = radar.await;
     }
 }

@@ -16,6 +16,8 @@
 	import LyricStrip from '#lib/components/LyricStrip.svelte';
 
 	let recent: Scrobble[] = [];
+	/** Their scoring script was paused after failing again and again (#181). */
+	let scriptPaused = false;
 	let loading = true;
 	let connected = false;
 	let today = 0, thisWeek = 0, losslessPct = 0;
@@ -152,6 +154,7 @@
 	onMount(() => {
 		const stop = watchNowPlaying();
 		loadLoves();
+		api.getScoringScript().then((s) => (scriptPaused = s.allowed && s.script?.status === 'paused')).catch(() => {});
 
 		(async () => {
 			try {
@@ -191,6 +194,12 @@
 {#if loading}
 	<div style="display:flex;justify-content:center;padding:80px;"><div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
 {:else}
+	{#if scriptPaused}
+		<div class="panel" role="status" style="border-radius:18px;padding:12px 18px;margin-bottom:18px;font-size:13.5px;">
+			Your scoring script is paused: it failed 20 times in a row, so the standard score is back.
+			<a href="/settings#maintenance">See what failed</a>
+		</div>
+	{/if}
 	<!-- Cassette hero -->
 	<div class="panel" style="border-radius:28px;box-shadow:0 10px 30px rgba(46,43,37,.09);padding:24px;margin-bottom:22px;display:flex;gap:28px;flex-wrap:wrap;align-items:center;">
 		<div style="width:340px;max-width:100%;flex:none;">

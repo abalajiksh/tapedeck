@@ -15,12 +15,36 @@ use super::AppState;
 use crate::models::ScrobbleThreshold;
 use crate::openapi::{BadRequest, Unauthorized};
 use serde::Serialize;
-use utoipa::openapi::schema::{ObjectBuilder, Schema, Type};
+use utoipa::openapi::schema::{AdditionalProperties, ArrayBuilder, ObjectBuilder, Schema, Type};
 use utoipa::openapi::RefOr;
 use utoipa::ToSchema;
 
 /// Your stored settings: a free-form object the web UI keeps its choices in.
 ///
+/// `{pinned, hidden}`, each a list of `H1`–`H14`, and nothing else.
+fn headlines(b: ObjectBuilder) -> ObjectBuilder {
+    let ids = || {
+        ArrayBuilder::new().items(
+            ObjectBuilder::new()
+                .schema_type(Type::String)
+                .pattern(Some("^H([1-9]|1[0-4])$"))
+                .build(),
+        )
+    };
+    b.property("pinned", ids())
+        .property("hidden", ids())
+        .additional_properties(Some(AdditionalProperties::FreeForm(false)))
+}
+
+fn scoring(b: ObjectBuilder) -> ObjectBuilder {
+    let multiplier =
+        || ObjectBuilder::new().schema_type(Type::Number).minimum(Some(0.5)).maximum(Some(1.0));
+    b.property("count_analog", ObjectBuilder::new().schema_type(Type::Boolean))
+        .property("vinyl", multiplier())
+        .property("cassette", multiplier())
+        .additional_properties(Some(AdditionalProperties::FreeForm(false)))
+}
+
 /// Genuinely schemaless storage, so this is described by hand rather than
 /// derived — these are the keys the **server** reads; anything else is the
 /// UI's own and is kept verbatim.
@@ -165,30 +189,30 @@ impl utoipa::PartialSchema for Preferences {
             )
             .property(
                 "scoring",
-                prop(
+                scoring(prop(
                     Type::Object,
                     "How analog listens are scored (#162): `{\"count_analog\": false, \
                      \"vinyl\": 0.9, \"cassette\": 0.75}`. With `count_analog` off (the \
                      default) vinyl and cassette listens have no score and sit in their own \
                      Analog bucket; on, they score 100 × their multiplier (0.5–1.0). \
                      Changing it re-scores your history in the background.",
-                ),
+                )),
             )
             .property(
                 "session_headlines",
-                prop(
+                headlines(prop(
                     Type::Object,
                     "Session headline templates to pin or hide: `{\"pinned\": [\"H4\"], \
                      \"hidden\": [\"H6\"]}`, ids `H1`–`H14`. Pinned ones come first in the \
                      order given, hidden ones never show; both apply before the five-headline \
                      cut. Unset shows the default order.",
-                ),
+                )),
             )
             .property(
                 "theme",
                 prop(Type::String, "`light`, `dark` or `system`. The web UI's."),
             )
-            .additional_properties(Some(utoipa::openapi::schema::AdditionalProperties::FreeForm(true)))
+            .additional_properties(Some(AdditionalProperties::FreeForm(true)))
             .into()
     }
 }

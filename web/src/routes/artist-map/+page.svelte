@@ -177,19 +177,19 @@
 					{#if data.placed < data.artists}· {(data.artists - data.placed).toLocaleString()} have no genre on the map yet{/if}
 				</span>
 				<div class="seg-zoom">
-					<button class="zoom-btn" disabled={zoom === 0} on:click={() => (zoom = Math.max(0, zoom - 1))} aria-label="Zoom out">&minus;</button>
-					<span class="zoom-label">{zoom === 0 ? 'Everything' : `Zoom ${zoom}/${ZOOM_STAGES}`}</span>
-					<button class="zoom-btn" disabled={zoom === ZOOM_STAGES} on:click={() => (zoom = Math.min(ZOOM_STAGES, zoom + 1))} aria-label="Zoom in">+</button>
+					<button class="zoom-btn" disabled={zoom === 0} on:click={() => (zoom = Math.max(0, Math.ceil(zoom - 1)))} aria-label="Zoom out">&minus;</button>
+					<span class="zoom-label">{zoom === 0 ? 'Everything' : `Zoom ${Number.isInteger(zoom) ? zoom : zoom.toFixed(1)}/${ZOOM_STAGES}`}</span>
+					<button class="zoom-btn" disabled={zoom === ZOOM_STAGES} on:click={() => (zoom = Math.min(ZOOM_STAGES, Math.floor(zoom + 1)))} aria-label="Zoom in">+</button>
 				</div>
 			</div>
 			<div class="mapbox">
-				<ArtistMapCanvas {data} {selected} {zoom} height={620} on:select={(e) => select(e.detail)} />
+				<ArtistMapCanvas {data} {selected} bind:zoom maxZoom={ZOOM_STAGES} height={620} on:select={(e) => select(e.detail)} />
 			</div>
 			<div class="legend">
 				<span><i class="dot"></i> You’ve played · size = plays</span>
 				<span><i class="dot new"></i> Borders your listening, unplayed</span>
 				<span class="muted" style="margin-left:auto;">
-					{zoom > 0 ? 'Drag to look around · ' : ''}laid out by Every Noise genre position: left to right dense to spiky, top to bottom organic to mechanical
+					{zoom > 0 ? 'Drag to look around · ' : ''}pinch, or Ctrl/⌘ and scroll, to zoom · laid out by Every Noise genre position: left to right dense to spiky, top to bottom organic to mechanical
 				</span>
 			</div>
 			{#if scope !== 'mine' && !data.exemplars_available}

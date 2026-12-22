@@ -47,6 +47,15 @@ pub struct ScrobblesQuery {
     pub music_service: Option<String>,
     /// The player the client reported. Exact.
     pub media_player: Option<String>,
+    /// What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+    /// `vinyl`, `cassette`, or `live` for a concert.
+    #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    #[serde(default, deserialize_with = "medium_named")]
+    pub medium: Option<String>,
+    /// Leave out what was heard on this.
+    #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    #[serde(default, deserialize_with = "medium_named")]
+    pub without_medium: Option<String>,
     /// The program that submitted the listen. Exact.
     pub submission_client: Option<String>,
     /// Anywhere in the title, the release or anyone credited, as a substring.
@@ -64,6 +73,8 @@ impl ScrobblesQuery {
             social: self.social,
             music_service: self.music_service.clone(),
             media_player: self.media_player.clone(),
+            medium: self.medium.clone(),
+            without_medium: self.without_medium.clone(),
             submission_client: self.submission_client.clone(),
             q: self.q.clone(),
         }
@@ -114,7 +125,9 @@ pub async fn list_scrobbles(
     let page = state.db.history_page(user.user_id, &f, limit, offset);
     let total = state.db.history_count(user.user_id, &f);
     match tokio::try_join!(page, total) {
-        Ok((scrobbles, total)) => {
+        Ok((mut scrobbles, total)) => {
+            let live = scrobbles.iter().filter(|s| s.medium == "live").map(|s| s.id).collect();
+            name_concerts(&state, user.user_id, live, &mut scrobbles).await;
             let count = scrobbles.len();
             (StatusCode::OK, Json(ListenPage { scrobbles, count, total, limit, offset }))
                 .into_response()
@@ -124,6 +137,21 @@ pub async fn list_scrobbles(
             Json(ErrorResponse { code: 500, error: format!("Failed to fetch scrobbles: {}", e) }),
         )
             .into_response(),
+    }
+}
+
+/// Which concert each concert listen on a page was heard at.
+async fn name_concerts(
+    state: &AppState,
+    user_id: i64,
+    live: Vec<i64>,
+    page: &mut [ScrobbleRecord],
+) {
+    let found = state.db.concerts_of(user_id, &live).await.or_warn("concerts_of");
+    for c in found.unwrap_or_default() {
+        if let Some(s) = page.iter_mut().find(|s| s.id == c.scrobble_id) {
+            s.concert = Some(c);
+        }
     }
 }
 
@@ -1319,6 +1347,60 @@ pub struct StatsQuery {
     pub metric: Option<String>,
 }
 
+/// What a listen can have been heard on, as the filters name it.
+const MEDIA: [&str; 7] = ["digital", "video", "cd", "sacd", "vinyl", "cassette", "live"];
+
+/// `medium` and `without_medium`: one of [`MEDIA`], or left out. An empty or
+/// misspelt one used to filter by nothing (or, for `medium`, match nothing),
+/// which reads as an answer to the question asked.
+pub(super) fn medium_named<'de, D>(de: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = Option::<String>::deserialize(de)?;
+    match v {
+        Some(m) if !MEDIA.contains(&m.as_str()) => {
+            Err(serde::de::Error::custom(format!("a medium is one of {}", MEDIA.join(", "))))
+        }
+        v => Ok(v),
+    }
+}
+
+/// Which listens the Statistics endpoints count (#155), beside their range.
+/// Its own extractor so every one of them takes the same two.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SourceScope {
+    /// Only listens from this service: its name as the client sent it, else
+    /// its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+    pub music_service: Option<String>,
+    /// Only listens from this player, exactly as the facets list it.
+    pub media_player: Option<String>,
+    /// What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+    /// `vinyl`, `cassette`, or `live` for a concert.
+    #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    #[serde(default, deserialize_with = "medium_named")]
+    pub medium: Option<String>,
+    /// Leave out what was heard on this.
+    #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    #[serde(default, deserialize_with = "medium_named")]
+    pub without_medium: Option<String>,
+}
+
+impl SourceScope {
+    pub fn source(&self) -> crate::db::ChartSource {
+        let given = |v: &Option<String>| {
+            v.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+        };
+        crate::db::ChartSource {
+            music_service: given(&self.music_service),
+            media_player: given(&self.media_player),
+            medium: given(&self.medium),
+            without_medium: given(&self.without_medium),
+        }
+    }
+}
+
 impl StatsQuery {
     /// `range` is one of the windows its pattern names and `metric` one of
     /// its two, or absent (#91). An empty or misspelt range used to fall
@@ -1410,7 +1492,7 @@ fn to_listen_rows(
     path = "/api/v1/stats",
     tag = "Statistics",
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
-    params(StatsQuery),
+    params(StatsQuery, SourceScope),
     responses(
         (status = 200, description = "OK.", body = crate::db::RangedStats),
         (status = 401, response = Unauthorized),
@@ -1421,18 +1503,22 @@ pub async fn ranged_stats(
     State(state): State<Arc<AppState>>,
     ReadAuth { user }: ReadAuth,
     Query(q): Query<StatsQuery>,
+    Query(scope): Query<SourceScope>,
 ) -> impl IntoResponse {
+    let src = scope.source();
     if let Err(e) = q.checked_range() {
         return super::bad_input(e);
     }
     let after = range_after(q.range.as_deref());
     let by_hours = q.metric.as_deref() == Some("hours");
-    let mut stats = match state.db.get_ranged_stats(user.user_id, after, by_hours).await {
+    let mut stats = match state.db.get_ranged_stats(user.user_id, after, by_hours, &src).await {
         Ok(s) => s,
         Err(e) => return server_error(e.to_string()),
     };
     // Recompute the heatmap in the user's local timezone.
-    if let Ok(rows) = state.db.get_listen_rows(user.user_id, after, state.analytics_row_cap).await {
+    if let Ok(rows) =
+        state.db.get_listen_rows(user.user_id, after, state.analytics_row_cap, &src).await
+    {
         let tz = user_tz(&state, user.user_id).await;
         stats.heatmap = crate::analytics::heatmap_local(&to_listen_rows(rows), tz);
     }
@@ -1442,7 +1528,7 @@ pub async fn ranged_stats(
     // about the listening rather than a statement about the data.
     let counts = state
         .db
-        .genre_play_counts(user.user_id, after)
+        .genre_play_counts(user.user_id, after, &src)
         .await
         .or_warn("ranged_stats: genre_play_counts")
         .unwrap_or_default();
@@ -1464,7 +1550,7 @@ pub async fn ranged_stats(
     path = "/api/v1/personality",
     tag = "Statistics",
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
-    params(StatsQuery),
+    params(StatsQuery, SourceScope),
     responses(
         (status = 200, description = "OK.", body = crate::analytics::Personality),
         (status = 401, response = Unauthorized),
@@ -1474,13 +1560,20 @@ async fn personality(
     State(state): State<Arc<AppState>>,
     ReadAuth { user }: ReadAuth,
     Query(q): Query<StatsQuery>,
+    Query(scope): Query<SourceScope>,
 ) -> impl IntoResponse {
+    let src = scope.source();
     if let Err(e) = q.checked_range() {
         return super::bad_input(e);
     }
     match state
         .db
-        .get_listen_rows(user.user_id, range_after(q.range.as_deref()), state.analytics_row_cap)
+        .get_listen_rows(
+            user.user_id,
+            range_after(q.range.as_deref()),
+            state.analytics_row_cap,
+            &src,
+        )
         .await
     {
         Ok(rows) => {
@@ -1521,7 +1614,7 @@ pub struct GraphsQuery {
     path = "/api/v1/stats/graphs",
     tag = "Statistics",
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
-    params(GraphsQuery),
+    params(GraphsQuery, SourceScope),
     responses(
         (status = 200, description = "OK.", body = crate::graphs::StatsGraphs),
         (status = 401, response = Unauthorized),
@@ -1532,14 +1625,16 @@ pub async fn stats_graphs(
     State(state): State<Arc<AppState>>,
     ReadAuth { user }: ReadAuth,
     Query(q): Query<GraphsQuery>,
+    Query(scope): Query<SourceScope>,
 ) -> impl IntoResponse {
+    let src = scope.source();
     let range = match q.range.as_deref() {
         Some(r @ ("week" | "month" | "last30" | "year")) => r.to_string(),
         None | Some("all") => "all".to_string(),
         Some(_) => return bad_request("range must be week, month, last30, year or all"),
     };
     let after = range_after(Some(&range));
-    let rows = match state.db.graph_rows(user.user_id, state.analytics_row_cap).await {
+    let rows = match state.db.graph_rows(user.user_id, state.analytics_row_cap, &src).await {
         Ok(r) => r,
         Err(e) => {
             tracing::error!("Graph rows failed: {}", e);
@@ -1777,7 +1872,7 @@ async fn history_facets(
 pub struct BulkChainMatching {
     /// The same filters `GET /api/v1/scrobbles` takes, by the same names.
     /// Paging is not a filter and is refused here.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json_shape::object")]
     pub filter: HistoryFilterBody,
     /// How many listens the filter matched when you looked. If it matches a
     /// different number now, nothing changes and the answer is a 409.
@@ -1801,6 +1896,8 @@ pub struct HistoryFilterBody {
     pub social: Option<bool>,
     pub music_service: Option<String>,
     pub media_player: Option<String>,
+    pub medium: Option<String>,
+    pub without_medium: Option<String>,
     pub submission_client: Option<String>,
     pub q: Option<String>,
 }
@@ -1859,6 +1956,8 @@ async fn bulk_set_chain_matching(
         social: b.social,
         music_service: b.music_service,
         media_player: b.media_player,
+        medium: b.medium,
+        without_medium: b.without_medium,
         submission_client: b.submission_client,
         q: b.q,
     };
@@ -4456,6 +4555,22 @@ pub fn create_scrobbles_router() -> Router<Arc<AppState>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An empty or unknown medium used to filter by nothing, as though it had
+    /// not been sent.
+    #[test]
+    fn an_unknown_medium_is_refused_not_ignored() {
+        let q = |s: &str| {
+            let uri: axum::http::Uri = format!("/x?{s}").parse().unwrap();
+            Query::<SourceScope>::try_from_uri(&uri).map(|q| q.0)
+        };
+        assert_eq!(q("medium=vinyl").unwrap().medium.as_deref(), Some("vinyl"));
+        assert_eq!(q("without_medium=live").unwrap().without_medium.as_deref(), Some("live"));
+        assert!(q("").unwrap().medium.is_none());
+        for bad in ["medium=", "without_medium=", "medium=8track", "without_medium=Vinyl"] {
+            assert!(q(bad).is_err(), "{bad}");
+        }
+    }
 
     /// An empty or unknown `range` used to read as all time (#91).
     #[test]

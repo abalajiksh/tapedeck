@@ -200,6 +200,11 @@ own coverage — read it before quoting them.",
                             &["plays", "hours"],
                         ),
                     ),
+                    (
+                        "music_service",
+                        str_arg("Only listens from this service, by exact name, such as 'Tidal'"),
+                    ),
+                    ("media_player", str_arg("Only listens from this player, by exact name")),
                 ],
                 &[],
             ),
@@ -518,6 +523,31 @@ starting point for 'what should I put on'.",
                 ],
                 &[],
             ),
+        },
+        ToolDef {
+            name: "radar",
+            title: "Release and concert radar",
+            description:
+                "New and upcoming records, and upcoming concerts, by the artists this person \
+plays, from MusicBrainz. None of it is in their collection: records they have heard or own are \
+left out. Empty with `settings.enabled` false means they have not switched it on. Dates can be \
+a year or a month only; say no more than the date says.",
+            scope: scopes::LIBRARY_READ,
+            read_only: true,
+            schema: obj(vec![], &[]),
+        },
+        ToolDef {
+            name: "scoring_script",
+            title: "Custom scoring script",
+            description:
+                "The Luau script this person scores their own listening with, if they have one, \
+and how it is doing: in use or paused, the last failure and its line, whether it scores \
+everything again each night. `starter` is the standard score written out, to work from. Reading \
+only: a changed script is something to hand back for them to preview and apply in Settings → \
+Maintenance. While `script` is null, scores are the standard ones.",
+            scope: scopes::LIBRARY_READ,
+            read_only: true,
+            schema: obj(vec![], &[]),
         },
         ToolDef {
             name: "save_playlist",
@@ -999,6 +1029,8 @@ pub async fn call(
                 social: arg_bool(args, "social"),
                 music_service: arg_str(args, "music_service"),
                 media_player: arg_str(args, "media_player"),
+                medium: None,
+                without_medium: None,
                 submission_client: arg_str(args, "submission_client"),
                 q: arg_str(args, "q"),
             };
@@ -1016,9 +1048,19 @@ pub async fn call(
                 metric: arg_str(args, "metric"),
             };
             handler_json(
-                crate::server::scrobbles::ranged_stats(st(), read(), Query(q))
-                    .await
-                    .into_response(),
+                crate::server::scrobbles::ranged_stats(
+                    st(),
+                    read(),
+                    Query(q),
+                    Query(crate::server::scrobbles::SourceScope {
+                        music_service: arg_str(args, "music_service"),
+                        media_player: arg_str(args, "media_player"),
+                        medium: None,
+                        without_medium: None,
+                    }),
+                )
+                .await
+                .into_response(),
             )
             .await?
         }
@@ -1033,6 +1075,8 @@ pub async fn call(
                 to: arg_i64(args, "to"),
                 music_service: arg_str(args, "music_service"),
                 media_player: arg_str(args, "media_player"),
+                medium: None,
+                without_medium: None,
             };
             handler_json(
                 crate::server::library::charts(st(), read(), Query(q)).await.into_response(),
@@ -1287,6 +1331,15 @@ pub async fn call(
                     .into_response(),
             )
             .await?
+        }
+
+        "radar" => {
+            let q = crate::server::radar::RadarQuery { show: None };
+            handler_json(crate::server::radar::get_radar(st(), read(), Query(q)).await).await?
+        }
+
+        "scoring_script" => {
+            handler_json(crate::server::scoring::get_scoring_script(st(), read()).await).await?
         }
 
         "save_playlist" => return save_playlist(state, auth, args).await,

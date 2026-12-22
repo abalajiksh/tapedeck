@@ -1072,12 +1072,40 @@ impl MediaBrowserSource {
 
     /// Tracks matching a free-text query, as candidates for a playlist push.
     ///
-    /// `searchTerm` is fuzzy on the server's side — the same caution
-    /// `find_artist` documents — so these are suggestions and
-    /// `crate::playlists::pick` decides.
+    /// `searchTerm` is matched against the **title**, on both servers: a query
+    /// that also names the artist finds nothing.
     pub async fn search_tracks(
         &self,
         query: &str,
+    ) -> Result<Vec<crate::playlists::Candidate>, Box<dyn std::error::Error + Send + Sync>> {
+        self.audio_items(&[("searchTerm", query), ("limit", "50")]).await
+    }
+
+    /// The tracks behind `ids`. Ids the server no longer has are left out.
+    pub async fn tracks_by_id(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<crate::playlists::Candidate>, Box<dyn std::error::Error + Send + Sync>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.audio_items(&[("ids", &ids.join(","))]).await
+    }
+
+    /// The path that lists items. Emby scopes it to a user
+    /// (`/emby/Users/<id>/Items`) where Jellyfin accepts a bare `/Items`.
+    /// Jellyfin takes the user-scoped form too, but asking for the account id
+    /// costs a round trip, so each takes the cheapest route it has.
+    async fn items_path(&self) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(match self.flavour {
+            Flavour::Jellyfin => "/Items".to_string(),
+            Flavour::Emby => format!("/Users/{}/Items", self.account_id().await?),
+        })
+    }
+
+    async fn audio_items(
+        &self,
+        query: &[(&str, &str)],
     ) -> Result<Vec<crate::playlists::Candidate>, Box<dyn std::error::Error + Send + Sync>> {
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
@@ -1101,32 +1129,18 @@ impl MediaBrowserSource {
             album: Option<String>,
         }
 
-        // Emby scopes item queries to a user (`/emby/Users/<id>/Items`) where
-        // Jellyfin accepts a bare `/Items`. Jellyfin tolerates the user-scoped
-        // form too, but asking for the account id costs a round trip, so each
-        // takes the cheapest route it has.
-        let path = match self.flavour {
-            Flavour::Jellyfin => "/Items".to_string(),
-            Flavour::Emby => format!("/Users/{}/Items", self.account_id().await?),
-        };
-
         let resp = self
             .client
-            .get(self.endpoint(&path))
-            .query(&[
-                ("searchTerm", query),
-                ("includeItemTypes", "Audio"),
-                ("recursive", "true"),
-                ("limit", "20"),
-                ("fields", "Artists"),
-            ])
+            .get(self.endpoint(&self.items_path().await?))
+            .query(query)
+            .query(&[("includeItemTypes", "Audio"), ("recursive", "true"), ("fields", "Artists")])
             .mb_auth(self.flavour, &self.api_key)
             .header("Accept", "application/json")
             .send()
             .await?;
         if !resp.status().is_success() {
             return Err(format!(
-                "{} returned {} searching tracks",
+                "{} returned {} looking up tracks",
                 self.flavour.label(),
                 resp.status()
             )
@@ -1150,6 +1164,159 @@ impl MediaBrowserSource {
                 album: i.album,
             })
             .collect())
+    }
+
+    /// Make an existing playlist hold exactly `ids`, in that order. `false`
+    /// when it is no longer there.
+    ///
+    /// Emby gives every entry its own id, so the new list goes in before the old
+    /// entries come out. Jellyfin's entry id follows the track, and removing the
+    /// old entries would take the new ones with them, so there the old list comes
+    /// out first and is put back if the new one is refused.
+    pub async fn replace_playlist(
+        &self,
+        playlist_id: &str,
+        ids: &[String],
+    ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+        // Asked of the library rather than the playlist: Emby answers 500, not
+        // 404, for the entries of a playlist that has been deleted.
+        if !self.playlist_exists(playlist_id).await? {
+            return Ok(false);
+        }
+        let old = self.playlist_entries(playlist_id).await?;
+        let entries: Vec<String> = old.iter().map(|(_, entry)| entry.clone()).collect();
+        match self.flavour {
+            Flavour::Emby => {
+                self.add_entries(playlist_id, ids).await?;
+                self.remove_entries(playlist_id, &entries).await?;
+            }
+            Flavour::Jellyfin => {
+                self.remove_entries(playlist_id, &entries).await?;
+                if let Err(e) = self.add_entries(playlist_id, ids).await {
+                    let before: Vec<String> = old.into_iter().map(|(id, _)| id).collect();
+                    if let Err(again) = self.add_entries(playlist_id, &before).await {
+                        return Err(format!(
+                            "{e}; and the old list could not be put back: {again}"
+                        )
+                        .into());
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    async fn playlist_exists(
+        &self,
+        id: &str,
+    ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Resp {
+            #[serde(default)]
+            items: Vec<serde::de::IgnoredAny>,
+        }
+        let resp = self
+            .client
+            .get(self.endpoint(&self.items_path().await?))
+            .query(&[("ids", id), ("includeItemTypes", "Playlist"), ("recursive", "true")])
+            .mb_auth(self.flavour, &self.api_key)
+            .header("Accept", "application/json")
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            return Err(format!(
+                "{} returned {} looking for the playlist",
+                self.flavour.label(),
+                resp.status()
+            )
+            .into());
+        }
+        Ok(!resp.json::<Resp>().await?.items.is_empty())
+    }
+
+    /// `(track id, entry id)` for everything in a playlist, in order.
+    async fn playlist_entries(
+        &self,
+        playlist_id: &str,
+    ) -> Result<Vec<(String, String)>, Box<dyn std::error::Error + Send + Sync>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Resp {
+            #[serde(default)]
+            items: Vec<Entry>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Entry {
+            id: String,
+            playlist_item_id: String,
+        }
+        let user_id = self.account_id().await?;
+        let resp = self
+            .client
+            .get(self.endpoint(&format!("/Playlists/{playlist_id}/Items")))
+            .query(&[("userId", user_id)])
+            .mb_auth(self.flavour, &self.api_key)
+            .header("Accept", "application/json")
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            return Err(format!(
+                "{} returned {} reading the playlist",
+                self.flavour.label(),
+                resp.status()
+            )
+            .into());
+        }
+        let body: Resp = resp.json().await?;
+        Ok(body.items.into_iter().map(|e| (e.id, e.playlist_item_id)).collect())
+    }
+
+    async fn add_entries(
+        &self,
+        playlist_id: &str,
+        ids: &[String],
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let query = [("ids", ids.join(",")), ("userId", self.account_id().await?)];
+        self.change_entries(reqwest::Method::POST, playlist_id, &query).await
+    }
+
+    async fn remove_entries(
+        &self,
+        playlist_id: &str,
+        entries: &[String],
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let query = [("entryIds", entries.join(","))];
+        self.change_entries(reqwest::Method::DELETE, playlist_id, &query).await
+    }
+
+    async fn change_entries(
+        &self,
+        method: reqwest::Method,
+        playlist_id: &str,
+        query: &[(&str, String)],
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let resp = self
+            .client
+            .request(method, self.endpoint(&format!("/Playlists/{playlist_id}/Items")))
+            .query(query)
+            .mb_auth(self.flavour, &self.api_key)
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            return Err(format!(
+                "{} playlist update returned {}",
+                self.flavour.label(),
+                resp.status()
+            )
+            .into());
+        }
+        Ok(())
     }
 
     /// Every rated or favourited item in this server's music library.

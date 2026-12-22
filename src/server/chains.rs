@@ -10,14 +10,16 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use utoipa::ToSchema;
 
-use super::auth::{AuthUser, ReadAuth};
+use super::auth::{AuthUser, ReadAuth, WriteAuth};
 use super::models::{ErrorResponse, OkResponse};
 use super::AppState;
+use crate::db::listen_rules::{ListenRule, ListeningProfile};
 use crate::db::{
     BindingRow, ChainVariant, DeviceBindingRow, DeviceRow, EquipmentRow, FitOutcome, FitRefusal,
     FoldOutcome, FoldSuggestion, FoldTarget, InboxQuestion, MoodsRetired, Room, RoomRefusal,
     RouteSaved, WhatsOn, WhereAnswered,
 };
+use crate::formats::{Format, FormatPreset};
 use crate::models::*;
 use crate::openapi::{BadRequest, Forbidden, NotFound, Unauthorized};
 
@@ -117,6 +119,8 @@ pub struct Promoted {
 #[derive(Deserialize, ToSchema)]
 pub struct CreateVariantRequest {
     pub chain_id: i64,
+    /// Not blank.
+    #[schema(pattern = "\\S")]
     pub name: String,
     #[serde(default)]
     pub overrides: Vec<VariantOverride>,
@@ -185,6 +189,7 @@ struct PromoteVariant {
         (status = 400, description = "That option removes a step, or has none.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 404, description = "No such option.", body = ErrorResponse),
+        (status = 409, description = "That chain already has a variant of this name.", body = ErrorResponse),
     )
 )]
 async fn promote_variant(
@@ -193,15 +198,9 @@ async fn promote_variant(
     Path(id): Path<i64>,
     JsonObject(body): JsonObject<PromoteVariant>,
 ) -> impl IntoResponse {
-    let name = body
-        .name
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Previous wiring")
-        .to_string();
+    let name = body.name.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
-    match state.db.promote_variant(user.user_id, id, &name).await {
+    match state.db.promote_variant(user.user_id, id, name).await {
         Ok(old_id) => {
             (StatusCode::OK, Json(Promoted { promoted: id, old_base_variant_id: old_id }))
                 .into_response()
@@ -217,6 +216,7 @@ async fn promote_variant(
         Err(sqlx::Error::Protocol(msg)) => {
             (StatusCode::BAD_REQUEST, Json(ErrorResponse { code: 400, error: msg })).into_response()
         }
+        Err(e) if name_taken(&e) => conflict("That chain already has a variant of this name"),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ErrorResponse { code: 500, error: e.to_string() }),
@@ -1352,95 +1352,123 @@ async fn delete_binding(
     }
 }
 
-// ── Chain rules (#155) ──
+// ── Rules by player and service (#155) ──
 
-/// Every chain rule of yours.
+/// Every rule of yours.
 #[derive(Serialize, ToSchema)]
-pub struct ChainRules {
-    pub rules: Vec<crate::db::chain_rules::ChainRule>,
+pub struct ListenRules {
+    pub rules: Vec<ListenRule>,
 }
 
-/// A new rule, or a new chain for an existing one.
+/// What a listen's player and service decide. Name a player, a service or
+/// both; give a chain, a format or both.
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct PutChainRule {
-    /// `music_service` or `media_player`.
-    #[schema(pattern = "^(music_service|media_player)$")]
-    pub field: String,
-    /// The player or service as listens name it (History's facets list
-    /// them). Matched case-insensitively; a service matches the name the
-    /// client sent or its domain. At most 200 characters.
-    #[schema(pattern = "\\S", max_length = 200)]
-    pub value: String,
+pub struct PutListenRule {
+    /// The player as listens name it (History's facets list them). Matched
+    /// case-insensitively. At most 200 characters.
+    #[schema(max_length = 200)]
+    pub media_player: Option<String>,
+    /// The service: the name the client sent, or its domain.
+    #[schema(max_length = 200)]
+    pub music_service: Option<String>,
     /// One of your chains.
-    pub chain_id: i64,
+    pub chain_id: Option<i64>,
+    /// A format preset's id, from `GET /api/v1/formats/presets`.
+    #[schema(example = "opus-128")]
+    pub preset: Option<String>,
 }
 
-/// Your chain rules.
+/// Your rules for listens by player and service.
 ///
-/// Session-only. A rule files new listens from a player, or through a
-/// service, under one of your chains: a rung of the chain ladder below the
-/// output bindings and above the submitting token's default chain, with a
-/// player's rule beating a service's. It changes no listen already saved;
-/// History's filters and "assign all matching" do that.
+/// Session-only. A rule files new listens from a player, through a service,
+/// or both at once under one of your chains, declares their format, or does
+/// both. A rule naming both beats a player's, which beats a service's; the
+/// chain and the format are chosen separately. For the chain it is a rung of
+/// the ladder below the output bindings and above the submitting token's
+/// default chain. A format is only declared for a listen whose client sent
+/// none, and never counted as a measured one.
 #[utoipa::path(
     get,
     path = "/api/v1/chains/rules",
     tag = "Chains",
     responses(
-        (status = 200, description = "OK.", body = ChainRules),
+        (status = 200, description = "OK.", body = ListenRules),
         (status = 401, response = Unauthorized),
     )
 )]
-async fn list_chain_rules(State(state): State<Arc<AppState>>, user: AuthUser) -> impl IntoResponse {
-    match state.db.chain_rules(user.user_id).await {
-        Ok(rules) => Json(ChainRules { rules }).into_response(),
+async fn list_listen_rules(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+) -> impl IntoResponse {
+    match state.db.listen_rules(user.user_id).await {
+        Ok(rules) => Json(ListenRules { rules }).into_response(),
         Err(e) => internal(e),
     }
 }
 
-/// Add a chain rule, or point an existing one at another chain.
+/// Add a rule, or change an existing one.
 ///
-/// Session-only. One rule per player or service: sending the same field and
-/// value again moves it to the new chain.
+/// Session-only. One rule per pair of player and service: sending the same
+/// pair again replaces its chain and format. **400** without a player or a
+/// service, or without a chain or a format.
 #[utoipa::path(
     post,
     path = "/api/v1/chains/rules",
     tag = "Chains",
-    request_body = PutChainRule,
+    request_body(content = PutListenRule, example = json!({
+        "media_player": "Sonora", "music_service": "YouTube Music", "preset": "opus-128"
+    })),
     responses(
         (status = 200, description = "Saved; the rule's id.", body = IdResponse),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
-        (status = 404, description = "The chain is not yours.", body = ErrorResponse),
+        (status = 404, description = "No such chain or preset.", body = ErrorResponse),
     )
 )]
-async fn put_chain_rule(
+async fn put_listen_rule(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-    JsonObject(body): JsonObject<PutChainRule>,
+    JsonObject(body): JsonObject<PutListenRule>,
 ) -> impl IntoResponse {
-    if !matches!(body.field.as_str(), "music_service" | "media_player") {
-        return bad("field must be music_service or media_player");
+    let named = |v: &Option<String>| v.as_deref().unwrap_or_default().trim().to_string();
+    let (player, service) = (named(&body.media_player), named(&body.music_service));
+    if player.is_empty() && service.is_empty() {
+        return bad("Name a media_player, a music_service or both");
     }
-    let value = body.value.trim();
-    if value.is_empty() || value.chars().count() > 200 {
-        return bad("value must be 1 to 200 characters");
+    if player.chars().count() > 200 || service.chars().count() > 200 {
+        return bad("A player or service is at most 200 characters");
     }
-    match state.db.get_chain(user.user_id, body.chain_id).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return not_found("No such chain"),
-        Err(e) => return internal(e),
+    if body.chain_id.is_none() && body.preset.is_none() {
+        return bad("Give a chain_id, a preset or both");
     }
-    match state.db.put_chain_rule(user.user_id, &body.field, value, body.chain_id).await {
+    if let Some(chain) = body.chain_id {
+        match state.db.get_chain(user.user_id, chain).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return not_found("No such chain"),
+            Err(e) => return internal(e),
+        }
+    }
+    if let Some(preset) = &body.preset {
+        match state.db.format_preset(user.user_id, preset).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return not_found("No such format preset"),
+            Err(e) => return internal(e),
+        }
+    }
+    let saved = state
+        .db
+        .put_listen_rule(user.user_id, &player, &service, body.chain_id, body.preset.as_deref())
+        .await;
+    match saved {
         Ok(id) => Json(IdResponse { id }).into_response(),
         Err(e) => internal(e),
     }
 }
 
-/// Remove a chain rule.
+/// Remove a rule.
 ///
-/// Session-only. Listens it already filed keep their chain.
+/// Session-only. Listens it already filed keep their chain and format.
 #[utoipa::path(
     delete,
     path = "/api/v1/chains/rules/{id}",
@@ -1452,14 +1480,369 @@ async fn put_chain_rule(
         (status = 404, response = NotFound),
     )
 )]
-async fn delete_chain_rule(
+async fn delete_listen_rule(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(id): Path<i64>,
 ) -> impl IntoResponse {
-    match state.db.delete_chain_rule(user.user_id, id).await {
+    match state.db.delete_listen_rule(user.user_id, id).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => not_found("No such rule"),
+        Err(e) => internal(e),
+    }
+}
+
+/// What to do about the listens already here.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RuleFormats {
+    /// `apply` declares the rule's format for every listen it matches that
+    /// has none. `clear` takes back every format this rule declared.
+    #[schema(pattern = "^(apply|clear)$", example = "apply")]
+    pub action: String,
+    /// With `apply`: count the listens and change nothing.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// How many listens.
+#[derive(Serialize, ToSchema)]
+pub struct RuleFormatsDone {
+    pub listens: i64,
+}
+
+/// Declare a rule's format for listens already here, or take it back.
+///
+/// Session-only. Listens with a format, reported or declared, are never
+/// touched by `apply`, and `clear` only undoes what this rule declared.
+#[utoipa::path(
+    post,
+    path = "/api/v1/chains/rules/{id}/formats",
+    tag = "Chains",
+    params(("id" = i64, Path)),
+    request_body = RuleFormats,
+    responses(
+        (status = 200, description = "Done, or counted.", body = RuleFormatsDone),
+        (status = 400, description = "An unknown action, or the rule names no format.",
+            body = ErrorResponse),
+        (status = 401, response = Unauthorized),
+        (status = 404, response = NotFound),
+    )
+)]
+async fn rule_formats(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Path(id): Path<i64>,
+    JsonObject(body): JsonObject<RuleFormats>,
+) -> impl IntoResponse {
+    if !matches!(body.action.as_str(), "apply" | "clear") {
+        return bad("action must be apply or clear");
+    }
+    let rule = match state.db.listen_rules(user.user_id).await {
+        Ok(rules) => match rules.into_iter().find(|r| r.id == id) {
+            Some(r) => r,
+            None => return not_found("No such rule"),
+        },
+        Err(e) => return internal(e),
+    };
+    let done = if body.action == "clear" {
+        state.db.clear_rule_formats(user.user_id, id).await
+    } else {
+        let Some(preset) = &rule.preset else { return bad("This rule names no format") };
+        match state.db.format_preset(user.user_id, preset).await {
+            Ok(Some(p)) => {
+                state.db.apply_rule_format(user.user_id, &rule, &p.format, body.dry_run).await
+            }
+            Ok(None) => return bad("This rule names no format"),
+            Err(e) => return internal(e),
+        }
+    };
+    match done {
+        Ok(listens) => Json(RuleFormatsDone { listens }).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+// ── Format presets and listening profiles (#155) ──
+
+/// Every format preset you can use.
+#[derive(Serialize, ToSchema)]
+pub struct FormatPresets {
+    /// The built-in ones, then yours.
+    pub presets: Vec<FormatPreset>,
+}
+
+/// A preset of your own.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewFormatPreset {
+    /// Empty or absent: named after the format, such as "Opus 510 kbps".
+    #[schema(max_length = 100)]
+    pub name: Option<String>,
+    #[schema(example = "opus", pattern = "\\S", max_length = 32)]
+    pub codec: String,
+    /// kbps.
+    #[schema(minimum = 8, maximum = 50000)]
+    pub bitrate: Option<i32>,
+    /// Hz.
+    #[schema(minimum = 8000, maximum = 50000000)]
+    pub sample_rate: Option<i32>,
+    #[schema(minimum = 1, maximum = 64)]
+    pub bit_depth: Option<i32>,
+}
+
+/// The id a new preset got.
+#[derive(Serialize, ToSchema)]
+pub struct FormatPresetId {
+    pub id: String,
+}
+
+/// The format presets.
+///
+/// Session-only. The usual bitrates of MP3, AAC, Opus and Ogg Vorbis, the
+/// usual depths and rates of FLAC, ALAC, WAV and AIFF, and your own.
+#[utoipa::path(
+    get,
+    path = "/api/v1/formats/presets",
+    tag = "Chains",
+    responses(
+        (status = 200, description = "OK.", body = FormatPresets),
+        (status = 401, response = Unauthorized),
+    )
+)]
+async fn list_format_presets(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+) -> impl IntoResponse {
+    match state.db.format_presets(user.user_id).await {
+        Ok(presets) => Json(FormatPresets { presets }).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// Add a format preset of your own.
+///
+/// Session-only.
+#[utoipa::path(
+    post,
+    path = "/api/v1/formats/presets",
+    tag = "Chains",
+    request_body = NewFormatPreset,
+    responses(
+        (status = 200, description = "Saved.", body = FormatPresetId),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+    )
+)]
+async fn add_format_preset(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    JsonObject(body): JsonObject<NewFormatPreset>,
+) -> impl IntoResponse {
+    let format = Format {
+        codec: body.codec,
+        bitrate: body.bitrate,
+        sample_rate: body.sample_rate,
+        bit_depth: body.bit_depth,
+    };
+    let format = match format.check() {
+        Ok(f) => f,
+        Err(why) => return bad(why),
+    };
+    let name = body.name.as_deref().map(str::trim).filter(|n| !n.is_empty());
+    let name = name.map(str::to_string).unwrap_or_else(|| format.label());
+    if name.chars().count() > 100 {
+        return bad("name is at most 100 characters");
+    }
+    match state.db.add_format_preset(user.user_id, &name, &format).await {
+        Ok(id) => Json(FormatPresetId { id }).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// Remove one of your format presets.
+///
+/// Session-only. Formats already declared with it stay. **409** while a rule
+/// or a listening profile uses it.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/formats/presets/{id}",
+    tag = "Chains",
+    params(("id" = String, Path, description = "Such as `own-7`. A built-in one can't be removed.")),
+    responses(
+        (status = 204, description = "Removed."),
+        (status = 401, response = Unauthorized),
+        (status = 404, response = NotFound),
+        (status = 409, description = "In use.", body = ErrorResponse),
+    )
+)]
+async fn delete_format_preset(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    match state.db.delete_format_preset(user.user_id, &id).await {
+        Ok(Some(0)) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Some(n)) => (
+            StatusCode::CONFLICT,
+            Json(ErrorResponse {
+                code: 409,
+                error: format!("{n} rule(s) or listening profile(s) use this preset"),
+            }),
+        )
+            .into_response(),
+        Ok(None) => not_found("No such preset of yours"),
+        Err(e) => internal(e),
+    }
+}
+
+/// Your listening profiles.
+#[derive(Serialize, ToSchema)]
+pub struct ListeningProfiles {
+    pub profiles: Vec<ListeningProfile>,
+}
+
+/// A new listening profile.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewListeningProfile {
+    #[schema(example = "Tidal on the kitchen player", pattern = "\\S", max_length = 100)]
+    pub name: String,
+    /// A format preset's id.
+    #[schema(example = "flac-16-44100")]
+    pub preset: String,
+}
+
+/// The profile to switch to.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SwitchProfile {
+    /// A profile's id, or `null` to switch the current one off. Required.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<i64>, required = true)]
+    pub profile_id: Option<Option<i64>>,
+}
+
+/// Your listening profiles, and which one is on.
+///
+/// Scope: `read`. While a profile is on, every listen played then whose
+/// client sent no format gets the profile's, declared rather than measured.
+#[utoipa::path(
+    get,
+    path = "/api/v1/now-playing/profile",
+    tag = "Listens",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    responses(
+        (status = 200, description = "OK.", body = ListeningProfiles),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = crate::openapi::Forbidden),
+    )
+)]
+async fn listening_profiles(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+) -> impl IntoResponse {
+    match state.db.listening_profiles(user.user_id).await {
+        Ok(profiles) => Json(ListeningProfiles { profiles }).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// Switch to a listening profile, or switch the current one off.
+///
+/// Scope: `write`. It stays on until you switch it off or to another. It beats
+/// a rule's format, and never replaces one the player reported.
+#[utoipa::path(
+    post,
+    path = "/api/v1/now-playing/profile",
+    tag = "Listens",
+    security(("apiToken" = ["write"]), ("sessionCookie" = [])),
+    request_body(content = SwitchProfile, example = json!({ "profile_id": null })),
+    responses(
+        (status = 200, description = "Switched.", body = ListeningProfiles),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = crate::openapi::Forbidden),
+        (status = 404, response = NotFound),
+    )
+)]
+async fn switch_listening_profile(
+    State(state): State<Arc<AppState>>,
+    WriteAuth { user }: WriteAuth,
+    JsonObject(body): JsonObject<SwitchProfile>,
+) -> impl IntoResponse {
+    let Some(profile) = body.profile_id else {
+        return bad("profile_id is required: a profile's id, or null to switch it off");
+    };
+    let now = crate::db::Database::now_secs();
+    match state.db.switch_listening_profile(user.user_id, profile, now).await {
+        Ok(true) => {}
+        Ok(false) => return not_found("No such profile"),
+        Err(e) => return internal(e),
+    }
+    match state.db.listening_profiles(user.user_id).await {
+        Ok(profiles) => Json(ListeningProfiles { profiles }).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// Add a listening profile.
+///
+/// Session-only. It starts switched off.
+#[utoipa::path(
+    post,
+    path = "/api/v1/formats/profiles",
+    tag = "Chains",
+    request_body = NewListeningProfile,
+    responses(
+        (status = 200, description = "Saved; the profile's id.", body = IdResponse),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 404, description = "No such preset.", body = ErrorResponse),
+    )
+)]
+async fn add_listening_profile(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    JsonObject(body): JsonObject<NewListeningProfile>,
+) -> impl IntoResponse {
+    let name = body.name.trim();
+    if name.is_empty() || name.chars().count() > 100 {
+        return bad("name must be 1 to 100 characters");
+    }
+    match state.db.format_preset(user.user_id, &body.preset).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return not_found("No such format preset"),
+        Err(e) => return internal(e),
+    }
+    match state.db.add_listening_profile(user.user_id, name, &body.preset).await {
+        Ok(id) => Json(IdResponse { id }).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// Remove a listening profile.
+///
+/// Session-only. Switches it off if it is on; formats it declared stay.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/formats/profiles/{id}",
+    tag = "Chains",
+    params(("id" = i64, Path)),
+    responses(
+        (status = 204, description = "Removed."),
+        (status = 401, response = Unauthorized),
+        (status = 404, response = NotFound),
+    )
+)]
+async fn delete_listening_profile(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    match state.db.delete_listening_profile(user.user_id, id).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => not_found("No such profile"),
         Err(e) => internal(e),
     }
 }
@@ -1472,9 +1855,17 @@ pub struct IdResponse {
 
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
-    list_chain_rules,
-    put_chain_rule,
-    delete_chain_rule,
+    list_listen_rules,
+    put_listen_rule,
+    delete_listen_rule,
+    rule_formats,
+    list_format_presets,
+    add_format_preset,
+    delete_format_preset,
+    add_listening_profile,
+    delete_listening_profile,
+    listening_profiles,
+    switch_listening_profile,
     create_chain,
     list_chains,
     get_chain,
@@ -1568,7 +1959,8 @@ async fn file_spool(
 #[derive(Deserialize, ToSchema)]
 pub struct SaveRouteRequest {
     /// The steps in order, as the editor wired them. Slot `options` travel
-    /// on the steps; leaving them out keeps the ones a step had.
+    /// on the steps; leaving them out keeps the ones a step had. At least one.
+    #[schema(min_items = 1)]
     pub components: Vec<ChainComponent>,
     /// `keep`: plays already logged keep the route they had (from now on).
     /// `rewrite`: every play ever logged here is read through the new route.
@@ -2269,8 +2661,17 @@ pub fn create_gear_router() -> Router<Arc<AppState>> {
         .route("/api/v1/chains/:id", get(get_chain).patch(update_chain).delete(delete_chain))
         // Before "/:id" would be wrong here — "variants" is a distinct literal
         // segment under /chains, not a chain id, and matchit prefers literals.
-        .route("/api/v1/chains/rules", get(list_chain_rules).post(put_chain_rule))
-        .route("/api/v1/chains/rules/:id", axum::routing::delete(delete_chain_rule))
+        .route("/api/v1/chains/rules", get(list_listen_rules).post(put_listen_rule))
+        .route("/api/v1/chains/rules/:id", axum::routing::delete(delete_listen_rule))
+        .route("/api/v1/chains/rules/:id/formats", post(rule_formats))
+        .route("/api/v1/formats/presets", get(list_format_presets).post(add_format_preset))
+        .route("/api/v1/formats/presets/:id", axum::routing::delete(delete_format_preset))
+        .route("/api/v1/formats/profiles", post(add_listening_profile))
+        .route("/api/v1/formats/profiles/:id", axum::routing::delete(delete_listening_profile))
+        .route(
+            "/api/v1/now-playing/profile",
+            get(listening_profiles).post(switch_listening_profile),
+        )
         .route("/api/v1/chains/variants", get(list_variants).post(create_variant))
         .route(
             "/api/v1/chains/variants/:id",

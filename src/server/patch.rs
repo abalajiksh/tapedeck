@@ -1328,7 +1328,8 @@ struct SpoolBody {
     title: Option<String>,
     /// Usernames to invite.
     with: Option<Vec<String>>,
-    /// Names of people in the room with no account on this instance.
+    /// Names of people in the room with no account on this instance. Blank
+    /// ones are dropped.
     guests: Option<Vec<String>>,
     /// *(since v0.140.0)* Start it in the past: unix seconds, at most 12
     /// hours ago. Your listens since then become the sitting's first plays,

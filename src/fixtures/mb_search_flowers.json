@@ -1,0 +1,1597 @@
+{
+ "created": "2026-12-22T04:11:42.113Z",
+ "count": 7,
+ "offset": 0,
+ "recordings": [
+  {
+   "id": "32c8ce52-d377-4ace-bd37-4697ee772c27",
+   "score": 100,
+   "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+   "title": "Flowers",
+   "length": 200000,
+   "disambiguation": "360 Reality Audio mix",
+   "video": null,
+   "artist-credit": [
+    {
+     "name": "Miley Cyrus",
+     "artist": {
+      "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+      "name": "MILEY",
+      "sort-name": "MILEY",
+      "disambiguation": "Cyrus",
+      "aliases": [
+       {
+        "sort-name": "MILEY",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "MILEY",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": true,
+        "begin-date": "2026",
+        "end-date": null
+       },
+       {
+        "sort-name": "Hemsworth, Miley Ray",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Miley Ray Hemsworth",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "2018-12-23",
+        "end-date": "2020-01-28"
+       },
+       {
+        "sort-name": "Cyrus, Miley Ray",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Miley Ray Cyrus",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "2008",
+        "end-date": null
+       },
+       {
+        "sort-name": "Montana, Hannah",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Hannah Montana",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "O, Ashley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Ashley O",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "Cyrus, Destiny Hope",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Destiny Hope Cyrus",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "1992-11-23",
+        "end-date": "2008"
+       },
+       {
+        "sort-name": "Miley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Miley",
+        "locale": null,
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": "2020",
+        "end-date": null
+       },
+       {
+        "sort-name": "Cyrus, Miley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Miley Cyrus",
+        "locale": null,
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": "2026"
+       },
+       {
+        "sort-name": "マイリー・サイラス",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "マイリー・サイラス",
+        "locale": "ja",
+        "type": "Artist name",
+        "primary": true,
+        "begin-date": null,
+        "end-date": null
+       }
+      ]
+     }
+    }
+   ],
+   "first-release-date": "2023-03-10",
+   "releases": [
+    {
+     "id": "05fb3e4f-e8ac-4953-9e96-f16eb8ad9cdb",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+     "count": 1,
+     "title": "Endless Summer Vacation",
+     "status": "Official",
+     "disambiguation": "360 Reality Audio mix",
+     "artist-credit": [
+      {
+       "name": "Miley Cyrus",
+       "artist": {
+        "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+        "name": "MILEY",
+        "sort-name": "MILEY",
+        "disambiguation": "Cyrus"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "a09823c3-9fe5-4529-ab5e-aceea40810e2",
+      "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Endless Summer Vacation",
+      "primary-type": "Album"
+     },
+     "track-count": 14,
+     "media": [
+      {
+       "id": "d4126e9f-197b-3b08-a669-857af5c7210c",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "a68b3f77-2641-45f6-89f2-6218296f76dc",
+         "number": "1",
+         "title": "Flowers",
+         "length": 200000
+        }
+       ],
+       "track-count": 14,
+       "track-offset": 0
+      }
+     ]
+    },
+    {
+     "id": "0ba8be13-986d-4cb2-808b-b39b4e3774e6",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+     "count": 1,
+     "title": "Endless Summer Vacation",
+     "status": "Official",
+     "disambiguation": "360 Reality Audio mix",
+     "artist-credit": [
+      {
+       "name": "Miley Cyrus",
+       "artist": {
+        "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+        "name": "MILEY",
+        "sort-name": "MILEY",
+        "disambiguation": "Cyrus"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "a09823c3-9fe5-4529-ab5e-aceea40810e2",
+      "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Endless Summer Vacation",
+      "primary-type": "Album"
+     },
+     "track-count": 13,
+     "media": [
+      {
+       "id": "5192dfff-7211-3604-a4bd-348cf8b632e7",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "54eafc2a-a939-47d2-bad0-8a88d3fcc71c",
+         "number": "1",
+         "title": "Flowers",
+         "length": 200000
+        }
+       ],
+       "track-count": 13,
+       "track-offset": 0
+      }
+     ]
+    }
+   ],
+   "isrcs": [
+    "USSM12301245"
+   ],
+   "tags": [
+    {
+     "count": 1,
+     "name": "pop"
+    },
+    {
+     "count": 1,
+     "name": "funk"
+    },
+    {
+     "count": 1,
+     "name": "pop rock"
+    },
+    {
+     "count": 1,
+     "name": "disco-pop"
+    }
+   ]
+  },
+  {
+   "id": "ec81737f-c71d-4533-babc-a98dab2d0150",
+   "score": 96,
+   "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+   "title": "Flowers (demo)",
+   "length": 210000,
+   "disambiguation": "360 Reality Audio mix",
+   "video": null,
+   "artist-credit": [
+    {
+     "name": "Miley Cyrus",
+     "artist": {
+      "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+      "name": "MILEY",
+      "sort-name": "MILEY",
+      "disambiguation": "Cyrus",
+      "aliases": [
+       {
+        "sort-name": "MILEY",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "MILEY",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": true,
+        "begin-date": "2026",
+        "end-date": null
+       },
+       {
+        "sort-name": "Hemsworth, Miley Ray",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Miley Ray Hemsworth",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "2018-12-23",
+        "end-date": "2020-01-28"
+       },
+       {
+        "sort-name": "Cyrus, Miley Ray",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Miley Ray Cyrus",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "2008",
+        "end-date": null
+       },
+       {
+        "sort-name": "Montana, Hannah",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Hannah Montana",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "O, Ashley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Ashley O",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "Cyrus, Destiny Hope",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Destiny Hope Cyrus",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "1992-11-23",
+        "end-date": "2008"
+       },
+       {
+        "sort-name": "Miley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Miley",
+        "locale": null,
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": "2020",
+        "end-date": null
+       },
+       {
+        "sort-name": "Cyrus, Miley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Miley Cyrus",
+        "locale": null,
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": "2026"
+       },
+       {
+        "sort-name": "マイリー・サイラス",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "マイリー・サイラス",
+        "locale": "ja",
+        "type": "Artist name",
+        "primary": true,
+        "begin-date": null,
+        "end-date": null
+       }
+      ]
+     }
+    }
+   ],
+   "first-release-date": "2023-03-10",
+   "releases": [
+    {
+     "id": "05fb3e4f-e8ac-4953-9e96-f16eb8ad9cdb",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+     "count": 1,
+     "title": "Endless Summer Vacation",
+     "status": "Official",
+     "disambiguation": "360 Reality Audio mix",
+     "artist-credit": [
+      {
+       "name": "Miley Cyrus",
+       "artist": {
+        "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+        "name": "MILEY",
+        "sort-name": "MILEY",
+        "disambiguation": "Cyrus"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "a09823c3-9fe5-4529-ab5e-aceea40810e2",
+      "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Endless Summer Vacation",
+      "primary-type": "Album"
+     },
+     "track-count": 14,
+     "media": [
+      {
+       "id": "d4126e9f-197b-3b08-a669-857af5c7210c",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "865e862c-60fc-4698-8f5c-7b6a56ce513a",
+         "number": "14",
+         "title": "Flowers (demo)",
+         "length": 210000
+        }
+       ],
+       "track-count": 14,
+       "track-offset": 13
+      }
+     ]
+    },
+    {
+     "id": "0ba8be13-986d-4cb2-808b-b39b4e3774e6",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+     "count": 1,
+     "title": "Endless Summer Vacation",
+     "status": "Official",
+     "disambiguation": "360 Reality Audio mix",
+     "artist-credit": [
+      {
+       "name": "Miley Cyrus",
+       "artist": {
+        "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+        "name": "MILEY",
+        "sort-name": "MILEY",
+        "disambiguation": "Cyrus"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "a09823c3-9fe5-4529-ab5e-aceea40810e2",
+      "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Endless Summer Vacation",
+      "primary-type": "Album"
+     },
+     "track-count": 13,
+     "media": [
+      {
+       "id": "5192dfff-7211-3604-a4bd-348cf8b632e7",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "7e511493-fd91-4440-b043-85e966f993a0",
+         "number": "13",
+         "title": "Flowers (demo)",
+         "length": 210000
+        }
+       ],
+       "track-count": 13,
+       "track-offset": 12
+      }
+     ]
+    }
+   ],
+   "isrcs": [
+    "USSM12301257"
+   ],
+   "tags": [
+    {
+     "count": 1,
+     "name": "pop"
+    },
+    {
+     "count": 1,
+     "name": "funk"
+    },
+    {
+     "count": 1,
+     "name": "dance-pop"
+    },
+    {
+     "count": 2,
+     "name": "pop rock"
+    },
+    {
+     "count": 1,
+     "name": "party"
+    },
+    {
+     "count": 1,
+     "name": "alt-pop"
+    },
+    {
+     "count": 1,
+     "name": "disco-pop"
+    }
+   ]
+  },
+  {
+   "id": "81d4cf1f-b2ba-4bf6-8649-dc6d38e46ba9",
+   "score": 96,
+   "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+   "title": "Flowers (demo)",
+   "length": 211000,
+   "disambiguation": "Dolby Atmos mix",
+   "video": null,
+   "artist-credit": [
+    {
+     "name": "Miley Cyrus",
+     "artist": {
+      "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+      "name": "MILEY",
+      "sort-name": "MILEY",
+      "disambiguation": "Cyrus",
+      "aliases": [
+       {
+        "sort-name": "MILEY",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "MILEY",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": true,
+        "begin-date": "2026",
+        "end-date": null
+       },
+       {
+        "sort-name": "Hemsworth, Miley Ray",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Miley Ray Hemsworth",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "2018-12-23",
+        "end-date": "2020-01-28"
+       },
+       {
+        "sort-name": "Cyrus, Miley Ray",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Miley Ray Cyrus",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "2008",
+        "end-date": null
+       },
+       {
+        "sort-name": "Montana, Hannah",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Hannah Montana",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "O, Ashley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Ashley O",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "Cyrus, Destiny Hope",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Destiny Hope Cyrus",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "1992-11-23",
+        "end-date": "2008"
+       },
+       {
+        "sort-name": "Miley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Miley",
+        "locale": null,
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": "2020",
+        "end-date": null
+       },
+       {
+        "sort-name": "Cyrus, Miley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Miley Cyrus",
+        "locale": null,
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": "2026"
+       },
+       {
+        "sort-name": "マイリー・サイラス",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "マイリー・サイラス",
+        "locale": "ja",
+        "type": "Artist name",
+        "primary": true,
+        "begin-date": null,
+        "end-date": null
+       }
+      ]
+     }
+    }
+   ],
+   "first-release-date": "2023-03-10",
+   "releases": [
+    {
+     "id": "8c0b32c5-5747-4aff-acd2-4686c3b91844",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+     "count": 1,
+     "title": "Endless Summer Vacation",
+     "status": "Official",
+     "disambiguation": "Dolby Atmos mix",
+     "artist-credit": [
+      {
+       "name": "Miley Cyrus",
+       "artist": {
+        "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+        "name": "MILEY",
+        "sort-name": "MILEY",
+        "disambiguation": "Cyrus"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "a09823c3-9fe5-4529-ab5e-aceea40810e2",
+      "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Endless Summer Vacation",
+      "primary-type": "Album"
+     },
+     "track-count": 14,
+     "media": [
+      {
+       "id": "05e1c3fd-99f9-3fdc-93e2-79aff51aa922",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "ea6d515c-5034-402a-a19e-e89593fb521b",
+         "number": "14",
+         "title": "Flowers (demo)",
+         "length": 211000
+        }
+       ],
+       "track-count": 14,
+       "track-offset": 13
+      }
+     ]
+    },
+    {
+     "id": "3ea12205-e91e-41c8-a91e-a620ba571e6c",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+     "count": 1,
+     "title": "Endless Summer Vacation",
+     "status": "Official",
+     "disambiguation": "Dolby Atmos mix",
+     "artist-credit": [
+      {
+       "name": "Miley Cyrus",
+       "artist": {
+        "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+        "name": "MILEY",
+        "sort-name": "MILEY",
+        "disambiguation": "Cyrus"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "a09823c3-9fe5-4529-ab5e-aceea40810e2",
+      "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Endless Summer Vacation",
+      "primary-type": "Album"
+     },
+     "track-count": 13,
+     "media": [
+      {
+       "id": "468ca154-6dc3-3ae9-9cad-92b587d6d7c2",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "994048ba-9d69-44c5-ad5b-14edc685e07c",
+         "number": "13",
+         "title": "Flowers (demo)",
+         "length": 211000
+        }
+       ],
+       "track-count": 13,
+       "track-offset": 12
+      }
+     ]
+    }
+   ],
+   "isrcs": [
+    "USSM12301244"
+   ],
+   "tags": [
+    {
+     "count": 1,
+     "name": "pop"
+    },
+    {
+     "count": 1,
+     "name": "pop music"
+    }
+   ]
+  },
+  {
+   "id": "bf1d33fb-031b-49e9-bb11-3bbf30f15f06",
+   "score": 93,
+   "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+   "title": "Flowers",
+   "length": 201000,
+   "disambiguation": "Dolby Atmos mix",
+   "video": null,
+   "artist-credit": [
+    {
+     "name": "Miley Cyrus",
+     "artist": {
+      "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+      "name": "MILEY",
+      "sort-name": "MILEY",
+      "disambiguation": "Cyrus",
+      "aliases": [
+       {
+        "sort-name": "MILEY",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "MILEY",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": true,
+        "begin-date": "2026",
+        "end-date": null
+       },
+       {
+        "sort-name": "Hemsworth, Miley Ray",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Miley Ray Hemsworth",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "2018-12-23",
+        "end-date": "2020-01-28"
+       },
+       {
+        "sort-name": "Cyrus, Miley Ray",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Miley Ray Cyrus",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "2008",
+        "end-date": null
+       },
+       {
+        "sort-name": "Montana, Hannah",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Hannah Montana",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "O, Ashley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Ashley O",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "Cyrus, Destiny Hope",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Destiny Hope Cyrus",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "1992-11-23",
+        "end-date": "2008"
+       },
+       {
+        "sort-name": "Miley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Miley",
+        "locale": null,
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": "2020",
+        "end-date": null
+       },
+       {
+        "sort-name": "Cyrus, Miley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Miley Cyrus",
+        "locale": null,
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": "2026"
+       },
+       {
+        "sort-name": "マイリー・サイラス",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "マイリー・サイラス",
+        "locale": "ja",
+        "type": "Artist name",
+        "primary": true,
+        "begin-date": null,
+        "end-date": null
+       }
+      ]
+     }
+    }
+   ],
+   "first-release-date": "2023-01-13",
+   "releases": [
+    {
+     "id": "8c0b32c5-5747-4aff-acd2-4686c3b91844",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+     "count": 1,
+     "title": "Endless Summer Vacation",
+     "status": "Official",
+     "disambiguation": "Dolby Atmos mix",
+     "artist-credit": [
+      {
+       "name": "Miley Cyrus",
+       "artist": {
+        "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+        "name": "MILEY",
+        "sort-name": "MILEY",
+        "disambiguation": "Cyrus"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "a09823c3-9fe5-4529-ab5e-aceea40810e2",
+      "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Endless Summer Vacation",
+      "primary-type": "Album"
+     },
+     "track-count": 14,
+     "media": [
+      {
+       "id": "05e1c3fd-99f9-3fdc-93e2-79aff51aa922",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "ffc0dbb3-3c5a-4b8a-bc8e-e962d24bcd4a",
+         "number": "1",
+         "title": "Flowers",
+         "length": 201000
+        }
+       ],
+       "track-count": 14,
+       "track-offset": 0
+      }
+     ]
+    },
+    {
+     "id": "3ea12205-e91e-41c8-a91e-a620ba571e6c",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+     "count": 1,
+     "title": "Endless Summer Vacation",
+     "status": "Official",
+     "disambiguation": "Dolby Atmos mix",
+     "artist-credit": [
+      {
+       "name": "Miley Cyrus",
+       "artist": {
+        "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+        "name": "MILEY",
+        "sort-name": "MILEY",
+        "disambiguation": "Cyrus"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "a09823c3-9fe5-4529-ab5e-aceea40810e2",
+      "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Endless Summer Vacation",
+      "primary-type": "Album"
+     },
+     "track-count": 13,
+     "media": [
+      {
+       "id": "468ca154-6dc3-3ae9-9cad-92b587d6d7c2",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "ad2b6c05-96dd-4d44-977b-5eb6598a59d7",
+         "number": "1",
+         "title": "Flowers",
+         "length": 201000
+        }
+       ],
+       "track-count": 13,
+       "track-offset": 0
+      }
+     ]
+    },
+    {
+     "id": "010980aa-c401-4a4c-b68b-ddacb786017b",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+     "count": 1,
+     "title": "Flowers",
+     "status": "Official",
+     "disambiguation": "Dolby Atmos mix",
+     "artist-credit": [
+      {
+       "name": "Miley Cyrus",
+       "artist": {
+        "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+        "name": "MILEY",
+        "sort-name": "MILEY",
+        "disambiguation": "Cyrus"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "95ff5306-2b74-46c4-9f7a-a9d5c439efa6",
+      "type-id": "d6038452-8ee0-3f68-affc-2de9a1ede0b9",
+      "primary-type-id": "d6038452-8ee0-3f68-affc-2de9a1ede0b9",
+      "title": "Flowers",
+      "primary-type": "Single"
+     },
+     "track-count": 1,
+     "media": [
+      {
+       "id": "f545ccc7-5da9-349a-a837-8d7937cc8875",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "bb44dd9f-78ba-4e3f-a705-9de328bea0a7",
+         "number": "1",
+         "title": "Flowers",
+         "length": 200000
+        }
+       ],
+       "track-count": 1,
+       "track-offset": 0
+      }
+     ]
+    }
+   ],
+   "isrcs": [
+    "USSM12300183"
+   ],
+   "tags": [
+    {
+     "count": 1,
+     "name": "pop"
+    },
+    {
+     "count": 1,
+     "name": "pop music"
+    }
+   ]
+  },
+  {
+   "id": "0ea74247-dc7c-4914-836a-7b41d0909b79",
+   "score": 84,
+   "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+   "title": "Flowers (demo)",
+   "length": 210826,
+   "video": null,
+   "artist-credit": [
+    {
+     "name": "Miley Cyrus",
+     "artist": {
+      "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+      "name": "MILEY",
+      "sort-name": "MILEY",
+      "disambiguation": "Cyrus",
+      "aliases": [
+       {
+        "sort-name": "MILEY",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "MILEY",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": true,
+        "begin-date": "2026",
+        "end-date": null
+       },
+       {
+        "sort-name": "Hemsworth, Miley Ray",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Miley Ray Hemsworth",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "2018-12-23",
+        "end-date": "2020-01-28"
+       },
+       {
+        "sort-name": "Cyrus, Miley Ray",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Miley Ray Cyrus",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "2008",
+        "end-date": null
+       },
+       {
+        "sort-name": "Montana, Hannah",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Hannah Montana",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "O, Ashley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Ashley O",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "Cyrus, Destiny Hope",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Destiny Hope Cyrus",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "1992-11-23",
+        "end-date": "2008"
+       },
+       {
+        "sort-name": "Miley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Miley",
+        "locale": null,
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": "2020",
+        "end-date": null
+       },
+       {
+        "sort-name": "Cyrus, Miley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Miley Cyrus",
+        "locale": null,
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": "2026"
+       },
+       {
+        "sort-name": "マイリー・サイラス",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "マイリー・サイラス",
+        "locale": "ja",
+        "type": "Artist name",
+        "primary": true,
+        "begin-date": null,
+        "end-date": null
+       }
+      ]
+     }
+    }
+   ],
+   "first-release-date": "2023-03-03",
+   "releases": [
+    {
+     "id": "9da68dab-0b3b-413a-9793-c11abff79408",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+     "count": 1,
+     "title": "Endless Summer Vacation",
+     "status": "Official",
+     "disambiguation": "explicit",
+     "artist-credit": [
+      {
+       "name": "Miley Cyrus",
+       "artist": {
+        "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+        "name": "MILEY",
+        "sort-name": "MILEY",
+        "disambiguation": "Cyrus"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "a09823c3-9fe5-4529-ab5e-aceea40810e2",
+      "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Endless Summer Vacation",
+      "primary-type": "Album"
+     },
+     "track-count": 13,
+     "media": [
+      {
+       "id": "c8911020-4e99-3902-83fb-e4d0dc9946df",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "17be7fac-9f40-47d3-9d39-b57911d45802",
+         "number": "13",
+         "title": "Flowers (demo)",
+         "length": 210826
+        }
+       ],
+       "track-count": 13,
+       "track-offset": 12
+      }
+     ]
+    },
+    {
+     "id": "200a3425-7b32-4ae9-baa7-bbfc83019380",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+     "count": 1,
+     "title": "Endless Summer Vacation",
+     "status": "Official",
+     "disambiguation": "explicit",
+     "artist-credit": [
+      {
+       "name": "Miley Cyrus",
+       "artist": {
+        "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+        "name": "MILEY",
+        "sort-name": "MILEY",
+        "disambiguation": "Cyrus"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "a09823c3-9fe5-4529-ab5e-aceea40810e2",
+      "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Endless Summer Vacation",
+      "primary-type": "Album"
+     },
+     "track-count": 14,
+     "media": [
+      {
+       "id": "592f1c9a-956e-3e83-ba19-2b745c2f2b0d",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "4286243b-5c84-4fb3-b2ae-49f6858ad437",
+         "number": "14",
+         "title": "Flowers (demo)",
+         "length": 210827
+        }
+       ],
+       "track-count": 14,
+       "track-offset": 13
+      }
+     ]
+    },
+    {
+     "id": "0177b012-2652-4028-a8e5-c4365b54024e",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+     "count": 1,
+     "title": "Endless Summer Vacation",
+     "status": "Official",
+     "disambiguation": "clean",
+     "artist-credit": [
+      {
+       "name": "Miley Cyrus",
+       "artist": {
+        "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+        "name": "MILEY",
+        "sort-name": "MILEY",
+        "disambiguation": "Cyrus"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "a09823c3-9fe5-4529-ab5e-aceea40810e2",
+      "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Endless Summer Vacation",
+      "primary-type": "Album"
+     },
+     "track-count": 13,
+     "media": [
+      {
+       "id": "311186dc-dc69-3ed6-b43a-820728ecd4b2",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "65094426-cc0c-415b-ac6c-784ece5c48e7",
+         "number": "13",
+         "title": "Flowers (demo)",
+         "length": 210827
+        }
+       ],
+       "track-count": 13,
+       "track-offset": 12
+      }
+     ]
+    }
+   ],
+   "isrcs": [
+    "USSM12209789"
+   ],
+   "tags": [
+    {
+     "count": 1,
+     "name": "pop"
+    },
+    {
+     "count": 1,
+     "name": "dance-pop"
+    },
+    {
+     "count": 1,
+     "name": "alternative pop"
+    }
+   ]
+  },
+  {
+   "id": "c943447c-199a-4d6e-bb91-b0f8843abb01",
+   "score": 84,
+   "artist-credit-id": "c18f8cb2-5594-499d-9f7b-2680ae94314e",
+   "title": "Flowers",
+   "length": 191186,
+   "video": null,
+   "artist-credit": [
+    {
+     "name": "Ana Done",
+     "artist": {
+      "id": "13d7c2e3-28a1-4b4e-81fc-8e6820c1a3d7",
+      "name": "Ana Done",
+      "sort-name": "Done, Ana"
+     }
+    }
+   ],
+   "first-release-date": "2024-03-22",
+   "releases": [
+    {
+     "id": "9dc14cba-c4ed-4a6b-8964-27396ca62780",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "count": 1,
+     "title": "Endless Summer Vacation (The Violin Covers)",
+     "status": "Official",
+     "release-group": {
+      "id": "9ce3087e-b7d6-472d-a5f9-4802d913c228",
+      "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Endless Summer Vacation (The Violin Covers)",
+      "primary-type": "Album"
+     },
+     "date": "2024-03-22",
+     "country": "XW",
+     "release-events": [
+      {
+       "date": "2024-03-22",
+       "area": {
+        "id": "525d4e18-3d00-31b9-a58b-a146a916de8f",
+        "name": "[Worldwide]",
+        "sort-name": "[Worldwide]",
+        "iso-3166-1-codes": [
+         "XW"
+        ]
+       }
+      }
+     ],
+     "track-count": 13,
+     "media": [
+      {
+       "id": "196f48fa-b12d-49b6-a4a8-85748b4755aa",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "03b1c3d5-099f-4426-ab2d-150c8036b3db",
+         "number": "1",
+         "title": "Flowers",
+         "length": 191186
+        }
+       ],
+       "track-count": 13,
+       "track-offset": 0
+      }
+     ]
+    }
+   ],
+   "isrcs": [
+    "QZPJ32341256"
+   ]
+  },
+  {
+   "id": "4ddebe69-6db5-4338-97d3-299cfdc72fb2",
+   "score": 34,
+   "artist-credit-id": "01a18d7f-b2e0-3d77-bc59-c9e061ff9b3e",
+   "title": "Flowers",
+   "length": 200453,
+   "video": null,
+   "artist-credit": [
+    {
+     "name": "Miley Cyrus",
+     "artist": {
+      "id": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+      "name": "MILEY",
+      "sort-name": "MILEY",
+      "disambiguation": "Cyrus",
+      "aliases": [
+       {
+        "sort-name": "MILEY",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "MILEY",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": true,
+        "begin-date": "2026",
+        "end-date": null
+       },
+       {
+        "sort-name": "Hemsworth, Miley Ray",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Miley Ray Hemsworth",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "2018-12-23",
+        "end-date": "2020-01-28"
+       },
+       {
+        "sort-name": "Cyrus, Miley Ray",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Miley Ray Cyrus",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "2008",
+        "end-date": null
+       },
+       {
+        "sort-name": "Montana, Hannah",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Hannah Montana",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "O, Ashley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Ashley O",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "Cyrus, Destiny Hope",
+        "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+        "name": "Destiny Hope Cyrus",
+        "locale": "en",
+        "type": "Legal name",
+        "primary": null,
+        "begin-date": "1992-11-23",
+        "end-date": "2008"
+       },
+       {
+        "sort-name": "Miley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Miley",
+        "locale": null,
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": "2020",
+        "end-date": null
+       },
+       {
+        "sort-name": "Cyrus, Miley",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Miley Cyrus",
+        "locale": null,
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": "2026"
+       },
+       {
+        "sort-name": "マイリー・サイラス",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "マイリー・サイラス",
+        "locale": "ja",
+        "type": "Artist name",
+        "primary": true,
+        "begin-date": null,
+        "end-date": null
+       }
+      ]
+     }
+    }
+   ],
+   "first-release-date": "2023-01-13",
+   "releases": [
+    {
+     "id": "393109cf-5ef7-4781-844c-ea3bbb0a08bd",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "96614813-5063-4601-9f5e-4ce8e1bab807",
+     "count": 1,
+     "title": "Hot Summer Party Mix",
+     "status": "Official",
+     "artist-credit": [
+      {
+       "name": "Summer Hits",
+       "artist": {
+        "id": "89ad4ac3-39f7-470e-963a-56509c546377",
+        "name": "Various Artists",
+        "sort-name": "Various Artists",
+        "disambiguation": "add compilations to this artist"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "10b89412-f61a-4dac-80b7-c46f2f9f6848",
+      "type-id": "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Hot Summer Party Mix",
+      "primary-type": "Album",
+      "secondary-types": [
+       "Compilation"
+      ],
+      "secondary-type-ids": [
+       "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+      ]
+     },
+     "track-count": 60,
+     "media": [
+      {
+       "id": "b45a2ebc-5284-4330-a527-8c5a08c4d7d4",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "6b2deba3-10fd-4d0d-a54e-75f2cc683e23",
+         "number": "40",
+         "title": "Flowers",
+         "length": 200600
+        }
+       ],
+       "track-count": 60,
+       "track-offset": 39
+      }
+     ]
+    },
+    {
+     "id": "fdec0ade-3bb0-493f-a277-b4e0bfd0b406",
+     "status-id": "1156806e-d06a-38bd-83f0-cf2284a808b9",
+     "artist-credit-id": "949a7fd5-fe73-3e8f-922e-01ff4ca958f7",
+     "count": 1,
+     "title": "Hity Na Czasie - Radio ESKA 2024",
+     "status": "Bootleg",
+     "artist-credit": [
+      {
+       "name": "Various Artists",
+       "artist": {
+        "id": "89ad4ac3-39f7-470e-963a-56509c546377",
+        "name": "Various Artists",
+        "sort-name": "Various Artists",
+        "disambiguation": "add compilations to this artist"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "7c18d58c-c2f4-4e92-b569-b73fa9a8d8f4",
+      "type-id": "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Hity Na Czasie - Radio ESKA 2024",
+      "primary-type": "Album",
+      "secondary-types": [
+       "Compilation"
+      ],
+      "secondary-type-ids": [
+       "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+      ]
+     },
+     "track-count": 157,
+     "media": [
+      {
+       "id": "701c7f2a-15cb-464e-a024-94647f1d6e47",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "41636c5f-ebd0-4734-be57-6d89e23ea455",
+         "number": "61",
+         "title": "Flowers",
+         "length": 200000
+        }
+       ],
+       "track-count": 157,
+       "track-offset": 58
+      }
+     ]
+    },
+    {
+     "id": "e9395759-bf35-4e67-8d77-c322e82743bc",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "949a7fd5-fe73-3e8f-922e-01ff4ca958f7",
+     "count": 2,
+     "title": "The Pop Girl Era",
+     "status": "Official",
+     "artist-credit": [
+      {
+       "name": "Various Artists",
+       "artist": {
+        "id": "89ad4ac3-39f7-470e-963a-56509c546377",
+        "name": "Various Artists",
+        "sort-name": "Various Artists",
+        "disambiguation": "add compilations to this artist"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "92ec81ef-9143-4785-839a-8068e2eef062",
+      "type-id": "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "The Pop Girl Era",
+      "primary-type": "Album",
+      "secondary-types": [
+       "Compilation"
+      ],
+      "secondary-type-ids": [
+       "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+      ]
+     },
+     "date": "2025-11-28",
+     "country": "XE",
+     "release-events": [
+      {
+       "date": "2025-11-28",
+       "area": {
+        "id": "89a675c2-3e37-3518-b83c-418bad59a85a",
+        "name": "Europe",
+        "sort-name": "Europe",
+        "iso-3166-1-codes": [
+         "XE"
+        ]
+       }
+      }
+     ],
+     "track-count": 40,
+     "media": [
+      {
+       "id": "c1ad60f9-637d-42c7-9773-8279e2337002",
+       "position": 2,
+       "format": "CD",
+       "track": [
+        {
+         "id": "6894ff1d-d2f7-4f56-9f57-6bb4828f54d7",
+         "number": "3",
+         "title": "Flowers"
+        }
+       ],
+       "track-count": 20,
+       "track-offset": 2
+      }
+     ]
+    }
+   ],
+   "isrcs": [
+    "USSM12300148",
+    "USSM12209777"
+   ],
+   "tags": [
+    {
+     "count": 3,
+     "name": "pop"
+    },
+    {
+     "count": 4,
+     "name": "dance-pop"
+    },
+    {
+     "count": 1,
+     "name": "pop rock"
+    },
+    {
+     "count": 2,
+     "name": "boogie"
+    },
+    {
+     "count": 0,
+     "name": "alternative pop"
+    },
+    {
+     "count": 0,
+     "name": "yacht rock"
+    }
+   ]
+  }
+ ]
+}

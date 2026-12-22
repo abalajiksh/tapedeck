@@ -1,0 +1,68 @@
+{
+ "next": "https://api.kexp.org/v2/plays/?limit=2&offset=2",
+ "previous": null,
+ "results": [
+  {
+   "id": 3748177,
+   "uri": "https://api.kexp.org/v2/plays/3748177/",
+   "airdate": "2026-12-21T21:47:00-08:00",
+   "show": 68648,
+   "show_uri": "https://api.kexp.org/v2/shows/68648/",
+   "image_uri": "",
+   "thumbnail_uri": "",
+   "song": "Catecrecis",
+   "track_id": null,
+   "recording_id": null,
+   "artist": "Ven y Mira",
+   "artist_ids": [],
+   "album": null,
+   "release_id": null,
+   "release_group_id": null,
+   "labels": [],
+   "label_ids": [],
+   "release_date": null,
+   "rotation_status": null,
+   "is_local": false,
+   "is_request": false,
+   "is_live": false,
+   "comment": "",
+   "location": 1,
+   "location_name": "Default",
+   "play_type": "trackplay"
+  },
+  {
+   "id": 3748176,
+   "uri": "https://api.kexp.org/v2/plays/3748176/",
+   "airdate": "2026-12-21T21:44:42-08:00",
+   "show": 68648,
+   "show_uri": "https://api.kexp.org/v2/shows/68648/",
+   "image_uri": "https://coverartarchive.org/release/bd9c4514-cdb8-37d8-9ade-7cf5354bf0ec/43303518493-500.jpg",
+   "thumbnail_uri": "https://coverartarchive.org/release/bd9c4514-cdb8-37d8-9ade-7cf5354bf0ec/43303518493-250.jpg",
+   "song": "Maquillaje",
+   "track_id": null,
+   "recording_id": "65e89bb9-6bae-4b55-b4da-6f1a5a8c63e8",
+   "artist": "Mecano",
+   "artist_ids": [
+    "3be5dee4-5fa6-45a5-97c2-98914580bafa"
+   ],
+   "album": "Mecano",
+   "release_id": null,
+   "release_group_id": "4ac2d58d-0518-3127-b78a-f52188e13998",
+   "labels": [
+    "BMG"
+   ],
+   "label_ids": [
+    "82ef9b02-7b42-49fe-a6bc-0d8ba816d72f"
+   ],
+   "release_date": "1982-04-05",
+   "rotation_status": null,
+   "is_local": false,
+   "is_request": false,
+   "is_live": false,
+   "comment": "",
+   "location": 1,
+   "location_name": "Default",
+   "play_type": "trackplay"
+  }
+ ]
+}

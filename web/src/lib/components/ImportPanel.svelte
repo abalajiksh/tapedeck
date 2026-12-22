@@ -7,13 +7,27 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { lifetime } from '#lib/lifetime.js';
-	import { api, type ImportJob, type ImportRecord } from '#lib/api.js';
-	import { formatDateTime } from '#lib/utils.js';
+	import { api, type ExportGroup, type ExportPreview, type ImportJob, type ImportRecord } from '#lib/api.js';
+	import { formatDate, formatDateTime } from '#lib/utils.js';
+	import { trimExport } from '#lib/zip.js';
+	import UnnamedSongs from './UnnamedSongs.svelte';
 
 	type Src = 'listenbrainz' | 'lastfm' | 'file';
 	let src: Src = 'listenbrainz';
 
-	let lbUser = '', lbToken = '', fmUser = '', file: File | null = null;
+	let lbUser = '', lbToken = '', fmUser = '';
+	/** What will be uploaded: the chosen files, big archives cut down. */
+	let files: File[] = [];
+	let chosen = '';
+
+	// An Apple or Takeout export is shown before it is imported: it holds more
+	// than music, and some of what it holds is a guess.
+	let preview: ExportPreview | null = null;
+	let include: Record<string, boolean> = {};
+	let reading = false;
+	/** Which choice of files is being read, so a slower earlier one is dropped. */
+	let round = 0;
+	let unnamed: UnnamedSongs;
 
 	// Rockbox writes `.scrobbler.log` with a `#TZ` header. When it says UNKNOWN
 	// the timestamps came off a device clock with no idea what zone it was in, so
@@ -94,20 +108,47 @@
 		manualBusy = false;
 	}
 
-	async function inspectFile(f: File | null) {
-		file = f;
-		logNeedsTz = false;
-		if (!f) return;
+	async function inspectFiles(picked: File[]) {
+		const mine = ++round;
+		files = []; preview = null; error = ''; logNeedsTz = false;
+		chosen = picked.length > 1 ? `${picked.length} files` : (picked[0]?.name ?? '');
+		if (!picked.length) return;
+		reading = true;
+		try {
+			const small = await Promise.all(picked.map(trimExport));
+			const needsTz = picked.length === 1 && (await isUnzonedLog(picked[0]));
+			// A log is no service's export, and nothing else needs a look first.
+			const found = needsTz ? null : await api.previewImport(small);
+			if (mine !== round) return;
+			files = small;
+			logNeedsTz = needsTz;
+			preview = found && found.format !== 'other' ? found : null;
+			include = Object.fromEntries((preview?.groups ?? []).map((g) => [g.id, g.included]));
+		} catch (e) {
+			if (mine === round) error = e instanceof Error ? e.message.replace(/^API \d+: /, '') : String(e);
+		} finally {
+			if (mine === round) reading = false;
+		}
+	}
+	async function isUnzonedLog(f: File): Promise<boolean> {
 		// Only the header matters, so read the first slice rather than the file.
 		// A zip starts with PK\x03\x04 and is never a Rockbox log, so skip the
 		// sniffing entirely rather than reading binary as text.
-		if (f.name.toLowerCase().endsWith('.zip')) return;
+		if (f.name.toLowerCase().endsWith('.zip')) return false;
 		const head = await f.slice(0, 512).text();
 		const isLog = head.split('\n').slice(0, 5).some((l) => l.trim().toUpperCase().startsWith('#AUDIOSCROBBLER'));
-		if (!isLog) return;
+		if (!isLog) return false;
 		const tzLine = head.split('\n').find((l) => l.trim().startsWith('#TZ/'));
-		logNeedsTz = !tzLine || !tzLine.trim().slice(4).trim().toUpperCase().startsWith('UTC');
+		return !tzLine || !tzLine.trim().slice(4).trim().toUpperCase().startsWith('UTC');
 	}
+	$: ticked = (preview?.groups ?? []).filter((g) => include[g.id]);
+	$: tickedPlays = ticked.reduce((n, g) => n + g.plays, 0);
+	const summary = (g: ExportGroup) => [
+		many(g.plays, 'listen') + (g.skips ? `, ${many(g.skips, 'skip')}` : ''),
+		g.first && g.last && `${formatDate(g.first)} to ${formatDate(g.last)}`,
+		g.already_held && `${g.already_held.toLocaleString()} already here`
+	].filter(Boolean).join(' · ');
+	const many = (n: number, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`;
 	let job: ImportJob | null = null;
 	let history: ImportRecord[] = [];
 	let error = '';
@@ -119,11 +160,13 @@
 	const tabs: { v: Src; title: string; sub: string }[] = [
 		{ v: 'listenbrainz', title: 'ListenBrainz', sub: 'Pull via username + token' },
 		{ v: 'lastfm', title: 'Last.fm', sub: 'Pull scrobbles by username' },
-		{ v: 'file', title: 'Upload Export', sub: 'ListenBrainz, Spotify, CSV, Rockbox' }
+		{ v: 'file', title: 'Upload Export', sub: 'Spotify, Apple Music, YouTube, ListenBrainz, CSV' }
 	];
 
 	$: running = job?.state === 'running';
 	$: done = job?.state === 'done';
+	/** What the summary says past its first part, which the heading already is. */
+	$: more = done ? (job?.status ?? '').split(' · ').slice(1).join(' · ') : '';
 	$: pct = job && job.total ? Math.min(100, Math.round((job.fetched / job.total) * 100)) : null;
 
 	function startPolling(jobId: string) {
@@ -131,7 +174,7 @@
 		poll = life.every(async () => {
 			try {
 				job = await api.importJob(jobId);
-				if (job.state !== 'running') { stopPolling(); loadHistory(); }
+				if (job.state !== 'running') { stopPolling(); loadHistory(); unnamed?.load(); }
 			} catch { stopPolling(); }
 		}, 1000);
 	}
@@ -148,8 +191,11 @@
 				if (!fmUser) return (error = 'Enter a Last.fm username');
 				res = await api.importLastfm(fmUser);
 			} else {
-				if (!file) return (error = 'Choose a file to upload');
-				res = await api.importFile(file, logNeedsTz ? deviceTz : undefined);
+				if (!files.length) return (error = 'Choose a file to upload');
+				res = await api.importFile(
+					files, logNeedsTz ? deviceTz : undefined, preview ? ticked.map((g) => g.id) : undefined
+				);
+				preview = null;
 			}
 			job = await api.importJob(res.job_id);
 			startPolling(res.job_id);
@@ -217,27 +263,68 @@
 		{:else}
 			<h4 style="font-size:15px;font-weight:700;margin:0 0 4px;">Upload an export</h4>
 			<p style="font-size:13px;color:var(--td-muted);margin:0 0 18px;">
-				Drop the <code class="chip">.zip</code> straight from ListenBrainz's “Export your data”
-				— listens <em>and</em> loved tracks come across, with the MusicBrainz IDs already in it, so
-				nothing has to be looked up again. Spotify's <strong>Extended Streaming History</strong>
-				zip works too, and is read as what it is: play lengths recovered from the history itself,
-				anything you barely played filed as a skip, podcasts and audiobooks left out.
-				A single <code class="chip">.json</code>/<code class="chip">.jsonl</code>,
-				a <code class="chip">.csv</code> export, or a Rockbox <code class="chip">.scrobbler.log</code>
-				off your DAP all work too.
+				Drop the file in as the service sent it. Tapedeck works out which one it is.
 			</p>
-			<p style="font-size:12.5px;color:var(--td-muted-2);margin:-8px 0 18px;">
-				A Spotify export carries no MusicBrainz IDs, so those listens land first and fill in
-				their metadata and artwork slowly afterwards — a large history takes a while to finish
-				enriching. Ask Spotify for it under Privacy Settings → “Extended streaming history”;
-				it arrives by email, and the smaller “Account data” download is <em>not</em> the same file.
-			</p>
-			<label style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;border:2px dashed rgba(198,113,57,.4);border-radius:18px;padding:34px;cursor:pointer;background:var(--td-surface2);max-width:440px;">
-				<svg viewBox="0 0 24 24" width="30" fill="none" stroke="#c67139" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M8 8l4-4 4 4"/><path d="M4 20h16"/></svg>
-				<span style="font-size:14px;color:var(--td-nav-fg);font-weight:600;">{file ? file.name : 'Choose a file'}</span>
-				<span style="font-size:12px;color:var(--td-muted-2);">.zip, .json, .jsonl, .csv or .log</span>
-				<input type="file" accept=".zip,.json,.jsonl,.csv,.log,.txt" on:change={(e) => inspectFile(e.currentTarget.files?.[0] ?? null)} style="display:none;">
+			<details class="how">
+				<summary>Spotify</summary>
+				<p>On spotify.com, Account → Privacy settings, ask for <strong>Extended streaming history</strong>.
+				The zip arrives by email within a month; the smaller “Account data” download is a different file.
+				Anything you barely played is filed as a skip, podcasts and audiobooks are left out, and artwork
+				and MusicBrainz IDs fill in slowly afterwards.</p>
+			</details>
+			<details class="how">
+				<summary>Apple Music</summary>
+				<p>On <a href="https://privacy.apple.com" target="_blank" rel="noopener noreferrer">privacy.apple.com</a>,
+				Request a copy of your data, and tick <strong>Apple Media Services information</strong> only. It takes
+				up to a week. Newer copies don't say who made a song: Tapedeck asks MusicBrainz, and you name the rest.</p>
+			</details>
+			<details class="how">
+				<summary>YouTube Music</summary>
+				<p>On <a href="https://takeout.google.com" target="_blank" rel="noopener noreferrer">takeout.google.com</a>,
+				deselect everything, tick <strong>YouTube and YouTube Music</strong>, and under its data options keep
+				<strong>history</strong> and <strong>music library</strong>. If your account is in neither English nor
+				German, set the history's format to JSON. A big archive is fine: your browser sends only the history.</p>
+			</details>
+			<details class="how">
+				<summary>ListenBrainz, CSV and Rockbox</summary>
+				<p>ListenBrainz's “Export your data” zip brings listens and loved tracks with their MusicBrainz IDs.
+				A single <code class="chip">.json</code> or <code class="chip">.jsonl</code>, a <code class="chip">.csv</code>
+				and a Rockbox <code class="chip">.scrobbler.log</code> work too.</p>
+			</details>
+			<label class="drop">
+				<svg viewBox="0 0 24 24" width="30" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--td-accent);"><path d="M12 16V4"/><path d="M8 8l4-4 4 4"/><path d="M4 20h16"/></svg>
+				<span style="font-size:14px;color:var(--td-nav-fg);font-weight:600;overflow-wrap:anywhere;text-align:center;">{chosen || 'Choose a file'}</span>
+				<span style="font-size:12px;color:var(--td-muted-2);">.zip, .json, .jsonl, .csv, .html or .log</span>
+				<input type="file" class="sr-only" aria-label="Files to import" multiple accept=".zip,.json,.jsonl,.csv,.html,.log,.txt"
+					on:change={(e) => inspectFiles([...(e.currentTarget.files ?? [])])}>
 			</label>
+			{#if reading}<p class="note" role="status">Reading {chosen}…</p>{/if}
+
+			{#if preview}
+				<div class="found" role="group" aria-labelledby="found-h">
+					<h5 id="found-h">{preview.format === 'apple_music' ? 'Apple Music export' : 'Google Takeout'}</h5>
+					{#each preview.groups as g (g.id)}
+						<label class="group">
+							<input type="checkbox" bind:checked={include[g.id]}>
+							<span>
+								<strong>{g.label}</strong>
+								<span class="note">
+									{summary(g)}
+								</span>
+								{#if g.no_artist}
+									<span class="note">{many(g.no_artist, 'play')} without an artist. MusicBrainz is asked first; the rest wait below for you.</span>
+								{/if}
+							</span>
+						</label>
+					{:else}
+						<p class="note">There are no plays in it.</p>
+					{/each}
+					{#if preview.left_out.length}
+						<p class="note">Left out: {preview.left_out.map((l) => `${l.count.toLocaleString()} ${l.why}`).join(', ')}.</p>
+					{/if}
+					{#each preview.notes as n}<p class="note">{n}</p>{/each}
+				</div>
+			{/if}
 
 			{#if logNeedsTz}
 				<div style="margin-top:16px;max-width:440px;">
@@ -253,7 +340,10 @@
 					</p>
 				</div>
 			{/if}
-			<button class="btn btn-primary" style="margin-top:16px;" on:click={start} disabled={running}>Import file</button>
+			<button class="btn btn-primary" style="margin-top:16px;" on:click={start}
+				disabled={running || reading || (!!preview && !ticked.length)}>
+				{preview ? `Import ${many(tickedPlays, 'listen')}` : files.length > 1 ? 'Import files' : 'Import file'}
+			</button>
 		{/if}
 
 		{#if error}
@@ -291,6 +381,7 @@
 							already had — album, length, MusicBrainz ids, cover art. Nothing already there was changed.
 						</div>
 					{/if}
+					{#if more}<div style="font-size:12.5px;color:var(--td-good-fg);margin-top:2px;">{more}</div>{/if}
 					<div style="font-size:12.5px;color:var(--td-good-fg);margin-top:2px;">Deduplicated against your existing history ({job?.fetched} scanned).</div>
 				</div>
 			</div>
@@ -312,6 +403,8 @@
 		</div>
 	{/if}
 </div>
+
+<UnnamedSongs bind:this={unnamed} />
 
 <div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
 	<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Add a listen by hand</h3>
@@ -399,5 +492,19 @@
 		padding: 16px 18px; color: var(--td-text);
 	}
 	.src-tab.on { border-color: var(--td-accent); background: var(--td-surface2); box-shadow: 0 0 0 1px var(--td-accent) inset; }
+	.how { max-width: 64ch; font-size: 13px; color: var(--td-muted); padding: 7px 0; border-top: 1px solid var(--td-border); }
+	.how summary { cursor: pointer; font-weight: 600; color: var(--td-text); }
+	.how p { margin: 6px 0 4px; }
+	.drop {
+		display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+		border: 2px dashed var(--td-border); border-radius: 18px; padding: 34px; margin-top: 16px; position: relative;
+		cursor: pointer; background: var(--td-surface2); max-width: 440px;
+	}
+	.drop:focus-within, .drop:hover { border-color: var(--td-accent); }
+	.found { margin-top: 18px; max-width: 64ch; }
+	.found h5 { font-size: 14px; font-weight: 700; margin: 0 0 6px; }
+	.group { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; font-size: 14px; cursor: pointer; }
+	.group input { margin-top: 3px; }
+	.note { display: block; font-size: 12.5px; color: var(--td-muted); margin: 4px 0 0; }
 	.chip { background: var(--td-sidebar); padding: 2px 6px; border-radius: 6px; font-size: 12px; }
 </style>

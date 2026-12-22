@@ -47,12 +47,25 @@ use std::path::PathBuf;
 /// A reason is mandatory. "It looked fine" is not one — every entry here is a
 /// claim that the query is *not* about how much someone listened.
 const EXEMPT: &[(&str, &str)] = &[
+    // ── Custom scoring (db::scripts, #181) ──
+    (
+        "script_world",
+        "loads a whole history for its owner's script, each listen carrying its \
+         `skipped`; the counting there leaves skips out (`luau::world::Index`)",
+    ),
+    ("script_has_work", "asks whether any row at all is still to be scored; counts nothing"),
     // ── Artist aliases (db::aliases, #154) ──
     (
         "remove_artist_alias",
         "undoing an alias re-credits every listen whose source sent that \
          spelling, skips included (their credits were moved too); reads what \
          was sent, counts nothing",
+    ),
+    // ── A service's own export (db::unnamed, #187) ──
+    (
+        "held_keys",
+        "the preview's \"already here\": a skip imported before is held as much \
+         as a listen; compares keys, counts nothing stored",
     ),
     // ── Setting IDs by hand (db::reviews): an ID is a fact about the
     // recording, so a skip of the track gets it too; nothing is counted ──
@@ -598,6 +611,15 @@ mod tests {
     fn every_query_goes_through_the_dialect() {
         const EXEMPT_FILES: &[(&str, &str)] = &[
             ("migrate.rs", "SQLite-only: the whole body is cfg'd out under --features postgres"),
+            (
+                "transfer.rs",
+                "reads either backend whatever this build speaks, each in its own spelling; what \
+                 it writes goes through sql!",
+            ),
+            (
+                "transfer_tests.rs",
+                "SQLite files made by hand, compiled out under --features postgres",
+            ),
             ("tests.rs", "SQLite-backed fixtures, compiled out under --features postgres"),
         ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

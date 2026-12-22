@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { HEARD_ON, heardOn, heardParam } from '#lib/medium.js';
 	import { onMount } from 'svelte';
-	import { api, type RangedStats, type StatsRange, type Personality } from '#lib/api.js';
+	import { syncUrl } from '#lib/url.js';
+	import { api, type HistoryFacets, type RangedStats, type StatsRange, type Personality } from '#lib/api.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
 	import BarChart from '#lib/components/BarChart.svelte';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
@@ -33,6 +35,20 @@
 	let persona: Personality | null = null;
 	let loading = true;
 	let metric: 'plays' | 'hours' = 'plays';
+
+	// One service or player (#155): every figure on the page narrows with it,
+	// except the two that say they are about the whole library.
+	let fService = '';
+	let fPlayer = '';
+	let fHeard = '';
+	let facets: HistoryFacets | null = null;
+	$: src = { music_service: fService, media_player: fPlayer, ...heardOn(fHeard) };
+	$: scopeKey = `${range}|${fService}|${fPlayer}|${fHeard}`;
+	const heardWords: Record<string, string> = {
+		live: 'from concerts', 'not-live': 'not from concerts', digital: 'from files and streams',
+		video: 'from music videos', vinyl: 'on vinyl', cassette: 'on cassette', cd: 'on CD', sacd: 'on SACD'
+	};
+	$: scopedTo = [fService && `through ${fService}`, fPlayer && `on ${fPlayer}`, heardWords[fHeard]].filter(Boolean).join(' ');
 
 	/** How many rows a top list shows before "See all". Six is what fits beside
 	 *  its neighbours without the panels growing unequal. */
@@ -96,11 +112,12 @@
 	/** Read beside the stats, never blocking them: an optional part of the page. */
 	let compare: StatsCompare | null = null;
 	function loadCompare(r: StatsRange) {
+		const k = scopeKey;
 		// Cleared first, so a badge never shows the last range's change.
 		compare = null;
-		api.getStatsCompare(r)
-			.then((c) => { if (r === range) compare = c; })
-			.catch((e) => { if (r === range) compare = null; console.warn('compare', e); });
+		api.getStatsCompare(r, src)
+			.then((c) => { if (k === scopeKey) compare = c; })
+			.catch((e) => { if (k === scopeKey) compare = null; console.warn('compare', e); });
 	}
 	/** The change against the period before, from the comparison's own pair of
 	 *  counts (one definition, one moment), or null when there is none.
@@ -183,6 +200,8 @@
 			DSD: 'linear-gradient(90deg,#c67139,#e07a55)',
 			Lossless: 'linear-gradient(90deg,#7a8a5e,#aebf92)',
 			Lossy: 'linear-gradient(90deg,#8a8172,#b3a487)',
+			// Said, not reported (#155): striped, so it never reads as a tier.
+			Declared: 'repeating-linear-gradient(135deg,var(--td-muted-2) 0 5px,var(--td-track) 5px 9px)',
 			// A medium, not a quality (#162): a record or a tape, and a concert.
 			Analog: 'linear-gradient(90deg,var(--td-accent-2),var(--td-accent))',
 			Concert: 'linear-gradient(90deg,var(--td-accent),var(--td-accent-hi))'
@@ -192,18 +211,19 @@
 	 *  whole-history fold on the server and can take longer, and the top lists
 	 *  should not wait for them. */
 	let graphs: StatsGraphs | null = null;
-	let graphsFor: StatsRange | null = null;
+	let graphsFor = '';
 	let graphsError = false;
 	function loadGraphs(r: StatsRange) {
 		graphsError = false;
-		api.getStatsGraphs(r)
+		const k = scopeKey;
+		api.getStatsGraphs(r, src)
 			.then((g) => {
 				// A slower answer for a range the user has already left is dropped.
-				if (r === range) { graphs = g; graphsFor = r; }
+				if (k === scopeKey) { graphs = g; graphsFor = k; }
 			})
-			.catch((e) => { if (r === range) graphsError = true; console.warn('graphs', e); });
+			.catch((e) => { if (k === scopeKey) graphsError = true; console.warn('graphs', e); });
 	}
-	$: graphsStale = graphsFor !== range;
+	$: graphsStale = graphsFor !== scopeKey;
 
 	/** What the listening is made of — classical, score & ambient, the rest.
 	 *  Monthly, so a range shorter than a year shows the last twelve months. */
@@ -211,28 +231,45 @@
 	let compositionFor = '';
 	function loadComposition(r: StatsRange) {
 		const want = r === 'all' ? 'all' : 'year';
-		if (compositionFor === want) return;
-		compositionFor = want;
-		api.getComposition(want)
-			.then((c) => { if (compositionFor === want) composition = c.months; })
+		const k = `${want}|${fService}|${fPlayer}|${fHeard}`;
+		if (compositionFor === k) return;
+		compositionFor = k;
+		api.getComposition(want, src)
+			.then((c) => { if (compositionFor === k) composition = c.months; })
 			.catch((e) => console.warn('composition', e));
 	}
 
 	async function load() {
 		loading = true;
-		if (graphsFor !== range) loadGraphs(range);
+		// Read by the loaders below, before Svelte has flushed the change.
+		src = { music_service: fService, media_player: fPlayer, ...heardOn(fHeard) };
+		scopeKey = `${range}|${fService}|${fPlayer}|${fHeard}`;
+		const k = scopeKey;
+		if (graphsFor !== scopeKey) loadGraphs(range);
 		loadComposition(range);
 		loadCompare(range);
 		try {
-			[stats, persona] = await Promise.all([
-				api.getRangedStats(range, metric),
-				api.getPersonality(range)
+			const got = await Promise.all([
+				api.getRangedStats(range, metric, src),
+				api.getPersonality(range, src)
 			]);
+			// A slower answer for a scope already left is dropped.
+			if (k === scopeKey) [stats, persona] = got;
 		} catch (e) { console.warn('stats', e); }
 		loading = false;
 	}
 
 	function setRange(r: StatsRange) { range = r; load(); }
+	/** Linkable, and it survives a reload. */
+	function setScope() {
+		drill = null;
+		const u = new URLSearchParams();
+		if (fService) u.set('service', fService);
+		if (fPlayer) u.set('player', fPlayer);
+		if (fHeard) u.set('heard', fHeard);
+		syncUrl(u.size ? `/stats?${u}` : '/stats');
+		load();
+	}
 	/** Refetches rather than re-sorting locally: the server cuts each list to
 	 *  50 rows, so the top six by hours can contain a record that is nowhere
 	 *  near the top 50 by plays. */
@@ -260,7 +297,12 @@
 	 *  hrefs would silently keep whatever they were built with on first render.
 	 */
 	$: chartsHref = (kind: 'artists' | 'albums' | 'tracks') =>
-		`/charts?kind=${kind}&range=${RANGE_TO_CHART[range]}&metric=${metric}`;
+		`/charts?${new URLSearchParams({
+			kind, range: RANGE_TO_CHART[range], metric,
+			...(fService ? { service: fService } : {}),
+			...(fPlayer ? { player: fPlayer } : {}),
+			...(fHeard ? { heard: fHeard } : {})
+		})}`;
 
 	onMount(async () => {
 		// Not awaited together: a missing preference must not stop the stats
@@ -271,6 +313,11 @@
 				if (typeof w === 'number') weekStart = ((w % 7) + 7) % 7;
 			})
 			.catch(() => {});
+		api.historyFacets().then((f) => (facets = f)).catch(() => {});
+		const q = new URLSearchParams(window.location.search);
+		fService = q.get('service') ?? '';
+		fPlayer = q.get('player') ?? '';
+		fHeard = heardParam(q.get('heard'));
 		await load();
 	});
 </script>
@@ -297,6 +344,35 @@
 		</div>
 	</div>
 </div>
+
+{#if facets && (facets.music_service.length || facets.media_player.length) || stats || fService || fPlayer || fHeard}
+	<div class="scope">
+		<label>Service
+			<select class="input" bind:value={fService} on:change={setScope}>
+				<option value="">Any</option>
+				{#each facets?.music_service ?? [] as f}<option value={f.value}>{f.value}</option>{/each}
+				{#if fService && !facets?.music_service.some((f) => f.value === fService)}<option value={fService}>{fService}</option>{/if}
+			</select>
+		</label>
+		<label>Player
+			<select class="input" bind:value={fPlayer} on:change={setScope}>
+				<option value="">Any</option>
+				{#each facets?.media_player ?? [] as f}<option value={f.value}>{f.value}</option>{/each}
+				{#if fPlayer && !facets?.media_player.some((f) => f.value === fPlayer)}<option value={fPlayer}>{fPlayer}</option>{/if}
+			</select>
+		</label>
+		<label>Heard on
+			<select class="input" bind:value={fHeard} on:change={setScope}>
+				<option value="">Anything</option>
+				{#each HEARD_ON as h}<option value={h.value}>{h.label}</option>{/each}
+			</select>
+		</label>
+		{#if scopedTo}
+			<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => { fService = fPlayer = fHeard = ''; setScope(); }}>Clear</button>
+			<p role="status">Only listens {scopedTo}. Loved and Sessions still cover everything.</p>
+		{/if}
+	</div>
+{/if}
 
 {#if loading && !stats}
 	<div style="display:flex;justify-content:center;padding:80px;"><div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
@@ -598,7 +674,7 @@
 	<!-- #173: a top artist or album opened in place, for this range. -->
 	<div bind:this={drillEl}>
 		{#if drill}
-			<StatsDrill {range} of={drill} when={WHEN_WORD[range]} on:close={() => (drill = null)} />
+			<StatsDrill {range} {src} of={drill} when={WHEN_WORD[range]} on:close={() => (drill = null)} />
 		{/if}
 	</div>
 
@@ -620,7 +696,7 @@
 	<div class="breakdowns">
 		<div>
 			<h3 class="h-display" style="font-size:19px;margin:0 0 12px;">Genres</h3>
-			<StatsGenres {range} />
+			<StatsGenres {range} {src} />
 		</div>
 
 		<div>
@@ -659,6 +735,9 @@
 					<div style="height:10px;border-radius:999px;background:var(--td-track);overflow:hidden;"><div style="width:{f.pct}%;height:100%;background:{fidelityFill(f.name)};border-radius:999px;"></div></div>
 				</div>
 			{/each}
+			{#if stats.fidelity.some((f) => f.name === 'Declared')}
+				<p style="margin:0;font-size:12.5px;color:var(--td-muted);">Declared: your player sent no format, and a rule or listening profile said one. Never counted in the lossless or DSD figures.</p>
+			{/if}
 		</div>
 	{/if}
 
@@ -1068,4 +1147,8 @@
 		font-size: 12.5px; padding: 6px 14px; border-radius: 999px; font-family: inherit;
 	}
 	.seg-btn.on { background: var(--td-accent); color: #fbf5ea; }
+	.scope { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin: -4px 0 20px; }
+	.scope label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--td-muted); }
+	.scope .input { width: auto; min-width: 130px; }
+	.scope p { margin: 0 0 8px; font-size: 13px; color: var(--td-muted); }
 </style>

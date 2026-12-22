@@ -7,6 +7,8 @@
 use super::*;
 use serde::Serialize;
 
+use crate::radio::station::{Broadcast, BroadcastColumn, StationRules};
+
 /// A station the listener saved, where it sits on their dial.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, utoipa::ToSchema)]
 pub struct RadioPreset {
@@ -31,6 +33,11 @@ pub struct RadioPreset {
     pub homepage: Option<String>,
     /// A web station's logo, when one was given.
     pub logo: Option<String>,
+    /// This station's own rules.
+    #[sqlx(try_from = "Option<String>")]
+    pub rules: StationRules,
+    /// The welle-cli receiver its text is read from, when it has one.
+    pub receiver_url: Option<String>,
 }
 
 impl RadioPreset {
@@ -71,6 +78,10 @@ pub struct RadioSession {
     pub started_at: i64,
     pub ended_at: Option<i64>,
     pub end_reason: Option<String>,
+    /// How it was received, as far as the receiver said.
+    #[sqlx(try_from = "Option<String>")]
+    #[schema(value_type = Option<Broadcast>)]
+    pub broadcast: BroadcastColumn,
 }
 
 /// One thing a station said while you were tuned in.
@@ -89,7 +100,8 @@ pub struct AirLogEntry {
     pub title: Option<String>,
     /// `track`, `guess`, `break` or `other`.
     pub kind: String,
-    /// `ICY` today.
+    /// What it was read from: `ICY` or `HLS` (the stream), `API` (the station's
+    /// track list), `RT` or `RT+` (FM), `DL` or `DL+` (DAB).
     pub source: String,
     /// `playing`, `scrobbled`, `review`, `kept`, `dropped`, `held`,
     /// `partial`, `skipped` or `logged`.
@@ -115,9 +127,11 @@ pub struct NewAirLine<'a> {
 }
 
 const PRESET_COLUMNS: &str =
-    "id, station_id, name, short_name, band, dial, city, position, stream_url, homepage, logo";
+    "id, station_id, name, short_name, band, dial, city, position, stream_url, homepage, logo, \
+     rules, receiver_url";
 const SESSION_COLUMNS: &str =
-    "id, station_id, station_name, band, dial, city, chain_id, started_at, ended_at, end_reason";
+    "id, station_id, station_name, band, dial, city, chain_id, started_at, ended_at, end_reason, \
+     broadcast";
 const AIR_COLUMNS: &str =
     "id, session_id, station_id, station_name, band, started_at, ended_at, raw, \
      artist, title, kind, source, status, source_id, mbid_recording";
@@ -413,6 +427,58 @@ impl Database {
         rows.first().map(|r| r.0).ok_or(sqlx::Error::RowNotFound)
     }
 
+    /// How a session is being received, as last heard.
+    pub async fn set_radio_broadcast(
+        &self,
+        user_id: i64,
+        id: i64,
+        broadcast: &Broadcast,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(&crate::sql!(
+            "UPDATE radio_sessions SET broadcast = ? WHERE user_id = ? AND id = ?"
+        ))
+        .bind(serde_json::to_string(broadcast).ok())
+        .bind(user_id)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Change a preset's own rules or receiver. Each `Some` is a change.
+    pub async fn set_preset_rules(
+        &self,
+        user_id: i64,
+        id: i64,
+        rules: Option<&StationRules>,
+        receiver_url: Option<Option<&str>>,
+    ) -> Result<(), sqlx::Error> {
+        let mut tx = crate::db::begin_write(&self.pool).await?;
+        if let Some(r) = rules {
+            let text = (*r != StationRules::default())
+                .then(|| serde_json::to_string(r).unwrap_or_default());
+            sqlx::query(&crate::sql!(
+                "UPDATE radio_presets SET rules = ? WHERE user_id = ? AND id = ?"
+            ))
+            .bind(text)
+            .bind(user_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if let Some(url) = receiver_url {
+            sqlx::query(&crate::sql!(
+                "UPDATE radio_presets SET receiver_url = ? WHERE user_id = ? AND id = ?"
+            ))
+            .bind(url)
+            .bind(user_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await
+    }
+
     pub async fn end_radio_session(
         &self,
         user_id: i64,
@@ -444,7 +510,7 @@ impl Database {
         // and fifty rows is nothing.
         let rows: Vec<RadioSession> = sqlx::query_as(&crate::sql!(&format!(
             "SELECT {SESSION_COLUMNS} FROM radio_sessions WHERE user_id = ?
-             ORDER BY started_at DESC LIMIT 50"
+             ORDER BY started_at DESC, id DESC LIMIT 50"
         )))
         .bind(user_id)
         .fetch_all(&self.pool)

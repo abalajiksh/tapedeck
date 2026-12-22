@@ -50,6 +50,15 @@ pub struct Config {
     // parts of the network this host sits on may be probed from an account,
     // and only the person running the host knows that.
     pub source_networks: Vec<String>,
+    pub upnp_discovery: bool,
+    pub upnp_callback_url: Option<String>,
+    pub radio_directory: bool,
+    pub radio_directory_url: Option<String>,
+    pub setlistfm_key: Option<String>,
+    /// `luau::Policy`, as written.
+    pub scoring_scripts: String,
+    pub setlistfm_url: Option<String>,
+    pub radio_packs_dir: Option<String>,
     /// Keys for the optional artist-description providers. Environment only,
     /// as they always were: `TAPEDECK_AUDIODB_KEY`,
     /// `TAPEDECK_APPLE_MUSIC_TOKEN`, `TAPEDECK_APPLE_MUSIC_STOREFRONT`.
@@ -270,6 +279,14 @@ impl Config {
             secret_key_path: r.text("secret-key-path"),
             secret_key: r.opt("secret-key"),
             source_networks: r.list("sources.networks"),
+            upnp_discovery: r.bool("upnp.discovery"),
+            upnp_callback_url: r.opt("upnp.callback-url"),
+            radio_directory: r.bool("radio.directory"),
+            radio_directory_url: r.opt("radio.directory-url"),
+            setlistfm_key: r.opt("setlistfm.api-key"),
+            scoring_scripts: r.text("scoring.scripts"),
+            setlistfm_url: r.opt("setlistfm.api-url"),
+            radio_packs_dir: r.opt("radio.packs-dir"),
             artwork_lookups: r.bool("artwork.lookups"),
             musicbrainz: MusicBrainzConfig {
                 api_base_url: r.text("musicbrainz.api-url"),

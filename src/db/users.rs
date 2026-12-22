@@ -8,6 +8,126 @@
 
 use super::*;
 
+/// Everything a deleted user takes with them: a table and which of its rows,
+/// in the order they clear. A row clears before whatever it points at.
+///
+/// Every condition has exactly one `?`, the user's id; a table that names people
+/// in several columns has a line for each. Tables whose key to `users` says
+/// `ON DELETE CASCADE` need no line.
+///
+/// `deleting_a_user_covers_every_table` reads the live schema and fails when a
+/// table is missing here or clears too late. Twelve were missing until v0.141.0,
+/// `user_sources` among them, so nobody with a media server could be deleted
+/// (#197).
+pub(crate) const USER_ROWS: &[(&str, &str)] = &[
+    ("note_revisions", "note_id IN (SELECT id FROM notes WHERE user_id = ?)"),
+    ("scrobble_artists", "scrobble_id IN (SELECT id FROM scrobbles WHERE user_id = ?)"),
+    ("playlist_tracks", "playlist_id IN (SELECT id FROM playlists WHERE user_id = ?)"),
+    // A sitting they hosted goes, with everyone's places and unanswered offers
+    // in it. Listens other people accepted from it are theirs and stay.
+    ("spool_captures", "spool_id IN (SELECT id FROM spools WHERE host_user_id = ?)"),
+    ("spool_captures", "user_id = ?"),
+    ("spool_captures", "from_user_id = ?"),
+    ("spool_members", "spool_id IN (SELECT id FROM spools WHERE host_user_id = ?)"),
+    ("spool_members", "user_id = ?"),
+    ("spools", "host_user_id = ?"),
+    ("shared_sessions", "from_user_id = ?"),
+    ("shared_sessions", "to_user_id = ?"),
+    ("patches", "follower_user_id = ?"),
+    ("patches", "target_user_id = ?"),
+    ("activity_deliveries", "activity_id IN (SELECT id FROM activities WHERE user_id = ?)"),
+    ("activities", "user_id = ?"),
+    ("inbox_activities", "user_id = ?"),
+    ("actors", "user_id = ?"),
+    ("playlist_matches", "user_id = ?"),
+    ("pushed_playlists", "user_id = ?"),
+    // Points at the server it was read from.
+    ("library_ratings", "user_id = ?"),
+    ("user_sources", "user_id = ?"),
+    ("notes", "user_id = ?"),
+    ("loves", "user_id = ?"),
+    // A listener's own corrections to what kind of listen a listen is.
+    // The decisions in `recording_facts` are shared and stay.
+    ("facet_overrides", "user_id = ?"),
+    // The air log points at a radio session, so it clears first.
+    ("radio_air_log", "user_id = ?"),
+    ("radio_sessions", "user_id = ?"),
+    ("radio_presets", "user_id = ?"),
+    // A song points at the listen it became.
+    ("concert_songs", "concert_id IN (SELECT id FROM concerts WHERE user_id = ?)"),
+    ("concert_acts", "concert_id IN (SELECT id FROM concerts WHERE user_id = ?)"),
+    ("concerts", "user_id = ?"),
+    ("scrobbles", "user_id = ?"),
+    // The MCP tables clear before `users`, and in this order: audit
+    // rows and playlists both reference a connection, so the
+    // connection cannot go first.
+    ("mcp_audit", "user_id = ?"),
+    ("playlists", "user_id = ?"),
+    // References mcp_connections, so it clears before them.
+    ("recommendations", "user_id = ?"),
+    ("mcp_connections", "user_id = ?"),
+    ("oauth_codes", "user_id = ?"),
+    // The shelf goes before `equipment` and `signal_chains`, which both
+    // of these point at — a play records the turntable it ran on, and a
+    // pressing records what it is normally played through. Clearing the
+    // gear first is a foreign-key violation, which with `physical_plays`
+    // absent from this list is what deleting anyone with a shelf did.
+    ("physical_images", "user_id = ?"),
+    ("physical_plays", "user_id = ?"),
+    // Points at a release, a chain and a piece of gear, so it clears
+    // before all three — same trap `physical_plays` was missing from.
+    ("physical_spins", "user_id = ?"),
+    ("physical_releases", "user_id = ?"),
+    // A session points at the token, device and chain it ran
+    // through, so it clears before all three. It used to come after
+    // them, and deleting anyone who had ever submitted with a token
+    // failed on the foreign key.
+    ("sessions", "user_id = ?"),
+    ("tokens", "user_id = ?"),
+    // Everything below that names a chain or a setup clears before
+    // `chain_variants` and `signal_chains`. Until 2026-11-06 the
+    // variants were never cleared at all, and bindings, devices and
+    // pairing requests came after the chains, so deleting anyone with a
+    // setup, a mapped output, a machine with a default chain or a
+    // pairing in flight failed on the foreign key.
+    ("pairing_requests", "user_id = ?"),
+    ("chain_bindings", "user_id = ?"),
+    ("device_bindings", "user_id = ?"),
+    ("chain_inbox_dismissed", "user_id = ?"),
+    // Slot-pick history names a chain and a variant.
+    ("chain_fittings", "user_id = ?"),
+    ("devices", "user_id = ?"),
+    // A room's link rows point at a chain and a room, so they clear
+    // before both; the rooms point at nothing else.
+    ("chain_rooms", "user_id = ?"),
+    ("rooms", "user_id = ?"),
+    ("chain_variants", "user_id = ?"),
+    ("signal_chains", "user_id = ?"),
+    ("equipment", "user_id = ?"),
+    ("import_jobs", "user_id = ?"),
+    ("import_unnamed", "user_id = ?"),
+    ("web_sessions", "user_id = ?"),
+    ("user_connections", "user_id = ?"),
+    ("artist_pictures", "user_id = ?"),
+    // Which artists the radar watches, and what was put away.
+    ("radar_items", "user_id = ?"),
+    ("radar_tracked", "user_id = ?"),
+    ("radar_prefs", "user_id = ?"),
+    // Derived caches, rebuilt from the history.
+    ("artist_similar", "user_id = ?"),
+    ("artist_map_nodes", "user_id = ?"),
+    ("artist_map_state", "user_id = ?"),
+    ("scoring_versions", "user_id = ?"),
+    ("custom_scores", "user_id = ?"),
+    // Their scoring script.
+    ("user_scripts", "user_id = ?"),
+];
+
+/// Columns that name a deleted user in somebody else's row. The row stays and
+/// the link goes: a record they dubbed to a friend is in the friend's Crate, and
+/// `origin` still says who sent it.
+pub(crate) const USER_LINKS: &[(&str, &str)] = &[("recommendations", "from_user_id")];
+
 impl Database {
     pub(super) fn hash_token(token: &str) -> String {
         let mut hasher = Sha256::new();
@@ -286,103 +406,16 @@ impl Database {
     /// user is removed first so foreign keys stay consistent.
     pub async fn delete_user(&self, id: i64) -> Result<bool, sqlx::Error> {
         let mut tx = crate::db::begin_write(&self.pool).await?;
-        // Revisions reference notes, and notes reference scrobbles, so both have
-        // to be cleared before the rows they point at. Entities are shared
-        // metadata and stay; the loves and notes that pointed at them go.
-        sqlx::query(&crate::sql!(
-            "DELETE FROM note_revisions WHERE note_id IN (SELECT id FROM notes WHERE user_id = ?)",
-        ))
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-        // Credits point at listens, so they go before them — the same rule as
-        // the notes above, and the one the loop below cannot express because
-        // this table has no `user_id` of its own.
-        sqlx::query(&crate::sql!(
-            "DELETE FROM scrobble_artists WHERE scrobble_id IN
-                 (SELECT id FROM scrobbles WHERE user_id = ?)"
-        ))
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-        // Playlist tracks point at playlists and have no `user_id` of their
-        // own, so they cannot go in the loop below — the same shape as
-        // `scrobble_artists` above, and the same reason.
-        sqlx::query(&crate::sql!(
-            "DELETE FROM playlist_tracks WHERE playlist_id IN
-                 (SELECT id FROM playlists WHERE user_id = ?)"
-        ))
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-        for table in [
-            "notes",
-            "loves",
-            // A listener's own corrections to what kind of listen a listen is.
-            // The decisions in `recording_facts` are shared and stay.
-            "facet_overrides",
-            // The air log points at a radio session, so it clears first.
-            "radio_air_log",
-            "radio_sessions",
-            "radio_presets",
-            "scrobbles",
-            // The MCP tables clear before `users`, and in this order: audit
-            // rows and playlists both reference a connection, so the
-            // connection cannot go first.
-            "mcp_audit",
-            "playlists",
-            // References mcp_connections, so it clears before them.
-            "recommendations",
-            "mcp_connections",
-            "oauth_codes",
-            // The shelf goes before `equipment` and `signal_chains`, which both
-            // of these point at — a play records the turntable it ran on, and a
-            // pressing records what it is normally played through. Clearing the
-            // gear first is a foreign-key violation, which with `physical_plays`
-            // absent from this list is what deleting anyone with a shelf did.
-            "physical_images",
-            "physical_plays",
-            // Points at a release, a chain and a piece of gear, so it clears
-            // before all three — same trap `physical_plays` was missing from.
-            "physical_spins",
-            "physical_releases",
-            // A session points at the token, device and chain it ran
-            // through, so it clears before all three. It used to come after
-            // them, and deleting anyone who had ever submitted with a token
-            // failed on the foreign key.
-            "sessions",
-            "tokens",
-            // Everything below that names a chain or a setup clears before
-            // `chain_variants` and `signal_chains`. Until 2026-11-06 the
-            // variants were never cleared at all, and bindings, devices and
-            // pairing requests came after the chains, so deleting anyone with a
-            // setup, a mapped output, a machine with a default chain or a
-            // pairing in flight failed on the foreign key.
-            "pairing_requests",
-            "chain_bindings",
-            "device_bindings",
-            "chain_inbox_dismissed",
-            // Slot-pick history names a chain and a variant.
-            "chain_fittings",
-            "devices",
-            // A room's link rows point at a chain and a room, so they clear
-            // before both; the rooms point at nothing else.
-            "chain_rooms",
-            "rooms",
-            "chain_variants",
-            "signal_chains",
-            "equipment",
-            "import_jobs",
-            "web_sessions",
-            "user_connections",
-            "artist_pictures",
-            // Derived caches, rebuilt from the history.
-            "artist_similar",
-            "artist_map_nodes",
-            "artist_map_state",
-            "scoring_versions",
-        ] {
-            sqlx::query(&crate::sql!(&format!("DELETE FROM {} WHERE user_id = ?", table)))
+        for (table, column) in USER_LINKS {
+            sqlx::query(&crate::sql!(&format!(
+                "UPDATE {table} SET {column} = NULL WHERE {column} = ?"
+            )))
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        for (table, rows) in USER_ROWS {
+            sqlx::query(&crate::sql!(&format!("DELETE FROM {table} WHERE {rows}")))
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
@@ -670,7 +703,7 @@ impl Database {
         Ok(count.0 > 0)
     }
     pub async fn list_users(&self) -> Result<Vec<UserRecord>, sqlx::Error> {
-        sqlx::query_as(&crate::sql!("SELECT id, username, display_name, role, created_at, (disabled <> 0) AS disabled FROM users ORDER BY id ASC"))
+        sqlx::query_as(&crate::sql!("SELECT id, username, display_name, role, created_at, (disabled <> 0) AS disabled, (scripting_allowed <> 0) AS scripting_allowed FROM users ORDER BY id ASC"))
             .fetch_all(&self.pool).await
     }
     pub async fn list_tokens(&self, user_id: i64) -> Result<Vec<TokenRecord>, sqlx::Error> {
@@ -726,9 +759,10 @@ impl Database {
                 COALESCE(SUM(CASE WHEN {fidelity} THEN 1 ELSE 0 END), 0) AS with_format,
                 COALESCE(SUM(CASE WHEN duration IS NOT NULL THEN 1 ELSE 0 END), 0) AS with_duration,
                 COALESCE(SUM(CASE WHEN chain_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS with_chain,
-                COALESCE(SUM(CASE WHEN quality_score IS NOT NULL THEN 1 ELSE 0 END), 0) AS with_quality
+                COALESCE(SUM(CASE WHEN {score} IS NOT NULL THEN 1 ELSE 0 END), 0) AS with_quality
              FROM scrobbles WHERE user_id = ? AND skipped = FALSE",
-            fidelity = FIDELITY_KNOWN
+            fidelity = FIDELITY_KNOWN,
+            score = scripts::SCORE
         )))
         .bind(user_id)
         .fetch_one(&self.pool)

@@ -175,6 +175,19 @@ const PRIVATE: &str =
     "A source can't point at a private address unless an admin allows its network \
                        (TAPEDECK_SOURCE_NETWORKS)";
 
+/// `host[:port]`, with any scheme someone pasted in front of it.
+pub fn host_port(address: &str, default: u16) -> (String, u16) {
+    let a = address.trim().trim_end_matches('/');
+    let a = a.split_once("://").map_or(a, |(_, rest)| rest);
+    let bare = |h: &str| h.trim_start_matches('[').trim_end_matches(']').to_string();
+    match a.rsplit_once(':') {
+        // An IPv6 address without brackets is all colons and no port.
+        Some((h, _)) if h.contains(':') && !h.ends_with(']') => (bare(a), default),
+        Some((h, p)) => (bare(h), p.parse().unwrap_or(default)),
+        None => (bare(a), default),
+    }
+}
+
 impl Egress {
     pub fn for_owner(is_admin: bool) -> Self {
         if is_admin {
@@ -247,18 +260,49 @@ impl Egress {
     }
 
     /// The up-front check a save or a test makes for a source of `kind`. A
-    /// Roon Core is named by `host[:port]`, everything else by a URL.
+    /// Roon Core and an MPD are named by `host[:port]`, everything else by a
+    /// URL.
     pub async fn check_source(self, kind: &str, address: &str) -> Result<(), Refusal> {
-        if kind != "roon" {
-            return self.check_url_resolved(address).await;
+        let port = match kind {
+            "roon" => 9330,
+            "mpd" => crate::sources::mpd::DEFAULT_PORT,
+            _ => return self.check_url_resolved(address).await,
+        };
+        if kind == "mpd" && address.starts_with('/') {
+            // A socket on this machine's own disk is this machine.
+            return if self == Egress::Open { Ok(()) } else { Err(Refusal(NEVER.into())) };
         }
         // Parsed the way the engine parses it when it connects.
-        let addr = address.trim().trim_start_matches("http://");
-        let (host, port) = match addr.rsplit_once(':') {
-            Some((h, p)) => (h, p.parse().unwrap_or(9330)),
-            None => (addr, 9330),
+        let (host, port) = host_port(address, port);
+        self.check_host_resolved(&host, port).await
+    }
+
+    /// A plain socket to `host`, for the protocols that aren't HTTP. The name
+    /// is resolved once and only an address this owner may reach is dialled,
+    /// so what was judged is what is used.
+    pub async fn connect(
+        self,
+        host: &str,
+        port: u16,
+        timeout: Duration,
+    ) -> std::io::Result<tokio::net::TcpStream> {
+        use std::io::{Error, ErrorKind};
+        let dial = async {
+            let mut last = Error::new(ErrorKind::NotFound, "No address for that server");
+            for addr in tokio::net::lookup_host((host, port)).await? {
+                match self.check_ip(addr.ip()) {
+                    Err(e) => last = Error::new(ErrorKind::PermissionDenied, e),
+                    Ok(()) => match tokio::net::TcpStream::connect(addr).await {
+                        Ok(s) => return Ok(s),
+                        Err(e) => last = e,
+                    },
+                }
+            }
+            Err(last)
         };
-        self.check_host_resolved(host, port).await
+        tokio::time::timeout(timeout, dial)
+            .await
+            .unwrap_or_else(|_| Err(Error::new(ErrorKind::TimedOut, "It didn't answer in time")))
     }
 
     /// The same for a bare `host[:port]`, which is how a Roon Core is named.
@@ -287,6 +331,15 @@ impl Egress {
     /// through [`GuardedResolver`] and follows a redirect only to an address
     /// it may reach.
     pub fn client(self, timeout: Duration) -> reqwest::Client {
+        self.build(timeout, true)
+    }
+
+    /// The same, answering a redirect as it stands instead of following it.
+    pub fn client_without_redirects(self, timeout: Duration) -> reqwest::Client {
+        self.build(timeout, false)
+    }
+
+    fn build(self, timeout: Duration, follow: bool) -> reqwest::Client {
         let builder = reqwest::Client::builder().timeout(timeout).user_agent(format!(
             "{}/{}",
             env!("CARGO_PKG_NAME"),
@@ -313,6 +366,8 @@ impl Egress {
                 )
             }
         };
+        let builder =
+            if follow { builder } else { builder.redirect(reqwest::redirect::Policy::none()) };
         // Fail closed. The old fallback, `reqwest::Client::new()`, carried
         // neither the GuardedResolver nor the redirect policy nor a timeout,
         // so a member's source would have reached anything had the build ever
@@ -432,6 +487,33 @@ mod tests {
         // A hostname is the resolver's job, not this one's.
         assert!(Egress::Member.check_url("http://navidrome.example.com").is_ok());
         assert!(Egress::Member.check_url("https://8.8.8.8").is_ok());
+    }
+
+    #[test]
+    fn a_host_and_port_however_they_are_written() {
+        for (from, host, port) in [
+            ("box", "box", 6600),
+            ("box:6601", "box", 6601),
+            ("mpd://10.0.0.4:7000/", "10.0.0.4", 7000),
+            ("[fd00::1]:6601", "fd00::1", 6601),
+            ("fd00::1", "fd00::1", 6600),
+        ] {
+            assert_eq!(host_port(from, 6600), (host.to_string(), port), "{from}");
+        }
+    }
+
+    /// The socket half of the rule: nothing is dialled for a member that the
+    /// HTTP client would refuse.
+    #[tokio::test]
+    async fn a_member_socket_will_not_open_inward() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let t = Duration::from_secs(5);
+        assert!(Egress::Open.connect("localhost", port, t).await.is_ok());
+        let e = Egress::Member.connect("localhost", port, t).await.unwrap_err();
+        assert!(e.to_string().contains("can't point at this server"), "{e}");
+        assert!(Egress::Member.check_source("mpd", "/run/mpd/socket").await.is_err());
+        assert!(Egress::Open.check_source("mpd", "/run/mpd/socket").await.is_ok());
     }
 
     #[tokio::test]

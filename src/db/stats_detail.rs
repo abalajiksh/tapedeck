@@ -131,6 +131,7 @@ impl Database {
         user_id: i64,
         from: Option<i64>,
         to: Option<i64>,
+        src: &ChartSource,
     ) -> Result<WindowTotals, sqlx::Error> {
         let row: (i64, Option<i64>, i64, i64, i64) = sqlx::query_as(&crate::sql!(
             "SELECT COUNT(*),
@@ -140,11 +141,20 @@ impl Database {
                     COUNT(DISTINCT title || '|' || artist)
                FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE
-                AND (? IS NULL OR timestamp >= ?) AND (? IS NULL OR timestamp < ?)"
+                AND (? IS NULL OR timestamp >= ?)
+                AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium AND (? IS NULL OR timestamp < ?)"
         ))
         .bind(user_id)
         .bind(from)
         .bind(from)
+        .bind(&src.music_service)
+        .bind(&src.music_service)
+        .bind(&src.media_player)
+        .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .bind(to)
         .bind(to)
         .fetch_one(&self.pool)
@@ -164,6 +174,7 @@ impl Database {
         &self,
         user_id: i64,
         from: Option<i64>,
+        src: &ChartSource,
     ) -> Result<(Option<TrackLength>, Option<TrackLength>), sqlx::Error> {
         let mut out = Vec::new();
         for order in ["DESC", "ASC"] {
@@ -172,12 +183,21 @@ impl Database {
                         COALESCE(album_filed_under, artist), CAST(duration AS BIGINT)
                    FROM scrobbles
                   WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
+                AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                     AND duration >= ?
                   ORDER BY duration {order}, timestamp DESC LIMIT 1"
             )))
             .bind(user_id)
             .bind(from)
             .bind(from)
+            .bind(&src.music_service)
+            .bind(&src.music_service)
+            .bind(&src.media_player)
+            .bind(&src.media_player)
+            .bind(&src.medium)
+            .bind(&src.without_medium)
             .bind(SHORTEST_FLOOR_SECS)
             .fetch_optional(&self.pool)
             .await?;
@@ -197,6 +217,7 @@ impl Database {
         user_id: i64,
         before: i64,
         since: i64,
+        src: &ChartSource,
     ) -> Result<(Vec<ArtistTrend>, Vec<ArtistTrend>), sqlx::Error> {
         let rows: Vec<(String, i64, i64)> = sqlx::query_as(&crate::sql!(
             "SELECT MAX(sa.name),
@@ -204,6 +225,9 @@ impl Database {
                     CAST(SUM(CASE WHEN s.timestamp < ? THEN 1 ELSE 0 END) AS BIGINT)
                FROM scrobble_artists sa JOIN scrobbles s ON s.id = sa.scrobble_id
               WHERE s.user_id = ? AND s.skipped = FALSE AND s.timestamp >= ?
+                AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
+                AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium
               GROUP BY sa.artist_key
              HAVING COUNT(*) >= ?"
         ))
@@ -211,6 +235,12 @@ impl Database {
         .bind(since)
         .bind(user_id)
         .bind(before)
+        .bind(&src.music_service)
+        .bind(&src.music_service)
+        .bind(&src.media_player)
+        .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .bind(TREND_FLOOR)
         .fetch_all(&self.pool)
         .await?;
@@ -224,17 +254,27 @@ impl Database {
         user_id: i64,
         from: Option<i64>,
         limit: i64,
+        src: &ChartSource,
     ) -> Result<Vec<GenreDetail>, sqlx::Error> {
         let mentions: Vec<(String, i64)> = sqlx::query_as(&crate::sql!(
             "SELECT MAX(g.value) AS name, COUNT(*) AS c
                FROM scrobbles s, json_each(s.genres) g
               WHERE s.user_id = ? AND s.skipped = FALSE
-                AND (? IS NULL OR s.timestamp >= ?) AND s.genres IS NOT NULL
+                AND (? IS NULL OR s.timestamp >= ?)
+                AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
+                AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium AND s.genres IS NOT NULL
               GROUP BY LOWER(g.value) ORDER BY c DESC, LOWER(g.value)"
         ))
         .bind(user_id)
         .bind(from)
         .bind(from)
+        .bind(&src.music_service)
+        .bind(&src.music_service)
+        .bind(&src.media_player)
+        .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .fetch_all(&self.pool)
         .await?;
         let total: i64 = mentions.iter().map(|(_, c)| c).sum();
@@ -245,12 +285,21 @@ impl Database {
                FROM scrobbles s JOIN scrobble_artists sa ON sa.scrobble_id = s.id,
                     json_each(s.genres) g
               WHERE s.user_id = ? AND s.skipped = FALSE
-                AND (? IS NULL OR s.timestamp >= ?) AND s.genres IS NOT NULL
+                AND (? IS NULL OR s.timestamp >= ?)
+                AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
+                AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium AND s.genres IS NOT NULL
               GROUP BY LOWER(g.value)"
         ))
         .bind(user_id)
         .bind(from)
         .bind(from)
+        .bind(&src.music_service)
+        .bind(&src.music_service)
+        .bind(&src.media_player)
+        .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .fetch_all(&self.pool)
         .await?;
         let artists: std::collections::HashMap<String, i64> = artists.into_iter().collect();
@@ -272,19 +321,29 @@ impl Database {
         user_id: i64,
         genre: &str,
         from: Option<i64>,
+        src: &ChartSource,
     ) -> Result<Vec<NamedPlays>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
             "SELECT MAX(sa.name) AS name, COUNT(*) AS plays
                FROM scrobbles s JOIN scrobble_artists sa ON sa.scrobble_id = s.id,
                     json_each(s.genres) g
               WHERE s.user_id = ? AND s.skipped = FALSE
-                AND (? IS NULL OR s.timestamp >= ?) AND s.genres IS NOT NULL
+                AND (? IS NULL OR s.timestamp >= ?)
+                AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
+                AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium AND s.genres IS NOT NULL
                 AND LOWER(g.value) = LOWER(?)
               GROUP BY sa.artist_key ORDER BY plays DESC, sa.artist_key LIMIT 200"
         ))
         .bind(user_id)
         .bind(from)
         .bind(from)
+        .bind(&src.music_service)
+        .bind(&src.music_service)
+        .bind(&src.media_player)
+        .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .bind(genre.trim())
         .fetch_all(&self.pool)
         .await
@@ -297,6 +356,7 @@ impl Database {
         user_id: i64,
         artist: &str,
         from: Option<i64>,
+        src: &ChartSource,
     ) -> Result<Vec<PeriodTrack>, sqlx::Error> {
         let key = self.counted_artist_key(user_id, artist).await?;
         sqlx::query_as(&crate::sql!(
@@ -306,6 +366,9 @@ impl Database {
                     COUNT(*) AS plays, MAX(s.timestamp) AS last_played
                FROM scrobbles s JOIN scrobble_artists sa ON sa.scrobble_id = s.id
               WHERE s.user_id = ? AND s.skipped = FALSE AND (? IS NULL OR s.timestamp >= ?)
+                AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
+                AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium
                 AND sa.artist_key = ?
               GROUP BY LOWER(TRIM(s.title)), LOWER(TRIM(s.artist))
               ORDER BY plays DESC, MAX(s.timestamp) DESC LIMIT 200"
@@ -313,6 +376,12 @@ impl Database {
         .bind(user_id)
         .bind(from)
         .bind(from)
+        .bind(&src.music_service)
+        .bind(&src.music_service)
+        .bind(&src.media_player)
+        .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .bind(&key)
         .fetch_all(&self.pool)
         .await
@@ -326,6 +395,7 @@ impl Database {
         album: &str,
         album_artist: &str,
         from: Option<i64>,
+        src: &ChartSource,
     ) -> Result<Vec<PeriodTrack>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
             "SELECT MAX(title) AS title, MAX(artist) AS artist,
@@ -334,6 +404,9 @@ impl Database {
                     COUNT(*) AS plays, MAX(timestamp) AS last_played
                FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
+                AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                 AND LOWER(TRIM(album)) = LOWER(TRIM(?))
                 AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?))
               GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
@@ -342,6 +415,12 @@ impl Database {
         .bind(user_id)
         .bind(from)
         .bind(from)
+        .bind(&src.music_service)
+        .bind(&src.music_service)
+        .bind(&src.media_player)
+        .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .bind(album)
         .bind(album_artist)
         .fetch_all(&self.pool)

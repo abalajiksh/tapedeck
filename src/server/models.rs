@@ -767,6 +767,9 @@ pub struct DryRunListen {
     /// weakest link.
     // The score `AudioQuality::compute_score` derives from the submitted fields.
     pub quality_score: Option<f64>,
+    /// The format a listening profile or one of your rules would declare,
+    /// because the client sent none.
+    pub declared_format: Option<crate::formats::Format>,
     pub chain_id: Option<i64>,
     /// The option (variant) of that chain the listen would be saved with. Set
     /// only when `chain_source` is `device_output` or `output_binding` and that

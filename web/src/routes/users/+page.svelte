@@ -67,6 +67,16 @@
 		} catch (e) { alert(String(e).replace(/^API \d+: /, '')); }
 	}
 
+	async function toggleScripts(u: User) {
+		try {
+			await api.updateUser(u.id, { scripting_allowed: !u.scripting_allowed });
+			users = users.map((x) => (x.id === u.id ? { ...x, scripting_allowed: !u.scripting_allowed } : x));
+		} catch (e) {
+			alert(String(e).replace(/^API \d+: /, ''));
+			await load();
+		}
+	}
+
 	async function resetPassword() {
 		if (!resetFor || rpPass.length < 8) return;
 		resetting = true;
@@ -111,7 +121,7 @@
 {:else}
 	<div class="panel" style="border-radius:22px;overflow:hidden;padding:6px 20px 14px;">
 		<table class="table">
-			<thead><tr><th>User</th><th>Role</th><th>Created</th><th style="text-align:right;">Actions</th></tr></thead>
+			<thead><tr><th>User</th><th>Role</th><th title="May score their listening with a script of their own. Settings → Operations can allow it for everyone, or for nobody.">Custom scoring</th><th>Created</th><th style="text-align:right;">Actions</th></tr></thead>
 			<tbody>
 				{#each users as u (u.id)}
 					<tr style={u.disabled ? 'opacity:.55;' : ''}>
@@ -128,6 +138,7 @@
 								<option value="admin">admin</option>
 							</select>
 						</td>
+						<td><input type="checkbox" checked={u.scripting_allowed} on:change={() => toggleScripts(u)} aria-label={`Allow ${u.username} a scoring script`}></td>
 						<td style="color:var(--td-muted);">{formatDateTime(u.created_at)}</td>
 						<td style="text-align:right;white-space:nowrap;">
 							<button class="btn btn-secondary" style="padding:5px 12px;font-size:12.5px;" on:click={() => { resetFor = u; rpPass = ''; }}>Reset password</button>

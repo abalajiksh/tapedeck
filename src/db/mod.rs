@@ -134,6 +134,33 @@ pub struct ScrobbleRecord {
     /// imported, so an average over it has the same narrow population as the
     /// audio fields.
     pub quality_score: Option<f64>,
+    /// The format you said this was, through a rule or a listening profile:
+    /// only ever for a listen whose client sent none, and never counted as
+    /// measured.
+    // JSON text in the column.
+    #[serde(default, with = "crate::formats::as_json_text")]
+    #[schema(value_type = Option<crate::formats::Format>)]
+    #[sqlx(default)]
+    pub declared_format: Option<String>,
+    /// What said so: `rule:<id>` or `profile:<id>`.
+    #[serde(default)]
+    #[sqlx(default)]
+    pub declared_by: Option<String>,
+    /// What your own scoring script made of it, 0–100. Null when it left the
+    /// listen unscored, and when no script has been over it: `custom_version`
+    /// tells the two apart. `quality_score` stays the standard score.
+    #[sqlx(default)]
+    pub custom_score: Option<f64>,
+    /// The script's short label for it.
+    #[sqlx(default)]
+    pub custom_badge: Option<String>,
+    /// Why, in the script's words.
+    #[sqlx(default)]
+    pub custom_reason: Option<String>,
+    /// Which run of the script scored it. Ends in `!` where the script failed
+    /// and this is the standard score instead. Null: not scored by a script.
+    #[sqlx(default)]
+    pub custom_version: Option<String>,
     pub device_id: Option<i64>,
     /// The resolved signal chain.
     pub chain_id: Option<i64>,
@@ -146,6 +173,13 @@ pub struct ScrobbleRecord {
     /// From the resolved chain.
     pub listening_context: Option<String>,
     pub submission_client: Option<String>,
+    /// What it was heard on: `digital`, `video`, `cd`, `sacd`, `vinyl`,
+    /// `cassette`, or `live` for a concert.
+    pub medium: String,
+    /// The concert it was heard at.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[sqlx(skip)]
+    pub concert: Option<concerts::ListenConcert>,
     #[sqlx(try_from = "crate::db::dialect::Int32")]
     pub track_number: Option<i32>,
     /// Empty string is a tombstone, same idea as `caa_id: -1`.
@@ -934,8 +968,8 @@ pub struct SourceHealth {
     pub plugin: bool,
 }
 
-/// A configured source, credentials decrypted. `kind` is `plex` | `navidrome` |
-/// `jellyfin`; `credentials` is a per-kind JSON blob (Plex: `{"token":…}`).
+/// A configured source, credentials decrypted. `credentials` is a per-kind
+/// JSON blob (Plex: `{"token":…}`), empty where a kind needs none.
 #[derive(Debug, Clone)]
 pub struct UserSource {
     pub id: i64,
@@ -996,6 +1030,15 @@ impl UserSource {
         }
     }
 
+    /// A list option as it was written: a player's id is somebody else's
+    /// spelling, and MPD tells `Attic` from `attic`.
+    pub fn option_names(&self, key: &str) -> Vec<String> {
+        serde_json::from_str::<serde_json::Value>(&self.options)
+            .ok()
+            .and_then(|v| serde_json::from_value(v.get(key)?.clone()).ok())
+            .unwrap_or_default()
+    }
+
     /// Pull a field out of the credential blob.
     pub fn credential(&self, key: &str) -> Option<String> {
         serde_json::from_str::<serde_json::Value>(&self.credentials)
@@ -1006,7 +1049,12 @@ impl UserSource {
     }
 
     pub fn is_usable(&self) -> bool {
-        self.enabled && !self.url.trim().is_empty() && !self.credentials.trim().is_empty()
+        // Roon hands out its own credential, and only once it has been
+        // reached: demanding one first meant a new Roon source never started.
+        let needs_one = !matches!(self.kind.as_str(), "roon" | "mpd" | "lyrion" | "upnp");
+        self.enabled
+            && !self.url.trim().is_empty()
+            && !(needs_one && self.credentials.trim().is_empty())
     }
 }
 
@@ -2830,6 +2878,9 @@ pub struct UserRecord {
     pub created_at: i64,
     /// Blocked from signing in; nothing is deleted.
     pub disabled: bool,
+    /// May use a scoring script of their own, where the instance leaves that
+    /// to an admin (`scoring.scripts "chosen"`).
+    pub scripting_allowed: bool,
 }
 
 /// A user's own account, as they see it on the profile screen.
@@ -3013,6 +3064,14 @@ pub struct SessionRow {
     /// Seconds.
     pub total_duration: i64,
     pub avg_quality_score: Option<f64>,
+    /// What your own scoring script made of the sitting, 0–100, when it
+    /// scores sittings. Null otherwise: `avg_quality_score` stands.
+    #[sqlx(default)]
+    pub custom_score: Option<f64>,
+    #[sqlx(default)]
+    pub custom_badge: Option<String>,
+    #[sqlx(default)]
+    pub custom_reason: Option<String>,
     pub listening_context: Option<String>,
     pub chain_id: Option<i64>,
     pub chain_name: Option<String>,
@@ -3993,20 +4052,22 @@ pub struct EquipmentRow {
 
 mod auth;
 mod chains;
+pub mod concerts;
 mod connections;
 mod crate_shelf;
 mod credits;
 mod facets;
+pub mod feeds;
 pub use credits::{credit_extends, same_spelling, tracks_matched};
 pub use facets::{
     ClassicalStatRow, DatedArtist, FacetListen, FacetOverride, InsightFilter, InsightRow,
     PerformerStatRow, RoleCoverage, TimelineRow,
 };
 pub(crate) mod aliases;
-pub(crate) mod chain_rules;
 pub(crate) mod deck;
 pub mod dialect;
 pub(crate) mod feedback;
+pub(crate) mod listen_rules;
 pub use feedback::NotForMe;
 pub mod gear;
 #[cfg(test)]
@@ -4016,6 +4077,8 @@ mod library;
 mod listens;
 pub(crate) mod mbid_edits;
 pub(crate) mod reviews;
+pub mod scripts;
+pub(crate) mod unnamed;
 pub use listens::{BackupError, HistoryFilter};
 pub use notes::ChartSource;
 mod migrate;
@@ -4062,6 +4125,7 @@ mod sanitise;
 pub use rooms::{Room, RoomRefusal, ROOM_NAME_MAX};
 pub mod ab;
 mod artist_map;
+pub mod radar;
 mod schema;
 pub use artist_map::{MapNodeRow, SimilarRow};
 mod scoring;
@@ -4071,6 +4135,7 @@ mod stats;
 pub mod stats_detail;
 pub use physical::{ArtworkLookup, ArtworkQueued, DashboardStats, PressingDetails};
 pub use stats::{GraphRow, RangedStats};
+pub(crate) mod transfer;
 mod users;
 
 // These build a temp SQLite file and drive it through the real `Database`.

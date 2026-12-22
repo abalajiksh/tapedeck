@@ -1,0 +1,22 @@
+// Swedish public radio. `playlist.song` is there only while one is on.
+pack "se" country="SE" {
+    now "sr" url="https://api.sr.se/api/v2/playlists/rightnow?channelid={id}&format=json" every=20 {
+        title "playlist.song.title"
+        artist "playlist.song.artist"
+        album "playlist.song.albumname"
+        start "playlist.song.starttimeutc"
+        end "playlist.song.stoptimeutc"
+    }
+    station "p2" name="Sveriges Radio P2" {
+        stream "https://live1.sr.se/p2-mp3-96"
+        match "live1.sr.se/p2-" "edge1.sr.se/p2-"
+        genre "Classical"
+        now "sr" id="2562"
+    }
+    station "p3" name="Sveriges Radio P3" {
+        stream "https://live1.sr.se/p3-mp3-96"
+        match "live1.sr.se/p3-" "edge1.sr.se/p3-"
+        genre "Pop"
+        now "sr" id="164"
+    }
+}

@@ -117,6 +117,9 @@ async fn scrobble_art(
     let Ok(Some(source)) = state.db.get_source(user.user_id, source_ref).await else {
         return not_found("That source is no longer connected");
     };
+    if source.kind == "roon" || crate::sources::is_player(&source.kind) {
+        return not_found("This source has no artwork to fetch");
+    }
     let egress = source.egress();
     if let Err(e) = egress.check_url(&source.url) {
         return not_found(&format!("Could not fetch artwork: {e}"));
@@ -210,10 +213,14 @@ pub(super) async fn artist_image_from_library(
                     _ => None,
                 }
             }
-            "jellyfin" => {
+            kind @ ("jellyfin" | "emby") => {
                 let key = source.credential("api_key")?;
-                let jf =
-                    MediaBrowserSource::jellyfin(source.url.clone(), key, String::new(), egress);
+                let make = if kind == "emby" {
+                    MediaBrowserSource::emby
+                } else {
+                    MediaBrowserSource::jellyfin
+                };
+                let jf = make(source.url.clone(), key, String::new(), egress);
                 match jf.find_artist(name).await {
                     Ok(Some(id)) => jf.fetch_cover_art(&id).await.ok(),
                     _ => None,

@@ -1,0 +1,1240 @@
+# Every table of an instance, each after the ones it refers to, for
+# migrate-db and archive (src/db/transfer.rs). Generated:
+#   TAPEDECK_BLESS_TABLES=1 cargo test tables_txt
+
+main app_settings
+  key text
+  updated_at int
+  value text
+
+main artist_dates
+  begin text
+  country text
+  end_date text
+  ended int
+  gender text
+  kind text
+  mbid text
+  name text
+  updated_at int
+
+main artist_map_nodes
+  artist_key text
+  genres text
+  name text
+  plays int
+  user_id int
+  x real
+  y real
+
+main artist_map_state
+  artists int
+  computed_at int
+  fingerprint text
+  placed int
+  user_id int
+
+main artist_names
+  asked int
+  english text
+  mbid text
+  name text
+  sort_name text
+  spellings text
+  updated_at int
+
+main artist_similar
+  artist_key text
+  in_history bool
+  other_key text
+  other_name text
+  score real
+  shared text
+  source text
+  user_id int
+  x real
+  y real
+
+main artists
+  genres text
+  id int
+  image_retry_after int
+  image_url text
+  landscape_url text
+  mbid text
+  name text
+  name_key text
+  updated_at int
+
+main artwork_lookups
+  artist_key text
+  caa_id int
+  caa_release_mbid text
+  deezer_after int
+  musicbrainz_after int
+  release_key text
+  updated_at int
+  url text
+
+main entities
+  artist_name text
+  created_at int
+  entity_key text
+  id int
+  image_url text
+  kind text
+  match_key text
+  mbid text
+  name text
+
+main bio_cache
+  attribution text
+  bio text
+  entity_id int
+  fetched_at int
+  provider text
+  url text
+
+main entity_aliases
+  alias_kind text
+  entity_id int
+  id int
+  value text
+
+main match_reviews
+  album text
+  album_key text
+  artist text
+  artist_key text
+  candidates text
+  created_at int
+  id int
+  kind text
+  title text
+  title_key text
+
+main oauth_clients
+  client_id text
+  client_name text
+  created_at int
+  grant_types text
+  redirect_uris text
+  registered_by_url int
+  secret_hash text
+
+main plex_settings
+  devices_allow text
+  devices_block text
+  enabled int
+  id int
+  libraries_allow text
+  libraries_block text
+  token text
+  updated_at int
+  url text
+  users_allow text
+  users_block text
+
+main radar_artists
+  checked_at int
+  events text
+  mbid text
+  name text
+  releases text
+  tried_at int
+
+main recording_facts
+  composed_year int
+  composer_mbid text
+  composer_name text
+  evidence text
+  facets int
+  fact_key text
+  form text
+  leaf_key text
+  movement text
+  part_count int
+  piece_key text
+  piece_title text
+  updated_at int
+  version int
+
+main recording_performers
+  artist_key text
+  country text
+  fact_key text
+  inferred int
+  instrument text
+  mbid text
+  name text
+  role text
+
+main remote_actors
+  fetched_at int
+  handle text
+  icon_url text
+  id int
+  inbox text
+  name text
+  public_key text
+  shared_inbox text
+  uri text
+
+main scoring_versions
+  updated_at int
+  user_id int
+  version int
+
+main session_edges
+  created_at int
+  kind text
+  scrobble_id int
+  user_id int
+
+main session_grouping
+  updated_at int
+  user_id int
+  version int
+
+main users
+  avatar_url text
+  bio text
+  created_at int
+  credit_primary text
+  disabled int
+  display_name text
+  federation_enabled int
+  feed_include_private int
+  feed_streams text
+  feed_token_created_at int
+  feed_token_hash text
+  forward_spool_listens int
+  id int
+  password_hash text
+  public_now_playing int
+  public_np_fields text
+  role text
+  scripting_allowed int
+  settings text
+  share_all_with_patched int
+  spool_chain_id int
+  username text
+
+main activities
+  id int
+  kind text
+  object_ref text
+  object_type text
+  payload text
+  published int
+  user_id int
+  uuid text
+  visibility text
+
+main activity_deliveries
+  activity_id int
+  actor_id int
+  attempts int
+  delivered_at int
+  last_error text
+  state text
+
+main actors
+  created_at int
+  frozen_at int
+  private_key text
+  public_key text
+  uri text
+  user_id int
+
+main artist_aliases
+  alias_key text
+  alias_name text
+  canonical_key text
+  canonical_name text
+  created_at int
+  mbid text
+  source text
+  status text
+  user_id int
+
+main artist_pictures
+  artist_id int
+  image_key text
+  kind text
+  provider text
+  source text
+  source_ref int
+  updated_at int
+  url text
+  user_id int
+
+main chain_inbox_dismissed
+  id int
+  key text
+  until int
+  user_id int
+
+main concerts
+  city text
+  country text
+  created_at int
+  date text
+  doors text
+  id int
+  kind text
+  mbid_event text
+  notes text
+  plan text
+  setlistfm_url text
+  starts_at int
+  ticket text
+  ticket_file text
+  title text
+  tz text
+  updated_at int
+  user_id int
+  uuid text
+  venue text
+
+main concert_acts
+  concert_id int
+  name text
+  position int
+  role text
+  starts text
+
+main custom_scores
+  badge text
+  item_updated int
+  key text
+  kind text
+  reason text
+  score real
+  user_id int
+  version text
+
+main equipment
+  aliases text
+  brand text
+  due_back int
+  first_used int
+  id int
+  last_used int
+  left_at int
+  model text
+  name text
+  notes text
+  purchased_at int
+  status text
+  total_hours real
+  type text
+  user_id int
+  uuid text
+
+main facet_overrides
+  created_at int
+  facet int
+  id int
+  target_key text
+  target_kind text
+  user_id int
+  value int
+
+main format_presets
+  bit_depth int
+  bitrate int
+  codec text
+  created_at int
+  id int
+  name text
+  sample_rate int
+  user_id int
+
+main import_jobs
+  created_at int
+  fetched int
+  id int
+  imported int
+  source text
+  state text
+  status text
+  user_id int
+
+main import_unnamed
+  album text
+  album_key text
+  asked_at int
+  candidates text
+  created_at int
+  dismissed bool
+  duration_secs int
+  id int
+  plays text
+  source text
+  title text
+  title_key text
+  user_id int
+
+main inbox_activities
+  activity_uri text
+  actor_id int
+  id int
+  kind text
+  object_ref text
+  payload text
+  received_at int
+  state text
+  user_id int
+
+main listening_profiles
+  created_at int
+  id int
+  name text
+  preset text
+  user_id int
+
+main listening_profile_spans
+  ended_at int
+  id int
+  profile_id int
+  started_at int
+  user_id int
+
+main loves
+  created_at int
+  entity_id int
+  id int
+  source text
+  user_id int
+
+main match_review_dismissals
+  created_at int
+  review_id int
+  user_id int
+
+main mcp_connections
+  client_id text
+  created_at int
+  expires_at int
+  id int
+  last_used_at int
+  name text
+  refresh_hash text
+  revoked_at int
+  scopes text
+  token_hash text
+  user_id int
+
+main mcp_audit
+  args text
+  at int
+  connection_id int
+  id int
+  method text
+  ms int
+  ok int
+  rows_returned int
+  tool text
+  user_id int
+
+main oauth_codes
+  client_id text
+  code_challenge text
+  code_challenge_method text
+  code_hash text
+  created_at int
+  expires_at int
+  redirect_uri text
+  resource text
+  scopes text
+  user_id int
+
+main patches
+  created_at int
+  follower_actor_id int
+  follower_user_id int
+  id int
+  state text
+  target_actor_id int
+  target_user_id int
+  updated_at int
+  uuid text
+
+main playlist_matches
+  artist_key text
+  origin text
+  remote_id text
+  remote_label text
+  resolved_at int
+  source_id int
+  title_key text
+  user_id int
+
+main playlists
+  connection_id int
+  created_at int
+  description text
+  id int
+  idempotency_key text
+  name text
+  origin text
+  pushed_at int
+  pushed_to text
+  updated_at int
+  user_id int
+
+main playlist_tracks
+  album text
+  artist text
+  id int
+  note text
+  playlist_id int
+  position int
+  title text
+
+main pushed_playlists
+  name_key text
+  pushed_at int
+  remote_id text
+  source_id int
+  user_id int
+
+main radar_items
+  acted_at int
+  mbid text
+  state text
+  until text
+  user_id int
+
+main radar_prefs
+  prefs text
+  tracked_at int
+  user_id int
+
+main radar_tracked
+  artist_mbid text
+  name text
+  user_id int
+  why text
+
+main radio_presets
+  band text
+  city text
+  created_at int
+  dial text
+  homepage text
+  id int
+  logo text
+  name text
+  position int
+  receiver_url text
+  rules text
+  short_name text
+  station_id text
+  stream_url text
+  user_id int
+
+main radio_sessions
+  band text
+  broadcast text
+  chain_id int
+  city text
+  dial text
+  end_reason text
+  ended_at int
+  id int
+  started_at int
+  station_id text
+  station_name text
+  user_id int
+
+main radio_air_log
+  artist text
+  band text
+  ended_at int
+  id int
+  kind text
+  mbid_recording text
+  raw text
+  session_id int
+  source text
+  source_id text
+  started_at int
+  station_id text
+  station_name text
+  status text
+  title text
+  user_id int
+
+main recommendations
+  acted_at int
+  artist text
+  because text
+  connection_id int
+  created_at int
+  from_user_id int
+  id int
+  kind text
+  mbid text
+  name text
+  origin text
+  reason text
+  status text
+  user_id int
+
+main recording_feedback
+  checked_at int
+  created_at int
+  entity_id int
+  id int
+  recording_mbid text
+  recording_msid text
+  score int
+  source text
+  user_id int
+
+main rooms
+  created_at int
+  icon text
+  id int
+  kind text
+  name text
+  sort int
+  user_id int
+  uuid text
+
+main session_cluster_runs
+  ran_at int
+  sessions int
+  silhouette real
+  user_id int
+
+main session_clusters
+  centroid text
+  cluster_id int
+  first_seen int
+  label text
+  size int
+  user_id int
+
+main shared_sessions
+  created_at int
+  from_user_id int
+  id int
+  note text
+  seen_at int
+  session_uuid text
+  to_actor_id int
+  to_user_id int
+  uuid text
+
+main signal_chains
+  components text
+  created_at int
+  description text
+  icon text
+  id int
+  is_active bool
+  kind text
+  listening_context text
+  name text
+  shared bool
+  total_hours real
+  user_id int
+  uuid text
+
+main chain_rooms
+  chain_id int
+  id int
+  room_id int
+  user_id int
+
+main chain_rules
+  chain_id int
+  created_at int
+  field text
+  id int
+  user_id int
+  value text
+
+main chain_variants
+  auto bool
+  chain_id int
+  created_at int
+  id int
+  name text
+  overrides text
+  user_id int
+  uuid text
+
+main chain_bindings
+  chain_id int
+  chain_variant_id int
+  hits int
+  id int
+  identifier text
+  interface text
+  last_seen int
+  user_id int
+
+main chain_fittings
+  chain_id int
+  created_at int
+  id int
+  since int
+  user_id int
+  variant_id int
+
+main deck_retags
+  artist text
+  chain_id int
+  chain_variant_id int
+  expires_at int
+  since int
+  title text
+  user_id int
+
+main device_bindings
+  chain_id int
+  chain_variant_id int
+  equipment_id int
+  hits int
+  id int
+  identifier text
+  interface text
+  last_seen int
+  user_id int
+
+main devices
+  default_chain_id int
+  device_type text
+  equipment_id int
+  first_seen int
+  id int
+  last_seen int
+  machine_id text
+  name text
+  platform text
+  product text
+  total_listens int
+  user_id int
+
+main listen_rules
+  chain_id int
+  created_at int
+  id int
+  media_player text
+  music_service text
+  preset text
+  user_id int
+
+main pairing_requests
+  approved_at int
+  client_name text
+  created_at int
+  default_chain_id int
+  device_code_hash text
+  expires_at int
+  id int
+  scopes text
+  token text
+  user_code text
+  user_id int
+
+main physical_releases
+  acquired_as text
+  acquired_from text
+  added_at int
+  artist text
+  artwork_url text
+  barcode text
+  catalog_number text
+  chain_id int
+  chain_variant_id int
+  country text
+  discogs_id text
+  edition text
+  equipment_id int
+  id int
+  kind text
+  label text
+  location text
+  mbid_release text
+  notes text
+  parked_secs int
+  parked_side text
+  purchased_at int
+  tape_minutes int
+  title text
+  tracks text
+  user_id int
+  uuid text
+  year int
+
+main physical_images
+  added_at int
+  bytes int
+  caption text
+  file_path text
+  id int
+  kind text
+  mime text
+  position int
+  provider text
+  release_id int
+  remote_id text
+  thumb_url text
+  url text
+  user_id int
+  uuid text
+
+main physical_plays
+  chain_id int
+  chain_variant_id int
+  duration_secs int
+  equipment_id int
+  id int
+  played_at int
+  recorded_at int
+  release_id int
+  side text
+  track_count int
+  user_id int
+  uuid text
+
+main physical_spins
+  chain_id int
+  equipment_id int
+  outcomes text
+  paused_at int
+  paused_total int
+  release_id int
+  side text
+  start_secs int
+  started_at int
+  updated_at int
+  user_id int
+
+main spools
+  ended_at int
+  guests text
+  host_user_id int
+  id int
+  notes text
+  session_uuid text
+  started_at int
+  title text
+  uuid text
+
+main spool_captures
+  album text
+  artist text
+  company text
+  duration int
+  from_user_id int
+  id int
+  original_played_at int
+  played_at int
+  settled_at int
+  spool_id int
+  state text
+  title text
+  user_id int
+
+main spool_members
+  joined_at int
+  present_from int
+  present_until int
+  spool_id int
+  state text
+  user_id int
+
+main tokens
+  created_at int
+  default_chain_id int
+  equipment_id int
+  expires_at int
+  id int
+  imports_are_live bool
+  last_used_at int
+  name text
+  scopes text
+  source_ref int
+  token_hash text
+  user_id int
+
+main sessions
+  avg_quality_score real
+  chain_id int
+  clients text
+  device_id int
+  ended_at int
+  id int
+  listening_context text
+  notes text
+  skip_count int
+  started_at int
+  title text
+  token_id int
+  total_duration int
+  track_count int
+  updated_at int
+  user_id int
+  uuid text
+
+main scrobbles
+  additional_info text
+  album text
+  album_artist text
+  album_filed_under text
+  artist text
+  artist_credit text
+  artist_display text
+  artwork_url text
+  bit_depth int
+  bitrate int
+  caa_id int
+  caa_release_mbid text
+  chain_id int
+  chain_source text
+  chain_variant_id int
+  channels int
+  codec text
+  company text
+  container text
+  credit_source text
+  custom_badge text
+  custom_reason text
+  custom_score real
+  custom_version text
+  declared_by text
+  declared_format text
+  delivered_sinks text
+  delivery_bit_depth int
+  delivery_bitrate int
+  delivery_codec text
+  delivery_sample_rate int
+  device_id int
+  dsd_multiplier int
+  dsd_rate int
+  dsd_to_pcm_converted bool
+  duration int
+  facets int
+  facets_version int
+  fact_key text
+  format_type text
+  genres text
+  id int
+  is_lossless bool
+  is_shuffle bool
+  is_transcoded bool
+  isrc text
+  joint_session_id text
+  language text
+  language_source text
+  listened_ms int
+  listening_context text
+  mbid_album_artist text
+  mbid_artist text
+  mbid_recording text
+  mbid_release text
+  mbid_release_group text
+  mbid_release_track text
+  mbid_work text
+  media_player text
+  media_player_version text
+  medium text
+  music_service text
+  music_service_name text
+  origin_url text
+  output_identifier text
+  previous_artist_credit text
+  quality_score real
+  queue_source text
+  refused_sinks text
+  release_year int
+  sample_rate int
+  session_id int
+  skipped bool
+  source_id text
+  source_name text
+  source_quality text
+  source_ref int
+  spotify_track_id text
+  status text
+  submission_client text
+  submission_client_version text
+  timestamp int
+  timestamp_original int
+  title text
+  token_id int
+  track_number int
+  transcode_reason text
+  user_id int
+
+main concert_songs
+  act int
+  concert_id int
+  cover_of text
+  encore int
+  id int
+  position int
+  scrobble_id int
+  tape int
+  title text
+
+main mbid_edits
+  after text
+  batch text
+  before text
+  created_at int
+  id int
+  label text
+  scrobble_id int
+  undone_at int
+  user_id int
+
+main notes
+  body_md text
+  created_at int
+  entity_id int
+  id int
+  line_key text
+  line_label text
+  period_key text
+  scrobble_id int
+  updated_at int
+  user_id int
+  uuid text
+  visibility text
+
+main note_revisions
+  body_md text
+  created_at int
+  id int
+  note_id int
+  uuid text
+
+main scrobble_artists
+  artist_key text
+  mbid text
+  name text
+  position int
+  scrobble_id int
+
+main session_dirty
+  hour int
+  seq int
+  user_id int
+
+main session_hygiene
+  kind text
+  resolved_at int
+  session_id int
+  subject text
+
+main session_stats
+  album_mode text
+  anchor_count int
+  cluster_id int
+  computed_at int
+  continuity real
+  deep_cut_index real
+  eff_artist real
+  feature_vec text
+  first_listen_share real
+  headlines text
+  hour_typicality real
+  mode text
+  n int
+  play_time_s int
+  session_id int
+  session_updated_at int
+  skip_rate real
+  started_at int
+  stats text
+  stats_version int
+  typicality_a real
+  user_id int
+  wall_time_s int
+
+main user_connections
+  connected_at int
+  connected_username text
+  credentials text
+  service text
+  user_id int
+
+main user_scripts
+  api_version int
+  done text
+  drifting int
+  failures int
+  kind text
+  last_error text
+  run int
+  run_on text
+  scores text
+  seen int
+  source text
+  status text
+  updated_at int
+  user_id int
+  version text
+
+main user_sources
+  credentials text
+  enabled int
+  id int
+  kind text
+  label text
+  last_error text
+  last_polled_at int
+  options text
+  poll_interval_secs int
+  remote_account text
+  updated_at int
+  url text
+  user_id int
+
+main library_ratings
+  album text
+  artist text
+  entity_key text
+  fetched_at int
+  id int
+  kind text
+  match_key text
+  mbid text
+  name text
+  rated_at int
+  rating real
+  remote_id text
+  scale_max real
+  source_id int
+  source_kind text
+  starred int
+  user_id int
+
+main web_sessions
+  created_at int
+  expires_at int
+  id int
+  last_active_at int
+  session_hash text
+  user_id int
+
+cache lyrics_cache
+  chosen int
+  edited int
+  fetched_at int
+  found int
+  instrumental int
+  language text
+  library_user_id int
+  lrclib_id int
+  native_lrclib_id int
+  native_plain text
+  native_synced text
+  plain text
+  source text
+  synced text
+  track_key text
+
+cache lyrics_personal
+  fetched_at int
+  kind text
+  language text
+  plain text
+  source text
+  synced text
+  track_key text
+  user_id int
+
+cache lyrics_romanized
+  created_at int
+  lines text
+  options text
+  source_hash text
+  track_key text
+  version int
+
+cache mb_artist_cache
+  artist_mbid text
+  fetched_at int
+  info text
+
+cache mb_credit_cache
+  credits text
+  fetched_at int
+  recording_mbid text
+
+cache mb_facts_cache
+  body text
+  fetched_at int
+  kind text
+  mbid text
+
+cache mb_isrc_cache
+  fetched_at int
+  isrcs text
+  recording_mbid text
+
+cache mb_language_cache
+  fetched_at int
+  language text
+  recording_mbid text
+
+cache mb_release_cache
+  fetched_at int
+  info text
+  release_mbid text
+
+cache musicbrainz_cache
+  album_mbid text
+  album_name text
+  artist_mbid text
+  artist_name text
+  caa_id int
+  caa_release_mbid text
+  fetched_at int
+  genres text
+  id int
+  release_date text
+  track_mbid text
+  track_title text
+
+genres genre_artists
+  color text
+  font_size real
+  genre_slug text
+  name text
+  norm_name text
+  spotify_id text
+  x real
+  y real
+
+genres genre_edges
+  genre_slug text
+  position int
+  related_slug text
+  relation text
+
+genres genres
+  color text
+  example_title text
+  font_size real
+  loose_key text
+  name text
+  name_key text
+  preview_track_id text
+  scraped_at int
+  slug text
+  x real
+  y real
+
+genres scraped_pages
+  artists int
+  scraped_at int
+  slug text

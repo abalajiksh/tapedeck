@@ -17,6 +17,7 @@ const HISTORY_WHERE: &str = "WHERE user_id = ? AND skipped = FALSE
                AND (? IS NULL OR (company IS NOT NULL) = ?)
                AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                AND (? IS NULL OR submission_client = ?)
                AND (? IS NULL OR LOWER(title || ' ' || COALESCE(album, '') || ' ' || artist || ' '
                         || COALESCE(artist_credit, '') || ' ' || COALESCE(artist_display, ''))
@@ -39,6 +40,9 @@ pub struct HistoryFilter {
     /// else its domain (`music_service`).
     pub music_service: Option<String>,
     pub media_player: Option<String>,
+    /// What it was heard on, exactly: `live` is a concert.
+    pub medium: Option<String>,
+    pub without_medium: Option<String>,
     pub submission_client: Option<String>,
     /// Anywhere in the title, release or anyone credited.
     pub q: Option<String>,
@@ -53,6 +57,7 @@ macro_rules! bind_history {
             v.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
         };
         let (artist, album, track) = (blank(&f.artist), blank(&f.album), blank(&f.track));
+        let (medium, without) = (blank(&f.medium), blank(&f.without_medium));
         let (svc, player, client, q) = (
             blank(&f.music_service),
             blank(&f.media_player),
@@ -76,6 +81,8 @@ macro_rules! bind_history {
             .bind(svc)
             .bind(player.clone())
             .bind(player)
+            .bind(medium)
+            .bind(without)
             .bind(client.clone())
             .bind(client)
             .bind(q.clone())
@@ -289,6 +296,21 @@ impl Database {
         // in the first place.
         self.link_scrobble_artists(user_id, &play.source_id, &play.source_name, play).await?;
 
+        // The listening profile that was on, for a listen nothing reported a
+        // format for (#155). Here so a polled source without one (Roon) gets
+        // it too; ingest adds the rules, which need what the client named.
+        // A concert has no format to declare.
+        if quality.is_none_or(|q| q.is_blank())
+            && !disposition.imported
+            && !disposition.skipped
+            && medium != crate::scoring::Medium::Live
+        {
+            let at = play.timestamp as i64;
+            if let Some(d) = self.format_to_declare(user_id, at, None).await? {
+                self.declare_format(user_id, &play.source_id, &play.source_name, &d).await?;
+            }
+        }
+
         // Offer it to anyone else in the sitting, if there is one.
         //
         // **Live and unskipped only**, and the guard is here rather than inside
@@ -303,6 +325,12 @@ impl Database {
         // handful an hour — and would not be per imported one.
         if !disposition.imported && !disposition.skipped {
             self.capture_into_spool(user_id, play).await?;
+        }
+
+        // Its owner's own script, if they have one (#181). An import waits for
+        // the worker's next look rather than waking it for every row.
+        if !disposition.imported {
+            crate::luau::worker::wake();
         }
 
         Ok(true)
@@ -768,6 +796,36 @@ impl Database {
         }
     }
 
+    /// Tell a stored listen where it was heard, from a copy of the same play
+    /// that a player reported: its device, and its chain. Blanks only, and a
+    /// chain is never put beside another chain's setup.
+    pub async fn fill_where_blanks(
+        &self,
+        user_id: i64,
+        play: &Play,
+        device_id: Option<i64>,
+        chain_id: Option<i64>,
+        variant_id: Option<i64>,
+    ) -> Result<bool, sqlx::Error> {
+        let Some(id) = self.fuzzy_existing_id(user_id, play, false).await? else {
+            return Ok(false);
+        };
+        let done = sqlx::query(&crate::sql!(
+            "UPDATE scrobbles SET device_id = COALESCE(device_id, ?),
+                    chain_variant_id = CASE WHEN chain_id IS NULL THEN ? ELSE chain_variant_id END,
+                    chain_id = COALESCE(chain_id, ?)
+              WHERE id = ? AND user_id = ? AND (device_id IS NULL OR chain_id IS NULL)"
+        ))
+        .bind(device_id)
+        .bind(variant_id)
+        .bind(chain_id)
+        .bind(id)
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
     /// Give a stored listen the format a second copy of the same play carried,
     /// when the stored one has none at all.
     ///
@@ -792,7 +850,7 @@ impl Database {
                 dsd_rate = ?, dsd_multiplier = ?, dsd_to_pcm_converted = ?,
                 delivery_codec = ?, delivery_bitrate = ?, delivery_sample_rate = ?,
                 delivery_bit_depth = ?, is_transcoded = ?, transcode_reason = ?,
-                quality_score = ?
+                quality_score = ?, custom_version = NULL, declared_format = NULL, declared_by = NULL
              WHERE id = ? AND user_id = ?
                AND format_type IS NULL AND codec IS NULL AND bitrate IS NULL
                AND sample_rate IS NULL AND bit_depth IS NULL AND channels IS NULL

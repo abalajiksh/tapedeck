@@ -1427,13 +1427,15 @@ pub async fn report_graphs(
     else {
         return err(400, format!("{} is not a {} key", q.key, q.unit));
     };
-    let rows = match state.db.graph_rows(user.user_id, state.analytics_row_cap).await {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::error!("Report graph rows failed: {}", e);
-            return err(500, "Could not read your listening");
-        }
-    };
+    let rows =
+        match state.db.graph_rows(user.user_id, state.analytics_row_cap, &Default::default()).await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!("Report graph rows failed: {}", e);
+                return err(500, "Could not read your listening");
+            }
+        };
     let capped = rows.len() as i64 >= state.analytics_row_cap;
     let now = chrono::Utc::now().timestamp();
     let ReportGraphsQuery { unit, key } = q;

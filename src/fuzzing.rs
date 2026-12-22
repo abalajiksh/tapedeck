@@ -97,6 +97,67 @@ pub fn spotify_export(data: &[u8]) {
     }
 }
 
+/// A service's own export (Apple Music, Google Takeout): the files of the
+/// archive, cut at NUL bytes, whichever of the two they turn out to be.
+pub fn service_export(data: &[u8]) {
+    let files: Vec<crate::exports::File> = data
+        .split(|&b| b == 0)
+        .map(|f| crate::exports::File {
+            name: "file".into(),
+            text: String::from_utf8_lossy(f).into_owned(),
+        })
+        .collect();
+    let zones = [None, Some(chrono_tz::Europe::Berlin)];
+    for zone in zones {
+        let Some(found) = crate::exports::read(&files, zone) else { return };
+        for p in &found.plays {
+            // Every play belongs to a group somebody can tick, and makes a
+            // listen.
+            assert!(found.groups.iter().any(|g| g.id == p.group), "{} has no group", p.group);
+            let _ = p.listen(p.artist.as_deref().unwrap_or("Somebody"));
+        }
+    }
+}
+
+/// What a watched player answers: XML from a UPnP renderer, MPD's lines, and
+/// the JSON of Lyrion and Music Assistant. Any device on the network can be
+/// the one answering, so each reader has to survive anything.
+pub fn player_answers(data: &[u8]) {
+    let text = String::from_utf8_lossy(data);
+    crate::sources::upnp::fuzz(&text);
+    crate::sources::mpd::fuzz(&text);
+    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(data) {
+        crate::sources::lyrion::fuzz(&v);
+        crate::sources::music_assistant::fuzz(&v);
+    }
+}
+
+/// What a radio station or receiver sends: a track list in any pack's shape, an
+/// HLS playlist and the names inside a segment, a DAB multiplex, a pack.
+pub fn radio_answers(data: &[u8]) {
+    use crate::radio::{hls, packs, receiver, station};
+    let text = String::from_utf8_lossy(data);
+    let packs = packs::all();
+    let judge = station::Judge::default();
+    for feed in packs.stations.iter().filter_map(|s| s.now.as_ref()) {
+        if let Ok(Some(on)) = feed.read(&text, 1_797_900_000) {
+            judge.judge(&station::Said::text(on.title, "API"));
+        }
+    }
+    if hls::cheapest_variant(&text).is_none() {
+        hls::Follower::default().fresh(&hls::parse(&text));
+    }
+    let _ = hls::names_in(data);
+    if let Ok(mux) = receiver::read_mux(&text) {
+        for s in &mux.services {
+            assert!(mux.service(&s.sid).is_some(), "{} is listed but not found", s.sid);
+        }
+    }
+    let mut events = data.to_vec();
+    while packs::next_event(&mut events).is_some() {}
+    let _ = packs::parse(&text);
+}
+
 /// A liner note: shortcodes, the Markdown render, the export, the excerpt.
 ///
 /// Every shortcode is resolved to a label and href built from the note's own

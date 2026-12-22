@@ -3,7 +3,7 @@ Section: sound
 Priority: optional
 Maintainer: Ashwin Balaji <s.ashwinbalaji.de@gmail.com>
 Build-Depends: debhelper-compat (= 13), cargo-web (>= 1.88) | cargo (>= 1.88),
- rustc-web (>= 1.88) | rustc (>= 1.88), gcc
+ rustc-web (>= 1.88) | rustc (>= 1.88), g++
 Standards-Version: 4.6.2
 Homepage: https://codeberg.org/abksh/tapedeck
 Rules-Requires-Root: no

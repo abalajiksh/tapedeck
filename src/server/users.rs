@@ -614,6 +614,9 @@ pub struct UpdateUserRequest {
     /// Block or allow sign-in without deleting anything. You cannot disable
     /// yourself, or the last active admin.
     pub disabled: Option<bool>,
+    /// Let them use a scoring script of their own, or stop them. It decides
+    /// where the instance leaves it to an admin (`scoring.scripts "chosen"`).
+    pub scripting_allowed: Option<bool>,
 }
 
 /// Change a user's role, reset their password, or disable them.
@@ -718,6 +721,12 @@ async fn update_user(
             return failed(e.to_string());
         }
     }
+    if let Some(on) = body.scripting_allowed {
+        if let Err(e) = state.db.set_scripting_allowed(id, on).await {
+            return failed(e.to_string());
+        }
+        crate::luau::worker::wake();
+    }
     if let Some(hash) = hash {
         if let Err(e) = state.db.update_user_password(id, &hash).await {
             return failed(e.to_string());
@@ -787,6 +796,14 @@ async fn delete_user(
             if let Some(lyrics) = state.lyrics.as_ref() {
                 if let Err(e) = lyrics.forget_listener(id).await {
                     tracing::warn!("Deleted user {id}, but not their lyrics: {e}");
+                }
+            }
+            // Their tickets carry a name and an order, and nothing points at
+            // them any more.
+            let tickets = state.uploads_dir.join("tickets").join(id.to_string());
+            if let Err(e) = tokio::fs::remove_dir_all(tickets).await {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!("Deleted user {id}, but not their tickets: {e}");
                 }
             }
             StatusCode::NO_CONTENT.into_response()

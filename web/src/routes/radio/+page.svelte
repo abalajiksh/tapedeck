@@ -8,9 +8,10 @@
 	 *
 	 * Where this departs from the drawing, and why:
 	 *
-	 * * **Track names come from the station's stream (ICY)**, not RT+ or DL+
-	 *   off the air — there is no SDR feeder yet. So the source badge reads
-	 *   `ICY`, the bars show the stream's health rather than RF signal, and a
+	 * * **Track names come from the station's own track list or its stream**,
+	 *   unless the preset is read from a DAB receiver or a bridge sends FM's
+	 *   RDS. The source badge says which; the bars show the connection's health
+	 *   and the receiver's own signal-to-noise ratio stands beside them; and a
 	 *   news break is recognised from its words rather than a PTY flag.
 	 * * **"Tagged" means MusicBrainz recognised the track**, since ICY carries no
 	 *   tags. An unrecognised name is a guess and goes to review.
@@ -37,11 +38,13 @@
 	import { api, humanError } from '#lib/api.js';
 	import type {
 		AirLogEntry,
+		FoundStation,
 		RadioPreset,
 		RadioSchedule,
 		RadioSession,
 		RadioSettings,
 		RadioStation,
+		ReceiverServices,
 		ServerStationList,
 		SignalChain,
 		TunerStatus
@@ -83,6 +86,11 @@
 	let editName = '';
 	let editHomepage = '';
 	let editLogo = '';
+	let editIgnore = '';
+	let editTagged: '' | 'yes' | 'no' = '';
+	let editDwell: number | null = null;
+	let editLocal = false;
+	let editReceiver = '';
 
 	// Web stations
 	let webUrl = '';
@@ -93,6 +101,24 @@
 	let fileInput: HTMLInputElement | undefined;
 	let serverLists: ServerStationList[] | null = null;
 	let serverLoading = false;
+
+	// The world directory
+	let worldQuery = '';
+	let worldCountry = '';
+	let countries: { code: string; name: string; stations: number }[] = [];
+	let found: FoundStation[] | null = null;
+	let foundMore = false;
+	let foundFor: { q?: string; country?: string } = {};
+	let searching = false;
+	let worldMsg = '';
+
+	// A DAB receiver
+	let rxUrl = '';
+	let rxDial = '';
+	let rx: ReceiverServices | null = null;
+	let rxMsg = '';
+
+	let ignoreText = '';
 
 	let now = Date.now() / 1000;
 	let ticks = 0;
@@ -169,6 +195,7 @@
 	async function loadSettings() {
 		try {
 			settings = await api.getRadioSettings();
+			ignoreText = settings.ignore.join('\n');
 		} catch (e) {
 			error = humanError(e, 'Could not load your radio rules');
 		}
@@ -183,8 +210,9 @@
 	async function loadSchedule(p: RadioPreset) {
 		scheduleFor = p.id;
 		schedule = null;
-		// A web station has no broadcaster to ask; the card says so instead.
-		if (p.band === 'web') return;
+		// A web station has no broadcaster to ask, and nor has one a bridge sends
+		// that is not a preset; the card says so instead.
+		if (p.band === 'web' || !p.id) return;
 		try {
 			const s = await api.getRadioSchedule(p.id);
 			if (scheduleFor === p.id) schedule = s;
@@ -277,9 +305,26 @@
 	$: disp = display(tuner, settings, sel, now);
 
 	$: code = sel?.station_id.split('.')[1]?.toUpperCase() ?? '';
+	/** How a receiver says it hears the station. */
+	$: air = tuned && tuner?.broadcast?.delivery !== 'internet_radio' ? tuner?.broadcast ?? null : null;
+	$: airLine = air
+		? [
+				air.ensemble,
+				air.codec,
+				air.bitrate ? `${air.bitrate} kbit/s` : null,
+				air.snr !== null ? `SNR ${air.snr} dB` : null,
+				air.receiver
+			]
+				.filter(Boolean)
+				.join(' · ')
+		: '';
 	$: idLine = !sel ? '' : isWeb ? `Web · ${hostOf(sel.stream_url)}` : `${isDab ? 'SId' : 'PI'} ${code} · ${station?.provider ?? ''}`;
-	$: dataLine = isWeb
-		? 'ICY · stream'
+	$: dataLine = airLine
+		? airLine
+		: sel?.receiver_url
+			? 'Read from your receiver'
+			: isWeb
+		? `${(tuned && tuner?.source) || 'ICY'} · stream`
 		: station
 			? station.stream
 				? `ICY · ${station.stream.bitrate ? station.stream.bitrate + ' kbit/s ' : ''}stream`
@@ -400,6 +445,10 @@
 		if (settings)
 			void saveSettings({ ...settings, auto_stop_hours: Math.min(12, Math.max(1, settings.auto_stop_hours + d)) });
 	}
+	const lines = (s: string) => s.split('\n').map((l) => l.trim()).filter(Boolean);
+	function saveIgnore() {
+		if (settings) void saveSettings({ ...settings, ignore: lines(ignoreText) });
+	}
 	function pickChain(e: Event) {
 		const v = (e.target as HTMLSelectElement).value;
 		if (settings) void saveSettings({ ...settings, chain_id: v ? Number(v) : null });
@@ -509,16 +558,33 @@
 		editName = sel.name;
 		editHomepage = sel.homepage ?? '';
 		editLogo = sel.logo ?? '';
+		editIgnore = sel.rules.ignore.join('\n');
+		editTagged = sel.rules.tagged_only === null ? '' : sel.rules.tagged_only ? 'yes' : 'no';
+		editDwell = sel.rules.dwell_secs;
+		editLocal = sel.rules.local_only;
+		editReceiver = sel.receiver_url ?? '';
 	}
 	async function saveEdit() {
 		if (!editing || editId === null) return;
 		busy = true;
 		try {
+			const rules = {
+				ignore: lines(editIgnore),
+				tagged_only: editTagged === '' ? null : editTagged === 'yes',
+				// An emptied number field is null in Svelte, undefined on some browsers.
+				dwell_secs: editDwell ?? null,
+				local_only: editLocal
+			};
 			await api.updateRadioPreset(
 				editId,
 				editBand === 'web'
-					? { name: editName.trim(), homepage: editHomepage.trim() || null, logo: editLogo.trim() || null }
-					: { dial: editDial.trim() || null, city: editCity.trim() || null }
+					? { name: editName.trim(), homepage: editHomepage.trim() || null, logo: editLogo.trim() || null, rules }
+					: {
+							dial: editDial.trim() || null,
+							city: editCity.trim() || null,
+							rules,
+							...(editBand === 'dab' ? { receiver_url: editReceiver.trim() || null } : {})
+						}
 			);
 			editing = false;
 			await Promise.all([loadPresets(), loadTuner()]);
@@ -565,6 +631,72 @@
 			busy = false;
 		}
 	}
+
+	async function loadCountries() {
+		if (countries.length) return;
+		try {
+			countries = (await api.getRadioCountries()).countries;
+		} catch {
+			/* the name search works without it */
+		}
+	}
+	async function searchWorld(offset = 0) {
+		if (!offset) foundFor = { q: worldQuery.trim() || undefined, country: worldCountry || undefined };
+		searching = true;
+		worldMsg = '';
+		try {
+			const r = await api.searchRadioDirectory({ ...foundFor, offset });
+			found = offset ? [...(found ?? []), ...r.stations] : r.stations;
+			foundMore = r.more;
+		} catch (e) {
+			worldMsg = humanError(e, 'Could not search the station directory');
+		} finally {
+			searching = false;
+		}
+	}
+	async function addFound(s: FoundStation) {
+		busy = true;
+		try {
+			const p = await api.addWebStation({ stream_url: s.stream_url, name: s.name, homepage: s.homepage, logo: s.logo });
+			worldMsg = `Added ${p.name}.`;
+			await loadPresets();
+			if (!tuned) selId = p.id;
+		} catch (e) {
+			worldMsg = humanError(e, `Could not add ${s.name}`);
+		} finally {
+			busy = false;
+		}
+	}
+	$: savedStreams = new Set(presets.map((p) => p.stream_url).filter(Boolean));
+
+	async function askReceiver() {
+		busy = true;
+		rxMsg = '';
+		rx = null;
+		try {
+			rx = await api.askRadioReceiver(rxUrl.trim());
+		} catch (e) {
+			rxMsg = humanError(e, 'Could not ask that receiver');
+		} finally {
+			busy = false;
+		}
+	}
+	async function addReceived(s: ReceiverServices['services'][number]) {
+		if (!rx) return;
+		busy = true;
+		try {
+			const p = await api.addReceiverStation({ url: rx.receiver_url, sid: s.sid, dial: rxDial.trim() || null });
+			rxMsg = `Added ${p.name}.`;
+			await loadPresets();
+			if (!tuned) selId = p.id;
+		} catch (e) {
+			rxMsg = humanError(e, `Could not add ${s.name}`);
+		} finally {
+			busy = false;
+		}
+	}
+	const heardHere = (sid: string, all: RadioPreset[]) =>
+		all.some((p) => p.receiver_url === rx?.receiver_url && p.station_id.endsWith(`.${sid}`));
 
 	async function importFile(e: Event) {
 		const input = e.target as HTMLInputElement;
@@ -648,7 +780,7 @@
 	<div class="head">
 		<div>
 			<h1 class="h-display">Radio</h1>
-			<p class="lede">Pick a station and Tapedeck logs what it plays, from the station's own stream.</p>
+			<p class="lede">Pick a station and Tapedeck logs what it plays, from the station itself or a receiver of yours.</p>
 		</div>
 		<div class="head-right">
 			<span class="session" class:on={tuned}>{sessionLine}</span>
@@ -744,7 +876,7 @@
 						<button class="seek" on:click={() => seek(1)} aria-label="Next preset" disabled={busy || !presets.length}>›</button>
 					</div>
 
-					{#if sel}
+					{#if sel?.id}
 						<div class="fp-tools">
 							<button class="fp-link" on:click={openEditor}>{editing ? 'Close' : 'Edit preset'}</button>
 						</div>
@@ -773,7 +905,33 @@
 										<span>City</span>
 										<input class="fp-input" bind:value={editCity} placeholder="Leipzig" />
 									</label>
+									{#if isDab}
+										<label>
+											<span>Receiver address</span>
+											<input class="fp-input" bind:value={editReceiver} placeholder="http://192.168.1.20:7979" />
+										</label>
+									{/if}
 								{/if}
+								<label>
+									<span>Songs MusicBrainz doesn't know</span>
+									<select class="fp-input" bind:value={editTagged}>
+										<option value="">As in Scrobble rules</option>
+										<option value="yes">Wait for review</option>
+										<option value="no">Scrobble them</option>
+									</select>
+								</label>
+								<label>
+									<span>Text must stand (seconds)</span>
+									<input class="fp-input" type="number" min="0" max="60" bind:value={editDwell} placeholder="Automatic" />
+								</label>
+								<label class="wide">
+									<span>Lines that are never music here, one pattern per line</span>
+									<textarea class="fp-input" rows="2" bind:value={editIgnore} placeholder="^jetzt im studio"></textarea>
+								</label>
+								<label class="check wide">
+									<input type="checkbox" bind:checked={editLocal} />
+									<span>Keep this station's listens here, never forward them</span>
+								</label>
 								<div class="editor-actions">
 									<button class="fp-btn" on:click={() => move(-1)} aria-label="Move left">←</button>
 									<button class="fp-btn" on:click={() => move(1)} aria-label="Move right">→</button>
@@ -873,6 +1031,11 @@
 									on:click={() => toggleRule(r.key)}><span></span></button>
 							</div>
 						{/each}
+						<label class="ignore">
+							<span class="rule-label">Lines that are never music</span>
+							<span class="rule-sub">On any station, one pattern per line, such as “^traffic”</span>
+							<textarea class="input" rows="2" bind:value={ignoreText} on:change={saveIgnore}></textarea>
+						</label>
 					{/if}
 				</section>
 
@@ -966,9 +1129,61 @@
 					<p class="note">{dirNote || 'German stations for now. Worldwide comes later.'}</p>
 				</section>
 
+				<!-- ═════════ The world ═════════ -->
+				<section class="card">
+					<h3>Find a station anywhere</h3>
+					<form class="adder" on:submit|preventDefault={() => searchWorld()}>
+						<label>
+							<span>Station name</span>
+							<input class="input" bind:value={worldQuery} maxlength="100" placeholder="FIP, KEXP, NTS…" />
+						</label>
+						<label>
+							<span>Country</span>
+							<select class="input" bind:value={worldCountry} on:focus={loadCountries} on:pointerdown={loadCountries}>
+								<option value="">Anywhere</option>
+								{#each countries as c (c.code)}<option value={c.code}>{c.name}</option>{/each}
+							</select>
+						</label>
+						<div class="queue-actions">
+							<button class="btn btn-primary" type="submit" disabled={searching || !(worldQuery.trim() || worldCountry)}>
+								{searching ? 'Searching…' : 'Search'}
+							</button>
+						</div>
+					</form>
+					{#if worldMsg}<p class="note" role="status">{worldMsg}</p>{/if}
+					{#if found && !found.length}<p class="muted small">No station matches that.</p>{/if}
+					{#if found?.length}
+						<div class="stations">
+							{#each found as s, i (s.stream_url + i)}
+								<div class="station">
+									<div class="st-text">
+										<div class="st-name">{s.name}</div>
+										<div class="muted small">
+											{[s.region || s.country, s.codec, s.bitrate ? `${s.bitrate} kbit/s` : null, s.named ? 'publishes its track list' : null]
+												.filter(Boolean)
+												.join(' · ')}
+										</div>
+									</div>
+									<div class="st-add">
+										<button
+											class="chip"
+											disabled={busy || savedStreams.has(s.stream_url)}
+											aria-label={savedStreams.has(s.stream_url) ? `${s.name} is saved` : `Add ${s.name}`}
+											on:click={() => addFound(s)}>{savedStreams.has(s.stream_url) ? 'Saved' : '+ Web'}</button>
+									</div>
+								</div>
+							{/each}
+						</div>
+						{#if foundMore}
+							<button class="btn btn-ghost" on:click={() => searchWorld(found?.length ?? 0)} disabled={searching}>More</button>
+						{/if}
+					{/if}
+					<p class="note">From Radio Browser, a directory its community keeps. Only what you search for is sent to it.</p>
+				</section>
+
 				<!-- ═════════ Internet stations ═════════ -->
 				<section class="card">
-					<h3>Internet stations</h3>
+					<h3>By address</h3>
 					<p class="muted small">
 						Any station with a web stream: SomaFM, KEXP, a Shoutcast or Icecast mount. Tapedeck reads its track names
 						the same way, when the stream sends them.
@@ -1041,6 +1256,51 @@
 							{/each}
 						</div>
 					{/each}
+				</section>
+
+				<!-- ═════════ A receiver ═════════ -->
+				<section class="card">
+					<h3>Your own receiver</h3>
+					<p class="muted small">
+						A DAB+ stick with welle-cli running its web interface. Song names then come off the air, with how well
+						the station was received.
+					</p>
+					<form class="adder" on:submit|preventDefault={askReceiver}>
+						<label>
+							<span>Receiver address</span>
+							<input class="input" type="url" required bind:value={rxUrl} placeholder="http://192.168.1.20:7979" />
+						</label>
+						<label>
+							<span>Channel it is on · optional</span>
+							<input class="input" bind:value={rxDial} maxlength="4" placeholder="11B" />
+						</label>
+						<div class="queue-actions">
+							<button class="btn btn-primary" type="submit" disabled={busy || !rxUrl.trim()}>Show its stations</button>
+						</div>
+					</form>
+					{#if rxMsg}<p class="note" role="status">{rxMsg}</p>{/if}
+					{#if rx}
+						<div class="muted small server-label">{rx.ensemble ?? 'No ensemble yet'}</div>
+						{#if !rx.services.length}<p class="muted small">It is receiving no stations on that channel.</p>{/if}
+						<div class="stations">
+							{#each rx.services as s (s.sid)}
+								<div class="station">
+									<div class="st-text">
+										<div class="st-name">{s.name}</div>
+										<div class="muted small">{s.text ?? 'No text yet'}</div>
+									</div>
+									<div class="st-add">
+										<button
+											class="chip"
+											disabled={busy || heardHere(s.sid, presets)}
+											aria-label={heardHere(s.sid, presets) ? `${s.name} is saved` : `Add ${s.name}`}
+											on:click={() => addReceived(s)}>{heardHere(s.sid, presets) ? 'Saved' : '+ DAB+'}</button>
+									</div>
+								</div>
+							{/each}
+						</div>
+					{/if}
+					<p class="note">For FM, a script sends what redsea decodes: see integrations/radio in Tapedeck's repository.</p>
 				</section>
 			</aside>
 		</div>
@@ -1144,6 +1404,12 @@
 	.editor label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #a8997f; }
 	.fp-input { background: #2b2721; border: 1px solid #4a3f33; color: #f3e9d6; border-radius: 999px; padding: 7px 12px; font: 14px 'Figtree', sans-serif; width: 150px; }
 	.fp-input:focus-visible { outline: 2px solid #e07a55; outline-offset: 1px; }
+	.editor textarea.fp-input { border-radius: 14px; width: 100%; resize: vertical; }
+	.editor select.fp-input { width: 190px; }
+	.editor .wide { flex-basis: 100%; }
+	.editor .check { flex-direction: row; align-items: center; gap: 8px; }
+	.ignore { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; }
+	.ignore textarea { border-radius: 14px; resize: vertical; margin-top: 4px; }
 	.editor-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 	.fp-btn { border: none; border-radius: 999px; padding: 7px 13px; font: 600 12.5px 'Figtree', sans-serif; background: #3a3128; color: #e9dcc4; cursor: pointer; }
 	.fp-btn.primary { background: #c67139; color: #fbf5ea; }
