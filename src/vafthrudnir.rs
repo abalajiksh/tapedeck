@@ -228,6 +228,9 @@ pub fn server_name(source: &UserSource) -> String {
 /// `Ok(None)` is the server answering that it has no file for the item (or
 /// only a made-up one); `Err` is not being able to ask. Uses the source's own
 /// egress rule, as every other request to it does.
+///
+/// Every error drops its URL: a Subsonic query carries `t` and `s`, which
+/// together are as good as the password, and errors reach logs and responses.
 pub async fn item_path(source: &UserSource, item_id: &str) -> Result<Option<String>> {
     let egress = source.egress();
     egress.check_url(&source.url).map_err(|e| anyhow!("{e}"))?;
@@ -241,10 +244,13 @@ pub async fn item_path(source: &UserSource, item_id: &str) -> Result<Option<Stri
                 .header("X-Plex-Token", token)
                 .header("Accept", "application/json")
                 .send()
-                .await?
-                .error_for_status()?
+                .await
+                .map_err(reqwest::Error::without_url)?
+                .error_for_status()
+                .map_err(reqwest::Error::without_url)?
                 .json()
-                .await?;
+                .await
+                .map_err(reqwest::Error::without_url)?;
             Ok(plex_file(&v))
         }
         "jellyfin" | "emby" => {
@@ -256,10 +262,13 @@ pub async fn item_path(source: &UserSource, item_id: &str) -> Result<Option<Stri
                 .query(&[("Ids", item_id), ("Fields", "Path")])
                 .mb_auth(flavour, &key)
                 .send()
-                .await?
-                .error_for_status()?
+                .await
+                .map_err(reqwest::Error::without_url)?
+                .error_for_status()
+                .map_err(reqwest::Error::without_url)?
                 .json()
-                .await?;
+                .await
+                .map_err(reqwest::Error::without_url)?;
             Ok(v["Items"][0]["Path"].as_str().filter(|p| !p.is_empty()).map(str::to_string))
         }
         "navidrome" => {
@@ -281,10 +290,13 @@ pub async fn item_path(source: &UserSource, item_id: &str) -> Result<Option<Stri
                     ("f", "json"),
                 ])
                 .send()
-                .await?
-                .error_for_status()?
+                .await
+                .map_err(reqwest::Error::without_url)?
+                .error_for_status()
+                .map_err(reqwest::Error::without_url)?
                 .json()
-                .await?;
+                .await
+                .map_err(reqwest::Error::without_url)?;
             navidrome_path(&v)
         }
         other => Err(anyhow!("a {other} source has no files to look up")),
