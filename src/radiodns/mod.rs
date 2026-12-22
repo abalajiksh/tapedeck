@@ -169,7 +169,9 @@ pub fn fm_code(mhz: &str) -> Option<String> {
 /// the blocks every German multiplex uses.
 pub fn dab_channel(s: &str) -> Option<String> {
     let s = s.trim().to_ascii_uppercase();
-    let (num, letter) = s.split_at(s.len().checked_sub(1)?);
+    // By character: `split_at(len - 1)` panics inside the last letter of `5é`.
+    let (at, _) = s.char_indices().next_back()?;
+    let (num, letter) = s.split_at(at);
     let n: u8 = num.parse().ok()?;
     let ok = match n {
         5..=12 => matches!(letter, "A" | "B" | "C" | "D"),
@@ -491,6 +493,7 @@ mod tests {
         assert_eq!(dab_channel("12E"), None);
         assert_eq!(dab_channel("4A"), None);
         assert_eq!(dab_channel(""), None);
+        assert_eq!(dab_channel("5é"), None);
     }
 
     #[test]
