@@ -704,11 +704,25 @@ async fn get_feeds(
     settings(&state, &headers, user.user_id).await
 }
 
+/// One of [`STREAMS`], as the spec publishes it.
+struct FeedName;
+
+impl utoipa::PartialSchema for FeedName {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .pattern(Some(format!("^({})$", STREAMS.join("|"))))
+            .into()
+    }
+}
+
+impl utoipa::ToSchema for FeedName {}
+
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct FeedChange {
     /// Every feed to publish, of `notes`, `reviews`, `shelf` and `concerts`;
     /// the others are off. Unknown names are refused.
-    #[schema(example = json!(["notes"]))]
+    #[schema(value_type = Vec<FeedName>, example = json!(["notes"]))]
     pub streams: Vec<String>,
     /// Whether private notes are in the private feed.
     pub include_private: bool,

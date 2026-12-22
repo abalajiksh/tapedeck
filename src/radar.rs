@@ -276,6 +276,7 @@ pub struct Settings {
     pub concerts: bool,
     /// Where you would go. Empty shows every concert there is.
     #[schema(max_items = 20)]
+    #[serde(deserialize_with = "crate::json_shape::objects")]
     pub places: Vec<Place>,
 }
 

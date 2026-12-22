@@ -423,8 +423,12 @@ pub struct ConcertSave {
     pub kind: Option<String>,
     /// The tour or the festival.
     pub title: Option<String>,
-    /// The day at the venue, `YYYY-MM-DD`.
-    #[schema(format = "date", example = "2026-03-14")]
+    /// The day at the venue, `YYYY-MM-DD`, from 1850 to 2199.
+    #[schema(
+        format = "date",
+        pattern = "^(18[5-9][0-9]|19[0-9]{2}|2[01][0-9]{2})-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|[12][0-9]))$",
+        example = "2026-03-14"
+    )]
     pub date: String,
     /// Local time, `HH:MM`.
     #[schema(pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$")]
@@ -446,9 +450,11 @@ pub struct ConcertSave {
     #[schema(pattern = "^(going|interested|missed)$")]
     pub plan: Option<String>,
     pub notes: Option<String>,
+    #[serde(default, deserialize_with = "crate::json_shape::object_or_null")]
     pub ticket: Option<Ticket>,
     /// Who played, the headliner first.
     #[schema(min_items = 1, max_items = 100, example = json!([{"name": "Aphex Twin"}]))]
+    #[serde(deserialize_with = "crate::json_shape::objects")]
     pub acts: Vec<ActSave>,
 }
 
@@ -465,7 +471,7 @@ pub struct ActSave {
     /// When they went on, `HH:MM`.
     #[schema(pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$")]
     pub starts: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json_shape::objects")]
     pub songs: Vec<SongSave>,
 }
 
@@ -525,7 +531,7 @@ fn day(what: &str, v: &str) -> Result<NaiveDate, String> {
         .and_then(|v| NaiveDate::parse_from_str(v, "%Y-%m-%d").ok())
         // Recorded music starts in the 1850s, and nobody has a ticket for 2200.
         .filter(|d| (1850..2200).contains(&chrono::Datelike::year(d)))
-        .ok_or_else(|| format!("{what} must be a day such as 2026-03-14"))
+        .ok_or_else(|| format!("{what} must be a day from 1850 to 2199, such as 2026-03-14"))
 }
 
 fn checked(b: ConcertSave, home: chrono_tz::Tz) -> Result<ConcertDraft, String> {
@@ -551,7 +557,7 @@ fn checked(b: ConcertSave, home: chrono_tz::Tz) -> Result<ConcertDraft, String> 
     if let Some(t) = &b.ticket {
         let amounts = [t.price_cents, t.fees_cents];
         if amounts.iter().flatten().any(|n| !(0..=100_000_000).contains(n)) {
-            return Err("A ticket's price cannot be that".into());
+            return Err("price_cents and fees_cents must each be 0 to 100000000".into());
         }
         if t.currency
             .as_ref()
@@ -892,6 +898,7 @@ async fn make_listen(
 pub struct SetlistAddress {
     /// A setlist's address on setlist.fm, or its id.
     #[schema(
+        pattern = r"^\s*([^?#]*[/-])?[0-9A-Fa-f]{6,10}(\.html)?/*([?#][\s\S]*)?\s*$",
         example = "https://www.setlist.fm/setlist/the-beatles/1964/hollywood-bowl-hollywood-ca-63de4613.html"
     )]
     pub url: String,

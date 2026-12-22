@@ -16822,6 +16822,12 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '502':
+          description: Nothing answered there, or it is not a receiver.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       security:
       - apiToken:
         - write
@@ -16865,6 +16871,12 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '502':
+          description: Nothing answered there, or it is not a receiver.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       security:
       - apiToken:
         - write
@@ -23132,8 +23144,9 @@ components:
         date:
           type: string
           format: date
-          description: The day at the venue, `YYYY-MM-DD`.
+          description: The day at the venue, `YYYY-MM-DD`, from 1850 to 2199.
           example: 2026-03-14
+          pattern: ^(18[5-9][0-9]|19[0-9]{2}|2[01][0-9]{2})-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|[12][0-9]))$
         doors:
           type:
           - string
@@ -26022,8 +26035,7 @@ components:
         streams:
           type: array
           items:
-            type: string
-            example: notes
+            $ref: '#/components/schemas/FeedName'
           description: |-
             Every feed to publish, of `notes`, `reviews`, `shelf` and `concerts`;
             the others are off. Unknown names are refused.
@@ -26033,6 +26045,10 @@ components:
           type: boolean
           description: Whether private notes are in the private feed.
           example: true
+    FeedName:
+      type: string
+      example: notes
+      pattern: ^(notes|reviews|shelf|concerts)$
     FeedSettings:
       type: object
       required:
@@ -28338,6 +28354,7 @@ components:
             the ids `/import/file/preview` gave, comma separated. Left out, the
             ones it marks `included`.
           example: plays,videos
+          pattern: ^\s*(plays|videos|daily|music)?\s*(,\s*(plays|videos|daily|music)?\s*)*$
     ImportedStations:
       type: object
       required:
@@ -29927,6 +29944,11 @@ components:
             The words, when this instance still holds the lyric. A pin outlives the
             lyric it points at, so null is not an error.
           example: Played this one on the new amp — warmer than I remembered.
+    LineRule:
+      type: string
+      examples:
+      - ^Now on air
+      maxLength: 200
     Listen:
       type: object
       description: |-
@@ -37132,14 +37154,12 @@ components:
         ignore:
           type: array
           items:
-            type: string
-            example: Ignore
+            $ref: '#/components/schemas/LineRule'
           description: |-
             Lines that are never music, on any station: regular expressions, in any
             case. At most 40, of at most 200 characters.
-          example:
-          - Ignore
           default: []
+          maxItems: 40
     RangeRow:
       type: object
       required:
@@ -37868,7 +37888,8 @@ components:
           - string
           - 'null'
           description: The block it is on, e.g. `11B`.
-          example: '95.8'
+          example: 11B
+          pattern: ^\s*(([5-9]|1[0-2])[A-Da-d]|13[A-Fa-f])?\s*$
     RecentTuned:
       type: object
       required:
@@ -40871,6 +40892,7 @@ components:
           type: string
           description: A setlist's address on setlist.fm, or its id.
           example: https://www.setlist.fm/setlist/the-beatles/1964/hollywood-bowl-hollywood-ca-63de4613.html
+          pattern: ^\s*([^?#]*[/-])?[0-9A-Fa-f]{6,10}(\.html)?/*([?#][\s\S]*)?\s*$
       additionalProperties: false
     SetlistSong:
       type: object
@@ -44357,14 +44379,12 @@ components:
         ignore:
           type: array
           items:
-            type: string
-            example: Ignore
+            $ref: '#/components/schemas/LineRule'
           description: |-
             Lines that are never music on this station: regular expressions, in any
             case. At most 40, of at most 200 characters.
-          example:
-          - Ignore
           default: []
+          maxItems: 40
         dwell_secs:
           type:
           - integer
@@ -45368,6 +45388,7 @@ components:
           format: int64
           description: In the currency's smallest unit.
           example: 12
+          maximum: 100000000
           minimum: 0
         fees_cents:
           type:
@@ -45375,6 +45396,7 @@ components:
           - 'null'
           format: int64
           example: 12
+          maximum: 100000000
           minimum: 0
         currency:
           type:
@@ -45413,8 +45435,9 @@ components:
           - string
           - 'null'
           format: date
-          description: '`YYYY-MM-DD`.'
-          example: 2026-12-12
+          description: '`YYYY-MM-DD`, from 1850 to 2199.'
+          example: 2025-12-12
+          pattern: ^(18[5-9][0-9]|19[0-9]{2}|2[01][0-9]{2})-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|[12][0-9]))$
       additionalProperties: false
     TicketUpload:
       type: object

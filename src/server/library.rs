@@ -828,9 +828,11 @@ pub struct ChartQuery {
     /// What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
     /// `vinyl`, `cassette`, or `live` for a concert.
     #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    #[serde(default, deserialize_with = "super::scrobbles::medium_named")]
     pub medium: Option<String>,
     /// Leave out what was heard on this.
     #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    #[serde(default, deserialize_with = "super::scrobbles::medium_named")]
     pub without_medium: Option<String>,
 }
 

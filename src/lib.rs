@@ -28,6 +28,7 @@ mod graphs;
 mod heartbeat;
 mod instance_credentials;
 mod json_num;
+mod json_shape;
 mod language;
 mod logging;
 mod luau;

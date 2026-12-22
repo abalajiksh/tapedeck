@@ -141,6 +141,7 @@ pub struct RadioSettings {
     pub chain_id: Option<i64>,
     /// Lines that are never music, on any station: regular expressions, in any
     /// case. At most 40, of at most 200 characters.
+    #[schema(value_type = Vec<station::LineRule>, max_items = 40)]
     pub ignore: Vec<String>,
 }
 

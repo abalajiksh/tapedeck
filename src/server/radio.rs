@@ -333,6 +333,7 @@ pub struct PresetUpdate {
     #[schema(value_type = Option<String>)]
     pub logo: Option<Option<String>>,
     /// This station's own rules; the whole object.
+    #[serde(default, deserialize_with = "crate::json_shape::object_or_null")]
     pub rules: Option<StationRules>,
     /// DAB only: the welle-cli receiver to read its text from, or `null` to go
     /// back to its internet stream.

@@ -182,16 +182,18 @@ pub struct ReceiverServices {
     pub services: Vec<ReceivedService>,
 }
 
-async fn ask_receiver(url: &str, is_admin: bool) -> Result<(String, receiver::Mux), String> {
-    let url = receiver::mux_url(url)?;
+/// The receiver's list, or the status and words of why not: 400 for an address
+/// that is not one or is not allowed, 502 for what is or is not there.
+async fn ask_receiver(url: &str, is_admin: bool) -> Result<(String, receiver::Mux), (u16, String)> {
+    let url = receiver::mux_url(url).map_err(|e| (400, e))?;
     let egress = Egress::for_owner(is_admin);
-    egress.check_url_resolved(&url).await.map_err(|e| e.to_string())?;
+    egress.check_url_resolved(&url).await.map_err(|e| (400, e.to_string()))?;
     let client = egress.client(Duration::from_secs(8));
     let body = radio::fetch(&client, egress, &url, 4 * 1024 * 1024)
         .await
-        .map_err(|e| format!("The receiver could not be asked: {e}"))?;
+        .map_err(|e| (502, format!("The receiver could not be asked: {e}")))?;
     let mux = receiver::read_mux(&String::from_utf8_lossy(&body))
-        .map_err(|e| format!("Something answered there, but {e}"))?;
+        .map_err(|e| (502, format!("Something answered there, but {e}")))?;
     Ok((url, mux))
 }
 
@@ -211,6 +213,7 @@ async fn ask_receiver(url: &str, is_admin: bool) -> Result<(String, receiver::Mu
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
+        (status = 502, description = "Nothing answered there, or it is not a receiver.", body = ErrorResponse),
     )
 )]
 async fn receiver_services(
@@ -224,7 +227,7 @@ async fn receiver_services(
             services: mux.services,
         })
         .into_response(),
-        Err(e) => err(400, e),
+        Err((code, e)) => err(code, e),
     }
 }
 
@@ -240,6 +243,7 @@ pub struct ReceiverStationBody {
     #[schema(pattern = "^(0[xX])?[0-9A-Fa-f]{4,8}$", example = "d3c3")]
     pub sid: String,
     /// The block it is on, e.g. `11B`.
+    #[schema(pattern = r"^\s*(([5-9]|1[0-2])[A-Da-d]|13[A-Fa-f])?\s*$", example = "11B")]
     pub dial: Option<String>,
 }
 
@@ -260,6 +264,7 @@ pub struct ReceiverStationBody {
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
         (status = 404, description = "The receiver is not receiving that service.", body = ErrorResponse),
+        (status = 502, description = "Nothing answered there, or it is not a receiver.", body = ErrorResponse),
     )
 )]
 async fn add_receiver_station(
@@ -277,7 +282,7 @@ async fn add_receiver_station(
     }
     let (url, mux) = match ask_receiver(&body.url, user.is_admin).await {
         Ok(x) => x,
-        Err(e) => return err(400, e),
+        Err((code, e)) => return err(code, e),
     };
     let Some(service) = mux.services.iter().find(|s| s.sid == sid) else {
         return err(404, "The receiver is not receiving that service");
@@ -343,6 +348,7 @@ pub struct PushBody {
     pub service_id: Option<String>,
     /// How it is received. Only what is known; `delivery` follows from the
     /// band when absent.
+    #[serde(default, deserialize_with = "crate::json_shape::object_or_null")]
     pub broadcast: Option<Broadcast>,
     /// The station has gone off, or the receiver has: turn the tuner off.
     #[serde(default)]
@@ -380,10 +386,6 @@ async fn radio_push(
     if band != "fm" && band != "dab" {
         return err(400, "The band is fm or dab");
     }
-    if body.off {
-        radio::stop_pushed(&state, user.user_id).await;
-        return Json(state.radio.status(user.user_id)).into_response();
-    }
     let name = clean_text(body.station.as_deref(), 60);
     let code = clean_text(body.service_id.as_deref(), 20).map(|c| receiver::hex_id(&c));
     if code
@@ -395,6 +397,12 @@ async fn radio_push(
     let mut broadcast = body.broadcast.unwrap_or_default();
     if broadcast.delivery.as_deref().is_some_and(|d| !DELIVERIES.contains(&d)) {
         return err(400, format!("delivery is one of {}", DELIVERIES.join(", ")));
+    }
+    // After the fields that can be wrong on their own, so that a misspelt one
+    // is refused whether or not the station has gone off.
+    if body.off {
+        radio::stop_pushed(&state, user.user_id).await;
+        return Json(state.radio.status(user.user_id)).into_response();
     }
     for t in [
         &mut broadcast.channel,

@@ -50,9 +50,11 @@ pub struct ScrobblesQuery {
     /// What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
     /// `vinyl`, `cassette`, or `live` for a concert.
     #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    #[serde(default, deserialize_with = "medium_named")]
     pub medium: Option<String>,
     /// Leave out what was heard on this.
     #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    #[serde(default, deserialize_with = "medium_named")]
     pub without_medium: Option<String>,
     /// The program that submitted the listen. Exact.
     pub submission_client: Option<String>,
@@ -1345,6 +1347,25 @@ pub struct StatsQuery {
     pub metric: Option<String>,
 }
 
+/// What a listen can have been heard on, as the filters name it.
+const MEDIA: [&str; 7] = ["digital", "video", "cd", "sacd", "vinyl", "cassette", "live"];
+
+/// `medium` and `without_medium`: one of [`MEDIA`], or left out. An empty or
+/// misspelt one used to filter by nothing (or, for `medium`, match nothing),
+/// which reads as an answer to the question asked.
+pub(super) fn medium_named<'de, D>(de: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = Option::<String>::deserialize(de)?;
+    match v {
+        Some(m) if !MEDIA.contains(&m.as_str()) => {
+            Err(serde::de::Error::custom(format!("a medium is one of {}", MEDIA.join(", "))))
+        }
+        v => Ok(v),
+    }
+}
+
 /// Which listens the Statistics endpoints count (#155), beside their range.
 /// Its own extractor so every one of them takes the same two.
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -1358,9 +1379,11 @@ pub struct SourceScope {
     /// What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
     /// `vinyl`, `cassette`, or `live` for a concert.
     #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    #[serde(default, deserialize_with = "medium_named")]
     pub medium: Option<String>,
     /// Leave out what was heard on this.
     #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    #[serde(default, deserialize_with = "medium_named")]
     pub without_medium: Option<String>,
 }
 
@@ -1849,7 +1872,7 @@ async fn history_facets(
 pub struct BulkChainMatching {
     /// The same filters `GET /api/v1/scrobbles` takes, by the same names.
     /// Paging is not a filter and is refused here.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json_shape::object")]
     pub filter: HistoryFilterBody,
     /// How many listens the filter matched when you looked. If it matches a
     /// different number now, nothing changes and the answer is a 409.
@@ -4532,6 +4555,22 @@ pub fn create_scrobbles_router() -> Router<Arc<AppState>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An empty or unknown medium used to filter by nothing, as though it had
+    /// not been sent.
+    #[test]
+    fn an_unknown_medium_is_refused_not_ignored() {
+        let q = |s: &str| {
+            let uri: axum::http::Uri = format!("/x?{s}").parse().unwrap();
+            Query::<SourceScope>::try_from_uri(&uri).map(|q| q.0)
+        };
+        assert_eq!(q("medium=vinyl").unwrap().medium.as_deref(), Some("vinyl"));
+        assert_eq!(q("without_medium=live").unwrap().without_medium.as_deref(), Some("live"));
+        assert!(q("").unwrap().medium.is_none());
+        for bad in ["medium=", "without_medium=", "medium=8track", "without_medium=Vinyl"] {
+            assert!(q(bad).is_err(), "{bad}");
+        }
+    }
 
     /// An empty or unknown `range` used to read as all time (#91).
     #[test]

@@ -73,7 +73,10 @@ pub struct ImportUpload {
     /// For an Apple Music or Google Takeout export: the groups to import, by
     /// the ids `/import/file/preview` gave, comma separated. Left out, the
     /// ones it marks `included`.
-    #[schema(example = "plays,videos")]
+    #[schema(
+        example = "plays,videos",
+        pattern = r"^\s*(plays|videos|daily|music)?\s*(,\s*(plays|videos|daily|music)?\s*)*$"
+    )]
     pub include: Option<String>,
 }
 

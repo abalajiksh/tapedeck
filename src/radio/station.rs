@@ -47,12 +47,28 @@ impl Said {
     }
 }
 
+/// One of a listener's regular expressions, as the spec publishes it.
+pub struct LineRule;
+
+impl utoipa::PartialSchema for LineRule {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .max_length(Some(MAX_RULE))
+            .examples(["^Now on air"])
+            .into()
+    }
+}
+
+impl utoipa::ToSchema for LineRule {}
+
 /// One station's own rules, on its preset.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct StationRules {
     /// Lines that are never music on this station: regular expressions, in any
     /// case. At most 40, of at most 200 characters.
+    #[schema(value_type = Vec<LineRule>, max_items = 40)]
     pub ignore: Vec<String>,
     /// How long a line of free text has to stand before it is believed, in
     /// seconds. Unset, text off the air waits 8 seconds and a stream's titles
@@ -76,11 +92,11 @@ impl From<Option<String>> for StationRules {
 /// Patterns as sent: trimmed, bounded and compiled once, so that a bad one is
 /// refused when it is saved rather than ignored when it matters.
 pub fn clean_rules(list: &[String]) -> Result<Vec<String>, String> {
-    let list: Vec<String> =
-        list.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     if list.len() > MAX_RULES {
         return Err(format!("At most {MAX_RULES} patterns"));
     }
+    let list: Vec<String> =
+        list.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     for r in &list {
         if r.chars().count() > MAX_RULE {
             return Err(format!("A pattern is at most {MAX_RULE} characters"));

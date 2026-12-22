@@ -79,10 +79,10 @@ pub struct SongRow {
 pub struct Ticket {
     /// In the currency's smallest unit.
     #[serde(default)]
-    #[schema(minimum = 0)]
+    #[schema(minimum = 0, maximum = 100000000)]
     pub price_cents: Option<i64>,
     #[serde(default)]
-    #[schema(minimum = 0)]
+    #[schema(minimum = 0, maximum = 100000000)]
     pub fees_cents: Option<i64>,
     /// ISO 4217.
     #[serde(default)]
@@ -100,9 +100,13 @@ pub struct Ticket {
     #[serde(default)]
     #[schema(minimum = 1, maximum = 99)]
     pub admit: Option<i64>,
-    /// `YYYY-MM-DD`.
+    /// `YYYY-MM-DD`, from 1850 to 2199.
     #[serde(default)]
-    #[schema(format = "date")]
+    #[schema(
+        format = "date",
+        pattern = "^(18[5-9][0-9]|19[0-9]{2}|2[01][0-9]{2})-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|[12][0-9]))$",
+        example = "2025-12-12"
+    )]
     pub bought_on: Option<String>,
 }
 
