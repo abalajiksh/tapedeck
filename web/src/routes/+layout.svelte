@@ -56,6 +56,7 @@
 				{ href: '/playlists/saved', label: 'Playlists' },
 				{ href: '/playlists', label: 'Playlist Lab' },
 				{ href: '/map', label: 'Genre Map' },
+				{ href: '/artists', label: 'Artists' },
 				{ href: '/artist-map', label: 'Artist Map' }
 			]
 		}

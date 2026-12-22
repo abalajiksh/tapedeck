@@ -12878,6 +12878,94 @@ paths:
       - apiToken:
         - read
       - sessionCookie: []
+  /api/v1/artists:
+    get:
+      tags:
+      - Library
+      summary: Every artist you have played.
+      description: |-
+        Scope: `read`. Everyone credited on a listen counts, not only its first
+        artist. Skips are not counted. A first page (`offset` 0) is always read
+        afresh; later pages belong to the same reading for up to ten minutes, so
+        scrolling does not shift under you when a listen arrives.
+      operationId: list_artists
+      parameters:
+      - name: sort
+        in: query
+        description: |-
+          `plays` (the default) or `hours`, most first; `az`, with accented
+          letters filed under the plain one; or `first_heard`, earliest first.
+        required: false
+        schema:
+          type: string
+          default: plays
+          example: plays
+          pattern: ^(plays|hours|az|first_heard)$
+      - name: family
+        in: query
+        description: 'One genre family only: `french`, `pop`, `tamil`, `rock` or `other`.'
+        required: false
+        schema:
+          type: string
+          example: french
+          pattern: ^(french|pop|tamil|rock|other)$
+      - name: offset
+        in: query
+        description: How many artists to pass over.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          default: 0
+          example: 0
+          minimum: 0
+      - name: limit
+        in: query
+        description: 120 by default, at most 480.
+        required: false
+        schema:
+          type: integer
+          format: int64
+          default: 120
+          example: 50
+          maximum: 480
+          minimum: 1
+      - name: find
+        in: query
+        description: 'An artist to look for: `found` says where in this order they are.'
+        required: false
+        schema:
+          type: string
+          example: Find
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RackPage'
+        '400':
+          description: An unknown order or family, or a number out of range.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The token lacks the `read` scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
   /mcp:
     get:
       tags:
@@ -35994,6 +36082,109 @@ components:
           description: A format preset's id, from `GET /api/v1/formats/presets`.
           example: opus-128
       additionalProperties: false
+    RackArtist:
+      type: object
+      required:
+      - name
+      - plays
+      - seconds
+      - rank
+      - family
+      - first_heard
+      properties:
+        name:
+          type: string
+          example: Nina Simone
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        seconds:
+          type: integer
+          format: int64
+          description: Seconds of listening.
+          example: 245
+        rank:
+          type: integer
+          format: int64
+          description: Their place by plays in your whole history, whatever the order here.
+          example: 1
+        family:
+          type: string
+          description: |-
+            `french`, `pop`, `tamil`, `rock` or `other`, from the genre tags on
+            your listens.
+          example: french
+        first_heard:
+          type: integer
+          format: int64
+          description: Unix seconds.
+          example: 1
+    RackFamily:
+      type: object
+      required:
+      - family
+      - artists
+      properties:
+        family:
+          type: string
+          example: Family
+        artists:
+          type: integer
+          format: int64
+          example: 128
+    RackPage:
+      type: object
+      required:
+      - total
+      - artists
+      - offset
+      - items
+      - families
+      - min_plays
+      - max_plays
+      properties:
+        total:
+          type: integer
+          format: int64
+          description: Artists in this order, the `family` filter applied.
+          example: 128
+        artists:
+          type: integer
+          format: int64
+          description: Artists in the whole history.
+          example: 128
+        offset:
+          type: integer
+          format: int64
+          example: 0
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RackArtist'
+        found:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            Where `find` is, counted from 0. Null when they are not in this order,
+            or nobody was asked for.
+          example: 128
+        families:
+          type: array
+          items:
+            $ref: '#/components/schemas/RackFamily'
+          description: How many artists each family has.
+        min_plays:
+          type: integer
+          format: int64
+          description: The fewest and the most plays any artist has.
+          example: 128
+        max_plays:
+          type: integer
+          format: int64
+          example: 128
     RadioPreset:
       type: object
       description: A station the listener saved, where it sits on their dial.

@@ -2730,6 +2730,28 @@ export interface ArtistDossier {
 	capped: boolean;
 }
 
+export type RackSort = 'plays' | 'hours' | 'az' | 'first_heard';
+export type RackFamilyKey = 'french' | 'pop' | 'tamil' | 'rock' | 'other';
+export interface RackArtist {
+	name: string;
+	plays: number;
+	seconds: number;
+	/** By plays, over the whole history. */
+	rank: number;
+	family: RackFamilyKey;
+	first_heard: number;
+}
+export interface RackPage {
+	total: number;
+	artists: number;
+	offset: number;
+	items: RackArtist[];
+	/** Where the artist asked for is, from 0. */
+	found: number | null;
+	families: { family: RackFamilyKey; artists: number }[];
+	min_plays: number;
+	max_plays: number;
+}
 export interface ArtistView {
 	id: number;
 	name: string;
@@ -5743,6 +5765,16 @@ class TapedeckAPI {
 	/** Similar artists by genre (#160): yours first, then up to four "New to you". */
 	async getSimilarArtists(id: number, limit = 12): Promise<{ status: ArtistMapStatus; similar: SimilarArtist[]; exemplars_available: boolean }> {
 		return this.get(`/api/v1/artists/${id}/similar?limit=${limit}`);
+	}
+	/** The rack: your artists, a page at a time, in the order asked for. */
+	async getRack(q: { sort?: RackSort; family?: RackFamilyKey | ''; offset?: number; limit?: number; find?: string } = {}): Promise<RackPage> {
+		const p = new URLSearchParams();
+		if (q.sort) p.set('sort', q.sort);
+		if (q.family) p.set('family', q.family);
+		if (q.offset) p.set('offset', String(q.offset));
+		if (q.limit) p.set('limit', String(q.limit));
+		if (q.find) p.set('find', q.find);
+		return this.get(`/api/v1/artists?${p}`);
 	}
 	/** The Artist Map, or with `center` and `hops` one artist's neighbourhood. */
 	async getArtistMap(q: { scope?: 'mine' | 'near' | 'all'; center?: string | null; hops?: 1 | 2; limit?: number } = {}): Promise<ArtistMapData> {

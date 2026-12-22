@@ -41,6 +41,7 @@ mod openapi;
 mod patch;
 mod playlist_lab;
 mod playlists;
+mod rack;
 mod radio;
 mod radiodns;
 mod ratings;

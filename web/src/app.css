@@ -23,6 +23,13 @@
      named so new components stop repeating the hex. Theme-independent, like
      the accent under it. */
   --td-on-accent:#fbf5ea;
+  /* The rack: a cassette's five colours by genre family, its paper label and
+     the ink on it, and the raised keys of the deck. Theme-independent: a tape
+     is the same tape at night. */
+  --td-tape-french:#c67139; --td-tape-pop:#d9a441; --td-tape-tamil:#7a8a5e;
+  --td-tape-rock:#4a3f37; --td-tape-other:#5f7c86;
+  --td-label:#f4e7cf; --td-label-ink:#201e1d; --td-key:#3a3128;
+  --td-wall:linear-gradient(#e4d3b3,#d9c5a1); --td-shelf:#f4e8d2;
   /* Categorical series for charts with several artists on one plot — rust,
      slate, ochre, plum, moss, iris, always assigned in this order and never
      cycled. Checked for colour-blind separation and contrast against
@@ -39,6 +46,7 @@
   --td-bad-bg:rgba(235,111,146,.16); --td-bad-fg:#eb6f92;
   --td-border:rgba(244,231,207,.12); --td-topbar:rgba(23,18,14,.92);
   --td-series-1:#d27b45; --td-series-2:#4a8ec4; --td-series-3:#a8900e;
+  --td-wall:linear-gradient(#2b2219,#221b15); --td-shelf:#3a2f24; --td-tape-rock:#75665a;
   --td-series-4:#b862a0; --td-series-5:#62a84c; --td-series-6:#7478dc;
 }
 

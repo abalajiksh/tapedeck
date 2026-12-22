@@ -40,6 +40,7 @@ mod playlist_lab;
 pub mod playlists;
 mod preferences;
 pub mod public_np;
+pub mod rack;
 mod radio;
 mod radio_world;
 pub mod ratelimit;
@@ -191,6 +192,8 @@ pub struct AppState {
     /// The station list and every running radio tuner. Tuners live here and
     /// nowhere else, like now-playing: a restart ends them.
     pub radio: crate::radio::Radio,
+    /// The artist walls being scrolled along.
+    pub walls: rack::Walls,
 }
 
 /// Every module's slice of the OpenAPI document, in the order the reference
@@ -244,6 +247,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         playlists::Api::openapi(),
         everynoise::Api::openapi(),
         artist_map::Api::openapi(),
+        rack::Api::openapi(),
         mcp::Api::openapi(),
         oauth::Api::openapi(),
         physical::Api::openapi(),
@@ -307,6 +311,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(playlist_lab::create_playlist_lab_router())
         .merge(everynoise::create_everynoise_router())
         .merge(artist_map::create_artist_map_router())
+        .merge(rack::create_rack_router())
         .merge(pairing::create_pairing_router())
         .merge(patch::create_patch_router())
         .merge(reports::create_reports_router())
