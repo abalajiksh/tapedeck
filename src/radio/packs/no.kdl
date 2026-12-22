@@ -1,0 +1,46 @@
+// Norwegian public radio.
+pack "no" country="NO" {
+    now "nrk" url="https://psapi.nrk.no/channels/{id}/liveelements/now" every=20 {
+        title "[relativeTimeType=Present&type=Music].title"
+        artist "[relativeTimeType=Present&type=Music].description"
+        artwork "[relativeTimeType=Present&type=Music].imageUrl"
+        start "[relativeTimeType=Present&type=Music].startTime"
+        duration "[relativeTimeType=Present&type=Music].duration"
+    }
+    station "p1" name="NRK P1" {
+        stream "https://cdn0-47115-liveicecast0.dna.contentdelivery.net/p1_mp3_h"
+        match "contentdelivery.net/p1_" "/p1_mp3_" "/p1_aac_"
+        genre "Pop"
+        now "nrk" id="p1"
+    }
+    station "p3" name="NRK P3" {
+        stream "https://cdn0-47115-liveicecast0.dna.contentdelivery.net/p3_mp3_h"
+        match "contentdelivery.net/p3_" "/p3_mp3_" "/p3_aac_"
+        genre "Pop"
+        now "nrk" id="p3"
+    }
+    station "mp3" name="NRK mP3" {
+        stream "https://cdn0-47115-liveicecast0.dna.contentdelivery.net/mp3_mp3_h"
+        match "contentdelivery.net/mp3_" "/mp3_mp3_" "/mp3_aac_"
+        genre "Hits"
+        now "nrk" id="mp3"
+    }
+    station "klassisk" name="NRK Klassisk" {
+        stream "https://cdn0-47115-liveicecast0.dna.contentdelivery.net/klassisk_mp3_h"
+        match "contentdelivery.net/klassisk_" "/klassisk_mp3_" "/klassisk_aac_"
+        genre "Classical"
+        now "nrk" id="klassisk"
+    }
+    station "jazz" name="NRK Jazz" {
+        stream "https://cdn0-47115-liveicecast0.dna.contentdelivery.net/jazz_mp3_h"
+        match "contentdelivery.net/jazz_" "/jazz_mp3_" "/jazz_aac_"
+        genre "Jazz"
+        now "nrk" id="jazz"
+    }
+    station "folkemusikk" name="NRK Folkemusikk" {
+        stream "https://cdn0-47115-liveicecast0.dna.contentdelivery.net/folkemusikk_mp3_h"
+        match "contentdelivery.net/folkemusikk_" "/folkemusikk_mp3_" "/folkemusikk_aac_"
+        genre "Folk"
+        now "nrk" id="folkemusikk"
+    }
+}

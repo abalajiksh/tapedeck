@@ -1,0 +1,28 @@
+// Dutch public radio. The list is newest first and its times name no zone.
+pack "nl" country="NL" {
+    now "npo" url="https://www.{id}.nl/api/tracks" every=20 zone="Europe/Amsterdam" {
+        title "data[0].title"
+        artist "data[0].artist"
+        artwork "data[0].image_url_400x400"
+        start "data[0].startdatetime"
+        end "data[0].enddatetime"
+    }
+    station "radio2" name="NPO Radio 2" {
+        stream "https://icecast.omroep.nl/radio2-bb-mp3"
+        match "icecast.omroep.nl/radio2-bb-" "icecast.omroep.nl/radio2-sb-"
+        genre "Pop"
+        now "npo" id="nporadio2"
+    }
+    station "3fm" name="NPO 3FM" {
+        stream "https://icecast.omroep.nl/3fm-bb-mp3"
+        match "icecast.omroep.nl/3fm-bb-" "icecast.omroep.nl/3fm-sb-"
+        genre "Alternative"
+        now "npo" id="npo3fm"
+    }
+    station "radio5" name="NPO Radio 5" {
+        stream "https://icecast.omroep.nl/radio5-bb-mp3"
+        match "icecast.omroep.nl/radio5-bb-" "icecast.omroep.nl/radio5-sb-"
+        genre "Oldies"
+        now "npo" id="nporadio5"
+    }
+}

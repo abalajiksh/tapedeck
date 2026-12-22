@@ -1,0 +1,38 @@
+// The BBC. Its streams are HLS and name nothing, so the names come from the
+// list of segments its own player shows.
+pack "gb" country="GB" {
+    now "bbc" url="https://rms.api.bbc.co.uk/v2/services/{id}/segments/latest" every=20 {
+        title "data[offset.now_playing=true&segment_type=music].titles.secondary"
+        artist "data[offset.now_playing=true&segment_type=music].titles.primary"
+    }
+    station "one" name="BBC Radio 1" {
+        stream "https://as-hls-ww-live.akamaized.net/pool_01505109/live/ww/bbc_radio_one/bbc_radio_one.isml/bbc_radio_one-audio%3d96000.norewind.m3u8"
+        match "/bbc_radio_one/bbc_radio_one.isml" "/bbc_radio_one.m3u8"
+        genre "Pop"
+        now "bbc" id="bbc_radio_one"
+    }
+    station "1xtra" name="BBC Radio 1Xtra" {
+        stream "https://as-hls-ww-live.akamaized.net/pool_92079267/live/ww/bbc_1xtra/bbc_1xtra.isml/bbc_1xtra-audio%3d96000.norewind.m3u8"
+        match "/bbc_1xtra/bbc_1xtra.isml" "/bbc_1xtra.m3u8"
+        genre "Hip-Hop"
+        now "bbc" id="bbc_1xtra"
+    }
+    station "two" name="BBC Radio 2" {
+        stream "https://as-hls-ww-live.akamaized.net/pool_74208725/live/ww/bbc_radio_two/bbc_radio_two.isml/bbc_radio_two-audio%3d96000.norewind.m3u8"
+        match "/bbc_radio_two/bbc_radio_two.isml" "/bbc_radio_two.m3u8"
+        genre "Pop"
+        now "bbc" id="bbc_radio_two"
+    }
+    station "three" name="BBC Radio 3" {
+        stream "https://as-hls-ww-live.akamaized.net/pool_23461179/live/ww/bbc_radio_three/bbc_radio_three.isml/bbc_radio_three-audio%3d96000.norewind.m3u8"
+        match "/bbc_radio_three/bbc_radio_three.isml" "/bbc_radio_three.m3u8"
+        genre "Classical"
+        now "bbc" id="bbc_radio_three"
+    }
+    station "6music" name="BBC Radio 6 Music" {
+        stream "https://as-hls-ww-live.akamaized.net/pool_81827798/live/ww/bbc_6music/bbc_6music.isml/bbc_6music-audio%3d96000.norewind.m3u8"
+        match "/bbc_6music/bbc_6music.isml" "/bbc_6music.m3u8"
+        genre "Alternative"
+        now "bbc" id="bbc_6music"
+    }
+}

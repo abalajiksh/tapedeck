@@ -30,9 +30,12 @@
 //! reaching somebody's public Last.fm record on the strength of a station's
 //! free text. Breaks and promo lines are logged, never listened.
 
+pub mod browser;
+pub mod hls;
 pub mod icy;
 pub mod listing;
 pub mod machine;
+pub mod packs;
 
 use crate::logging::OrWarn;
 use std::collections::HashMap;

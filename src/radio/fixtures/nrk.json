@@ -1,0 +1,47 @@
+[
+ {
+  "title": "Gaveåpning!",
+  "description": "",
+  "programId": "IUFL11028226",
+  "channelId": "p3",
+  "startTime": "/Date(1797918270000+0100)/",
+  "duration": "PT2M48S",
+  "type": "News",
+  "imageUrl": null,
+  "programTitle": "P3morgen",
+  "relativeTimeType": "Past",
+  "category": "underholdning",
+  "contributors": "Jonas Bergløv",
+  "creators": null
+ },
+ {
+  "title": "MONTERO (Call Me By Your Name)",
+  "description": "Lil Nas X",
+  "programId": "IUFL11028226",
+  "channelId": "p3",
+  "startTime": "/Date(1797918438000+0100)/",
+  "duration": "PT2M11S",
+  "type": "Music",
+  "imageUrl": "https://gfx.nrk.no/jrbgWV0nU6wCVS7-x7b0kQnBCDQygkjkizKJbozt_4oQ",
+  "programTitle": "P3morgen",
+  "relativeTimeType": "Past",
+  "category": "underholdning",
+  "contributors": "",
+  "creators": null
+ },
+ {
+  "title": "Mirrors",
+  "description": "Justin Timberlake",
+  "programId": "IUFL11028226",
+  "channelId": "p3",
+  "startTime": "/Date(1797918583000+0100)/",
+  "duration": "PT4M36S",
+  "type": "Music",
+  "imageUrl": "https://gfx.nrk.no/qt3PScOhn-6TROTSkubdZAJLrecoGWbtvme7y2AMz-6Q",
+  "programTitle": "P3morgen",
+  "relativeTimeType": "Present",
+  "category": "underholdning",
+  "contributors": "",
+  "creators": null
+ }
+]

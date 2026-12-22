@@ -1,0 +1,30 @@
+// Austrian public radio. A programme's items, songs and all, come as one
+// list, and only the times say which is on.
+pack "at" country="AT" {
+    now "orf" url="https://audioapi.orf.at/{id}/api/json/4.0/live" every=20 {
+        on "[state=P].items" start="start" end="end"
+        needs "songId"
+        title "title"
+        artist "interpreter"
+        start "start"
+        end "end"
+    }
+    station "oe3" name="Hitradio Ö3" {
+        stream "https://orf-live.ors-shoutcast.at/oe3-q2a"
+        match "ors-shoutcast.at/oe3-" "/out/u/oe3/"
+        genre "Pop"
+        now "orf" id="oe3"
+    }
+    station "fm4" name="FM4" {
+        stream "https://orf-live.ors-shoutcast.at/fm4-q2a"
+        match "ors-shoutcast.at/fm4-" "/out/u/fm4/"
+        genre "Alternative"
+        now "orf" id="fm4"
+    }
+    station "oe1" name="Ö1" {
+        stream "https://orf-live.ors-shoutcast.at/oe1-q2a"
+        match "ors-shoutcast.at/oe1-" "/out/u/oe1/"
+        genre "Culture"
+        now "orf" id="oe1"
+    }
+}

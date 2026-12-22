@@ -1,0 +1,12 @@
+// German public radio: every station the nine ARD broadcasters list themselves.
+pack "de" country="DE" {
+    radiodns "debr.radiodns.ard.de" name="BR" region="Bayern"
+    radiodns "dehr.radiodns.ard.de" name="HR" region="Hessen"
+    radiodns "demdr.radiodns.ard.de" name="MDR" region="Mitteldeutschland"
+    radiodns "dendr.radiodns.ard.de" name="NDR" region="Norddeutschland"
+    radiodns "derb.radiodns.ard.de" name="Radio Bremen" region="Bremen"
+    radiodns "derbb.radiodns.ard.de" name="RBB" region="Berlin-Brandenburg"
+    radiodns "desr.radiodns.ard.de" name="SR" region="Saarland"
+    radiodns "deswr.radiodns.ard.de" name="SWR" region="Baden-Württemberg / Rheinland-Pfalz"
+    radiodns "dewdr.radiodns.ard.de" name="WDR" region="Nordrhein-Westfalen"
+}

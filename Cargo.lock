@@ -3710,6 +3710,7 @@ dependencies = [
  "kdl",
  "lindera",
  "md5",
+ "memchr",
  "mimalloc",
  "mime_guess",
  "muxide",
