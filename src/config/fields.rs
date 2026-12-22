@@ -184,6 +184,15 @@ pub static FIELDS: &[Field] = &[
       Restart, true, "Sources", "Networks members' sources may reach",
       "Private networks, such as 192.168.178.0/24, a member's media server may be on. Admins' \
        sources reach anywhere; members' reach only the internet and these."),
+    f("upnp.discovery", None, &["TAPEDECK_UPNP_DISCOVERY"], Bool, "true", Restart, true,
+      "Sources", "Look for UPnP renderers",
+      "Lets people search the network for UPnP/DLNA players, and finds a player again after its \
+       address changed. In a container this needs host networking; without it, add a player by \
+       the address of its description."),
+    f("upnp.callback-url", None, &["TAPEDECK_UPNP_CALLBACK_URL"], Url, "", Restart, true,
+      "Sources", "Address UPnP renderers can reach",
+      "This server as seen from the players' network, such as http://192.168.1.20:8080. With it, \
+       players report changes at once; without it, they are asked every few seconds."),
     // ── Artwork and descriptions ──
     f("artwork.lookups", None, &["TAPEDECK_ARTWORK_LOOKUPS"], Bool, "true", Restart, false,
       "Artwork", "Artwork lookups allowed",

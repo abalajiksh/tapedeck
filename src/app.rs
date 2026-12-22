@@ -298,6 +298,8 @@ pub async fn build(
     if let Some(l) = lyrics {
         engine = engine.with_lyrics(l);
     }
+    crate::sources::upnp::discovery::set_enabled(config.upnp_discovery);
+    engine = engine.with_upnp_callback(config.upnp_callback_url.clone());
 
     Ok(App {
         router,

@@ -10929,6 +10929,38 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/sources/discover:
+    post:
+      tags:
+      - Sources
+      summary: Search the network for UPnP/DLNA renderers.
+      description: |-
+        Session-only. Takes about three seconds. Finds only what is on the same
+        network as this server, so nothing in a container without host networking;
+        add a player there by the address of its description. Nothing is added by
+        searching. A member sees only players on networks their sources may reach.
+      operationId: discover_renderers
+      responses:
+        '200':
+          description: What answered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FoundRenderers'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Searching is switched off on this instance (`upnp.discovery`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: This server cannot search its network.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/sources:
     get:
       tags:
@@ -10981,6 +11013,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: That UPnP renderer is already one of your sources.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -24472,6 +24510,48 @@ components:
           items:
             $ref: '#/components/schemas/FormatPreset'
           description: The built-in ones, then yours.
+    FoundRenderer:
+      type: object
+      description: A UPnP/DLNA renderer found on the network.
+      required:
+      - url
+      - udn
+      - name
+      - added
+      properties:
+        url:
+          type: string
+          description: 'The address of its description: the `url` to add it with.'
+          example: https://example.org/
+        udn:
+          type: string
+          example: Udn
+        name:
+          type: string
+          example: Desk setup
+        manufacturer:
+          type:
+          - string
+          - 'null'
+          example: Acme Audio
+        model:
+          type:
+          - string
+          - 'null'
+          example: DAC-1
+        added:
+          type: boolean
+          description: It is one of your sources already.
+          example: true
+    FoundRenderers:
+      type: object
+      required:
+      - renderers
+      properties:
+        renderers:
+          type: array
+          items:
+            $ref: '#/components/schemas/FoundRenderer'
     GapChange:
       type: object
       description: A session the previewed gap would treat differently.
@@ -38728,6 +38808,7 @@ components:
       - devices_allow
       - devices_block
       - music_videos
+      - players
       - updated_at
       properties:
         id:
@@ -38736,7 +38817,9 @@ components:
           example: 42
         kind:
           type: string
-          description: '`plex`, `navidrome`, `jellyfin`, `emby` or `roon`.'
+          description: |-
+            `plex`, `navidrome`, `jellyfin`, `emby`, `roon`, `mpd`, `lyrion`,
+            `music_assistant` or `upnp`.
           example: album
         label:
           type: string
@@ -38756,7 +38839,9 @@ components:
           type:
           - string
           - 'null'
-          description: The account on the server whose plays are scrobbled, resolved on save.
+          description: |-
+            The account on the server whose plays are scrobbled, resolved on save.
+            For a UPnP renderer, its UDN.
           example: Remote account
         username:
           type:
@@ -38803,6 +38888,23 @@ components:
           type: boolean
           description: 'Plex: concerts with named chapters and music videos count as listens.'
           example: true
+        players:
+          type: array
+          items:
+            type: string
+            example: Living room streamer
+          description: |-
+            The players whose listens are yours: Lyrion and Music Assistant player
+            ids, or MPD partitions (none means the default one).
+          example:
+          - Living room streamer
+        live:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SourceLive'
+            description: |-
+              How a watched player is doing right now. Only for `mpd`, `lyrion`,
+              `music_assistant` and `upnp`, while enabled.
         last_polled_at:
           type:
           - integer
@@ -38879,6 +38981,15 @@ components:
           description: Plex's music libraries.
           example:
           - Library
+        players:
+          type:
+          - array
+          - 'null'
+          items:
+            $ref: '#/components/schemas/SourcePlayer'
+          description: |-
+            The server's players, to pick `players` from: Lyrion and Music
+            Assistant players, MPD partitions, or the one renderer at the address.
         error:
           type:
           - string
@@ -38897,7 +39008,7 @@ components:
           - 'null'
           description: Required unless `id` is given.
           example: plex
-          pattern: ^(plex|navidrome|jellyfin|emby|roon)$
+          pattern: ^(plex|navidrome|jellyfin|emby|roon|mpd|lyrion|music_assistant|upnp)$
         id:
           type:
           - integer
@@ -39003,6 +39114,44 @@ components:
           description: The kinds a source can be created as.
           example:
           - album
+    SourceLive:
+      type: object
+      description: How a source is doing, for Settings. Runtime only, by `user_sources.id`.
+      required:
+      - state
+      - transport
+      properties:
+        state:
+          type: string
+          description: |-
+            `playing`, `idle`, `unreachable`, or `connecting` before the first
+            answer.
+          example: ok
+        transport:
+          type: string
+          description: |-
+            `events` when the player tells Tapedeck about changes, `polling` when
+            it is asked every few seconds.
+          example: Transport
+    SourcePlayer:
+      type: object
+      description: A player the owner can pick, from a source's test.
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+          description: What `players` in the source's settings holds.
+          example: 4f1c2a9e
+        name:
+          type: string
+          example: Navidrome
+        model:
+          type:
+          - string
+          - 'null'
+          example: DAC-1
     SourcePull:
       type: object
       description: |-
@@ -39050,9 +39199,10 @@ components:
           - string
           - 'null'
           description: |-
-            `plex`, `navidrome`, `jellyfin`, `emby` or `roon`. Required on create
-            and ignored afterwards; a source cannot change kind. Not a published
-            pattern: this body is also the `PUT`'s, which reads no kind at all.
+            `plex`, `navidrome`, `jellyfin`, `emby`, `roon`, `mpd`, `lyrion`,
+            `music_assistant` or `upnp`. Required on create and ignored
+            afterwards; a source cannot change kind. Not a published pattern: this
+            body is also the `PUT`'s, which reads no kind at all.
           example: album
         label:
           type:
@@ -39071,18 +39221,23 @@ components:
           type:
           - string
           - 'null'
+          description: |-
+            The server's address. `host[:port]` for Roon and MPD; for a UPnP
+            renderer, the address of its device description.
           example: https://example.org/
         token:
           type:
           - string
           - 'null'
-          description: Plex.
+          description: Plex and Music Assistant.
           example: td_8c1f0e6b2a9d4e7f3a5b
         username:
           type:
           - string
           - 'null'
-          description: Navidrome logs in as a user.
+          description: |-
+            Navidrome logs in as a user. Lyrion may ask for a login too, and MPD
+            for a password alone.
           example: alex
         password:
           type:
@@ -39145,6 +39300,20 @@ components:
             Plex: count concerts (one listen per named chapter) and music videos.
             Omitted keeps what is stored; off on create.
           example: true
+        players:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+            example: Living room streamer
+          description: |-
+            Whose listens to take: Lyrion and Music Assistant player ids, at least
+            one to enable the source, or MPD partitions. Omitted keeps what is
+            stored.
+          example:
+          - Living room streamer
+          maxItems: 64
         plex_account:
           type:
           - string

@@ -53,6 +53,11 @@ serde = { version = "1.0", features = ["derive"] }
 # `float_roundtrip`: an archive (#193) must read back the number it wrote.
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 toml = "0.8"
+# Music Assistant's API is a WebSocket. Already in the tree through roon-api;
+# rustls for a server behind HTTPS, with the same roots reqwest uses.
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+# SSDP needs a shared, multicast-joined socket, which tokio cannot open itself.
+socket2 = { version = "0.6", features = ["all"] }
 quick-xml = { version = "0.31", features = ["serialize"] }
 
 # Database

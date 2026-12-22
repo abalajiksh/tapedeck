@@ -37,13 +37,16 @@ use crate::openapi::{BadRequest, NotFound, Unauthorized};
 use crate::sources::egress::Egress;
 use crate::sources::mediabrowser::MediaBrowserAccount;
 use crate::sources::plex::PlexAccount;
+use crate::sources::zones::{live_status, PlayerChoice, SourceLive};
+use crate::sources::{lyrion, mpd, music_assistant, upnp};
 use crate::sources::{Flavour, MediaBrowserSource, NavidromeSource, PlexFilters, PlexSource};
 
 /// A configured source, without its credentials.
 #[derive(Serialize, ToSchema)]
 pub struct Source {
     pub id: i64,
-    /// `plex`, `navidrome`, `jellyfin`, `emby` or `roon`.
+    /// `plex`, `navidrome`, `jellyfin`, `emby`, `roon`, `mpd`, `lyrion`,
+    /// `music_assistant` or `upnp`.
     pub kind: String,
     /// Your name for it, so two servers of the same kind are tellable apart.
     pub label: String,
@@ -52,6 +55,7 @@ pub struct Source {
     /// A credential is stored. It is never returned.
     pub has_token: bool,
     /// The account on the server whose plays are scrobbled, resolved on save.
+    /// For a UPnP renderer, its UDN.
     pub remote_account: Option<String>,
     /// Navidrome's login name.
     pub username: Option<String>,
@@ -63,6 +67,12 @@ pub struct Source {
     pub devices_block: Vec<String>,
     /// Plex: concerts with named chapters and music videos count as listens.
     pub music_videos: bool,
+    /// The players whose listens are yours: Lyrion and Music Assistant player
+    /// ids, or MPD partitions (none means the default one).
+    pub players: Vec<String>,
+    /// How a watched player is doing right now. Only for `mpd`, `lyrion`,
+    /// `music_assistant` and `upnp`, while enabled.
+    pub live: Option<SourceLive>,
     pub last_polled_at: Option<i64>,
     pub last_error: Option<String>,
     pub updated_at: i64,
@@ -119,6 +129,10 @@ pub struct SourceCheck {
     /// Plex's music libraries.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub libraries: Option<Vec<String>>,
+    /// The server's players, to pick `players` from: Lyrion and Music
+    /// Assistant players, MPD partitions, or the one renderer at the address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub players: Option<Vec<PlayerChoice>>,
     /// Why it failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -132,7 +146,20 @@ impl SourceCheck {
             account_error: None,
             accounts: None,
             libraries: None,
+            players: None,
             error: Some(e.to_string()),
+        })
+    }
+
+    fn found(players: Vec<PlayerChoice>) -> Json<Self> {
+        Json(Self {
+            ok: true,
+            account: None,
+            account_error: None,
+            accounts: None,
+            libraries: None,
+            players: Some(players),
+            error: None,
         })
     }
 }
@@ -149,7 +176,11 @@ fn media_browser_flavour(kind: &str) -> Option<Flavour> {
 
 /// Kinds we can actually build. Kept explicit so a typo'd path can't create a
 /// row the engine will never poll.
-const KINDS: [&str; 5] = ["plex", "navidrome", "jellyfin", "emby", "roon"];
+const KINDS: [&str; 9] =
+    ["plex", "navidrome", "jellyfin", "emby", "roon", "mpd", "lyrion", "music_assistant", "upnp"];
+
+/// More players than a household has; a bound on what is stored and polled.
+const MAX_PLAYERS: usize = 64;
 
 fn err(code: u16, msg: impl Into<String>) -> axum::response::Response {
     let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
@@ -172,6 +203,8 @@ fn public_view(s: &UserSource) -> Source {
         devices_allow: s.option_list("devices_allow"),
         devices_block: s.option_list("devices_block"),
         music_videos: s.option_bool("music_videos"),
+        players: s.option_names("players"),
+        live: live_status(s.id).filter(|_| s.enabled),
         last_polled_at: s.last_polled_at,
         last_error: s.last_error.clone(),
         updated_at: s.updated_at,
@@ -223,18 +256,22 @@ async fn list_sources(State(state): State<Arc<AppState>>, user: AuthUser) -> imp
 #[derive(Deserialize, ToSchema)]
 #[schema(as = SourceSettings)]
 struct SourceUpdate {
-    /// `plex`, `navidrome`, `jellyfin`, `emby` or `roon`. Required on create
-    /// and ignored afterwards; a source cannot change kind. Not a published
-    /// pattern: this body is also the `PUT`'s, which reads no kind at all.
+    /// `plex`, `navidrome`, `jellyfin`, `emby`, `roon`, `mpd`, `lyrion`,
+    /// `music_assistant` or `upnp`. Required on create and ignored
+    /// afterwards; a source cannot change kind. Not a published pattern: this
+    /// body is also the `PUT`'s, which reads no kind at all.
     kind: Option<String>,
     label: Option<String>,
     /// Enabling needs a complete set of credentials for the kind — a 400
     /// otherwise. Defaults to off on create.
     enabled: Option<bool>,
+    /// The server's address. `host[:port]` for Roon and MPD; for a UPnP
+    /// renderer, the address of its device description.
     url: Option<String>,
-    /// Plex.
+    /// Plex and Music Assistant.
     token: Option<String>,
-    /// Navidrome logs in as a user.
+    /// Navidrome logs in as a user. Lyrion may ask for a login too, and MPD
+    /// for a password alone.
     //
     // Subsonic hashes password+salt per request, which is why the password
     // itself is stored (encrypted) rather than a token.
@@ -250,6 +287,11 @@ struct SourceUpdate {
     /// Plex: count concerts (one listen per named chapter) and music videos.
     /// Omitted keeps what is stored; off on create.
     music_videos: Option<bool>,
+    /// Whose listens to take: Lyrion and Music Assistant player ids, at least
+    /// one to enable the source, or MPD partitions. Omitted keeps what is
+    /// stored.
+    #[schema(max_items = 64)]
+    players: Option<Vec<String>>,
     /// Which Plex account's sessions this source should scrobble. Omitted
     /// means whoever the token belongs to. Validated against the server's
     /// accounts on save.
@@ -311,11 +353,27 @@ async fn resolve_save(
     let nd_pass = keep(body.password.take(), "password");
     let jf_key = keep(body.api_key.take(), "api_key");
 
+    let players: Vec<String> = match body.players.take() {
+        Some(p) => {
+            let mut p: Vec<String> =
+                p.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            p.sort();
+            p.dedup();
+            if p.len() > MAX_PLAYERS || p.iter().any(|s| s.len() > 200) {
+                return Err(err(400, format!("At most {MAX_PLAYERS} players")));
+            }
+            p
+        }
+        None => current.map(|c| c.option_names("players")).unwrap_or_default(),
+    };
+
     let complete = match kind {
         "plex" => !url.is_empty() && !token.is_empty(),
         "navidrome" => !url.is_empty() && !nd_user.is_empty() && !nd_pass.is_empty(),
         "jellyfin" | "emby" => !url.is_empty() && !jf_key.is_empty(),
-        "roon" => !url.is_empty(),
+        "roon" | "mpd" | "upnp" => !url.is_empty(),
+        "lyrion" => !url.is_empty() && !players.is_empty(),
+        "music_assistant" => !url.is_empty() && !token.is_empty() && !players.is_empty(),
         _ => false,
     };
     // Enabling a source whose parts are missing. On an update the missing
@@ -332,6 +390,13 @@ async fn resolve_save(
                 "jellyfin" => "A server URL and API key are required to enable Jellyfin",
                 "emby" => "A server URL and API key are required to enable Emby",
                 "roon" => "The address of your Roon Core is required to enable Roon",
+                "mpd" => "The address of your MPD is required to enable it",
+                "lyrion" => "A server URL and at least one player are required to enable Lyrion",
+                "music_assistant" => {
+                    "A server URL, a token and at least one player are required to enable \
+                     Music Assistant"
+                }
+                "upnp" => "The address of the renderer's description is required to enable it",
                 _ => "A server URL and token are required to enable Plex",
             },
         ));
@@ -458,6 +523,39 @@ async fn resolve_save(
         // token back itself once the handshake succeeds. Whatever is already
         // stored is preserved — clearing it would un-pair a working source.
         "roon" => current.map(|c| c.credentials.clone()).unwrap_or_default(),
+        // The four players. Asked once when what they are reached by changes,
+        // so that a wrong address fails here; a player that is merely off
+        // later can still be renamed.
+        "mpd" | "lyrion" | "music_assistant" | "upnp" => {
+            let credentials = match kind {
+                "mpd" if !nd_pass.is_empty() => {
+                    serde_json::json!({ "password": nd_pass }).to_string()
+                }
+                "lyrion" if !nd_user.is_empty() => {
+                    serde_json::json!({ "username": nd_user, "password": nd_pass }).to_string()
+                }
+                "music_assistant" if !token.is_empty() => {
+                    serde_json::json!({ "token": token }).to_string()
+                }
+                _ => String::new(),
+            };
+            let changed = current.is_none_or(|c| {
+                c.url != url || c.credentials != credentials || (enabled && !c.enabled)
+            });
+            if changed && !url.is_empty() && (enabled || kind == "upnp") {
+                match ask_player(kind, &url, &credentials, &players, egress).await {
+                    Ok(found) if kind == "upnp" => {
+                        remote_account = found.first().map(|r| r.id.clone());
+                        if body.label.as_deref().unwrap_or_default().trim().is_empty() {
+                            body.label = found.into_iter().next().map(|r| r.name);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) => return Err(err(400, format!("Could not connect: {e}"))),
+                }
+            }
+            credentials
+        }
         _ => {
             if complete && enabled {
                 let mut probe =
@@ -492,10 +590,55 @@ async fn resolve_save(
         "music_videos": body
             .music_videos
             .unwrap_or_else(|| current.is_some_and(|c| c.option_bool("music_videos"))),
+        "players": players,
     })
     .to_string();
 
     Ok(Resolved { url, credentials, remote_account, options, complete })
+}
+
+/// Ask a watched player's server which players it has, with what is about to be
+/// saved or tested. Each is refused by the same egress rule as when it runs.
+async fn ask_player(
+    kind: &str,
+    url: &str,
+    credentials: &str,
+    players: &[String],
+    egress: Egress,
+) -> Result<Vec<PlayerChoice>, String> {
+    let creds: serde_json::Value = serde_json::from_str(credentials).unwrap_or_default();
+    let cred = |k: &str| creds.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    let (url, players) = (url.to_string(), players.to_vec());
+    match kind {
+        "mpd" => {
+            let cfg = mpd::Config {
+                address: url,
+                password: cred("password"),
+                partitions: players.clone(),
+                egress,
+            };
+            let found = mpd::partitions(&cfg).await?;
+            if let Some(p) = players.iter().find(|p| !found.contains(p) && *p != "default") {
+                return Err(format!("This MPD has no partition called \"{p}\""));
+            }
+            Ok(found
+                .into_iter()
+                .map(|p| PlayerChoice { id: p.clone(), name: p, model: None })
+                .collect())
+        }
+        "lyrion" => {
+            let login = cred("username").zip(cred("password"));
+            lyrion::players(&lyrion::Config { url, login, players, egress }).await
+        }
+        "music_assistant" => {
+            let token = cred("token").unwrap_or_default();
+            music_assistant::players(&music_assistant::Config { url, token, players, egress }).await
+        }
+        _ => {
+            let r = upnp::describe(&url, egress).await?;
+            Ok(vec![PlayerChoice { id: r.udn, name: r.name, model: r.model }])
+        }
+    }
 }
 
 // POST /api/v1/sources — add another server.
@@ -520,6 +663,7 @@ async fn resolve_save(
         (status = 201, description = "Created.", body = Source),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 409, description = "That UPnP renderer is already one of your sources.", body = ErrorResponse),
     )
 )]
 async fn create_source(
@@ -532,7 +676,6 @@ async fn create_source(
         return err(400, format!("Unknown source kind: {kind}"));
     }
     let enabled = body.enabled.unwrap_or(false);
-    let label = body.label.clone().unwrap_or_default().trim().to_string();
     let interval = body.poll_interval_secs;
 
     let egress = Egress::for_owner(user.is_admin);
@@ -540,6 +683,22 @@ async fn create_source(
         Ok(r) => r,
         Err(resp) => return resp,
     };
+    // Read after resolving: a renderer brings its own name.
+    let label = body.label.clone().unwrap_or_default().trim().to_string();
+    if kind == "upnp" {
+        let mine = match state.db.list_sources_for_user(user.user_id).await {
+            Ok(rows) => rows,
+            Err(e) => return err(500, e.to_string()),
+        };
+        let same = |s: &UserSource| {
+            s.kind == "upnp"
+                && s.remote_account == resolved.remote_account
+                && s.remote_account.is_some()
+        };
+        if mine.iter().any(same) {
+            return err(409, "You have already added this player");
+        }
+    }
 
     match state
         .db
@@ -756,7 +915,7 @@ async fn delete_plugin_token(
 #[schema(as = SourceCredentials)]
 struct SourceTest {
     /// Required unless `id` is given.
-    #[schema(pattern = "^(plex|navidrome|jellyfin|emby|roon)$")]
+    #[schema(pattern = "^(plex|navidrome|jellyfin|emby|roon|mpd|lyrion|music_assistant|upnp)$")]
     kind: Option<String>,
     /// Test an existing source, reusing its stored secret.
     id: Option<i64>,
@@ -854,6 +1013,7 @@ async fn test_source(
                         account_error: None,
                         accounts: Some(SourceAccounts::MediaBrowser(accounts)),
                         libraries: None,
+                        players: None,
                         error: None,
                     }),
                 )
@@ -871,6 +1031,7 @@ async fn test_source(
                         account_error: Some(e.to_string()),
                         accounts: Some(SourceAccounts::MediaBrowser(accounts)),
                         libraries: None,
+                        players: None,
                         error: None,
                     }),
                 )
@@ -878,6 +1039,30 @@ async fn test_source(
                 Err(e) => (StatusCode::OK, SourceCheck::failed(e)).into_response(),
             }
         }
+        k @ ("mpd" | "lyrion" | "music_assistant" | "upnp") => {
+            if url.is_empty() {
+                return err(400, "Enter an address first");
+            }
+            let creds = serde_json::json!({
+                "username": cred(body.username.clone(), "username"),
+                "password": cred(body.password.clone(), "password"),
+                "token": cred(body.token.clone(), "token"),
+            });
+            if k == "music_assistant" && creds["token"] == "" {
+                return err(400, "Enter a server URL and token first");
+            }
+            let got = ask_player(k, &url, &creds.to_string(), &[], egress).await;
+            match got {
+                Ok(players) => (StatusCode::OK, SourceCheck::found(players)).into_response(),
+                Err(e) => (StatusCode::OK, SourceCheck::failed(e)).into_response(),
+            }
+        }
+        // Pairing is approved inside Roon, so all a test can say is where to.
+        "roon" => (
+            StatusCode::OK,
+            SourceCheck::failed("Save it, then approve Tapedeck in Roon → Settings → Extensions"),
+        )
+            .into_response(),
         "navidrome" => {
             let (u, p) =
                 (cred(body.username.clone(), "username"), cred(body.password.clone(), "password"));
@@ -894,6 +1079,7 @@ async fn test_source(
                         account_error: None,
                         accounts: None,
                         libraries: None,
+                        players: None,
                         error: None,
                     }),
                 )
@@ -928,6 +1114,7 @@ async fn test_source(
                     Json(SourceCheck {
                         ok: true,
                         libraries: Some(probe.library_names()),
+                        players: None,
                         account,
                         account_error,
                         accounts: Some(SourceAccounts::Plex(accounts)),
@@ -941,9 +1128,92 @@ async fn test_source(
     }
 }
 
+/// A UPnP/DLNA renderer found on the network.
+#[derive(Serialize, ToSchema)]
+struct FoundRenderer {
+    /// The address of its description: the `url` to add it with.
+    url: String,
+    udn: String,
+    name: String,
+    manufacturer: Option<String>,
+    model: Option<String>,
+    /// It is one of your sources already.
+    added: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+struct FoundRenderers {
+    renderers: Vec<FoundRenderer>,
+}
+
+// POST /api/v1/sources/discover — look for UPnP renderers.
+/// Search the network for UPnP/DLNA renderers.
+///
+/// Session-only. Takes about three seconds. Finds only what is on the same
+/// network as this server, so nothing in a container without host networking;
+/// add a player there by the address of its description. Nothing is added by
+/// searching. A member sees only players on networks their sources may reach.
+#[utoipa::path(
+    post,
+    path = "/api/v1/sources/discover",
+    tag = "Sources",
+    responses(
+        (status = 200, description = "What answered.", body = FoundRenderers),
+        (status = 401, response = Unauthorized),
+        (status = 409, description = "Searching is switched off on this instance (`upnp.discovery`).", body = ErrorResponse),
+        (status = 503, description = "This server cannot search its network.", body = ErrorResponse),
+    )
+)]
+async fn discover_renderers(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+) -> impl IntoResponse {
+    if !upnp::discovery::enabled() {
+        return err(409, "Searching for players is switched off on this instance");
+    }
+    let mine = match state.db.list_sources_for_user(user.user_id).await {
+        Ok(rows) => rows,
+        Err(e) => return err(500, e.to_string()),
+    };
+    let found = match upnp::discovery::scan(Egress::for_owner(user.is_admin)).await {
+        Ok(f) => f,
+        Err(e) => return err(503, e),
+    };
+    let renderers = found
+        .into_iter()
+        .map(|r| FoundRenderer {
+            added: mine
+                .iter()
+                .any(|s| s.kind == "upnp" && s.remote_account.as_deref() == Some(r.udn.as_str())),
+            url: r.location.to_string(),
+            udn: r.udn,
+            name: r.name,
+            manufacturer: r.manufacturer,
+            model: r.model,
+        })
+        .collect();
+    (StatusCode::OK, Json(FoundRenderers { renderers })).into_response()
+}
+
+/// A renderer reporting that something changed. Not part of the published API:
+/// `NOTIFY` is no method OpenAPI knows, and only renderers call it. Nothing in
+/// the body is read; an unknown token is refused, which makes a renderer that
+/// was forgotten stop calling.
+async fn renderer_event(method: axum::http::Method, Path(token): Path<String>) -> StatusCode {
+    if method.as_str() != "NOTIFY" {
+        return StatusCode::METHOD_NOT_ALLOWED;
+    }
+    if upnp::events::ring(&token) {
+        StatusCode::OK
+    } else {
+        StatusCode::PRECONDITION_FAILED
+    }
+}
+
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
     test_source,
+    discover_renderers,
     list_sources,
     create_source,
     update_source,
@@ -958,6 +1228,8 @@ pub fn create_sources_router() -> Router<Arc<AppState>> {
         // `/test` is registered before `/:id` so it isn't swallowed by the
         // parameterised route.
         .route("/api/v1/sources/test", post(test_source))
+        .route("/api/v1/sources/discover", post(discover_renderers))
+        .route("/api/v1/sources/upnp/events/:token", axum::routing::any(renderer_event))
         .route("/api/v1/sources", get(list_sources).post(create_source))
         .route("/api/v1/sources/:id", axum::routing::put(update_source).delete(delete_source))
         .route(

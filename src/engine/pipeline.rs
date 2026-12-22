@@ -13,6 +13,8 @@ use crate::sinks;
 use crate::sources::mediabrowser::MediaBrowserSessions;
 use crate::sources::plex::SessionResult;
 use crate::sources::roon::RoonZones;
+use crate::sources::zones::{Board, ZoneTrack, ZonesPoll};
+use crate::sources::{lyrion, mpd, music_assistant, upnp, StreamerSource};
 use crate::sources::{
     MediaBrowserSource, MusicSource, NavidromeSource, PlexFilters, PlexSource, RoonSource,
 };
@@ -200,6 +202,8 @@ pub struct ScrobbleEngine {
     /// mechanism. A missed notify costs latency and nothing else, which is what
     /// makes it safe to treat as a hint.
     wake: Arc<tokio::sync::Notify>,
+    /// Where UPnP renderers reach this server with their events.
+    upnp_callback: Option<String>,
 }
 
 /// A built, polling source and the bookkeeping the engine needs around it.
@@ -230,6 +234,8 @@ enum Fetched {
     /// Only the live read's outcome; the history walk happens afterwards.
     Navidrome(Result<(), String>),
     Roon(Result<RoonZones, String>),
+    /// A player watched by its own task: UPnP, MPD, Lyrion, Music Assistant.
+    Zones(ZonesPoll),
     Nothing,
 }
 
@@ -240,11 +246,13 @@ enum Fetched {
 /// `None` for the reading when the read failed, which is never an absence.
 async fn read_source(slot: &mut ActiveSource, db: &Database) -> (Fetched, Option<LiveReading>) {
     let user_id = slot.user_id;
+    let source_ref = slot.row_id;
     let sent = live::now_ms();
     let kind = slot.kind.as_str();
     let reading = |label: &'static str, entries: Vec<LiveEntry>| LiveReading {
         user_id,
         label,
+        source_ref,
         measured_at_ms: sent,
         entries,
     };
@@ -263,6 +271,23 @@ async fn read_source(slot: &mut ActiveSource, db: &Database) -> (Fetched, Option
         }
     };
 
+    if let Some(player) = slot.source.as_any_mut().downcast_mut::<StreamerSource>() {
+        let got = player.poll();
+        if got.error.is_some() {
+            return (Fetched::Zones(got), None);
+        }
+        let mut entries = Vec::with_capacity(got.now_playing.len());
+        for t in &got.now_playing {
+            entries.push(LiveEntry {
+                play: t.play.clone(),
+                quality: t.quality.clone(),
+                progress: t.position_ms.map_or(Progress::Unknown, |ms| Progress::Reported { ms }),
+                paused: t.paused,
+                chain_id: chain(Some(t.device.machine_id.clone())).await,
+            });
+        }
+        return (Fetched::Zones(got), Some(reading(source_label(kind), entries)));
+    }
     if matches!(kind, "jellyfin" | "emby") {
         let Some(jf) = slot.source.as_any_mut().downcast_mut::<MediaBrowserSource>() else {
             return (Fetched::Nothing, None);
@@ -371,6 +396,79 @@ async fn read_source(slot: &mut ActiveSource, db: &Database) -> (Fetched, Option
     (Fetched::Plex(got), Some(reading("Plex", entries)))
 }
 
+/// Where a listen from a watched player is filed.
+struct ZoneFiling {
+    device_id: Option<i64>,
+    chain_id: Option<i64>,
+    variant_id: Option<i64>,
+    context: Option<String>,
+    /// The rung of the ladder that decided, as ingest names them.
+    rung: &'static str,
+    preset: Option<(String, i64)>,
+}
+
+/// The chain ladder for a player: its output by name, then a rule for the
+/// player or the service, then the device's own default. A rule may name the
+/// player as it is called in the house, by its model, or by its software.
+async fn zone_filing(db: &Database, user_id: i64, t: &ZoneTrack, label: &str) -> ZoneFiling {
+    let d = &t.device;
+    let device_id = db
+        .upsert_device(
+            user_id,
+            &d.machine_id,
+            d.name.as_deref(),
+            d.platform.as_deref(),
+            d.product.as_deref(),
+        )
+        .await
+        .or_warn("zone_filing: upsert_device");
+    let mut f = ZoneFiling {
+        device_id,
+        chain_id: None,
+        variant_id: None,
+        context: None,
+        rung: "none",
+        preset: None,
+    };
+    if let Some(name) = d.name.as_deref() {
+        db.record_output(user_id, name, None).await.or_warn("zone_filing: record_output");
+        let bound = db.resolve_binding(user_id, name).await.or_warn("zone_filing: resolve_binding");
+        if let Some((chain, variant)) = bound.flatten() {
+            (f.chain_id, f.variant_id, f.rung) = (Some(chain), variant, "output_binding");
+        }
+    }
+    for name in [d.name.as_deref(), d.product.as_deref(), Some(label)].into_iter().flatten() {
+        let ruled = db
+            .rules_for(user_id, Some(name), t.service, None)
+            .await
+            .or_warn("zone_filing: rules_for")
+            .unwrap_or_default();
+        if f.chain_id.is_none() && ruled.chain.is_some() {
+            (f.chain_id, f.rung) = (ruled.chain, "source_rule");
+        }
+        f.preset = f.preset.or(ruled.preset);
+    }
+    if let (None, Some(dev)) = (f.chain_id, device_id) {
+        f.chain_id = db
+            .get_device_default_chain(user_id, dev)
+            .await
+            .or_warn("zone_filing: get_device_default_chain")
+            .flatten();
+        if f.chain_id.is_some() {
+            f.rung = "device_default";
+        }
+    }
+    if let Some(chain) = f.chain_id {
+        f.context = db
+            .get_chain(user_id, chain)
+            .await
+            .or_warn("zone_filing: get_chain")
+            .flatten()
+            .map(|c| c.listening_context.as_str().to_string());
+    }
+    f
+}
+
 /// Tell a user's own sinks about the tracks that just started on their deck.
 ///
 /// Only on a change of track: Last.fm's and ListenBrainz's now-playing is a
@@ -414,6 +512,8 @@ async fn forward_new_tracks(
 fn default_interval_secs(kind: &str) -> i64 {
     match kind {
         "plex" | "jellyfin" | "emby" | "roon" => 5,
+        // Reading these is a look at what their own task already knows.
+        k if crate::sources::is_player(k) => 5,
         _ => 30,
     }
 }
@@ -518,6 +618,10 @@ fn source_label(kind: &str) -> &'static str {
         "jellyfin" => "Jellyfin",
         "emby" => "Emby",
         "roon" => "Roon",
+        "mpd" => "MPD",
+        "lyrion" => "Lyrion",
+        "music_assistant" => "Music Assistant",
+        "upnp" => "UPnP",
         _ => "unknown",
     }
 }
@@ -549,7 +653,14 @@ impl ScrobbleEngine {
             artwork_providers: vec![Box::new(crate::metadata::deezer::DeezerProvider::new())],
             lyrics: None,
             wake: Arc::new(tokio::sync::Notify::new()),
+            upnp_callback: None,
         }
+    }
+
+    /// The address renderers send their events to. Without one they are asked.
+    pub fn with_upnp_callback(mut self, url: Option<String>) -> Self {
+        self.upnp_callback = url;
+        self
     }
 
     /// Hand the engine a lyrics client. Separate from `new` because the cache
@@ -656,7 +767,12 @@ impl ScrobbleEngine {
             let still_current =
                 live.iter().any(|(id, stamp)| *id == active.row_id && *stamp == active.stamp);
             if !still_current {
-                self.now_playing.clear_user_source(active.user_id, source_label(&active.kind));
+                self.now_playing.stop_source(
+                    active.user_id,
+                    source_label(&active.kind),
+                    active.row_id,
+                    live::now_ms(),
+                );
                 info!(
                     "⚙️ Source {} for user {} stopped (changed or disabled)",
                     active.kind, active.user_id
@@ -675,7 +791,12 @@ impl ScrobbleEngine {
 
             match self.build_source(&cfg).await {
                 Ok(source) => {
-                    info!("✅ {} connected for user {} ({})", cfg.kind, cfg.user_id, cfg.url);
+                    // A player's task has only begun; it reports for itself.
+                    if crate::sources::is_player(&cfg.kind) {
+                        info!("👀 Watching {} for user {} ({})", cfg.kind, cfg.user_id, cfg.url);
+                    } else {
+                        info!("✅ {} connected for user {} ({})", cfg.kind, cfg.user_id, cfg.url);
+                    }
                     let _ = self.db.record_source_poll(cfg.id, None).await;
                     let interval = cfg
                         .poll_interval_secs
@@ -729,8 +850,10 @@ impl ScrobbleEngine {
         // A member's row saved before `sources::egress` existed is held to it
         // here; the client's resolver covers hostnames, this covers literals.
         let egress = cfg.egress();
-        if cfg.kind != "roon" {
-            egress.check_url(&cfg.url)?;
+        match cfg.kind.as_str() {
+            // Sockets of their own, checked where they are opened.
+            "roon" | "mpd" => {}
+            _ => egress.check_url(&cfg.url)?,
         }
         match cfg.kind.as_str() {
             "plex" => {
@@ -820,6 +943,52 @@ impl ScrobbleEngine {
                 // without anyone restarting anything.
                 roon.initialize().await?;
                 Ok(Box::new(roon))
+            }
+            // These start at once and connect by themselves: a player that is
+            // switched off is ordinary, and must not hold up the tick.
+            "mpd" => {
+                let conf = mpd::Config {
+                    address: cfg.url.clone(),
+                    password: cfg.credential("password"),
+                    partitions: cfg.option_names("players"),
+                    egress,
+                };
+                let board = Board::new(cfg.id, self.wake.clone());
+                Ok(Box::new(StreamerSource::start("mpd", board.clone(), mpd::watch(conf, board))))
+            }
+            "lyrion" => {
+                let conf = lyrion::Config {
+                    url: cfg.url.clone(),
+                    login: cfg.credential("username").zip(cfg.credential("password")),
+                    players: cfg.option_names("players"),
+                    egress,
+                };
+                let board = Board::new(cfg.id, self.wake.clone());
+                let watch = lyrion::watch(conf, board.clone());
+                Ok(Box::new(StreamerSource::start("lyrion", board, watch)))
+            }
+            "music_assistant" => {
+                let conf = music_assistant::Config {
+                    url: cfg.url.clone(),
+                    token: cfg.credential("token").ok_or("no Music Assistant token stored")?,
+                    players: cfg.option_names("players"),
+                    egress,
+                };
+                let board = Board::new(cfg.id, self.wake.clone());
+                let watch = music_assistant::watch(conf, board.clone());
+                Ok(Box::new(StreamerSource::start("music_assistant", board, watch)))
+            }
+            "upnp" => {
+                let conf = upnp::Config {
+                    url: cfg.url.clone(),
+                    // Resolved on save, like the account of a media server.
+                    udn: cfg.remote_account.clone(),
+                    egress,
+                    callback: self.upnp_callback.clone(),
+                };
+                let board = Board::new(cfg.id, self.wake.clone());
+                let watch = upnp::watch(conf, board.clone());
+                Ok(Box::new(StreamerSource::start("upnp", board, watch)))
             }
             other => Err(format!("unknown source kind: {other}").into()),
         }
@@ -1351,6 +1520,183 @@ impl ScrobbleEngine {
         }
     }
 
+    /// The rest of a look at a watched player: the outcome, the new track's
+    /// now-playing, and what the player's clock says is due.
+    ///
+    /// Unlike the other sources a copy of a play already stored is **not**
+    /// dropped here. The same song cast from Plex to a renderer arrives twice,
+    /// and the renderer is the one that knows the room and what reached it;
+    /// `save_scrobble` files it once and fills the blanks of the first copy.
+    async fn finish_zones(
+        &mut self,
+        i: usize,
+        got: ZonesPoll,
+        changed: Vec<Play>,
+        db: &Arc<Database>,
+        mb_client: &Arc<MusicBrainzClient>,
+        lb_url: &str,
+    ) {
+        let (row_id, user_id) = (self.sources[i].row_id, self.sources[i].user_id);
+        let label = source_label(&self.sources[i].kind);
+        let _ = db.record_source_poll(row_id, got.error.as_deref()).await;
+        match (&got.error, self.sources[i].error_logged) {
+            // A player that is off is not this server's error.
+            (Some(e), false) => warn!("🔌 {} for user {}: {}", label, user_id, e),
+            (None, true) => info!("✅ {} is back for user {}", label, user_id),
+            _ => {}
+        }
+        self.sources[i].error_logged = got.error.is_some();
+
+        if let Some(url) = self.sources[i]
+            .source
+            .as_any_mut()
+            .downcast_mut::<StreamerSource>()
+            .and_then(StreamerSource::take_moved)
+        {
+            info!("📡 {} for user {} answers at a new address", label, user_id);
+            db.set_source_url(row_id, &url).await.or_warn("finish_zones: set_source_url");
+        }
+
+        forward_new_tracks(db, mb_client, lb_url, user_id, changed, false).await;
+
+        let radio = if got.ready.iter().any(|t| t.stream) {
+            db.get_preferences(user_id)
+                .await
+                .or_warn("finish_zones: get_preferences")
+                .is_some_and(|p| crate::radio::RadioSettings::from_prefs(&p).tag_radio)
+        } else {
+            false
+        };
+        for track in got.ready {
+            if !self.bank_zone(track.clone(), user_id, row_id, label, radio, db, mb_client).await {
+                // Nothing was written, so it is tried again at the next tick.
+                if let Some(s) =
+                    self.sources[i].source.as_any_mut().downcast_mut::<StreamerSource>()
+                {
+                    s.put_back(track);
+                }
+            }
+        }
+        for track in got.skipped {
+            let f = zone_filing(db, user_id, &track, label).await;
+            bank_skip(
+                db,
+                user_id,
+                &track.play,
+                Some(track.heard_secs),
+                f.device_id,
+                f.chain_id,
+                f.context.as_deref(),
+                label,
+                row_id,
+            )
+            .await;
+        }
+    }
+
+    /// Store one counted listen. False when the database wouldn't take it.
+    #[allow(clippy::too_many_arguments)]
+    async fn bank_zone(
+        &self,
+        track: ZoneTrack,
+        user_id: i64,
+        row_id: i64,
+        label: &'static str,
+        radio: bool,
+        db: &Arc<Database>,
+        mb_client: &Arc<MusicBrainzClient>,
+    ) -> bool {
+        let mut play = track.play.clone();
+        match db.exists(user_id, &play.source_id, &play.source_name).await {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(e) => {
+                warn!("Could not check for a duplicate ({}) — trying again next tick", e);
+                return false;
+            }
+        }
+        if play.mbid_recording.is_none() {
+            let album = play.album.clone();
+            enrich_play(mb_client, &mut play, album.as_deref()).await;
+        }
+        let f = zone_filing(db, user_id, &track, label).await;
+        let context = if radio && track.stream { Some("radio".to_string()) } else { f.context };
+        let saved = db
+            .save_scrobble(
+                user_id,
+                &play,
+                track.quality.as_ref(),
+                f.device_id,
+                f.chain_id,
+                f.variant_id,
+                context.as_deref(),
+                Some(label),
+                Some(row_id),
+                ListenDisposition::LIVE,
+            )
+            .await;
+        match saved {
+            Ok(true) => {
+                info!(
+                    "📥 Queued for user {} from {} \"{}\": {} - {}",
+                    user_id,
+                    label,
+                    track.device.name.as_deref().unwrap_or("?"),
+                    play.artist,
+                    play.title
+                );
+                let origin = crate::db::ListenOrigin {
+                    token_id: None,
+                    output: track.device.name.as_deref(),
+                    chain_source: f.rung,
+                };
+                let client = crate::models::ClientReport {
+                    media_player: track.device.product.clone().or_else(|| Some(label.into())),
+                    music_service_name: track.service.map(Into::into),
+                    ..Default::default()
+                };
+                let playback = PlaybackReport {
+                    listened_ms: Some(track.heard_secs as i64 * 1000),
+                    ..Default::default()
+                };
+                db.set_listen_notes(
+                    user_id,
+                    &play.source_id,
+                    &play.source_name,
+                    &origin,
+                    &playback,
+                    Some(&client),
+                )
+                .await
+                .or_warn("bank_zone: set_listen_notes");
+                if track.quality.is_none() {
+                    let declared = db
+                        .format_to_declare(user_id, play.timestamp as i64, f.preset.as_ref())
+                        .await
+                        .or_warn("bank_zone: format_to_declare")
+                        .flatten();
+                    if let Some(d) = declared {
+                        db.declare_format(user_id, &play.source_id, &play.source_name, &d)
+                            .await
+                            .or_warn("bank_zone: declare_format");
+                    }
+                }
+                true
+            }
+            Ok(false) => {
+                // Stored already, from where it was cast.
+                db.fill_where_blanks(user_id, &play, f.device_id, f.chain_id, f.variant_id)
+                    .await
+                    .or_warn("bank_zone: fill_where_blanks");
+                true
+            }
+            Err(e) => {
+                error!("Database error: {}", e);
+                false
+            }
+        }
+    }
+
     pub async fn run_tick(&mut self) {
         self.reconcile_sources().await;
 
@@ -1411,6 +1757,9 @@ impl ScrobbleEngine {
                     self.finish_navidrome(i, r, changed, &db, &mb_client, &lb_url).await
                 }
                 Fetched::Roon(r) => self.finish_roon(i, r, changed, &db, &mb_client, &lb_url).await,
+                Fetched::Zones(z) => {
+                    self.finish_zones(i, z, changed, &db, &mb_client, &lb_url).await
+                }
                 Fetched::Nothing => {}
             }
         }

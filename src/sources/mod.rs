@@ -1,11 +1,16 @@
 pub mod egress;
 mod emby;
 mod jellyfin;
+pub mod lyrion;
 pub mod mediabrowser;
+pub mod mpd;
+pub mod music_assistant;
 mod navidrome;
 pub mod plex;
 pub mod plex_video;
 pub mod roon;
+pub mod upnp;
+pub mod zones;
 
 use crate::models::Play;
 use async_trait::async_trait;
@@ -86,3 +91,36 @@ pub use navidrome::NavidromeSource;
 pub use plex::PlexFilters;
 pub use plex::PlexSource;
 pub use roon::RoonSource;
+pub use zones::StreamerSource;
+
+/// Whether a kind is a player watched by its own task ([`StreamerSource`]),
+/// rather than a server that is asked for its sessions.
+pub fn is_player(kind: &str) -> bool {
+    matches!(kind, "mpd" | "lyrion" | "music_assistant" | "upnp")
+}
+
+/// A failed request in words fit for Settings: the innermost cause, without
+/// the address, which the reader typed and can see.
+pub(crate) fn said(e: &reqwest::Error) -> String {
+    if e.is_timeout() {
+        return "It didn't answer in time".into();
+    }
+    let mut cause: &dyn std::error::Error = e;
+    while let Some(next) = cause.source() {
+        cause = next;
+    }
+    cause.to_string()
+}
+
+/// A response's body, refused past `max` bytes: a player on the network is
+/// not trusted to stop.
+pub(crate) async fn body_within(mut res: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|e| said(&e))? {
+        if out.len() + chunk.len() > max {
+            return Err("Its answer is too large".into());
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}

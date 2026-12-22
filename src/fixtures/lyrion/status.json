@@ -1,0 +1,73 @@
+{
+ "result": {
+  "can_seek": 1,
+  "mixer volume": 50,
+  "playlist repeat": 0,
+  "signalstrength": 0,
+  "use_volume_control": 1,
+  "rate": 1,
+  "seq_no": 0,
+  "digital_volume_control": 1,
+  "duration": 45,
+  "playlist shuffle": 0,
+  "randomplay": 0,
+  "playlist_timestamp": 1797915107.02221,
+  "playlist_cur_index": "0",
+  "playlist_loop": [
+   {
+    "samplerate": "44100",
+    "disc": 1,
+    "trackartist_ids": "370",
+    "addedTime": "1797914787",
+    "lastUpdated": "1797914787",
+    "year": "2026",
+    "album": "Codec Matrix",
+    "genre_id": "47",
+    "trackartist": "The Test Signals",
+    "genre": "Electronic",
+    "artist_id": "370",
+    "album_id": "86",
+    "artist": "The Test Signals",
+    "playlist index": 0,
+    "duration": 45,
+    "release_type": "ALBUM",
+    "url": "file:///srv/music/generated/The%20Test%20Signals/Codec%20Matrix/01%20FLAC%2016_44.1.flac",
+    "lossless": "1",
+    "tracknum": "1",
+    "title": "FLAC 16/44.1",
+    "id": 836,
+    "albumartist": "The Test Signals",
+    "playcount": "1",
+    "albumartist_ids": "370",
+    "musicmagic_mixable": "0",
+    "genre_ids": "47",
+    "modificationTime": "1795203843",
+    "type": "flc",
+    "bitrate": "231kbps VBR",
+    "disccount": "1",
+    "coverart": "0",
+    "samplesize": "16",
+    "remote": "0"
+   }
+  ],
+  "time": 5.90757914352417,
+  "playlist mode": "off",
+  "player_connected": 1,
+  "player_name": "Lab Squeezebox",
+  "player_ip": "192.0.2.10:59776",
+  "playlist_tracks": 13,
+  "mode": "play",
+  "power": 1
+ },
+ "params": [
+  "02:7d:00:02:46:01",
+  [
+   "status",
+   "-",
+   1,
+   "tags:aAbcdDeEgiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYz"
+  ]
+ ],
+ "method": "slim.request",
+ "id": 1
+}

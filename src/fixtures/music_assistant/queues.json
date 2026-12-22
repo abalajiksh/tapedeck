@@ -1,0 +1,333 @@
+[
+ {
+  "queue_id": "pl1beb670f8c73",
+  "active": true,
+  "display_name": "Lab Speaker",
+  "available": true,
+  "items": 13,
+  "shuffle_enabled": false,
+  "repeat_mode": "off",
+  "crossfade_enabled": false,
+  "autoplay_enabled": true,
+  "overlay_enabled": false,
+  "overlay_source": null,
+  "overlay_volume": 100,
+  "smart_fades_active": false,
+  "crossfade_available": true,
+  "smart_shuffle_active": false,
+  "current_index": 0,
+  "index_in_buffer": 0,
+  "last_locked_index": 0,
+  "ended": false,
+  "elapsed_time": 7.841874599456787,
+  "elapsed_time_last_updated": 1797915129.4251218,
+  "playback_speed": 1.0,
+  "state": "playing",
+  "current_item": {
+   "queue_id": "pl1beb670f8c73",
+   "queue_item_id": "ba189af73bbc4deeb1057f9d60f5a752",
+   "name": "The Test Signals - FLAC 16/44.1",
+   "duration": 45.0,
+   "sort_index": 0,
+   "streamdetails": {
+    "provider": "filesystem_local--XqVpWBUZ",
+    "item_id": "generated/The Test Signals/Codec Matrix/01 FLAC 16_44.1.flac",
+    "audio_format": {
+     "content_type": "flac",
+     "codec_type": "flac",
+     "sample_rate": 44100,
+     "bit_depth": 16,
+     "channels": 2,
+     "output_format_str": "flac",
+     "bit_rate": 231
+    },
+    "media_type": "track",
+    "stream_type": "local_file",
+    "duration": 45.0,
+    "size": 1303559,
+    "stream_metadata": null,
+    "audio_processing": {
+     "input_fidelity": {
+      "quality": "lossless",
+      "bit_perfect": null
+     },
+     "queue_processing": {
+      "pcm_format": {
+       "content_type": "f32le",
+       "codec_type": "?",
+       "sample_rate": 44100,
+       "bit_depth": 32,
+       "channels": 2,
+       "output_format_str": "pcm;codec=pcm;rate=44100;bitrate=32;channels=2",
+       "bit_rate": 0
+      },
+      "normalization": {
+       "mode": "dynamic",
+       "measurement_source": "fallback",
+       "target_lufs": -14.0,
+       "measured_lufs": null,
+       "applied_gain_db": -6.0
+      },
+      "playback_speed": 1.0,
+      "crossfade_mode": "disabled",
+      "overlay_active": false
+     },
+     "outputs": [
+      {
+       "player_ids": [
+        "pl1beb670f8c73"
+       ],
+       "dsp": {
+        "state": "disabled",
+        "input_gain": 0.0,
+        "filters": [],
+        "output_gain": 0.0,
+        "preset_id": null
+       },
+       "source_channel": null,
+       "output_format": {
+        "content_type": "flac",
+        "codec_type": "?",
+        "sample_rate": 44100,
+        "bit_depth": 16,
+        "channels": 2,
+        "output_format_str": "flac",
+        "bit_rate": 1054
+       },
+       "fidelity": {
+        "quality": "lossless",
+        "bit_perfect": false
+       }
+      }
+     ]
+    },
+    "loudness": -29.2,
+    "loudness_album": null,
+    "prefer_album_loudness": true,
+    "volume_normalization_mode": "dynamic",
+    "volume_normalization_gain_correct": -6.0,
+    "target_loudness": -14.0,
+    "stream_title": null
+   },
+   "media_item": {
+    "item_id": "19",
+    "provider": "library",
+    "name": "FLAC 16/44.1",
+    "version": "",
+    "sort_name": "flac 16/44.1",
+    "uri": "library://track/19",
+    "external_ids": [],
+    "is_playable": true,
+    "media_type": "track",
+    "provider_mappings": [
+     {
+      "item_id": "generated/The Test Signals/Codec Matrix/01 FLAC 16_44.1.flac",
+      "provider_domain": "filesystem_local",
+      "provider_instance": "filesystem_local--XqVpWBUZ",
+      "available": true,
+      "in_library": true,
+      "is_unique": null,
+      "audio_format": {
+       "content_type": "flac",
+       "codec_type": "flac",
+       "sample_rate": 44100,
+       "bit_depth": 16,
+       "channels": 2,
+       "output_format_str": "flac",
+       "bit_rate": 231
+      },
+      "url": null,
+      "details": "1795203843"
+     }
+    ],
+    "metadata": {
+     "description": null,
+     "description_language": null,
+     "life_span": null,
+     "artist_entity_type": null,
+     "review": null,
+     "explicit": null,
+     "images": null,
+     "grouping": null,
+     "genres": [
+      "Electronic"
+     ],
+     "mood": null,
+     "style": null,
+     "copyright": null,
+     "lyrics": null,
+     "lrc_lyrics": null,
+     "transcript": null,
+     "transcript_cues": null,
+     "has_transcript": null,
+     "label": null,
+     "links": null,
+     "performers": null,
+     "preview": null,
+     "popularity": null,
+     "release_date": "2026-01-01T00:00:00+00:00",
+     "languages": null,
+     "chapters": null,
+     "collections": null,
+     "last_refresh": null,
+     "last_musicbrainz_lookup": null
+    },
+    "favorite": null,
+    "position": null,
+    "date_added": "2026-11-20T19:44:03+00:00",
+    "duration": 45.0,
+    "artists": [
+     {
+      "item_id": "10",
+      "provider": "library",
+      "name": "The Test Signals",
+      "version": "",
+      "sort_name": "test signals, the",
+      "uri": "library://artist/10",
+      "external_ids": [],
+      "is_playable": true,
+      "media_type": "artist",
+      "available": true,
+      "image": null,
+      "year": null
+     }
+    ],
+    "last_played": 0,
+    "album": {
+     "item_id": "5",
+     "provider": "library",
+     "name": "Codec Matrix",
+     "version": "",
+     "sort_name": "codec matrix",
+     "uri": "library://album/5",
+     "external_ids": [],
+     "is_playable": true,
+     "media_type": "album",
+     "provider_mappings": [
+      {
+       "item_id": "generated/The Test Signals/Codec Matrix",
+       "provider_domain": "filesystem_local",
+       "provider_instance": "filesystem_local--XqVpWBUZ",
+       "available": true,
+       "in_library": true,
+       "is_unique": null,
+       "audio_format": {
+        "content_type": "?",
+        "codec_type": "?",
+        "sample_rate": 44100,
+        "bit_depth": 16,
+        "channels": 2,
+        "output_format_str": "?",
+        "bit_rate": 0
+       },
+       "url": "generated/The Test Signals/Codec Matrix",
+       "details": null
+      }
+     ],
+     "metadata": {
+      "description": null,
+      "description_language": null,
+      "life_span": null,
+      "artist_entity_type": null,
+      "review": null,
+      "explicit": null,
+      "images": null,
+      "grouping": null,
+      "genres": null,
+      "mood": null,
+      "style": null,
+      "copyright": null,
+      "lyrics": null,
+      "lrc_lyrics": null,
+      "transcript": null,
+      "transcript_cues": null,
+      "has_transcript": null,
+      "label": null,
+      "links": null,
+      "performers": null,
+      "preview": null,
+      "popularity": null,
+      "release_date": null,
+      "languages": null,
+      "chapters": null,
+      "collections": null,
+      "last_refresh": null,
+      "last_musicbrainz_lookup": 1797915029
+     },
+     "favorite": null,
+     "position": null,
+     "date_added": "2026-11-20T19:44:03+00:00",
+     "year": 2026,
+     "artists": [
+      {
+       "item_id": "10",
+       "provider": "library",
+       "name": "The Test Signals",
+       "version": "",
+       "sort_name": "test signals, the",
+       "uri": "library://artist/10",
+       "external_ids": [],
+       "is_playable": true,
+       "media_type": "artist",
+       "available": true,
+       "image": null,
+       "year": null
+      }
+     ],
+     "album_type": "unknown"
+    },
+    "disc_number": 1,
+    "track_number": 1,
+    "audio_metadata": null,
+    "disc_subtitle": null
+   },
+   "image": null,
+   "index": 0,
+   "available": true,
+   "origin": {
+    "container": {
+     "item_id": "5",
+     "provider": "library",
+     "name": "Codec Matrix",
+     "version": "",
+     "sort_name": "codec matrix",
+     "uri": "library://album/5",
+     "external_ids": [],
+     "is_playable": true,
+     "media_type": "album",
+     "available": true,
+     "image": null,
+     "year": 2026
+    },
+    "provider_instance": "filesystem_local--XqVpWBUZ",
+    "item_id": "generated/The Test Signals/Codec Matrix/01 FLAC 16_44.1.flac"
+   },
+   "added_by_autoplay": false,
+   "extra_attributes": {}
+  },
+  "sources": [
+   {
+    "item_id": "5",
+    "provider": "library",
+    "name": "Codec Matrix",
+    "version": "",
+    "sort_name": "codec matrix",
+    "uri": "library://album/5",
+    "external_ids": [],
+    "is_playable": true,
+    "media_type": "album",
+    "available": true,
+    "image": null,
+    "year": 2026
+   }
+  ],
+  "flow_mode": false,
+  "resume_pos": 0,
+  "is_dynamic": false,
+  "extra_attributes": {
+   "play_action_in_progress": false
+  },
+  "dont_stop_the_music_enabled": true,
+  "radio_source": []
+ }
+]

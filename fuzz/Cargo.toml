@@ -59,6 +59,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "player_answers"
+path = "fuzz_targets/player_answers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "liner_note"
 path = "fuzz_targets/liner_note.rs"
 test = false

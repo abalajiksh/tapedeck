@@ -119,6 +119,19 @@ pub fn service_export(data: &[u8]) {
     }
 }
 
+/// What a watched player answers: XML from a UPnP renderer, MPD's lines, and
+/// the JSON of Lyrion and Music Assistant. Any device on the network can be
+/// the one answering, so each reader has to survive anything.
+pub fn player_answers(data: &[u8]) {
+    let text = String::from_utf8_lossy(data);
+    crate::sources::upnp::fuzz(&text);
+    crate::sources::mpd::fuzz(&text);
+    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(data) {
+        crate::sources::lyrion::fuzz(&v);
+        crate::sources::music_assistant::fuzz(&v);
+    }
+}
+
 /// A liner note: shortcodes, the Markdown render, the export, the excerpt.
 ///
 /// Every shortcode is resolved to a label and href built from the note's own

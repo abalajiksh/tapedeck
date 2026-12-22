@@ -133,6 +133,20 @@ sources {
     // networks "192.168.178.0/24"
 }
 
+upnp {
+    // Look for UPnP renderers. Lets people search the network for UPnP/DLNA players, and
+    // finds a player again after its address changed. In a container this needs host
+    // networking; without it, add a player by the address of its description.
+    // Environment: TAPEDECK_UPNP_DISCOVERY. Takes effect after a restart.
+    // discovery #true
+
+    // Address UPnP renderers can reach. This server as seen from the players' network,
+    // such as http://192.168.1.20:8080. With it, players report changes at once; without
+    // it, they are asked every few seconds.
+    // Environment: TAPEDECK_UPNP_CALLBACK_URL. Takes effect after a restart.
+    // callback-url ""
+}
+
 artwork {
     // Artwork lookups allowed. Off keeps every picture lookup off, whatever the Artwork
     // lookups switch in Settings → Operations says. That switch is the everyday one;

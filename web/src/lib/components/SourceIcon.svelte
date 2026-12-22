@@ -18,11 +18,11 @@
 	export let size = 15;
 
 	// `source_name` is one of: Plex, jellyfin, emby, roon, navidrome, physical,
-	// rockbox, import, spotify, radio, or `ingest:<client>`.
+	// rockbox, import, spotify, radio, upnp, mpd, lyrion, music_assistant, or `ingest:<client>`.
 	$: key = (source ?? '').toLowerCase();
 	$: kind = key.startsWith('ingest:')
 		? 'push'
-		: ['plex', 'jellyfin', 'emby', 'roon', 'navidrome', 'physical', 'rockbox', 'import', 'spotify', 'radio'].includes(key)
+		: ['plex', 'jellyfin', 'emby', 'roon', 'navidrome', 'physical', 'rockbox', 'import', 'spotify', 'radio', 'upnp', 'mpd', 'lyrion', 'music_assistant'].includes(key)
 			? key
 			: 'unknown';
 
@@ -41,7 +41,13 @@
 								? (client ?? 'Heard on the radio')
 							: kind === 'unknown'
 								? (source ?? 'Unknown source')
+								: PLAYER[kind]
+									? `Played on a ${PLAYER[kind]} player`
 								: key.charAt(0).toUpperCase() + key.slice(1);
+
+	const PLAYER: Record<string, string> = {
+		upnp: 'UPnP', mpd: 'MPD', lyrion: 'Lyrion', music_assistant: 'Music Assistant'
+	};
 
 	const LETTER: Record<string, string> = { plex: 'P', jellyfin: 'J', emby: 'E', navidrome: 'N', roon: 'R' };
 </script>
@@ -53,6 +59,13 @@
 			<rect x="1.4" y="1.4" width="13.2" height="13.2" rx="3.6" />
 			<text x="8" y="11.4" text-anchor="middle" font-size="8.5" font-weight="600"
 				fill="currentColor" stroke="none" font-family="inherit">{LETTER[kind]}</text>
+		</svg>
+	{:else if PLAYER[kind]}
+		<!-- A loudspeaker: it was heard in a room. -->
+		<svg viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" stroke-width="1.3">
+			<rect x="3.4" y="1.2" width="9.2" height="13.6" rx="1.8" />
+			<circle cx="8" cy="4.6" r="1.2" />
+			<circle cx="8" cy="10.2" r="2.6" />
 		</svg>
 	{:else if kind === 'physical'}
 		<!-- A record: the label and the groove. -->

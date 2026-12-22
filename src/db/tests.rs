@@ -14849,6 +14849,37 @@ async fn an_old_preset_table_learns_web_stations() {
 /// streams from — where the app's copy landed first with no format. The
 /// server's copy is still a duplicate, but its format fills the kept row
 /// instead of being thrown away with it.
+/// The same song cast from a server to a renderer is one listen: the server's
+/// copy was stored first, and learns from the renderer's where it was heard.
+#[tokio::test]
+async fn a_cast_learns_its_room_from_the_renderer() {
+    let db = testdb().await;
+    let uid = db.create_user("cast", None, "pw", "user").await.unwrap();
+    let device = db.upsert_device(uid, "uuid:r", Some("Den"), None, None).await.unwrap();
+    let chain = chain_of(&db, uid, "Den stereo", &[]).await;
+    let first = Play { duration: Some(200), ..play("T", "A", 1_700_000_000) };
+    let save = |p: Play| {
+        let db = &db;
+        async move {
+            let d = ListenDisposition::LIVE;
+            db.save_scrobble(uid, &p, None, None, None, None, None, None, None, d).await.unwrap()
+        }
+    };
+    assert!(save(first.clone()).await);
+    let mut second = first.clone();
+    second.timestamp += 4;
+    second.source_name = "upnp".into();
+    second.source_id = "upnp-uuid:r-scrobble-1700000004".into();
+    assert!(!save(second.clone()).await, "one listen, not two");
+    assert!(db.fill_where_blanks(uid, &second, Some(device), Some(chain), None).await.unwrap());
+    let rows =
+        db.get_recent_scrobbles(uid, 10, 0, None, None, None, None, None, None).await.unwrap();
+    let kept = &rows[0];
+    assert_eq!((kept.device_id, kept.chain_id), (Some(device), Some(chain)));
+    // And only what was blank.
+    assert!(!db.fill_where_blanks(uid, &second, Some(device), None, None).await.unwrap());
+}
+
 #[tokio::test]
 async fn a_duplicate_fills_the_kept_listens_missing_format() {
     let db = testdb().await;

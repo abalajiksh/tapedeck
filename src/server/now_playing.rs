@@ -122,6 +122,9 @@ pub struct NowPlaying {
     // `PAUSE_KEEP_SECS` and never puts one there; see `apply`.
     #[serde(skip)]
     pub polled: bool,
+    /// `user_sources.id` of the polled source reporting it.
+    #[serde(skip)]
+    pub source_ref: Option<i64>,
     /// Unix seconds when this was last reported.
     pub updated_at: i64,
     /// Unix milliseconds when this was last reported.
@@ -242,6 +245,7 @@ impl NowPlaying {
             position_exact: matches!(progress, Progress::Exact { .. }),
             paused: false,
             polled: false,
+            source_ref: None,
             banked: false,
             artwork_url: None,
             artwork_resolved: false,
@@ -566,7 +570,8 @@ impl NowPlayingRegistry {
         // keeps the moment it paused, so it runs out `PAUSE_KEEP_SECS` later.
         if np.polled && np.paused {
             if changed {
-                if previous.is_some_and(|p| p.source == np.source) {
+                if previous.is_some_and(|p| p.source == np.source && p.source_ref == np.source_ref)
+                {
                     map.remove(&user_id);
                 }
                 return Applied::NotShown;
@@ -855,6 +860,16 @@ impl NowPlayingRegistry {
         self.stop_at(user_id, Some(source), now_ms());
     }
 
+    /// A stop of one polled source: drop this user's entry if that very
+    /// source reported it, and not another server of the same kind.
+    pub fn stop_source(&self, user_id: i64, label: &str, source_ref: i64, at_ms: i64) -> bool {
+        let another = read(&self.0)
+            .get(&user_id)
+            .and_then(|np| np.source_ref)
+            .is_some_and(|other| other != source_ref);
+        !another && self.stop_at(user_id, Some(label), at_ms)
+    }
+
     /// A stop, measured at `at_ms`: drop this user's entry if `source` reported
     /// it (any source, for `None`). A state change like any other, so a
     /// reading measured before it can never put the track back. Returns whether
@@ -1092,6 +1107,7 @@ mod tests {
             position_exact: false,
             paused: false,
             polled: false,
+            source_ref: None,
             banked: false,
             artwork_url: None,
             artwork_resolved: false,

@@ -778,6 +778,36 @@ impl Database {
         }
     }
 
+    /// Tell a stored listen where it was heard, from a copy of the same play
+    /// that a player reported: its device, and its chain. Blanks only, and a
+    /// chain is never put beside another chain's setup.
+    pub async fn fill_where_blanks(
+        &self,
+        user_id: i64,
+        play: &Play,
+        device_id: Option<i64>,
+        chain_id: Option<i64>,
+        variant_id: Option<i64>,
+    ) -> Result<bool, sqlx::Error> {
+        let Some(id) = self.fuzzy_existing_id(user_id, play, false).await? else {
+            return Ok(false);
+        };
+        let done = sqlx::query(&crate::sql!(
+            "UPDATE scrobbles SET device_id = COALESCE(device_id, ?),
+                    chain_variant_id = CASE WHEN chain_id IS NULL THEN ? ELSE chain_variant_id END,
+                    chain_id = COALESCE(chain_id, ?)
+              WHERE id = ? AND user_id = ? AND (device_id IS NULL OR chain_id IS NULL)"
+        ))
+        .bind(device_id)
+        .bind(variant_id)
+        .bind(chain_id)
+        .bind(id)
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
     /// Give a stored listen the format a second copy of the same play carried,
     /// when the stored one has none at all.
     ///

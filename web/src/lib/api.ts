@@ -1869,6 +1869,10 @@ export interface UserSource {
 	devices_block: string[];
 	/** Plex: concerts with named chapters (a listen per song) and music videos count. */
 	music_videos: boolean;
+	/** Lyrion / Music Assistant player ids, or MPD partitions. */
+	players?: string[];
+	/** A watched player's state right now; null for the other kinds. */
+	live?: { state: 'playing' | 'idle' | 'unreachable' | 'connecting'; transport: 'events' | 'polling' } | null;
 	last_polled_at: number | null;
 	last_error: string | null;
 	updated_at: number;
@@ -1879,7 +1883,7 @@ export interface UserSource {
 
 /** Partial update. Omitting `token` keeps the stored one. */
 export type UserSourceUpdate = Partial<
-	Omit<UserSource, 'id' | 'kind' | 'has_token' | 'remote_account' | 'last_polled_at' | 'last_error' | 'updated_at' | 'plugin'>
+	Omit<UserSource, 'id' | 'kind' | 'has_token' | 'remote_account' | 'last_polled_at' | 'last_error' | 'updated_at' | 'plugin' | 'live'>
 > & {
 	kind?: string; token?: string; username?: string; password?: string; api_key?: string;
 	/** Plex only. Which account on the server to scrobble. Omit for "whoever
@@ -2282,7 +2286,18 @@ export interface SourceTestResult {
 	 *  Jellyfin needs this more than Plex: a dashboard API key belongs to no
 	 *  user, so the server cannot name an account on its own. */
 	accounts?: PlexAccount[];
+	/** The players, partitions or renderer at the address. */
+	players?: SourcePlayer[];
 	error?: string;
+}
+
+export interface SourcePlayer { id: string; name: string; model?: string | null }
+
+/** A UPnP/DLNA renderer that answered a search. */
+export interface FoundRenderer {
+	url: string; udn: string; name: string;
+	manufacturer?: string | null; model?: string | null;
+	added: boolean;
 }
 
 export interface HealthStatus {
@@ -3654,6 +3669,10 @@ class TapedeckAPI {
 		token?: string; username?: string; password?: string; api_key?: string;
 	}): Promise<SourceTestResult> {
 		return this.post('/api/v1/sources/test', body);
+	}
+
+	async discoverRenderers(): Promise<{ renderers: FoundRenderer[] }> {
+		return this.post('/api/v1/sources/discover', {});
 	}
 
 	// ── Scrobbles ──

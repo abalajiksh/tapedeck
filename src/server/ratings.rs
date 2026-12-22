@@ -88,7 +88,7 @@ struct SourcePull {
 /// as Phase 10's rule that a source declares its own blind spots.
 async fn pull_one(source: &UserSource) -> Result<Vec<IncomingRating>, String> {
     let egress = source.egress();
-    if source.kind != "roon" {
+    if source.kind != "roon" && !crate::sources::is_player(&source.kind) {
         egress.check_url(&source.url).map_err(|e| e.to_string())?;
     }
     match source.kind.as_str() {

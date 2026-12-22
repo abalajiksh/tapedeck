@@ -946,8 +946,8 @@ pub struct SourceHealth {
     pub plugin: bool,
 }
 
-/// A configured source, credentials decrypted. `kind` is `plex` | `navidrome` |
-/// `jellyfin`; `credentials` is a per-kind JSON blob (Plex: `{"token":…}`).
+/// A configured source, credentials decrypted. `credentials` is a per-kind
+/// JSON blob (Plex: `{"token":…}`), empty where a kind needs none.
 #[derive(Debug, Clone)]
 pub struct UserSource {
     pub id: i64,
@@ -1008,6 +1008,15 @@ impl UserSource {
         }
     }
 
+    /// A list option as it was written: a player's id is somebody else's
+    /// spelling, and MPD tells `Attic` from `attic`.
+    pub fn option_names(&self, key: &str) -> Vec<String> {
+        serde_json::from_str::<serde_json::Value>(&self.options)
+            .ok()
+            .and_then(|v| serde_json::from_value(v.get(key)?.clone()).ok())
+            .unwrap_or_default()
+    }
+
     /// Pull a field out of the credential blob.
     pub fn credential(&self, key: &str) -> Option<String> {
         serde_json::from_str::<serde_json::Value>(&self.credentials)
@@ -1018,7 +1027,12 @@ impl UserSource {
     }
 
     pub fn is_usable(&self) -> bool {
-        self.enabled && !self.url.trim().is_empty() && !self.credentials.trim().is_empty()
+        // Roon hands out its own credential, and only once it has been
+        // reached: demanding one first meant a new Roon source never started.
+        let needs_one = !matches!(self.kind.as_str(), "roon" | "mpd" | "lyrion" | "upnp");
+        self.enabled
+            && !self.url.trim().is_empty()
+            && !(needs_one && self.credentials.trim().is_empty())
     }
 }
 

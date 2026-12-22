@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, type UserSource, type SourceTestResult } from '#lib/api.js';
+	import { api, type UserSource, type SourceTestResult, type SourcePlayer, type FoundRenderer } from '#lib/api.js';
 	import { timeAgo } from '#lib/utils.js';
 
 	/**
@@ -12,7 +12,15 @@
 	 * and leaving the field blank keeps it.
 	 */
 
-	type Kind = 'plex' | 'navidrome' | 'jellyfin' | 'emby' | 'roon';
+	type Kind =
+		| 'plex' | 'navidrome' | 'jellyfin' | 'emby' | 'roon'
+		| 'upnp' | 'mpd' | 'lyrion' | 'music_assistant';
+
+	/** Players watched directly, rather than servers asked for their sessions. */
+	const isPlayer = (k: string | undefined) =>
+		k === 'upnp' || k === 'mpd' || k === 'lyrion' || k === 'music_assistant';
+	/** One server, several rooms: which of them are yours has to be said. */
+	const mustPick = (k: string | undefined) => k === 'lyrion' || k === 'music_assistant';
 
 	/** Jellyfin and Emby are one protocol with a prefix on it, so every place
 	 *  that branches on "needs an API key and an account picker" means both. */
@@ -43,6 +51,26 @@
 			v: 'roon',
 			label: 'Roon',
 			blurb: 'Watches your Roon zones, which is the only way to see RAAT playback. Enter your Core’s address, then approve Tapedeck in Roon → Settings → Extensions. Roon’s API exposes no signal path and no MusicBrainz IDs, so these listens carry less detail than a Plex or Jellyfin one. Not yet tested against a real Core.'
+		},
+		{
+			v: 'upnp',
+			label: 'UPnP / DLNA player',
+			blurb: 'Watches one network player — a streamer, an amplifier, a TV — whatever app or server is casting to it. Everything it plays counts as yours, so add only players you listen on.'
+		},
+		{
+			v: 'mpd',
+			label: 'MPD',
+			blurb: 'Watches a Music Player Daemon. Plays are seen while Tapedeck can reach it; for a player that is often offline, listenbrainz-mpd can send its listens to Tapedeck later instead.'
+		},
+		{
+			v: 'lyrion',
+			label: 'Lyrion',
+			blurb: 'Watches the players of a Lyrion Music Server (formerly Logitech Media Server). Test the connection, then tick the players you listen on. Players in sync count once.'
+		},
+		{
+			v: 'music_assistant',
+			label: 'Music Assistant',
+			blurb: 'Watches the players of a Music Assistant server. Create a long-lived token in its profile settings, test the connection, then tick the players you listen on.'
 		}
 	];
 
@@ -73,6 +101,8 @@
 		lyrics: boolean;
 		/** What the stored source had, to tell what Save has to change. */
 		saved: { usePlugin: boolean; lyrics: boolean };
+		/** Whose listens to take: player ids, or MPD partitions. */
+		players: string[];
 	};
 	let draft: Draft | null = null;
 	let advanced = false;
@@ -88,7 +118,8 @@
 		secret: '', username: '', hasSecret: false, plexAccount: '',
 		filters: { libraries_allow: '', libraries_block: '', devices_allow: '', devices_block: '' },
 		musicVideos: false,
-		usePlugin: false, lyrics: false, saved: { usePlugin: false, lyrics: false }
+		usePlugin: false, lyrics: false, saved: { usePlugin: false, lyrics: false },
+		players: []
 	});
 
 	function edit(s: UserSource) {
@@ -113,16 +144,21 @@
 			musicVideos: s.music_videos ?? false,
 			usePlugin: !!s.plugin,
 			lyrics: s.plugin?.lyrics ?? false,
-			saved: { usePlugin: !!s.plugin, lyrics: s.plugin?.lyrics ?? false }
+			saved: { usePlugin: !!s.plugin, lyrics: s.plugin?.lyrics ?? false },
+			players: [...(s.players ?? [])]
 		};
+		found = null;
 		advanced = false;
 		test = null;
 		message = '';
 		error = '';
+		// The stored choice is a list of ids; asking the server gives them names.
+		if (mustPick(s.kind)) runTest();
 	}
 
 	function add(kind: Kind) {
 		draft = blank(kind);
+		found = null;
 		advanced = false;
 		test = null;
 		message = '';
@@ -134,9 +170,43 @@
 	/** Map the draft's single secret field onto whichever credential the kind uses. */
 	function secretPayload(d: Draft) {
 		if (!d.secret.trim()) return {};
-		if (d.kind === 'plex') return { token: d.secret.trim() };
+		if (d.kind === 'plex' || d.kind === 'music_assistant') return { token: d.secret.trim() };
 		if (isMediaBrowser(d.kind)) return { api_key: d.secret.trim() };
 		return { password: d.secret };
+	}
+
+	/** What the last network search found; null before the first. */
+	let found: FoundRenderer[] | null = null;
+	let scanning = false;
+
+	async function scan() {
+		scanning = true; error = '';
+		try {
+			found = (await api.discoverRenderers()).renderers;
+		} catch (e) {
+			error = String(e).replace(/^API \d+: /, '');
+		}
+		scanning = false;
+	}
+
+	function pickRenderer(r: FoundRenderer) {
+		if (!draft) return;
+		draft.url = r.url;
+		draft.label = r.name;
+	}
+
+	function togglePlayer(id: string) {
+		if (!draft) return;
+		draft.players = draft.players.includes(id)
+			? draft.players.filter((p) => p !== id)
+			: [...draft.players, id];
+	}
+
+	/** The server's players, plus chosen ones it isn't reporting right now. */
+	function choices(t: SourceTestResult | null, chosen: string[]): SourcePlayer[] {
+		const known = t?.players ?? [];
+		const gone = chosen.filter((id) => !known.some((p) => p.id === id));
+		return [...known, ...gone.map((id) => ({ id, name: id, model: null }))];
 	}
 
 	async function load() {
@@ -156,7 +226,8 @@
 			label: d.label.trim(),
 			enabled: d.enabled,
 			url: d.url.trim(),
-			...(d.kind === 'navidrome' ? { username: d.username.trim() } : {}),
+			...(hasLogin(d.kind) ? { username: d.username.trim() } : {}),
+			...(isPlayer(d.kind) && d.kind !== 'upnp' ? { players: d.players } : {}),
 			...(d.kind === 'plex' && d.plexAccount.trim() ? { plex_account: d.plexAccount.trim() } : {}),
 			...(isMediaBrowser(d.kind) && d.plexAccount.trim()
 				? { jellyfin_account: d.plexAccount.trim() }
@@ -226,7 +297,7 @@
 			test = await api.testSource({
 				...(d.id == null ? { kind: d.kind } : { id: d.id }),
 				url: d.url.trim(),
-				...(d.kind === 'navidrome' ? { username: d.username.trim() } : {}),
+				...(hasLogin(d.kind) ? { username: d.username.trim() } : {}),
 				...secretPayload(d)
 			});
 		} catch (e) {
@@ -251,10 +322,30 @@
 
 	const kindLabel = (k: string) => KINDS.find((x) => x.v === k)?.label ?? k;
 	const secretLabel = (k: Kind) =>
-		k === 'plex' ? 'X-Plex-Token' : isMediaBrowser(k) ? 'API key' : 'Password';
+		k === 'plex' ? 'X-Plex-Token'
+			: k === 'music_assistant' ? 'Long-lived token'
+			: isMediaBrowser(k) ? 'API key'
+			: 'Password';
+	const hasLogin = (k: Kind) => k === 'navidrome' || k === 'lyrion';
+	/** Most MPD and Lyrion setups have no password at all. */
+	const loginOptional = (k: Kind) => k === 'mpd' || k === 'lyrion';
+	const PLACEHOLDER: Record<Kind, string> = {
+		plex: 'http://192.168.1.10:32400',
+		navidrome: 'http://192.168.1.10:4533',
+		jellyfin: 'http://192.168.1.10:8096',
+		emby: 'http://192.168.1.10:8096',
+		roon: '192.168.1.10:9330',
+		upnp: 'http://192.168.1.20:49152/description.xml',
+		mpd: '192.168.1.10:6600',
+		lyrion: 'http://192.168.1.10:9000',
+		music_assistant: 'http://192.168.1.10:8095'
+	};
 	/** Roon issues its own token once you approve the extension in Roon itself,
 	 *  so there is nothing for the user to paste. */
-	const needsSecret = (k: Kind) => k !== 'roon';
+	const needsSecret = (k: Kind) => k !== 'roon' && k !== 'upnp';
+
+	/** A player that is switched off is not a fault to fix. */
+	const offline = (s: UserSource) => isPlayer(s.kind) && s.enabled && s.live?.state === 'unreachable';
 
 	$: draftKind = draft?.kind;
 	$: draftBlurb = KINDS.find((k) => k.v === draftKind)?.blurb ?? '';
@@ -294,7 +385,7 @@
 			<div style="display:flex;flex-direction:column;gap:10px;margin-bottom:18px;">
 				{#each sources as s (s.id)}
 					<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--td-border);border-radius:16px;background:var(--td-surface2);">
-						<span style="width:8px;height:8px;border-radius:50%;flex:none;background:{s.last_error && !s.plugin ? '#b2622d' : s.enabled ? '#7a8a5e' : 'var(--td-muted-3)'};"></span>
+						<span style="width:8px;height:8px;border-radius:50%;flex:none;background:{offline(s) ? 'var(--td-muted-3)' : s.last_error && !s.plugin ? '#b2622d' : s.enabled ? '#7a8a5e' : 'var(--td-muted-3)'};"></span>
 						<div style="flex:1;min-width:150px;">
 							<div style="font-size:14px;font-weight:600;">
 								{s.label || kindLabel(s.kind)}
@@ -309,10 +400,16 @@
 							<span style="font-size:12px;color:var(--td-muted-3);">
 								{s.plugin.last_used_at ? `heard from ${timeAgo(s.plugin.last_used_at)}` : 'token not used yet'}
 							</span>
+						{:else if offline(s)}
+							<span class="tag tag-neutral" style="font-size:11px;">offline</span>
 						{:else if s.last_error}
 							<span class="tag tag-outline" style="font-size:11px;color:#b2622d;">failing</span>
 						{:else if !s.enabled}
 							<span class="tag tag-neutral" style="font-size:11px;">paused</span>
+						{:else if s.live}
+							<span style="font-size:12px;color:var(--td-muted-3);">
+								{s.live.state}{s.live.transport === 'events' ? ' · live updates' : ''}
+							</span>
 						{:else if s.last_polled_at}
 							<span style="font-size:12px;color:var(--td-muted-3);">{timeAgo(s.last_polled_at)}</span>
 						{/if}
@@ -320,7 +417,7 @@
 						<button class="btn btn-danger" style="font-size:12.5px;padding:6px 14px;" on:click={() => (confirmDelete = s)}>Remove</button>
 					</div>
 					{#if s.last_error && !s.plugin}
-						<p style="font-size:12px;color:#b2622d;margin:-4px 0 0 22px;font-family:monospace;word-break:break-word;">{s.last_error}</p>
+						<p style="font-size:12px;color:{offline(s) ? 'var(--td-muted-3)' : '#b2622d'};margin:-4px 0 0 22px;font-family:monospace;word-break:break-word;">{s.last_error}</p>
 					{/if}
 				{/each}
 			</div>
@@ -349,8 +446,45 @@
 
 			<label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px;margin-bottom:14px;">
 				<input type="checkbox" bind:checked={draft.enabled} style="width:16px;height:16px;accent-color:var(--td-accent);cursor:pointer;">
-				{draft.usePlugin ? 'Use this server' : 'Poll this server'}
+				{isPlayer(draft.kind) ? 'Scrobble from here' : draft.usePlugin ? 'Use this server' : 'Poll this server'}
 			</label>
+
+			{#if draft.kind === 'upnp' && draft.id == null}
+				<div style="margin-bottom:16px;">
+					<button class="btn btn-secondary" on:click={scan} disabled={scanning}>
+						{scanning ? 'Searching…' : 'Search the network'}
+					</button>
+					{#if found}
+						{#if found.length}
+							<div role="group" aria-label="Players found" style="display:flex;flex-direction:column;gap:8px;margin-top:12px;">
+								{#each found as r (r.udn)}
+									<div style="display:flex;align-items:center;gap:12px;padding:10px 14px;border:1px solid var(--td-border);border-radius:14px;background:var(--td-surface2);">
+										<div style="flex:1;min-width:0;">
+											<div style="font-size:14px;font-weight:600;">{r.name}</div>
+											<div style="font-size:12px;color:var(--td-muted-2);overflow:hidden;text-overflow:ellipsis;">
+												{[r.manufacturer, r.model].filter(Boolean).join(' · ') || r.url}
+											</div>
+										</div>
+										{#if r.added}
+											<span class="tag tag-neutral" style="font-size:11px;">added</span>
+										{:else}
+											<button class="btn btn-secondary" style="font-size:12.5px;padding:6px 14px;"
+												aria-label={`Choose ${r.name}`} aria-pressed={draft.url === r.url}
+												on:click={() => pickRenderer(r)}>{draft.url === r.url ? 'Chosen' : 'Choose'}</button>
+										{/if}
+									</div>
+								{/each}
+							</div>
+						{:else}
+							<p style="font-size:12.5px;color:var(--td-muted-2);margin:10px 0 0;">
+								No players answered. They have to be switched on and on the same network as this
+								server; in a container that needs host networking. You can also enter the address
+								of the player's description below.
+							</p>
+						{/if}
+					{/if}
+				</div>
+			{/if}
 
 			<div style="display:flex;gap:12px;flex-wrap:wrap;">
 				<div class="field" style="flex:1;min-width:160px;">
@@ -358,23 +492,23 @@
 					<input id="src-label" class="input" bind:value={draft.label} placeholder="Living Room">
 				</div>
 				<div class="field" style="flex:2;min-width:220px;">
-					<label for="src-url">Server URL</label>
+					<label for="src-url">{draft.kind === 'upnp' ? 'Address of its description' : draft.kind === 'mpd' || draft.kind === 'roon' ? 'Address' : 'Server URL'}</label>
 					<input id="src-url" class="input" bind:value={draft.url}
-						placeholder={draft.kind === 'navidrome' ? 'http://192.168.1.10:4533' : isMediaBrowser(draft.kind) ? 'http://192.168.1.10:8096' : draft.kind === 'roon' ? '192.168.1.10:9330' : 'http://192.168.1.10:32400'}>
+						placeholder={PLACEHOLDER[draft.kind]}>
 				</div>
 			</div>
 
 			<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px;">
-				{#if draft.kind === 'navidrome'}
+				{#if hasLogin(draft.kind)}
 					<div class="field" style="flex:1;min-width:150px;">
-						<label for="src-user">Username</label>
+						<label for="src-user">Username{#if loginOptional(draft.kind)}&nbsp;<span style="opacity:.6">(if it has one)</span>{/if}</label>
 						<input id="src-user" class="input" bind:value={draft.username} placeholder="ashwin">
 					</div>
 				{/if}
 				{#if needsSecret(draft.kind)}
 					<div class="field" style="flex:1;min-width:180px;">
 						<label for="src-secret">
-							{secretLabel(draft.kind)}
+							{secretLabel(draft.kind)}{#if loginOptional(draft.kind)}&nbsp;<span style="opacity:.6">(if it has one)</span>{/if}
 							{#if draft.hasSecret}<span style="color:var(--td-good-fg);">· stored</span>{/if}
 						</label>
 						<input id="src-secret" class="input" type="password" bind:value={draft.secret}
@@ -459,6 +593,33 @@
 				{/if}
 			{/if}
 
+			{#if (mustPick(draft.kind) && (test?.ok || draft.players.length)) || (draft.kind === 'mpd' && ((test?.players?.length ?? 0) > 1 || draft.players.length))}
+				<fieldset style="border:0;padding:0;margin:16px 0 0;">
+					<legend style="font-size:13px;font-weight:600;padding:0;margin-bottom:6px;">
+						{draft.kind === 'mpd' ? 'Partitions you listen on' : 'Players you listen on'}
+					</legend>
+					{#each choices(test, draft.players) as p (p.id)}
+						<label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px;padding:4px 0;">
+							<input type="checkbox" checked={draft.players.includes(p.id)} on:change={() => togglePlayer(p.id)}
+								style="width:16px;height:16px;accent-color:var(--td-accent);cursor:pointer;">
+							{p.name}
+							{#if p.model}<span style="font-size:12px;color:var(--td-muted-3);">{p.model}</span>{/if}
+						</label>
+					{:else}
+						<p style="font-size:12.5px;color:var(--td-muted-2);margin:0;">
+							The server has no players connected right now.
+						</p>
+					{/each}
+					{#if draft.kind === 'mpd'}
+						<p style="font-size:12px;color:var(--td-muted-3);margin:4px 0 0;">None ticked means the default one.</p>
+					{/if}
+				</fieldset>
+			{:else if mustPick(draft.kind)}
+				<p style="font-size:12.5px;color:var(--td-muted-2);margin:12px 0 0;">
+					Test the connection to choose which players are yours.
+				</p>
+			{/if}
+
 			<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px;">
 				<button class="btn btn-primary" on:click={save} disabled={busy}>{busy ? '…' : 'Save'}</button>
 				<button class="btn btn-secondary" on:click={runTest} disabled={busy}>Test connection</button>
@@ -468,7 +629,7 @@
 			{#if test}
 				<div style="margin-top:14px;font-size:13px;">
 					{#if test.ok}
-						<span style="color:var(--td-good-fg);">✓ Connected{test.account ? ` as ${test.account}` : ''}.</span>
+						<span style="color:var(--td-good-fg);">✓ Connected{test.account ? ` as ${test.account}` : draft.kind === 'upnp' && test.players?.length ? ` to ${test.players[0].name}` : ''}.</span>
 						{#if test.libraries?.length}
 							<span style="color:var(--td-muted);">Libraries: {test.libraries.join(', ')}</span>
 						{/if}
