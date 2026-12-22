@@ -10233,7 +10233,7 @@ paths:
     get:
       tags:
       - Loves
-      summary: Every track and album marked "not for me".
+      summary: Every track, album and artist marked "not for me".
       description: |-
         Scope: `read` *(since v0.140)*. Newest first. A mark is stored and does
         nothing else: nothing is hidden, ranked down or forwarded.
@@ -10256,12 +10256,13 @@ paths:
     post:
       tags:
       - Loves
-      summary: Mark a track or an album "not for me", or take the mark back.
+      summary: Mark a track, an album or an artist "not for me", or take the mark back.
       description: |-
         Scope: `write` *(since v0.140)*. The same mark as the deck's thumbs-down,
-        for an album as well as a track. One standing answer: marking something
+        for an album as well as a track, and *(since v0.141)* an artist. One standing answer: marking something
         takes back its love (mirrored outward for a track, as un-loving is), and
-        loving it later takes the mark back. Artists can't be marked.
+        loving it later takes the mark back. An artist's mark says nothing about
+        their tracks and albums, which keep their own.
       operationId: set_not_for_me
       requestBody:
         content:
@@ -10608,97 +10609,6 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
-      security:
-      - apiToken:
-        - read
-      - sessionCookie: []
-  /api/v1/stats/tracks:
-    get:
-      tags:
-      - Statistics
-      summary: The tracks behind one top artist or album — the old path.
-      description: |-
-        Deprecated: use `GET /api/v1/stats/songs`, which answers the same. Ad
-        blockers refuse this path, and it goes in a later release.
-      operationId: stats_tracks_v0_140_0
-      parameters:
-      - name: artist
-        in: query
-        description: 'An artist (any of its names): the tracks crediting them.'
-        required: false
-        schema:
-          type: string
-          example: Nina Simone
-      - name: album
-        in: query
-        description: 'An album, with `album_artist`: its tracks.'
-        required: false
-        schema:
-          type: string
-          example: I Put a Spell on You
-      - name: album_artist
-        in: query
-        description: Who the album is filed under, as Top Albums gives it.
-        required: false
-        schema:
-          type: string
-          example: Nina Simone
-      - name: range
-        in: query
-        required: false
-        schema:
-          type: string
-          default: all
-          example: today
-          pattern: ^(today|d7|week|month|last30|year|all)$
-      - name: music_service
-        in: query
-        description: |-
-          Only listens from this service: its name as the client sent it, else
-          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
-        required: false
-        schema:
-          type: string
-          example: spotify.com
-      - name: media_player
-        in: query
-        description: Only listens from this player, exactly as the facets list it.
-        required: false
-        schema:
-          type: string
-          example: Example Player
-      - name: medium
-        in: query
-        description: |-
-          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
-          `vinyl`, `cassette`, or `live` for a concert.
-        required: false
-        schema:
-          type: string
-          example: digital
-          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
-      - name: without_medium
-        in: query
-        description: Leave out what was heard on this.
-        required: false
-        schema:
-          type: string
-          example: digital
-          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
-      responses:
-        '200':
-          description: OK.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PeriodTracks'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-      deprecated: true
       security:
       - apiToken:
         - read
@@ -21277,6 +21187,14 @@ components:
           description: 'On the neighbourhood view: 0 the centre, 1 or 2 hops out.'
           example: 1
           minimum: 0
+        image_url:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The portrait you see for this artist, as on the artist page. Left out
+            when there is none, and always for "New to you" *(since v0.141)*.
+          example: https://example.org/cover.jpg
     ArtistPage:
       type: object
       description: 'An artist page: your listening of one artist.'
@@ -33262,7 +33180,7 @@ components:
           example: 128
     NotForMe:
       type: object
-      description: A track or album marked "not for me".
+      description: A track, album or artist marked "not for me".
       required:
       - id
       - kind
@@ -33277,7 +33195,7 @@ components:
           example: 42
         kind:
           type: string
-          description: '`recording` or `release`.'
+          description: '`recording`, `release` or `artist`.'
           example: album
         name:
           type: string
@@ -33292,7 +33210,7 @@ components:
           example: 1765520716
     NotForMeList:
       type: object
-      description: The tracks and albums marked "not for me".
+      description: The tracks, albums and artists marked "not for me".
       required:
       - items
       properties:
@@ -33311,7 +33229,7 @@ components:
             - 'null'
             description: Omitted means "mark it"; `false` takes the mark back.
             example: true
-      description: Mark a track or an album "not for me", or take the mark back.
+      description: Mark a track, an album or an artist "not for me", or take the mark back.
     NotForMeSet:
       type: object
       description: What a mark did.
