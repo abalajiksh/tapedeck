@@ -184,6 +184,91 @@ impl RateLimiter {
     }
 }
 
+/// The MusicBrainz cache's tables. Apart from the client, because moving an
+/// instance to another database (#193) needs the tables and nothing else.
+pub async fn create_cache_tables(pool: &Pool<Db>) -> std::result::Result<(), sqlx::Error> {
+    crate::db::run_ddl(
+        pool,
+        r#"
+            CREATE TABLE IF NOT EXISTS musicbrainz_cache (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                track_mbid TEXT,
+                artist_mbid TEXT,
+                album_mbid TEXT,
+                track_title TEXT NOT NULL,
+                artist_name TEXT NOT NULL,
+                album_name TEXT,
+                release_date TEXT,
+                genres TEXT,
+                caa_id INTEGER,
+                caa_release_mbid TEXT,
+                fetched_at INTEGER NOT NULL,
+                UNIQUE(track_title, artist_name, album_name)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_mb_cache_lookup
+            ON musicbrainz_cache(track_title, artist_name, album_name);
+
+            CREATE INDEX IF NOT EXISTS idx_mb_cache_mbid
+            ON musicbrainz_cache(track_mbid, artist_mbid);
+
+            -- ISRCs are keyed by recording and come from the **lookup**
+            -- endpoint, not the search: `inc=` is silently ignored on
+            -- `/recording?query=`, so asking there returns nothing and a
+            -- backfill built on it would tombstone every track as "no ISRC"
+            -- without ever really asking. Same shape as the language cache
+            -- below, and for the same reason.
+            CREATE TABLE IF NOT EXISTS mb_isrc_cache (
+                recording_mbid TEXT PRIMARY KEY,
+                isrcs TEXT,             -- JSON array; '[]' = looked up, none
+                fetched_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS mb_language_cache (
+                recording_mbid TEXT PRIMARY KEY,
+                language TEXT,          -- NULL/'' = looked up, none found
+                fetched_at INTEGER NOT NULL
+            );
+
+            -- Who a recording credits, from the lookup endpoint (the search
+            -- keeps only the first artist). JSON `RecordingCredits`; an empty
+            -- list is a real answer and the tombstone, like the ISRC cache.
+            CREATE TABLE IF NOT EXISTS mb_credit_cache (
+                recording_mbid TEXT PRIMARY KEY,
+                credits TEXT NOT NULL,
+                fetched_at INTEGER NOT NULL
+            );
+
+            -- A release's own credit and its release group. JSON `ReleaseInfo`.
+            CREATE TABLE IF NOT EXISTS mb_release_cache (
+                release_mbid TEXT PRIMARY KEY,
+                info TEXT NOT NULL,
+                fetched_at INTEGER NOT NULL
+            );
+
+            -- An artist's canonical name and band membership. JSON `ArtistInfo`.
+            CREATE TABLE IF NOT EXISTS mb_artist_cache (
+                artist_mbid TEXT PRIMARY KEY,
+                info TEXT NOT NULL,
+                fetched_at INTEGER NOT NULL
+            );
+
+            -- What the classifier knows about a recording, a work, a release
+            -- or a release group (`classify::RecordingFacts` and friends), as
+            -- JSON. `kind` is `recording`, `work`, `release` or `group`. An
+            -- empty answer is a real one and is kept, like the caches above.
+            CREATE TABLE IF NOT EXISTS mb_facts_cache (
+                kind TEXT NOT NULL,
+                mbid TEXT NOT NULL,
+                body TEXT NOT NULL,
+                fetched_at INTEGER NOT NULL,
+                PRIMARY KEY (kind, mbid)
+            );
+            "#,
+    )
+    .await
+}
+
 impl MusicBrainzClient {
     pub async fn new(config: MusicBrainzConfig, sqlite_pool: Pool<Db>) -> Result<Self> {
         let postgres_pool = if config.enable_postgres {
@@ -879,87 +964,7 @@ impl MusicBrainzClient {
     }
 
     pub async fn initialize_schema(&self) -> Result<()> {
-        crate::db::run_ddl(
-            &self.sqlite_pool,
-            r#"
-            CREATE TABLE IF NOT EXISTS musicbrainz_cache (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                track_mbid TEXT,
-                artist_mbid TEXT,
-                album_mbid TEXT,
-                track_title TEXT NOT NULL,
-                artist_name TEXT NOT NULL,
-                album_name TEXT,
-                release_date TEXT,
-                genres TEXT,
-                caa_id INTEGER,
-                caa_release_mbid TEXT,
-                fetched_at INTEGER NOT NULL,
-                UNIQUE(track_title, artist_name, album_name)
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_mb_cache_lookup
-            ON musicbrainz_cache(track_title, artist_name, album_name);
-
-            CREATE INDEX IF NOT EXISTS idx_mb_cache_mbid
-            ON musicbrainz_cache(track_mbid, artist_mbid);
-
-            -- ISRCs are keyed by recording and come from the **lookup**
-            -- endpoint, not the search: `inc=` is silently ignored on
-            -- `/recording?query=`, so asking there returns nothing and a
-            -- backfill built on it would tombstone every track as "no ISRC"
-            -- without ever really asking. Same shape as the language cache
-            -- below, and for the same reason.
-            CREATE TABLE IF NOT EXISTS mb_isrc_cache (
-                recording_mbid TEXT PRIMARY KEY,
-                isrcs TEXT,             -- JSON array; '[]' = looked up, none
-                fetched_at INTEGER NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS mb_language_cache (
-                recording_mbid TEXT PRIMARY KEY,
-                language TEXT,          -- NULL/'' = looked up, none found
-                fetched_at INTEGER NOT NULL
-            );
-
-            -- Who a recording credits, from the lookup endpoint (the search
-            -- keeps only the first artist). JSON `RecordingCredits`; an empty
-            -- list is a real answer and the tombstone, like the ISRC cache.
-            CREATE TABLE IF NOT EXISTS mb_credit_cache (
-                recording_mbid TEXT PRIMARY KEY,
-                credits TEXT NOT NULL,
-                fetched_at INTEGER NOT NULL
-            );
-
-            -- A release's own credit and its release group. JSON `ReleaseInfo`.
-            CREATE TABLE IF NOT EXISTS mb_release_cache (
-                release_mbid TEXT PRIMARY KEY,
-                info TEXT NOT NULL,
-                fetched_at INTEGER NOT NULL
-            );
-
-            -- An artist's canonical name and band membership. JSON `ArtistInfo`.
-            CREATE TABLE IF NOT EXISTS mb_artist_cache (
-                artist_mbid TEXT PRIMARY KEY,
-                info TEXT NOT NULL,
-                fetched_at INTEGER NOT NULL
-            );
-
-            -- What the classifier knows about a recording, a work, a release
-            -- or a release group (`classify::RecordingFacts` and friends), as
-            -- JSON. `kind` is `recording`, `work`, `release` or `group`. An
-            -- empty answer is a real one and is kept, like the caches above.
-            CREATE TABLE IF NOT EXISTS mb_facts_cache (
-                kind TEXT NOT NULL,
-                mbid TEXT NOT NULL,
-                body TEXT NOT NULL,
-                fetched_at INTEGER NOT NULL,
-                PRIMARY KEY (kind, mbid)
-            );
-            "#,
-        )
-        .await?;
-
+        create_cache_tables(&self.sqlite_pool).await?;
         Ok(())
     }
 

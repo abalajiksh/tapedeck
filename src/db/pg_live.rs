@@ -3453,4 +3453,113 @@ mod tests {
         assert!(db.stale_scoring_users().await.unwrap_or_else(die("users")).is_empty());
         drop(db);
     }
+
+    /// #193: a SQLite instance moved into Postgres, and used. The source is made
+    /// from the table list rather than by `Database::new`, which this build
+    /// can't do for SQLite; `tables_txt_is_the_schema` holds the list to the
+    /// real thing.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn a_sqlite_instance_moves_in_and_goes_on() {
+        use crate::db::transfer::{migrate, tables, Kind, Options, Place, Store};
+        use sqlx::Connection;
+        let dir = std::env::temp_dir().join(format!("td-pg-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let from = Place {
+            url: format!("sqlite:{}", dir.join("scrobbles.db").display()),
+            cache: dir.join("tapedeck.db"),
+            genres: dir.join("everynoise.db"),
+        };
+        for (store, file) in [
+            (Store::Main, "scrobbles.db"),
+            (Store::Cache, "tapedeck.db"),
+            (Store::Genres, "everynoise.db"),
+        ] {
+            let options = sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(dir.join(file))
+                .create_if_missing(true);
+            let mut c = sqlx::SqliteConnection::connect_with(&options).await.unwrap();
+            for t in tables().iter().filter(|t| t.store == store) {
+                let columns: Vec<String> = t
+                    .columns
+                    .iter()
+                    .map(|(n, k)| match (*n, k) {
+                        ("id", Kind::Int) => "\"id\" INTEGER PRIMARY KEY AUTOINCREMENT".into(),
+                        // Every number on an account is a switch, off by default.
+                        (_, Kind::Int) if t.name == "users" => {
+                            format!("\"{n}\" INTEGER DEFAULT 0")
+                        }
+                        (_, Kind::Int) => format!("\"{n}\" INTEGER"),
+                        (_, Kind::Real) => format!("\"{n}\" REAL"),
+                        (_, Kind::Bool) => format!("\"{n}\" BOOLEAN"),
+                        (_, Kind::Text) => format!("\"{n}\" TEXT"),
+                    })
+                    .collect();
+                let sql = format!("CREATE TABLE \"{}\" ({})", t.name, columns.join(", "));
+                sqlx::query(&sql).execute(&mut c).await.unwrap();
+            }
+            let fill: &[&str] = match store {
+                Store::Main => &[
+                    "INSERT INTO users (id, username, password_hash, role, created_at, settings,
+                                        credit_primary)
+                     VALUES (4, 'ada', 'h', 'admin', 1, '{}', 'all')",
+                    "INSERT INTO scrobbles (id, user_id, title, artist, timestamp, source_id,
+                                            source_name, skipped, is_lossless, medium,
+                                            status, delivered_sinks, facets, facets_version)
+                     VALUES (7, 4, 'Jóga' || char(0) || '!', 'Björk', 1700000000, 's', 'test', 1,
+                             NULL, 'digital', 'imported', '[]', 0, 0),
+                            (8, 4, 'Xtal', 'Aphex Twin', 1700000600, 't', 'test', 0, 1, 'digital',
+                             'imported', '[]', 0, 0)",
+                    "DELETE FROM scrobbles WHERE id = 8",
+                ],
+                Store::Cache => &["INSERT INTO lyrics_cache
+                        (track_key, instrumental, found, fetched_at, edited, chosen)
+                     VALUES ('a|b', 0, 1, 1, 1, 0)"],
+                Store::Genres => &[],
+            };
+            for sql in fill {
+                sqlx::query(sql).execute(&mut c).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
+            }
+            c.close().await.unwrap();
+        }
+        let url = fresh("move_in").await;
+        let to = Place { url: url.clone(), ..from.clone() };
+        let key = Arc::new(SecretBox::test_key());
+        let (moved, stripped) =
+            migrate(&from, &to, key.clone(), &Options::default()).await.unwrap();
+        let rows = |t: &str| moved.iter().find(|m| m.table == t).unwrap().rows;
+        assert_eq!((rows("users"), rows("scrobbles"), rows("lyrics_cache")), (1, 1, 1));
+        assert_eq!(stripped, 1, "the NUL Postgres can't hold");
+
+        let db = Database::new(&url, key.clone()).await.unwrap();
+        let (title, skipped): (String, bool) =
+            sqlx::query_as("SELECT title, skipped FROM scrobbles WHERE id = 7")
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        assert_eq!((title.as_str(), skipped), ("Jóga!", true));
+        let play = crate::models::Play::new(
+            "Next".into(),
+            "Aphex Twin".into(),
+            1_700_001_200,
+            "u".into(),
+            "test".into(),
+        );
+        let live = crate::db::ListenDisposition::LIVE;
+        assert!(db
+            .save_scrobble(4, &play, None, None, None, None, None, None, None, live)
+            .await
+            .unwrap());
+        let id: i64 = sqlx::query_scalar("SELECT id FROM scrobbles WHERE source_id = 'u'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(id, 9, "8 was used once already");
+        assert_eq!(db.create_user("bob", None, "h", "user").await.unwrap(), 5);
+
+        let again = migrate(&from, &to, key, &Options::default()).await.unwrap_err();
+        assert!(again.contains("already holds data"), "{again}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

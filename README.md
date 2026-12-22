@@ -120,6 +120,10 @@ encrypted with a key kept outside the database (`secret-key` in `tapedeck.kdl`,
 `tapedeck.key`, or `TAPEDECK_SECRET_KEY`).
 Back it up, but not in the same place as your database backups.
 
+`tapedeck archive export` backs up the whole instance to one file, and
+`tapedeck migrate-db` moves it between SQLite and Postgres:
+[how](docs/getting-started.md#-backing-up-and-moving-to-another-server).
+
 ## How it's built
 
 Tapedeck is written with [Claude Code](https://claude.com/claude-code), and

@@ -50,7 +50,8 @@ reqwest = { version = "0.12.28", default-features = false, features = ["json", "
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+# `float_roundtrip`: an archive (#193) must read back the number it wrote.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 toml = "0.8"
 quick-xml = { version = "0.31", features = ["serialize"] }
 
@@ -100,6 +101,10 @@ ammonia = "4.1.4"
 # ListenBrainz hands out its export as a zip of JSONL files, which is the form
 # people actually have. Deflate only — that's what the export uses, and the other
 # codecs pull in C libraries that would spoil cross-compiling for ARM boards.
+# The instance archive, `tapedeck archive` (#193). The C zstd rather than a pure
+# Rust one: it has the vectorised match finder and entropy coder.
+tar = { version = "0.4", default-features = false }
+zstd = { version = "0.13", default-features = false }
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 unicode-normalization = "0.1.25"
 lindera = { version = "6.2.0", default-features = false, features = ["embed-ipadic", "embed-cc-cedict"], optional = true }

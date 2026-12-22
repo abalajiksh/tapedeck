@@ -911,6 +911,7 @@ mod tests {
             "INTEGER",
             "REAL",
             "AUTOINCREMENT",
+            "OR",
             // Standard SQL, identical in both. The notes CHECK sums its targets
             // with CASE because Postgres will not add booleans.
             "CASE",

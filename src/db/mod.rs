@@ -4083,6 +4083,7 @@ mod stats;
 pub mod stats_detail;
 pub use physical::{ArtworkLookup, ArtworkQueued, DashboardStats, PressingDetails};
 pub use stats::{GraphRow, RangedStats};
+pub(crate) mod transfer;
 mod users;
 
 // These build a temp SQLite file and drive it through the real `Database`.

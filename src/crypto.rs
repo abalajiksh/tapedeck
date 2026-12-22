@@ -85,6 +85,15 @@ impl SecretBox {
         Ok(Self::from_bytes(&raw))
     }
 
+    /// The key as the keyfile holds it. Another server's, out of an archive.
+    pub fn from_base64(encoded: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let raw = B64.decode(encoded.trim())?;
+        if raw.len() != KEY_LEN {
+            return Err(format!("expected {KEY_LEN} key bytes").into());
+        }
+        Ok(Self::from_bytes(&raw))
+    }
+
     fn from_bytes(raw: &[u8]) -> Self {
         let key = Key::try_from(raw).expect("key length checked by callers");
         Self { cipher: XChaCha20Poly1305::new(&key) }

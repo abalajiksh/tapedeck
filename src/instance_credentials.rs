@@ -212,7 +212,8 @@ pub async fn carry_over(db: &Database, sources: &Sources) -> Vec<&'static str> {
     keys
 }
 
-#[cfg(test)]
+// Against a SQLite file; the code is the same on Postgres.
+#[cfg(all(test, not(feature = "postgres")))]
 mod tests {
     use super::*;
     use crate::crypto::SecretBox;

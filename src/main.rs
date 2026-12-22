@@ -24,6 +24,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Settings file chores (#142), before anything starts.
         Some("init-config") => Some(tapedeck::config::cli::init_config(&args[1..])),
         Some("config") => Some(tapedeck::config::cli::config(&args[1..])),
+        // Moving and backing up a whole instance (#193).
+        Some("migrate-db") => Some(tapedeck::config::cli::migrate_db(&args[1..]).await),
+        Some("archive") => Some(tapedeck::config::cli::archive(&args[1..]).await),
         _ => None,
     };
     if let Some(result) = cli {

@@ -106,6 +106,11 @@ impl EveryNoiseStore {
         Ok(store)
     }
 
+    /// For moving an instance to another database (`db::transfer`).
+    pub(crate) fn pool(&self) -> Pool<Db> {
+        self.pool.clone()
+    }
+
     /// Run one DDL statement, translated into the active dialect.
     async fn ddl(&self, sql: &str) -> Result<(), sqlx::Error> {
         crate::db::run_ddl(&self.pool, sql).await

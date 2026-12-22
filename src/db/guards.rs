@@ -598,6 +598,15 @@ mod tests {
     fn every_query_goes_through_the_dialect() {
         const EXEMPT_FILES: &[(&str, &str)] = &[
             ("migrate.rs", "SQLite-only: the whole body is cfg'd out under --features postgres"),
+            (
+                "transfer.rs",
+                "reads either backend whatever this build speaks, each in its own spelling; what \
+                 it writes goes through sql!",
+            ),
+            (
+                "transfer_tests.rs",
+                "SQLite files made by hand, compiled out under --features postgres",
+            ),
             ("tests.rs", "SQLite-backed fixtures, compiled out under --features postgres"),
         ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
