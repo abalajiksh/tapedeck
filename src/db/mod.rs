@@ -158,6 +158,13 @@ pub struct ScrobbleRecord {
     /// From the resolved chain.
     pub listening_context: Option<String>,
     pub submission_client: Option<String>,
+    /// What it was heard on: `digital`, `video`, `cd`, `sacd`, `vinyl`,
+    /// `cassette`, or `live` for a concert.
+    pub medium: String,
+    /// The concert it was heard at.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[sqlx(skip)]
+    pub concert: Option<concerts::ListenConcert>,
     #[sqlx(try_from = "crate::db::dialect::Int32")]
     pub track_number: Option<i32>,
     /// Empty string is a tombstone, same idea as `caa_id: -1`.
@@ -4019,6 +4026,7 @@ pub struct EquipmentRow {
 
 mod auth;
 mod chains;
+pub mod concerts;
 mod connections;
 mod crate_shelf;
 mod credits;

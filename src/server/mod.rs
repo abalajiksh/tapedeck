@@ -6,6 +6,7 @@ pub mod artist_map;
 pub(crate) mod artwork;
 pub mod auth;
 pub mod chains;
+mod concerts;
 mod connections;
 pub mod crate_shelf;
 mod deck;
@@ -246,6 +247,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         mcp::Api::openapi(),
         oauth::Api::openapi(),
         physical::Api::openapi(),
+        concerts::Api::openapi(),
         feeds::Api::openapi(),
         radio::Api::openapi(),
         radio_world::Api::openapi(),
@@ -295,6 +297,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(matching::create_matching_router())
         .merge(sessions::create_sessions_router())
         .merge(physical::create_physical_router())
+        .merge(concerts::create_concerts_router())
         .merge(feeds::create_feeds_router())
         .merge(radio::create_radio_router())
         .merge(radio_world::create_radio_world_router())

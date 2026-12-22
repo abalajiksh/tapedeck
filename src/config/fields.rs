@@ -235,6 +235,13 @@ pub static FIELDS: &[Field] = &[
     f("tidal.client-secret", None,
       &["TAPEDECK_TIDAL_CLIENT_SECRET", "TIDAL_CLIENTSECRET", "TIDAL_CLIENT_SECRET"], Secret, "",
       Now, true, "Metadata services", "TIDAL client secret", ""),
+    f("setlistfm.api-key", None, &["TAPEDECK_SETLISTFM_API_KEY", "SETLISTFM_API_KEY"], Secret, "",
+      Restart, true, "Metadata services", "setlist.fm API key",
+      "Lets anyone here fill in a concert from its setlist.fm page. Free, from \
+       setlist.fm/settings/api."),
+    f("setlistfm.api-url", None, &["TAPEDECK_SETLISTFM_API_URL"], Url, "", Restart, true,
+      "Metadata services", "setlist.fm API address",
+      "Empty for setlist.fm's own. The key is sent here."),
     f("everynoise.contact", None, &["TAPEDECK_EVERYNOISE_CONTACT"], Text, "", Now, true,
       "Metadata services", "Genre map contact",
       "An email address sent with the genre-map scrape, so the site's owner can reach you. The \

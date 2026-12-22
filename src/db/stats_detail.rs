@@ -143,7 +143,8 @@ impl Database {
               WHERE user_id = ? AND skipped = FALSE
                 AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
-                AND (? IS NULL OR media_player = ?) AND (? IS NULL OR timestamp < ?)"
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium AND (? IS NULL OR timestamp < ?)"
         ))
         .bind(user_id)
         .bind(from)
@@ -152,6 +153,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .bind(to)
         .bind(to)
         .fetch_one(&self.pool)
@@ -182,6 +185,7 @@ impl Database {
                   WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                     AND duration >= ?
                   ORDER BY duration {order}, timestamp DESC LIMIT 1"
             )))
@@ -192,6 +196,8 @@ impl Database {
             .bind(&src.music_service)
             .bind(&src.media_player)
             .bind(&src.media_player)
+            .bind(&src.medium)
+            .bind(&src.without_medium)
             .bind(SHORTEST_FLOOR_SECS)
             .fetch_optional(&self.pool)
             .await?;
@@ -221,6 +227,7 @@ impl Database {
               WHERE s.user_id = ? AND s.skipped = FALSE AND s.timestamp >= ?
                 AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
                 AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium
               GROUP BY sa.artist_key
              HAVING COUNT(*) >= ?"
         ))
@@ -232,6 +239,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .bind(TREND_FLOOR)
         .fetch_all(&self.pool)
         .await?;
@@ -253,7 +262,8 @@ impl Database {
               WHERE s.user_id = ? AND s.skipped = FALSE
                 AND (? IS NULL OR s.timestamp >= ?)
                 AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
-                AND (? IS NULL OR s.media_player = ?) AND s.genres IS NOT NULL
+                AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium AND s.genres IS NOT NULL
               GROUP BY LOWER(g.value) ORDER BY c DESC, LOWER(g.value)"
         ))
         .bind(user_id)
@@ -263,6 +273,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .fetch_all(&self.pool)
         .await?;
         let total: i64 = mentions.iter().map(|(_, c)| c).sum();
@@ -275,7 +287,8 @@ impl Database {
               WHERE s.user_id = ? AND s.skipped = FALSE
                 AND (? IS NULL OR s.timestamp >= ?)
                 AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
-                AND (? IS NULL OR s.media_player = ?) AND s.genres IS NOT NULL
+                AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium AND s.genres IS NOT NULL
               GROUP BY LOWER(g.value)"
         ))
         .bind(user_id)
@@ -285,6 +298,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .fetch_all(&self.pool)
         .await?;
         let artists: std::collections::HashMap<String, i64> = artists.into_iter().collect();
@@ -315,7 +330,8 @@ impl Database {
               WHERE s.user_id = ? AND s.skipped = FALSE
                 AND (? IS NULL OR s.timestamp >= ?)
                 AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
-                AND (? IS NULL OR s.media_player = ?) AND s.genres IS NOT NULL
+                AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium AND s.genres IS NOT NULL
                 AND LOWER(g.value) = LOWER(?)
               GROUP BY sa.artist_key ORDER BY plays DESC, sa.artist_key LIMIT 200"
         ))
@@ -326,6 +342,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .bind(genre.trim())
         .fetch_all(&self.pool)
         .await
@@ -350,6 +368,7 @@ impl Database {
               WHERE s.user_id = ? AND s.skipped = FALSE AND (? IS NULL OR s.timestamp >= ?)
                 AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
                 AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium
                 AND sa.artist_key = ?
               GROUP BY LOWER(TRIM(s.title)), LOWER(TRIM(s.artist))
               ORDER BY plays DESC, MAX(s.timestamp) DESC LIMIT 200"
@@ -361,6 +380,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .bind(&key)
         .fetch_all(&self.pool)
         .await
@@ -385,6 +406,7 @@ impl Database {
               WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                 AND LOWER(TRIM(album)) = LOWER(TRIM(?))
                 AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?))
               GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
@@ -397,6 +419,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .bind(album)
         .bind(album_artist)
         .fetch_all(&self.pool)

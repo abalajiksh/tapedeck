@@ -194,12 +194,14 @@ impl Database {
             if by_hours { "COALESCE(SUM(duration), 0) DESC, plays DESC" } else { "plays DESC" };
         let plays: (i64,) = sqlx::query_as(&crate::sql!("SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
-                AND (? IS NULL OR media_player = ?)")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).fetch_one(&self.pool).await?;
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
         let total = plays.0;
 
         let secs: (Option<i64>,) = sqlx::query_as(&crate::sql!("SELECT CAST(SUM(duration) AS BIGINT) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
-                AND (? IS NULL OR media_player = ?) AND duration IS NOT NULL")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).fetch_one(&self.pool).await?;
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium AND duration IS NOT NULL")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
         let hours = secs.0.unwrap_or(0) as f64 / 3600.0;
         // Hours is a sum over the listens that *have* a length, so it is a floor
         // rather than a total — a source that reported no duration contributes
@@ -207,36 +209,45 @@ impl Database {
         // pretend a listen of unknown length lasted zero seconds.
         let duration_known: (i64,) = sqlx::query_as(&crate::sql!("SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
-                AND (? IS NULL OR media_player = ?) AND duration IS NOT NULL")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).fetch_one(&self.pool).await?;
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium AND duration IS NOT NULL")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
 
         let artists: (i64,) = sqlx::query_as(&crate::sql!("SELECT COUNT(DISTINCT artist) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
-                AND (? IS NULL OR media_player = ?)")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).fetch_one(&self.pool).await?;
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
         let albums: (i64,) = sqlx::query_as(&crate::sql!("SELECT COUNT(DISTINCT album) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
-                AND (? IS NULL OR media_player = ?) AND album IS NOT NULL")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).fetch_one(&self.pool).await?;
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium AND album IS NOT NULL")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
         let tracks: (i64,) = sqlx::query_as(&crate::sql!("SELECT COUNT(DISTINCT title || '|' || artist) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
-                AND (? IS NULL OR media_player = ?)")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).fetch_one(&self.pool).await?;
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
         let avg_quality: (Option<f64>,) = sqlx::query_as(&crate::sql!("SELECT AVG(quality_score) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
-                AND (? IS NULL OR media_player = ?) AND quality_score IS NOT NULL")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).fetch_one(&self.pool).await?;
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium AND quality_score IS NOT NULL")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
         // The average's own denominator. Paired counts must share a population,
         // and this one is *not* `total` — see `quality_known` in the payload.
         let quality_known: (i64,) = sqlx::query_as(&crate::sql!("SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
-                AND (? IS NULL OR media_player = ?) AND quality_score IS NOT NULL")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).fetch_one(&self.pool).await?;
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium AND quality_score IS NOT NULL")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
         let lossless: (i64,) = sqlx::query_as(&crate::sql!("SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
-                AND (? IS NULL OR media_player = ?) AND is_lossless = TRUE")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).fetch_one(&self.pool).await?;
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium AND is_lossless = TRUE")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
         let dsd: (i64,) = sqlx::query_as(&crate::sql!("SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
-                AND (? IS NULL OR media_player = ?) AND format_type = 'dsd'")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).fetch_one(&self.pool).await?;
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium AND format_type = 'dsd'")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
         let fidelity_known: (i64,) = sqlx::query_as(&crate::sql!(&format!(
             "SELECT COUNT(*) FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                 AND {FIDELITY_KNOWN}"
         )))
         .bind(user_id)
@@ -246,6 +257,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .fetch_one(&self.pool)
         .await?;
         // ── The four "shape of the listening" figures ──
@@ -255,7 +268,8 @@ impl Database {
         // counts listens still filters them out, and `plays` above already did.
         let skips: (i64,) = sqlx::query_as(&crate::sql!("SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND skipped = TRUE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
-                AND (? IS NULL OR media_player = ?)")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).fetch_one(&self.pool).await?;
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium")).bind(user_id).bind(after).bind(after).bind(&src.music_service).bind(&src.music_service).bind(&src.media_player).bind(&src.media_player).bind(&src.medium).bind(&src.without_medium).fetch_one(&self.pool).await?;
 
         // "Since" is a fact about the whole history and is therefore *not*
         // ranged — asking it of a one-week window would answer with the start
@@ -265,13 +279,16 @@ impl Database {
         let first_listen: (Option<i64>,) = sqlx::query_as(&crate::sql!(
             "SELECT MIN(timestamp) FROM scrobbles WHERE user_id = ? AND skipped = FALSE
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
-                AND (? IS NULL OR media_player = ?)",
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium",
         ))
         .bind(user_id)
         .bind(&src.music_service)
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .fetch_one(&self.pool)
         .await?;
 
@@ -329,6 +346,7 @@ impl Database {
              WHERE s.user_id = ? AND s.skipped = FALSE AND (? IS NULL OR s.timestamp >= ?)
                 AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
                 AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium
              GROUP BY sa.artist_key ORDER BY {}, sa.artist_key LIMIT 50",
             order
         )))
@@ -339,6 +357,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .fetch_all(&self.pool)
         .await?;
         let names: Vec<String> = top_rows.iter().map(|(n, _, _)| n.clone()).collect();
@@ -363,6 +383,7 @@ impl Database {
              FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                AND album IS NOT NULL AND album != ''
              GROUP BY LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist)))
              ORDER BY {}, LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist))) LIMIT 50",
@@ -375,6 +396,8 @@ impl Database {
             .bind(&src.music_service)
             .bind(&src.media_player)
             .bind(&src.media_player)
+            .bind(&src.medium)
+            .bind(&src.without_medium)
             .fetch_all(&self.pool)
             .await?;
         let top_albums: Vec<TopAlbum> = album_rows
@@ -406,6 +429,7 @@ impl Database {
              FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
              GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist)) ORDER BY {}, LOWER(TRIM(title)), LOWER(TRIM(artist)) LIMIT 50",
             order
         ),))
@@ -416,6 +440,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .fetch_all(&self.pool)
         .await?;
         let top_tracks: Vec<TopTrack> = track_rows
@@ -459,6 +485,7 @@ impl Database {
              FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
              GROUP BY tier ORDER BY c DESC"
         )))
         .bind(user_id)
@@ -468,6 +495,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .fetch_all(&self.pool)
         .await?;
         let fidelity: Vec<Share> = fidelity_rows
@@ -482,6 +511,7 @@ impl Database {
              FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                AND release_year IS NOT NULL AND release_year > 1000
              GROUP BY decade ORDER BY decade"
         ))
@@ -492,6 +522,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .fetch_all(&self.pool)
         .await?;
         let decade_total: i64 = decade_rows.iter().map(|(_, c)| c).sum();
@@ -519,7 +551,8 @@ impl Database {
               WHERE s.user_id = ? AND s.skipped = FALSE
                 AND (? IS NULL OR s.timestamp >= ?)
                 AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
-                AND (? IS NULL OR s.media_player = ?) AND s.genres IS NOT NULL
+                AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium AND s.genres IS NOT NULL
               GROUP BY LOWER(g.value) ORDER BY c DESC LIMIT 12"
         ))
         .bind(user_id)
@@ -529,6 +562,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .fetch_all(&self.pool)
         .await?;
         let genre_total: i64 = genre_rows.iter().map(|(_, c)| c).sum();
@@ -553,6 +588,7 @@ impl Database {
              WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                AND language IS NOT NULL
              GROUP BY language ORDER BY c DESC LIMIT 12"
         ))
@@ -563,6 +599,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .fetch_all(&self.pool)
         .await?;
         let lang_total: i64 = lang_rows.iter().map(|(_, c)| c).sum();
@@ -668,6 +706,7 @@ impl Database {
               WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                 AND {key} IS NOT NULL AND {key} != ''
               GROUP BY {key}"
         )))
@@ -678,6 +717,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .fetch_all(&self.pool)
         .await?;
         let known: i64 = rows.iter().map(|r| r.1).sum();
@@ -734,6 +775,7 @@ impl Database {
               WHERE user_id = ? AND skipped = FALSE
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
               ORDER BY timestamp DESC LIMIT ?"
         ))
         .bind(user_id)
@@ -741,6 +783,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;

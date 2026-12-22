@@ -789,6 +789,14 @@ async fn delete_user(
                     tracing::warn!("Deleted user {id}, but not their lyrics: {e}");
                 }
             }
+            // Their tickets carry a name and an order, and nothing points at
+            // them any more.
+            let tickets = state.uploads_dir.join("tickets").join(id.to_string());
+            if let Err(e) = tokio::fs::remove_dir_all(tickets).await {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!("Deleted user {id}, but not their tickets: {e}");
+                }
+            }
             StatusCode::NO_CONTENT.into_response()
         }
         Ok(false) => (

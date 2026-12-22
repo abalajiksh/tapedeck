@@ -96,6 +96,9 @@ impl Medium {
         if source_id.starts_with(VIDEO_SOURCE_PREFIX) {
             return Medium::Video;
         }
+        if source_name == crate::db::concerts::SOURCE {
+            return Medium::Live;
+        }
         if source_name != "physical" {
             return Medium::Digital;
         }

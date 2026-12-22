@@ -63,6 +63,8 @@ async fn lived_in(home: &Home, key: Arc<SecretBox>) -> i64 {
     std::fs::create_dir_all(home.uploads.join("shelf/1/2")).unwrap();
     std::fs::write(home.uploads.join("shelf/1/2/front.jpg"), [0xFF, 0xD8, 0, 1, 2]).unwrap();
     std::fs::write(home.uploads.join("cover.png"), b"png").unwrap();
+    std::fs::create_dir_all(home.uploads.join("tickets/1")).unwrap();
+    std::fs::write(home.uploads.join("tickets/1/a.pdf"), b"%PDF- Row 14").unwrap();
     uid
 }
 
@@ -75,7 +77,7 @@ fn files(home: &Home, secrets: Option<u8>) -> Files {
         )],
         None => vec![("tapedeck.kdl.redacted".to_string(), b"port 8080\n".to_vec())],
     };
-    Files { uploads: home.uploads.clone(), config }
+    Files { uploads: home.uploads.clone(), tickets: false, config }
 }
 
 fn restore_to<'a>(input: &'a Path, to: &'a Home, key: Arc<SecretBox>) -> Restore<'a> {
@@ -131,7 +133,7 @@ async fn an_archive_without_secrets_holds_none_and_restores_the_rest() {
     }
     let raw = zstd::decode_all(File::open(&archive).unwrap()).unwrap();
     let holds = |s: &str| raw.windows(s.len()).any(|w| w == s.as_bytes());
-    for secret in ["tdenc:v1:", "the-session-key", "a-discogs-token"] {
+    for secret in ["tdenc:v1:", "the-session-key", "a-discogs-token", "Row 14"] {
         assert!(!holds(secret), "{secret} is in the archive");
     }
     assert!(holds("Xtal"));

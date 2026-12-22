@@ -1331,6 +1331,7 @@ impl Database {
                  WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                  ORDER BY timestamp DESC LIMIT ?"
             ))
             .bind(user_id)
@@ -1340,6 +1341,8 @@ impl Database {
             .bind(&src.music_service)
             .bind(&src.media_player)
             .bind(&src.media_player)
+            .bind(&src.medium)
+            .bind(&src.without_medium)
             .bind(limit)
             .fetch_all(&self.pool)
             .await?;
@@ -1704,6 +1707,7 @@ impl Database {
                 AND (? IS NULL OR s.timestamp >= ?)
                 AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
                 AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium
               GROUP BY LOWER(g.value) ORDER BY plays DESC"
         ))
         .bind(user_id)
@@ -1713,6 +1717,8 @@ impl Database {
         .bind(&src.music_service)
         .bind(&src.media_player)
         .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
         .fetch_all(&self.pool)
         .await
     }

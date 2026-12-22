@@ -214,6 +214,17 @@ tidal {
     // client-secret ""
 }
 
+setlistfm {
+    // setlist.fm API key. Lets anyone here fill in a concert from its setlist.fm page.
+    // Free, from setlist.fm/settings/api.
+    // Environment: TAPEDECK_SETLISTFM_API_KEY or SETLISTFM_API_KEY. Takes effect after a restart.
+    // api-key ""
+
+    // setlist.fm API address. Empty for setlist.fm's own. The key is sent here.
+    // Environment: TAPEDECK_SETLISTFM_API_URL. Takes effect after a restart.
+    // api-url ""
+}
+
 everynoise {
     // Genre map contact. An email address sent with the genre-map scrape, so the site's
     // owner can reach you. The scrape doesn't start without one.

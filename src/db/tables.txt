@@ -266,6 +266,35 @@ main chain_inbox_dismissed
   until int
   user_id int
 
+main concerts
+  city text
+  country text
+  created_at int
+  date text
+  doors text
+  id int
+  kind text
+  mbid_event text
+  notes text
+  plan text
+  setlistfm_url text
+  starts_at int
+  ticket text
+  ticket_file text
+  title text
+  tz text
+  updated_at int
+  user_id int
+  uuid text
+  venue text
+
+main concert_acts
+  concert_id int
+  name text
+  position int
+  role text
+  starts text
+
 main equipment
   aliases text
   brand text
@@ -902,6 +931,17 @@ main scrobbles
   track_number int
   transcode_reason text
   user_id int
+
+main concert_songs
+  act int
+  concert_id int
+  cover_of text
+  encore int
+  id int
+  position int
+  scrobble_id int
+  tape int
+  title text
 
 main mbid_edits
   after text

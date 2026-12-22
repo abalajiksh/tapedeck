@@ -13,6 +13,9 @@ pub struct ChartSource {
     /// The service's name as the client sent it, else its domain.
     pub music_service: Option<String>,
     pub media_player: Option<String>,
+    /// What it was heard on, exactly: `live` is a concert (#178).
+    pub medium: Option<String>,
+    pub without_medium: Option<String>,
 }
 
 impl Database {
@@ -1209,6 +1212,7 @@ impl Database {
                    AND (facets & ?) = 0 AND (? = 0 OR (facets & ?) != 0)
                    AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                    AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                    AND album IS NOT NULL AND TRIM(album) != ''
                  GROUP BY LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist)))
                  ORDER BY {order}, LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist))) LIMIT ?"
@@ -1227,6 +1231,7 @@ impl Database {
                    AND (facets & ?) = 0 AND (? = 0 OR (facets & ?) != 0)
                    AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                    AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                  GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
                  ORDER BY {order}, LOWER(TRIM(title)), LOWER(TRIM(artist)) LIMIT ?"
                 )
@@ -1250,6 +1255,7 @@ impl Database {
                    AND (s.facets & ?) = 0 AND (? = 0 OR (s.facets & ?) != 0)
                    AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
                    AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium
                  GROUP BY sa.artist_key
                  ORDER BY {order}, sa.artist_key LIMIT ?"
                 )
@@ -1268,6 +1274,8 @@ impl Database {
             .bind(src.music_service.as_deref())
             .bind(src.media_player.as_deref())
             .bind(src.media_player.as_deref())
+            .bind(src.medium.as_deref())
+            .bind(src.without_medium.as_deref())
             .bind(limit)
             .fetch_all(&self.pool)
             .await?;

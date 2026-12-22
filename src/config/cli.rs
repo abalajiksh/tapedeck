@@ -31,7 +31,7 @@ Stop Tapedeck first: a listen that arrives during the copy stays behind.
 ";
 
 const ARCHIVE: &str = "\
-tapedeck archive export --output FILE.tar.zst [--include-secrets]
+tapedeck archive export --output FILE.tar.zst [--include-secrets] [--include-tickets]
 tapedeck archive verify --input FILE.tar.zst
 tapedeck archive restore --input FILE.tar.zst [--target-db URL] [--dry-run] [--force-empty]
 
@@ -40,6 +40,8 @@ tapedeck archive restore --input FILE.tar.zst [--target-db URL] [--dry-run] [--f
 
   --include-secrets  also the credentials of connected services and the key that opens
                      them; without it they have to be entered again after a restore
+  --include-tickets  also the pictures and PDFs of your concert tickets, which can hold
+                     names and order numbers
   --target-db URL    default: DATABASE_URL
   --dry-run          check the archive and the target, and write nothing
   --force-empty      delete everything in the target first, and set its uploads aside
@@ -247,12 +249,18 @@ pub async fn archive(args: &[String]) -> Result<(), String> {
     let mut out = std::io::stdout();
     match command {
         "export" => {
-            let flags = Flags::read(rest, &["--output"], &["--include-secrets"], ARCHIVE)?;
+            let flags = Flags::read(
+                rest,
+                &["--output"],
+                &["--include-secrets", "--include-tickets"],
+                ARCHIVE,
+            )?;
             let output = PathBuf::from(flags.need("--output", ARCHIVE)?);
             let secrets = flags.on("--include-secrets");
             let config = Config::load()?;
             let files = archive::Files {
                 uploads: PathBuf::from(&config.database.uploads_dir),
+                tickets: flags.on("--include-tickets"),
                 config: config_files(&config, secrets)?,
             };
             let place = Place::configured(&config);

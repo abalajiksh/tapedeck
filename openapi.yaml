@@ -1465,6 +1465,24 @@ paths:
         schema:
           type: string
           example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       - name: submission_client
         in: query
         description: The program that submitted the listen. Exact.
@@ -2037,6 +2055,24 @@ paths:
         schema:
           type: string
           example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -2096,6 +2132,24 @@ paths:
         schema:
           type: string
           example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -2163,6 +2217,24 @@ paths:
         schema:
           type: string
           example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -5283,6 +5355,24 @@ paths:
         schema:
           type: string
           example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -5821,6 +5911,24 @@ paths:
         schema:
           type: string
           example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -10227,6 +10335,24 @@ paths:
         schema:
           type: string
           example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -10282,6 +10408,24 @@ paths:
         schema:
           type: string
           example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -10341,6 +10485,24 @@ paths:
         schema:
           type: string
           example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -10415,6 +10577,24 @@ paths:
         schema:
           type: string
           example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -10487,6 +10667,24 @@ paths:
         schema:
           type: string
           example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
       responses:
         '200':
           description: OK.
@@ -14681,6 +14879,421 @@ paths:
       - apiToken:
         - write
       - sessionCookie: []
+  /api/v1/concerts:
+    get:
+      tags:
+      - Concerts
+      summary: Your concerts, seen and still to come.
+      description: 'Scope: `read`.'
+      operationId: list_concerts
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConcertList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+    post:
+      tags:
+      - Concerts
+      summary: Log a concert.
+      description: |-
+        Scope: `write`. Its setlist becomes listens only when you ask, with
+        `POST /api/v1/concerts/{id}/listens`.
+      operationId: create_concert
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConcertSave'
+        required: true
+      responses:
+        '201':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConcertDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/concerts/{id}:
+    get:
+      tags:
+      - Concerts
+      summary: One concert, with its setlist and ticket.
+      description: 'Scope: `read`.'
+      operationId: get_concert
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConcertDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+    put:
+      tags:
+      - Concerts
+      summary: Replace a concert.
+      description: |-
+        Scope: `write`. The whole of it: what is not sent is taken out. A song sent
+        with its `id` keeps its listen, and a listen is never rewritten by an edit.
+      operationId: update_concert
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      - name: listens
+        in: query
+        description: '`keep` (the default) leaves them in your history; `delete` removes them.'
+        required: false
+        schema:
+          type: string
+          default: keep
+          example: keep
+          pattern: ^(keep|delete)$
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConcertSave'
+        required: true
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConcertDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+    delete:
+      tags:
+      - Concerts
+      summary: Delete a concert and its ticket.
+      description: 'Scope: `write`. Its listens stay in your history unless you say otherwise.'
+      operationId: delete_concert
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      - name: listens
+        in: query
+        description: '`keep` (the default) leaves them in your history; `delete` removes them.'
+        required: false
+        schema:
+          type: string
+          default: keep
+          example: keep
+          pattern: ^(keep|delete)$
+      responses:
+        '204':
+          description: Deleted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/concerts/{id}/listens:
+    post:
+      tags:
+      - Concerts
+      summary: Turn a setlist into listens.
+      description: |-
+        Scope: `write`. Every song but the tapes, timed from when each act went on
+        by the songs' lengths, credited to whoever played it. They carry the medium
+        `live` and no signal chain, format or score. Asking again adds only what is
+        missing.
+      operationId: make_listens
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MakeListens'
+        required: true
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MadeListens'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: It has no setlist, or isn't over.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/concerts/setlistfm:
+    post:
+      tags:
+      - Concerts
+      summary: Read a setlist from setlist.fm.
+      description: |-
+        Scope: `write`. Answers with what to fill in and saves nothing. Needs the
+        instance's setlist.fm key.
+      operationId: read_setlistfm
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetlistAddress'
+        required: true
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FoundSetlist'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '502':
+          description: setlist.fm gave no setlist; `error` says why.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: This instance has no setlist.fm key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/concerts/{id}/ticket:
+    get:
+      tags:
+      - Concerts
+      summary: A concert's ticket.
+      description: 'Scope: `read`. The file itself, only ever to its owner.'
+      operationId: get_ticket
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      responses:
+        '200':
+          description: The file.
+          content:
+            image/png:
+              schema:
+                type: string
+                example: text
+            image/jpeg:
+              schema:
+                type: string
+                example: text
+            image/webp:
+              schema:
+                type: string
+                example: text
+            application/pdf:
+              schema:
+                type: string
+                example: text
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+    post:
+      tags:
+      - Concerts
+      summary: Add or replace a concert's ticket.
+      description: |-
+        Scope: `write`. PNG, JPEG, WebP or PDF, at most 10 MB. A picture's own
+        record of where and when it was taken is removed. Kept with your uploads,
+        which a database backup does not hold.
+      operationId: put_ticket
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TicketUpload'
+        required: true
+      responses:
+        '200':
+          description: Stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConcertDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          description: Larger than 10 MB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Not a picture or a PDF.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+    delete:
+      tags:
+      - Concerts
+      summary: Remove a concert's ticket file, keeping what you wrote about it.
+      description: 'Scope: `write`.'
+      operationId: delete_ticket
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      responses:
+        '204':
+          description: Removed, or there was none.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
   /u/{username}/feeds/{file}:
     get:
       tags:
@@ -18369,6 +18982,73 @@ components:
             one of the candidates' `mbid`, or any MusicBrainz id or musicbrainz.org
             link of that kind.
           example: https://musicbrainz.org/release/79457e73-1ea6-4dc4-bdf5-3a0f2bcd6f1e
+    Act:
+      type: object
+      required:
+      - name
+      - role
+      - songs
+      properties:
+        name:
+          type: string
+          example: Desk setup
+        role:
+          type: string
+          description: '`headliner`, `support` or `act`.'
+          example: member
+        starts:
+          type:
+          - string
+          - 'null'
+          description: When they went on, `HH:MM`, if you said.
+          example: Starts
+        songs:
+          type: array
+          items:
+            $ref: '#/components/schemas/SetlistSong'
+    ActName:
+      type: object
+      required:
+      - name
+      - role
+      properties:
+        name:
+          type: string
+          example: Desk setup
+        role:
+          type: string
+          description: '`headliner`, `support` or, at a festival, `act`.'
+          example: member
+    ActSave:
+      type: object
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          description: Not blank.
+          example: Aphex Twin
+          pattern: \S
+        role:
+          type:
+          - string
+          - 'null'
+          description: |-
+            `headliner`, `support` or `act`. Left out, the first act of a show is
+            its headliner and the rest support; at a festival everyone is an `act`.
+          example: headliner
+          pattern: ^(headliner|support|act)$
+        starts:
+          type:
+          - string
+          - 'null'
+          description: When they went on, `HH:MM`.
+          pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+        songs:
+          type: array
+          items:
+            $ref: '#/components/schemas/SongSave'
+      additionalProperties: false
     AdditionalInfo:
       type: object
       description: |-
@@ -19751,6 +20431,28 @@ components:
           - 'null'
           format: double
           example: 0.5
+    AroundTheShow:
+      type: object
+      required:
+      - weeks
+      - show
+      properties:
+        weeks:
+          type: array
+          items:
+            type: integer
+            format: int64
+            example: 50
+          description: |-
+            Your plays of the first act week by week, concerts left out: six weeks
+            before the show's, that week, and seven after.
+          example:
+          - 50
+        show:
+          type: integer
+          description: Which of them is the week of the show.
+          example: 1
+          minimum: 0
     ArtHeld:
       type: object
       description: Whether the album already has a cover.
@@ -21820,6 +22522,309 @@ components:
           type: integer
           format: int64
           example: 1
+    ConcertDetail:
+      allOf:
+      - $ref: '#/components/schemas/ConcertRow'
+      - type: object
+        required:
+        - acts
+        - around
+        - past
+        properties:
+          acts:
+            type: array
+            items:
+              $ref: '#/components/schemas/Act'
+          ticket:
+            oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/Ticket'
+          ticket_type:
+            type:
+            - string
+            - 'null'
+            description: The stored ticket's type, when there is one.
+            example: Ticket type
+          around:
+            $ref: '#/components/schemas/AroundTheShow'
+          past:
+            type: boolean
+            description: It has started, so its setlist can become listens.
+            example: true
+    ConcertList:
+      type: object
+      required:
+      - concerts
+      - stats
+      - setlistfm
+      properties:
+        concerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConcertSummary'
+          description: Latest first, the ones still to come among them.
+        stats:
+          $ref: '#/components/schemas/ConcertStats'
+        setlistfm:
+          type: boolean
+          description: Whether a concert can be filled in from its setlist.fm page here.
+          example: true
+    ConcertRow:
+      type: object
+      required:
+      - id
+      - kind
+      - date
+      - tz
+      - starts_at
+      - plan
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        kind:
+          type: string
+          description: '`show` or `festival`.'
+          example: album
+        title:
+          type:
+          - string
+          - 'null'
+          description: The tour or the festival.
+          example: Feeling Good
+        date:
+          type: string
+          description: The local day, `YYYY-MM-DD`.
+          example: 2026-12-12
+        doors:
+          type:
+          - string
+          - 'null'
+          description: Local time, `HH:MM`.
+          example: Doors
+        tz:
+          type: string
+          description: The venue's IANA time zone.
+          example: Europe/Berlin
+        starts_at:
+          type: integer
+          format: int64
+          description: 'Unix seconds: the doors, else 20:00.'
+          example: 1765520716
+        venue:
+          type:
+          - string
+          - 'null'
+          example: Venue
+        city:
+          type:
+          - string
+          - 'null'
+          example: Berlin
+        country:
+          type:
+          - string
+          - 'null'
+          description: ISO 3166-1 alpha-2.
+          example: DE
+        setlistfm_url:
+          type:
+          - string
+          - 'null'
+          example: https://example.org/
+        mbid_event:
+          type:
+          - string
+          - 'null'
+          description: The MusicBrainz event it was saved from.
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        plan:
+          type: string
+          description: |-
+            `going`, `interested` or `missed`. A past concert you were `going` to
+            is one you saw.
+          example: going
+        notes:
+          type:
+          - string
+          - 'null'
+          example: Played this one on the new amp — warmer than I remembered.
+        created_at:
+          type: integer
+          format: int64
+          example: 1765520716
+        updated_at:
+          type: integer
+          format: int64
+          example: 1765520716
+    ConcertSave:
+      type: object
+      description: |-
+        A whole concert. Saving one replaces everything in it, so send back what
+        should stay.
+      required:
+      - date
+      - acts
+      properties:
+        kind:
+          type:
+          - string
+          - 'null'
+          description: '`show` (the default) or `festival`.'
+          example: show
+          pattern: ^(show|festival)$
+        title:
+          type:
+          - string
+          - 'null'
+          description: The tour or the festival.
+          example: Feeling Good
+        date:
+          type: string
+          format: date
+          description: The day at the venue, `YYYY-MM-DD`.
+          example: 2026-03-14
+        doors:
+          type:
+          - string
+          - 'null'
+          description: Local time, `HH:MM`.
+          pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+        tz:
+          type:
+          - string
+          - 'null'
+          description: The venue's IANA time zone. Yours, when not given.
+          example: Europe/Berlin
+        venue:
+          type:
+          - string
+          - 'null'
+          example: Venue
+        city:
+          type:
+          - string
+          - 'null'
+          example: Berlin
+        country:
+          type:
+          - string
+          - 'null'
+          description: ISO 3166-1 alpha-2.
+          pattern: ^[A-Za-z]{2}$
+        setlistfm_url:
+          type:
+          - string
+          - 'null'
+          description: The setlist.fm page it was filled in from.
+          pattern: ^https://www\.setlist\.fm/
+        mbid_event:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: A MusicBrainz event.
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        plan:
+          type:
+          - string
+          - 'null'
+          description: '`going` (the default), `interested` or `missed`.'
+          example: going
+          pattern: ^(going|interested|missed)$
+        notes:
+          type:
+          - string
+          - 'null'
+          example: Played this one on the new amp — warmer than I remembered.
+        ticket:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Ticket'
+        acts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActSave'
+          description: Who played, the headliner first.
+          example:
+          - name: Aphex Twin
+          maxItems: 100
+          minItems: 1
+      additionalProperties: false
+    ConcertStats:
+      type: object
+      required:
+      - seen
+      - listens
+      - artists
+      - venues
+      - cities
+      properties:
+        seen:
+          type: integer
+          description: Shows you saw.
+          example: 1
+          minimum: 0
+        listens:
+          type: integer
+          description: Listens from them.
+          example: 128
+          minimum: 0
+        artists:
+          type: integer
+          example: 128
+          minimum: 0
+        venues:
+          type: integer
+          example: 12
+          minimum: 0
+        cities:
+          type: integer
+          example: 12
+          minimum: 0
+    ConcertSummary:
+      allOf:
+      - $ref: '#/components/schemas/ConcertRow'
+      - type: object
+        required:
+        - acts
+        - songs
+        - listens
+        - has_ticket
+        properties:
+          acts:
+            type: array
+            items:
+              $ref: '#/components/schemas/ActName'
+            description: Who played, the headliner first.
+          songs:
+            type: integer
+            description: Songs on the setlist, tapes left out.
+            example: 12
+            minimum: 0
+          listens:
+            type: integer
+            description: How many of them are listens.
+            example: 128
+            minimum: 0
+          seat:
+            type:
+            - string
+            - 'null'
+            example: Seat
+          admit:
+            type:
+            - integer
+            - 'null'
+            format: int64
+            example: 1
+          has_ticket:
+            type: boolean
+            example: true
+      description: A concert as the list shows it.
     ConfigChange:
       type: object
       description: |-
@@ -25253,6 +26258,76 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/FoundRenderer'
+    FoundSetlist:
+      type: object
+      description: What setlist.fm says about a concert. Nothing is saved.
+      required:
+      - artist
+      - songs
+      properties:
+        artist:
+          type: string
+          example: Nina Simone
+        date:
+          type:
+          - string
+          - 'null'
+          format: date
+          example: 2026-12-12
+        title:
+          type:
+          - string
+          - 'null'
+          example: Feeling Good
+        venue:
+          type:
+          - string
+          - 'null'
+          example: Venue
+        city:
+          type:
+          - string
+          - 'null'
+          example: Berlin
+        country:
+          type:
+          - string
+          - 'null'
+          example: DE
+        setlistfm_url:
+          type:
+          - string
+          - 'null'
+          example: https://example.org/
+        songs:
+          type: array
+          items:
+            $ref: '#/components/schemas/FoundSong'
+    FoundSong:
+      type: object
+      required:
+      - title
+      - encore
+      - tape
+      - in_library
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        cover_of:
+          type:
+          - string
+          - 'null'
+          example: Cover of
+        encore:
+          type: boolean
+          example: true
+        tape:
+          type: boolean
+          example: true
+        in_library:
+          type: boolean
+          example: true
     FoundStation:
       type: object
       description: A station the directory lists.
@@ -26485,6 +27560,16 @@ components:
           - string
           - 'null'
           example: Example Player
+        medium:
+          type:
+          - string
+          - 'null'
+          example: Medium
+        without_medium:
+          type:
+          - string
+          - 'null'
+          example: Without medium
         submission_client:
           type:
           - string
@@ -28395,6 +29480,7 @@ components:
       - source_id
       - source_name
       - status
+      - medium
       - skipped
       properties:
         id:
@@ -28719,6 +29805,17 @@ components:
           - string
           - 'null'
           example: Tapedeck Android
+        medium:
+          type: string
+          description: |-
+            What it was heard on: `digital`, `video`, `cd`, `sacd`, `vinyl`,
+            `cassette`, or `live` for a concert.
+          example: digital
+        concert:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ListenConcert'
+            description: The concert it was heard at.
         track_number:
           type:
           - integer
@@ -28856,6 +29953,31 @@ components:
             and a single listen read by id ever return one; every list of listens
             leaves skips out.
           example: false
+    ListenConcert:
+      type: object
+      description: The concert a listen comes from, for its row in History.
+      required:
+      - id
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        title:
+          type:
+          - string
+          - 'null'
+          example: Feeling Good
+        venue:
+          type:
+          - string
+          - 'null'
+          example: Venue
+        city:
+          type:
+          - string
+          - 'null'
+          example: Berlin
     ListenPage:
       type: object
       description: A page of the history, newest first.
@@ -29739,6 +30861,39 @@ components:
           format: int64
           description: Tracks still filed under `English/Other` that the pass could try.
           example: 1
+    MadeListens:
+      type: object
+      required:
+      - added
+      - already
+      - forwarding
+      properties:
+        added:
+          type: integer
+          example: 1
+          minimum: 0
+        already:
+          type: integer
+          description: Songs that were listens before.
+          example: 1
+          minimum: 0
+        forwarding:
+          type: integer
+          description: Of those added, how many are waiting to be sent on.
+          example: 1
+          minimum: 0
+    MakeListens:
+      type: object
+      required:
+      - forward
+      properties:
+        forward:
+          type: boolean
+          description: |-
+            **Required.** Whether to send them to your connected services too.
+            Songs that aren't in your library are never sent.
+          example: false
+      additionalProperties: false
     MapBackdrop:
       type: object
       required:
@@ -38399,6 +39554,74 @@ components:
             **Required: `null` clears it; absent is a 400.** Must be one of your
             chains.
           example: 3
+    SetlistAddress:
+      type: object
+      required:
+      - url
+      properties:
+        url:
+          type: string
+          description: A setlist's address on setlist.fm, or its id.
+          example: https://www.setlist.fm/setlist/the-beatles/1964/hollywood-bowl-hollywood-ca-63de4613.html
+      additionalProperties: false
+    SetlistSong:
+      type: object
+      required:
+      - id
+      - title
+      - encore
+      - tape
+      - in_library
+      - at
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        title:
+          type: string
+          example: Feeling Good
+        cover_of:
+          type:
+          - string
+          - 'null'
+          description: Whose song it is, when it is a cover.
+          example: Cover of
+        encore:
+          type: boolean
+          example: true
+        tape:
+          type: boolean
+          description: Played from tape, such as an intro. Never a listen.
+          example: true
+        in_library:
+          type: boolean
+          description: Whether you have played it from something you have.
+          example: true
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        duration:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Seconds.
+          example: 245
+        at:
+          type: integer
+          format: int64
+          description: 'When it was played: its listen''s time, else where the setlist puts it.'
+          example: 1765520716
+        listen_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The listen it became.
+          example: 7
     SettingsUpdate:
       type: object
       description: |-
@@ -39748,6 +40971,35 @@ components:
           description: Plays that were already here.
           example: 1
           minimum: 0
+    SongSave:
+      type: object
+      required:
+      - title
+      properties:
+        id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The song's id, to keep it and the listen it became.
+          example: 42
+        title:
+          type: string
+          description: Not blank.
+          example: Xtal
+          pattern: \S
+        cover_of:
+          type:
+          - string
+          - 'null'
+          example: Cover of
+        encore:
+          type: boolean
+          example: true
+        tape:
+          type: boolean
+          example: true
+      additionalProperties: false
     Source:
       type: object
       description: A configured source, without its credentials.
@@ -42708,6 +43960,76 @@ components:
             The last tick took longer than its own interval: source polling and
             the deck are that late. The number that matters.
           example: true
+    Ticket:
+      type: object
+      description: 'What a ticket says. Kept as one value: nothing asks a question of a part.'
+      properties:
+        price_cents:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: In the currency's smallest unit.
+          example: 12
+          minimum: 0
+        fees_cents:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 12
+          minimum: 0
+        currency:
+          type:
+          - string
+          - 'null'
+          description: ISO 4217.
+          pattern: ^[A-Z]{3}$
+        vendor:
+          type:
+          - string
+          - 'null'
+          description: Who sold it.
+          example: Vendor
+        order_ref:
+          type:
+          - string
+          - 'null'
+          example: Order ref
+        seat:
+          type:
+          - string
+          - 'null'
+          description: Where you were, e.g. `Floor` or `Row 14, seat 22`.
+          example: Floor
+        admit:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: How many it let in.
+          example: 1
+          maximum: 99
+          minimum: 1
+        bought_on:
+          type:
+          - string
+          - 'null'
+          format: date
+          description: '`YYYY-MM-DD`.'
+          example: 2026-12-12
+      additionalProperties: false
+    TicketUpload:
+      type: object
+      description: A ticket's scan or PDF, as `multipart/form-data`.
+      required:
+      - file
+      properties:
+        file:
+          type: string
+          format: binary
+          description: PNG, JPEG, WebP or PDF, at most 10 MB.
+          contentMediaType: application/octet-stream
     TidalConfigured:
       type: object
       description: Whether TIDAL is configured now.
@@ -44920,6 +46242,8 @@ tags:
   description: Records, tapes and discs — a shelf you catalogue and sides you play.
 - name: Radio
   description: 'Stations, presets and the tuner that logs what they play: German public radio through RadioDNS, any station with a stream, and your own FM or DAB+ receiver.'
+- name: Concerts
+  description: 'Shows you went to or are going to: who played, the setlist and the listens it became, and your ticket.'
 - name: Feeds
   description: RSS, Atom and JSON feeds of the notes and records you choose to publish, and a private address for your own reader. All off until switched on.
 - name: Genre map

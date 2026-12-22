@@ -188,6 +188,9 @@ fn from_json(t: &Table, line: &str) -> Result<Cells, Fail> {
 #[derive(Clone, Debug)]
 pub struct Files {
     pub uploads: PathBuf,
+    /// Concert tickets too. They name people and orders, so they are packed
+    /// only when asked for.
+    pub tickets: bool,
     /// (name under `config/`, contents), already redacted unless secrets were
     /// asked for.
     pub config: Vec<(String, Vec<u8>)>,
@@ -348,7 +351,10 @@ pub async fn export(
             last_id: last_ids.get(t.name).copied(),
         });
     }
-    let assets = uploads(&files.uploads)?;
+    let mut assets = uploads(&files.uploads)?;
+    if !files.tickets {
+        assets.retain(|(name, _)| !name.starts_with("tickets/"));
+    }
     for (name, path) in &assets {
         let mut r = Hashing::new(File::open(path).map_err(at(path))?);
         std::io::copy(&mut r, &mut std::io::sink()).map_err(at(path))?;

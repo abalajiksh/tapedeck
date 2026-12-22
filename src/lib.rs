@@ -52,10 +52,12 @@ mod romanize;
 mod scoring;
 mod server;
 mod session_stats;
+mod setlistfm;
 mod sinks;
 mod sittings;
 mod sources;
 mod spotify;
+mod tickets;
 mod tidal;
 mod web_assets;
 

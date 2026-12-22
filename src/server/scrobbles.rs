@@ -47,6 +47,13 @@ pub struct ScrobblesQuery {
     pub music_service: Option<String>,
     /// The player the client reported. Exact.
     pub media_player: Option<String>,
+    /// What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+    /// `vinyl`, `cassette`, or `live` for a concert.
+    #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    pub medium: Option<String>,
+    /// Leave out what was heard on this.
+    #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    pub without_medium: Option<String>,
     /// The program that submitted the listen. Exact.
     pub submission_client: Option<String>,
     /// Anywhere in the title, the release or anyone credited, as a substring.
@@ -64,6 +71,8 @@ impl ScrobblesQuery {
             social: self.social,
             music_service: self.music_service.clone(),
             media_player: self.media_player.clone(),
+            medium: self.medium.clone(),
+            without_medium: self.without_medium.clone(),
             submission_client: self.submission_client.clone(),
             q: self.q.clone(),
         }
@@ -114,7 +123,9 @@ pub async fn list_scrobbles(
     let page = state.db.history_page(user.user_id, &f, limit, offset);
     let total = state.db.history_count(user.user_id, &f);
     match tokio::try_join!(page, total) {
-        Ok((scrobbles, total)) => {
+        Ok((mut scrobbles, total)) => {
+            let live = scrobbles.iter().filter(|s| s.medium == "live").map(|s| s.id).collect();
+            name_concerts(&state, user.user_id, live, &mut scrobbles).await;
             let count = scrobbles.len();
             (StatusCode::OK, Json(ListenPage { scrobbles, count, total, limit, offset }))
                 .into_response()
@@ -124,6 +135,21 @@ pub async fn list_scrobbles(
             Json(ErrorResponse { code: 500, error: format!("Failed to fetch scrobbles: {}", e) }),
         )
             .into_response(),
+    }
+}
+
+/// Which concert each concert listen on a page was heard at.
+async fn name_concerts(
+    state: &AppState,
+    user_id: i64,
+    live: Vec<i64>,
+    page: &mut [ScrobbleRecord],
+) {
+    let found = state.db.concerts_of(user_id, &live).await.or_warn("concerts_of");
+    for c in found.unwrap_or_default() {
+        if let Some(s) = page.iter_mut().find(|s| s.id == c.scrobble_id) {
+            s.concert = Some(c);
+        }
     }
 }
 
@@ -1329,6 +1355,13 @@ pub struct SourceScope {
     pub music_service: Option<String>,
     /// Only listens from this player, exactly as the facets list it.
     pub media_player: Option<String>,
+    /// What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+    /// `vinyl`, `cassette`, or `live` for a concert.
+    #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    pub medium: Option<String>,
+    /// Leave out what was heard on this.
+    #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    pub without_medium: Option<String>,
 }
 
 impl SourceScope {
@@ -1339,6 +1372,8 @@ impl SourceScope {
         crate::db::ChartSource {
             music_service: given(&self.music_service),
             media_player: given(&self.media_player),
+            medium: given(&self.medium),
+            without_medium: given(&self.without_medium),
         }
     }
 }
@@ -1838,6 +1873,8 @@ pub struct HistoryFilterBody {
     pub social: Option<bool>,
     pub music_service: Option<String>,
     pub media_player: Option<String>,
+    pub medium: Option<String>,
+    pub without_medium: Option<String>,
     pub submission_client: Option<String>,
     pub q: Option<String>,
 }
@@ -1896,6 +1933,8 @@ async fn bulk_set_chain_matching(
         social: b.social,
         music_service: b.music_service,
         media_player: b.media_player,
+        medium: b.medium,
+        without_medium: b.without_medium,
         submission_client: b.submission_client,
         q: b.q,
     };

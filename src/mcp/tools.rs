@@ -1004,6 +1004,8 @@ pub async fn call(
                 social: arg_bool(args, "social"),
                 music_service: arg_str(args, "music_service"),
                 media_player: arg_str(args, "media_player"),
+                medium: None,
+                without_medium: None,
                 submission_client: arg_str(args, "submission_client"),
                 q: arg_str(args, "q"),
             };
@@ -1028,6 +1030,8 @@ pub async fn call(
                     Query(crate::server::scrobbles::SourceScope {
                         music_service: arg_str(args, "music_service"),
                         media_player: arg_str(args, "media_player"),
+                        medium: None,
+                        without_medium: None,
                     }),
                 )
                 .await
@@ -1046,6 +1050,8 @@ pub async fn call(
                 to: arg_i64(args, "to"),
                 music_service: arg_str(args, "music_service"),
                 media_player: arg_str(args, "media_player"),
+                medium: None,
+                without_medium: None,
             };
             handler_json(
                 crate::server::library::charts(st(), read(), Query(q)).await.into_response(),

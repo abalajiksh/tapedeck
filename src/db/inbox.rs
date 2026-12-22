@@ -473,6 +473,8 @@ impl Database {
                    FROM scrobbles
                   WHERE user_id = ? AND chain_id IS NULL AND skipped = FALSE
                     AND timestamp >= ? AND source_name <> 'Shared Spool'
+                    -- A concert has no chain to ask about.
+                    AND medium <> 'live'
                   GROUP BY device_id, token_id, output_identifier, source_name
                   ORDER BY COUNT(*) DESC"
         ))

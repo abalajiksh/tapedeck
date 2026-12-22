@@ -17,6 +17,7 @@ const HISTORY_WHERE: &str = "WHERE user_id = ? AND skipped = FALSE
                AND (? IS NULL OR (company IS NOT NULL) = ?)
                AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                AND (? IS NULL OR submission_client = ?)
                AND (? IS NULL OR LOWER(title || ' ' || COALESCE(album, '') || ' ' || artist || ' '
                         || COALESCE(artist_credit, '') || ' ' || COALESCE(artist_display, ''))
@@ -39,6 +40,9 @@ pub struct HistoryFilter {
     /// else its domain (`music_service`).
     pub music_service: Option<String>,
     pub media_player: Option<String>,
+    /// What it was heard on, exactly: `live` is a concert.
+    pub medium: Option<String>,
+    pub without_medium: Option<String>,
     pub submission_client: Option<String>,
     /// Anywhere in the title, release or anyone credited.
     pub q: Option<String>,
@@ -53,6 +57,7 @@ macro_rules! bind_history {
             v.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
         };
         let (artist, album, track) = (blank(&f.artist), blank(&f.album), blank(&f.track));
+        let (medium, without) = (blank(&f.medium), blank(&f.without_medium));
         let (svc, player, client, q) = (
             blank(&f.music_service),
             blank(&f.media_player),
@@ -76,6 +81,8 @@ macro_rules! bind_history {
             .bind(svc)
             .bind(player.clone())
             .bind(player)
+            .bind(medium)
+            .bind(without)
             .bind(client.clone())
             .bind(client)
             .bind(q.clone())
@@ -292,7 +299,12 @@ impl Database {
         // The listening profile that was on, for a listen nothing reported a
         // format for (#155). Here so a polled source without one (Roon) gets
         // it too; ingest adds the rules, which need what the client named.
-        if quality.is_none_or(|q| q.is_blank()) && !disposition.imported && !disposition.skipped {
+        // A concert has no format to declare.
+        if quality.is_none_or(|q| q.is_blank())
+            && !disposition.imported
+            && !disposition.skipped
+            && medium != crate::scoring::Medium::Live
+        {
             let at = play.timestamp as i64;
             if let Some(d) = self.format_to_declare(user_id, at, None).await? {
                 self.declare_format(user_id, &play.source_id, &play.source_name, &d).await?;

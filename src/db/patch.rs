@@ -3246,7 +3246,8 @@ impl Database {
         // would fan those plays out into tonight's room and stamp them with
         // tonight's uuid. The rule belongs here, on the kind of play, rather
         // than as a flag the caller has to remember to pass.
-        if play.source_name == "Shared Spool" {
+        // Nor is a setlist written up the morning after.
+        if play.source_name == "Shared Spool" || play.source_name == concerts::SOURCE {
             return Ok(());
         }
 

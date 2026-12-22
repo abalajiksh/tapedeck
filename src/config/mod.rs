@@ -54,6 +54,8 @@ pub struct Config {
     pub upnp_callback_url: Option<String>,
     pub radio_directory: bool,
     pub radio_directory_url: Option<String>,
+    pub setlistfm_key: Option<String>,
+    pub setlistfm_url: Option<String>,
     pub radio_packs_dir: Option<String>,
     /// Keys for the optional artist-description providers. Environment only,
     /// as they always were: `TAPEDECK_AUDIODB_KEY`,
@@ -279,6 +281,8 @@ impl Config {
             upnp_callback_url: r.opt("upnp.callback-url"),
             radio_directory: r.bool("radio.directory"),
             radio_directory_url: r.opt("radio.directory-url"),
+            setlistfm_key: r.opt("setlistfm.api-key"),
+            setlistfm_url: r.opt("setlistfm.api-url"),
             radio_packs_dir: r.opt("radio.packs-dir"),
             artwork_lookups: r.bool("artwork.lookups"),
             musicbrainz: MusicBrainzConfig {

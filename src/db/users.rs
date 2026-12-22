@@ -53,6 +53,10 @@ pub(crate) const USER_ROWS: &[(&str, &str)] = &[
     ("radio_air_log", "user_id = ?"),
     ("radio_sessions", "user_id = ?"),
     ("radio_presets", "user_id = ?"),
+    // A song points at the listen it became.
+    ("concert_songs", "concert_id IN (SELECT id FROM concerts WHERE user_id = ?)"),
+    ("concert_acts", "concert_id IN (SELECT id FROM concerts WHERE user_id = ?)"),
+    ("concerts", "user_id = ?"),
     ("scrobbles", "user_id = ?"),
     // The MCP tables clear before `users`, and in this order: audit
     // rows and playlists both reference a connection, so the

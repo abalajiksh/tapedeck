@@ -16530,6 +16530,7 @@ async fn statistics_narrow_to_a_service_and_a_player() {
     let src = |s: Option<&str>, p: Option<&str>| ChartSource {
         music_service: s.map(Into::into),
         media_player: p.map(Into::into),
+        ..Default::default()
     };
     let cases = [
         (src(None, None), 4),
@@ -17533,4 +17534,101 @@ async fn a_feed_carries_only_what_its_owner_published() {
     assert!(db.public_feed_owner("ann").await.unwrap().is_none());
     db.set_feed_token(ann, None).await.unwrap();
     assert!(db.feed_settings(ann).await.unwrap().token_created_at.is_none());
+}
+
+/// #178: a concert is saved whole, a song keeps its listen through an edit,
+/// and deleting either side leaves the other standing.
+#[tokio::test]
+async fn a_concert_keeps_its_listens_through_edits_and_deletes() {
+    use super::concerts::{ActDraft, ConcertDraft, SongDraft, Ticket};
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let other = db.create_user("other", None, "x", "user").await.unwrap();
+    let now = Database::now_secs();
+    let song = |id, title: &str| SongDraft { id, title: title.into(), ..Default::default() };
+    let act = |name: &str, songs| ActDraft {
+        name: name.into(),
+        role: "headliner".into(),
+        starts: None,
+        songs,
+    };
+    let mut draft = ConcertDraft {
+        kind: "show".into(),
+        date: "2026-03-14".into(),
+        tz: "Europe/Berlin".into(),
+        starts_at: now - 90_000,
+        venue: Some("Capitol".into()),
+        plan: "going".into(),
+        ticket: Some(Ticket { price_cents: Some(4200), ..Default::default() }),
+        acts: vec![act(
+            "Ilse Varga",
+            vec![song(None, "One"), song(None, "Two"), song(None, "Three")],
+        )],
+        ..Default::default()
+    };
+    let (id, lost) = db.save_concert(uid, None, &draft).await.unwrap().unwrap();
+    assert!(lost.is_empty());
+    let songs = db.concert_songs(uid, Some(id)).await.unwrap();
+    assert_eq!(songs.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["One", "Two", "Three"]);
+
+    // Two of them become listens, and one was also played at home.
+    let mut home = play("One", "Ilse Varga", (now - 200_000) as u64);
+    home.album = Some("Record".into());
+    db.save_scrobble(uid, &home, None, None, None, None, None, None, None, Default::default())
+        .await
+        .unwrap();
+    for (n, s) in songs.iter().take(2).enumerate() {
+        let mut p = play(&s.title, "Ilse Varga", (now - 80_000 + 300 * n as i64) as u64);
+        p.source_name = super::concerts::SOURCE.into();
+        p.source_id = format!("concert-{id}-{}", s.id);
+        assert!(db
+            .save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
+            .await
+            .unwrap());
+        let listen = db.existing_id(uid, &p.source_id, &p.source_name).await.unwrap().unwrap();
+        db.link_concert_song(id, s.id, listen).await.unwrap();
+    }
+    let live = HistoryFilter { medium: Some("live".into()), ..Default::default() };
+    let rest = HistoryFilter { without_medium: Some("live".into()), ..Default::default() };
+    let page = db.history_page(uid, &live, 50, 0).await.unwrap();
+    assert_eq!((page.len(), page[0].medium.as_str()), (2, "live"));
+    assert!(page.iter().all(|s| s.quality_score.is_none() && s.chain_id.is_none()));
+    assert_eq!(db.history_page(uid, &rest, 50, 0).await.unwrap().len(), 1);
+    let ids: Vec<i64> = page.iter().map(|s| s.id).collect();
+    assert_eq!(db.concerts_of(uid, &ids).await.unwrap().len(), 2);
+    assert!(db.concerts_of(other, &ids).await.unwrap().is_empty());
+    // What was only heard there is not in the library.
+    let own = db.own_songs(uid, "ilse varga").await.unwrap();
+    assert_eq!(own.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["One"]);
+    assert_eq!(db.plays_around(uid, "Ilse Varga", 0, now).await.unwrap().len(), 1);
+
+    // Reordered, one renamed, "Two" taken out, one added; a made-up id is new.
+    draft.acts[0].songs = vec![
+        song(Some(songs[2].id), "Three"),
+        song(Some(songs[0].id), "One (acoustic)"),
+        song(Some(999_999), "Four"),
+    ];
+    assert!(db.save_concert(other, Some(id), &draft).await.unwrap().is_none(), "not theirs");
+    let (_, lost) = db.save_concert(uid, Some(id), &draft).await.unwrap().unwrap();
+    // Newest first, so "Two" is the page's first.
+    assert_eq!(lost, [ids[0]]);
+    let after = db.concert_songs(uid, Some(id)).await.unwrap();
+    let titles: Vec<_> = after.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["Three", "One (acoustic)", "Four"]);
+    assert_eq!(after[1].id, songs[0].id);
+    let kept = after[1].scrobble_id.expect("still tied to its listen");
+
+    // Deleting the listen empties the link; deleting the concert, nothing.
+    db.delete_scrobble(uid, kept).await.unwrap();
+    assert_eq!(db.concert_songs(uid, Some(id)).await.unwrap()[1].scrobble_id, None);
+    assert!(db.delete_concert(other, id).await.unwrap().is_none());
+    let (listens, file) = db.delete_concert(uid, id).await.unwrap().unwrap();
+    assert_eq!((listens.len(), file), (0, None));
+    assert_eq!(db.history_page(uid, &live, 50, 0).await.unwrap().len(), 1);
+    assert!(db.concerts(uid).await.unwrap().is_empty());
+
+    // And an account with concerts can be deleted.
+    let (mine, _) = db.save_concert(other, None, &draft).await.unwrap().unwrap();
+    assert!(db.concert(other, mine).await.unwrap().is_some());
+    assert!(db.delete_user(other).await.unwrap());
 }

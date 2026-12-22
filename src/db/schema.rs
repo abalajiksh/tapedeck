@@ -1550,6 +1550,7 @@ impl Database {
         self.init_saved_playlists().await?;
         self.init_crate().await?;
         self.init_radio().await?;
+        self.init_concerts().await?;
         self.init_artist_pictures().await?;
         self.init_artwork_lookups().await?;
         self.init_facets().await?;
@@ -1825,6 +1826,65 @@ impl Database {
     ///
     /// `chain_id` is plain for the same reason: deleting a chain must not fail
     /// because somebody once tuned in through it.
+    /// Concerts (#178). Listens they became live in `scrobbles`; the link is
+    /// `concert_songs.scrobble_id`, and deleting the listen only empties it.
+    async fn init_concerts(&self) -> Result<(), sqlx::Error> {
+        for sql in [
+            "CREATE TABLE IF NOT EXISTS concerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                uuid TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                kind TEXT NOT NULL DEFAULT 'show',
+                title TEXT,
+                -- The calendar and clock at the venue. `starts_at` is derived
+                -- from them, to sort by and to know whether it is over.
+                date TEXT NOT NULL,
+                doors TEXT,
+                tz TEXT NOT NULL,
+                starts_at INTEGER NOT NULL,
+                venue TEXT,
+                city TEXT,
+                country TEXT,
+                setlistfm_url TEXT,
+                mbid_event TEXT,
+                -- `going`, `interested` or `missed`.
+                plan TEXT NOT NULL DEFAULT 'going',
+                notes TEXT,
+                -- `concerts::Ticket` as JSON
+                ticket TEXT,
+                -- Under `TAPEDECK_UPLOADS_DIR`.
+                ticket_file TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )",
+            "CREATE INDEX IF NOT EXISTS idx_concerts_user ON concerts(user_id, starts_at)",
+            "CREATE TABLE IF NOT EXISTS concert_acts (
+                concert_id INTEGER NOT NULL REFERENCES concerts(id),
+                position INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'support',
+                starts TEXT,
+                PRIMARY KEY (concert_id, position)
+            )",
+            "CREATE TABLE IF NOT EXISTS concert_songs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                concert_id INTEGER NOT NULL REFERENCES concerts(id),
+                act INTEGER NOT NULL,
+                position INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                cover_of TEXT,
+                encore INTEGER NOT NULL DEFAULT 0,
+                tape INTEGER NOT NULL DEFAULT 0,
+                scrobble_id INTEGER REFERENCES scrobbles(id) ON DELETE SET NULL
+            )",
+            "CREATE INDEX IF NOT EXISTS idx_concert_songs ON concert_songs(concert_id, act, position)",
+            "CREATE INDEX IF NOT EXISTS idx_concert_songs_listen ON concert_songs(scrobble_id)",
+        ] {
+            self.ddl(sql).await?;
+        }
+        Ok(())
+    }
+
     async fn init_radio(&self) -> Result<(), sqlx::Error> {
         self.ddl(
             "CREATE TABLE IF NOT EXISTS radio_presets (

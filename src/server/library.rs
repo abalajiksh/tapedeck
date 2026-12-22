@@ -796,6 +796,13 @@ pub struct ChartQuery {
     pub music_service: Option<String>,
     /// Only listens on this player.
     pub media_player: Option<String>,
+    /// What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+    /// `vinyl`, `cassette`, or `live` for a concert.
+    #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    pub medium: Option<String>,
+    /// Leave out what was heard on this.
+    #[param(pattern = "^(digital|video|cd|sacd|vinyl|cassette|live)$")]
+    pub without_medium: Option<String>,
 }
 
 /// Ranked chart over one window. The Statistics page shows the head of these
@@ -864,6 +871,8 @@ pub async fn charts(
     let src = crate::db::ChartSource {
         music_service: blank(&q.music_service),
         media_player: blank(&q.media_player),
+        medium: blank(&q.medium),
+        without_medium: blank(&q.without_medium),
     };
 
     let by_hours = q.metric.as_deref() == Some("hours");

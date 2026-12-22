@@ -299,6 +299,7 @@ pub async fn build(
         engine = engine.with_lyrics(l);
     }
     crate::sources::upnp::discovery::set_enabled(config.upnp_discovery);
+    crate::setlistfm::configure(config.setlistfm_key.as_deref(), config.setlistfm_url.as_deref());
     crate::radio::browser::configure(config.radio_directory, config.radio_directory_url.as_deref());
     crate::radio::packs::install(config.radio_packs_dir.as_deref().map(std::path::Path::new));
     engine = engine.with_upnp_callback(config.upnp_callback_url.clone());
