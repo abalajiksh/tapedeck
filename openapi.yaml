@@ -11700,6 +11700,9 @@ paths:
       tags:
       - Import & export
       summary: One job's progress.
+      description: |-
+        Takes a session, or a token with `read`: what a client polls after
+        `/import/archive`.
       operationId: job_status
       parameters:
       - name: job_id
@@ -11721,6 +11724,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
   /api/v1/import/history:
     get:
       tags:
@@ -11865,6 +11872,68 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/import/archive:
+    post:
+      tags:
+      - Import & export
+      summary: Import an archive packed by a client.
+      description: |-
+        For a client that reads a service's export on the person's own computer
+        and sends only the listening history. Takes a session, or a token with
+        `write`. At most 64 MB as sent and 1 GB unpacked; send a longer history as
+        several archives.
+
+        The body is a tar compressed with zstd. Its first file is `manifest.json`:
+
+        ```json
+        {"format": "tapedeck-import", "version": 1, "kind": "plays",
+         "client": "Starling 0.1.0", "source": "apple_music",
+         "files": [{"path": "plays/0001.jsonl", "bytes": 48213, "rows": 160,
+                    "sha256": "…"}]}
+        ```
+
+        The files follow in the order the manifest lists them, named
+        `plays/<name>.jsonl`, with one JSON object to a line, oldest play first.
+        `kind` says what a line is:
+
+        * `plays`: a play out of an Apple Music or Google Takeout copy, which
+          `source` tells apart (`apple_music`, `google_takeout`). `artist` may be
+          missing: those wait under `/import/unnamed`.
+        * `spotify`: a play out of an Extended Streaming History. Its start and
+          whether it was a skip are worked out here from `ended_at`, `ms_played`
+          and `duration_ms`.
+        * `rockbox`: a row of a `.scrobbler.log`, its `timestamp` already UTC.
+        * `listens`: a listen as ListenBrainz or Tapedeck exports it. This kind may
+          also hold ListenBrainz's `feedback.jsonl`, whose loves are kept.
+
+        The whole archive is checked before anything is stored, and one that is not
+        what its manifest says is a 400. A line that is not a play is left out and
+        counted. A play already held is not stored again, whether it came by this
+        endpoint or by `/import/file`, so sending an archive twice is safe.
+
+        Imports land as `imported` and are **never forwarded**.
+      operationId: import_archive
+      requestBody:
+        content:
+          application/zstd:
+            schema:
+              $ref: '#/components/schemas/Bytes'
+        required: true
+      responses:
+        '202':
+          description: Job started; poll it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportStarted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      security:
+      - apiToken:
+        - write
+      - sessionCookie: []
   /api/v1/import/file/preview:
     post:
       tags:

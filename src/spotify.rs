@@ -46,7 +46,7 @@
 //! ignored and the disposition is derived from the same threshold the live
 //! sources use — see [`SCROBBLE_FRACTION`].
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Half the track counts as a listen, as everywhere else in Tapedeck (and as
@@ -66,7 +66,7 @@ const MIN_PLAY_MS: u64 = 30_000;
 pub const SOURCE_NAME: &str = "spotify";
 
 /// One play, already corrected to a start time.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub title: String,
     pub artist: String,
