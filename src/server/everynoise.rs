@@ -4,6 +4,7 @@
 //! anything belonging to a user, and it makes outbound requests to a third
 //! party — neither is a decision an ordinary account should be making.
 
+use crate::instance_credentials;
 use crate::logging::OrWarn;
 use crate::server::JsonObject;
 use axum::{
@@ -173,31 +174,22 @@ pub struct EveryNoiseDone {
     pub status: &'static str,
 }
 
-/// Where the admin's contact address for the scraper's `User-Agent` lives.
-pub const CONTACT_KEY: &str = "everynoise_contact";
-
 fn err(code: u16, msg: impl Into<String>) -> axum::response::Response {
     let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     (status, Json(ErrorResponse { code, error: msg.into() })).into_response()
 }
 
-/// The configured contact address, database first and environment second —
-/// the same order the Discogs token uses.
+/// The configured contact address.
 async fn contact(state: &AppState) -> Option<String> {
-    if let Ok(Some(c)) = state.db.get_app_setting(CONTACT_KEY).await {
-        let c = c.trim().to_string();
-        if !c.is_empty() {
-            return Some(c);
-        }
-    }
-    std::env::var("TAPEDECK_EVERYNOISE_CONTACT").ok().filter(|c| !c.trim().is_empty())
+    let sources = &state.instance_config.sources;
+    instance_credentials::value(&state.db, sources, instance_credentials::EVERYNOISE_CONTACT).await
 }
 
 /// Enough of an address to be a way of reaching someone.
 ///
 /// Not a validity check — that is not decidable — just a guard against a
 /// placeholder being sent to a stranger's server as if it meant something.
-fn looks_like_an_address(s: &str) -> bool {
+pub(super) fn looks_like_an_address(s: &str) -> bool {
     let s = s.trim();
     match s.split_once('@') {
         Some((user, host)) => {
@@ -271,6 +263,8 @@ pub struct ContactBody {
         (status = 400, description = "Not a plausible address.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
+        (status = 409, description = "Set by the environment, or the file can't be written.",
+            body = ErrorResponse),
     )
 )]
 pub async fn set_contact(
@@ -285,10 +279,12 @@ pub async fn set_contact(
     if !value.is_empty() && !looks_like_an_address(&value) {
         return err(400, "That doesn't look like an email address");
     }
-    match state.db.set_app_setting(CONTACT_KEY, &value).await {
+    let values = [(instance_credentials::EVERYNOISE_CONTACT, value)];
+    match instance_credentials::put(&state.db, &state.instance_config.sources, &values).await {
+        Err(instance_credentials::PutError::Locked(why)) => err(409, why),
         Ok(_) => (StatusCode::OK, Json(EveryNoiseDone { status: "saved" })).into_response(),
         Err(e) => {
-            error!("Could not save the Every Noise contact: {}", e);
+            error!("Could not save the Every Noise contact: {:?}", e);
             err(500, "Could not save that")
         }
     }

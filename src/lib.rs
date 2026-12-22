@@ -22,6 +22,7 @@ mod enrich;
 mod everynoise;
 mod graphs;
 mod heartbeat;
+mod instance_credentials;
 mod json_num;
 mod language;
 mod logging;

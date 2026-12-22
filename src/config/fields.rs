@@ -196,6 +196,29 @@ pub static FIELDS: &[Field] = &[
       "Artwork", "Apple Music developer token", "For artist descriptions from Apple Music."),
     f("bio.apple-music-storefront", None, &["TAPEDECK_APPLE_MUSIC_STOREFRONT"], Text, "", Restart,
       true, "Artwork", "Apple Music storefront", "A country code, such as de or us."),
+    // ── Metadata services: this instance's own applications (#194) ──
+    // `app_settings` rows until v0.141.0, still read last: see
+    // `instance_credentials`. A person's own account link is not one of these.
+    f("discogs.token", None, &["TAPEDECK_DISCOGS_TOKEN"], Secret, "", Now, true,
+      "Metadata services", "Discogs personal token",
+      "For barcode lookups. Either this or the key and secret; this wins when both are set."),
+    f("discogs.key", None, &["TAPEDECK_DISCOGS_KEY", "Consumer_Key"], Secret, "", Now, true,
+      "Metadata services", "Discogs consumer key",
+      "An application's key and secret, from discogs.com/settings/developers."),
+    f("discogs.secret", None, &["TAPEDECK_DISCOGS_SECRET", "Consumer_Secret"], Secret, "", Now,
+      true, "Metadata services", "Discogs consumer secret", ""),
+    f("tidal.client-id", None,
+      &["TAPEDECK_TIDAL_CLIENT_ID", "TIDAL_CLIENTID", "TIDAL_CLIENT_ID"], Secret, "", Now, true,
+      "Metadata services", "TIDAL client ID",
+      "This instance's own application, from developer.tidal.com. Changing it disconnects every \
+       TIDAL account here."),
+    f("tidal.client-secret", None,
+      &["TAPEDECK_TIDAL_CLIENT_SECRET", "TIDAL_CLIENTSECRET", "TIDAL_CLIENT_SECRET"], Secret, "",
+      Now, true, "Metadata services", "TIDAL client secret", ""),
+    f("everynoise.contact", None, &["TAPEDECK_EVERYNOISE_CONTACT"], Text, "", Now, true,
+      "Metadata services", "Genre map contact",
+      "An email address sent with the genre-map scrape, so the site's owner can reach you. The \
+       scrape doesn't start without one."),
     // ── Legacy: server-wide Plex, long since moved into the database ──
     legacy_plex("plex.enabled", "sources.plex.enabled", &["PLEX_ENABLED"], Bool),
     legacy_plex("plex.url", "sources.plex.url", &["PLEX_URL"], Url),
@@ -243,7 +266,6 @@ pub const ENV_ONLY: &[&str] = &[
     "TAPEDECK_METRICS_TOKEN",
     "TAPEDECK_CARD_DIR",
     "TAPEDECK_LRCLIB_URL",
-    "TAPEDECK_EVERYNOISE_CONTACT",
     "TAPEDECK_DISABLE_LYRICS_BACKFILL",
     "TAPEDECK_MIXDOWN_STYLE",
     "TAPEDECK_CONFIG",

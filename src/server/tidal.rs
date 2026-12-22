@@ -61,11 +61,13 @@ pub struct TidalDisconnected {
 pub struct TidalSettings {
     /// Stored or from the environment.
     pub configured: bool,
-    /// A client id is stored in the database — which wins over the environment.
+    /// The client id was saved here: in `tapedeck.kdl`, or in the database when
+    /// there is no such file.
     pub stored: bool,
-    /// A stored client id has a stored secret beside it.
+    /// The client id has a secret beside it.
     pub has_secret: bool,
-    /// `TAPEDECK_TIDAL_CLIENT_ID` and its secret are set.
+    /// The client id comes from the environment, which wins, so it can't be
+    /// changed here.
     pub from_env: bool,
     /// The exact redirect URI TIDAL must have registered — the one the flow
     /// will send.
@@ -77,6 +79,7 @@ pub struct TidalSettings {
 pub struct TidalConfigured {
     pub configured: bool,
 }
+use crate::instance_credentials as credentials_store;
 use crate::tidal::{self, TidalApp, TidalCredentials};
 
 /// How long a half-finished connect attempt is worth remembering.
@@ -124,7 +127,7 @@ fn redirect_uri(state: &AppState, headers: &HeaderMap) -> String {
 }
 
 async fn app_or_err(state: &AppState) -> Result<TidalApp, Box<axum::response::Response>> {
-    TidalApp::resolve(&state.db).await.ok_or_else(|| {
+    TidalApp::resolve(&state.db, &state.instance_config.sources).await.ok_or_else(|| {
         Box::new(err(
             501,
             "TIDAL is not configured on this instance — set TAPEDECK_TIDAL_CLIENT_ID and \
@@ -160,7 +163,7 @@ async fn status(
     State(state): State<std::sync::Arc<AppState>>,
     user: AuthUser,
 ) -> impl IntoResponse {
-    let configured = TidalApp::resolve(&state.db).await.is_some();
+    let configured = TidalApp::resolve(&state.db, &state.instance_config.sources).await.is_some();
     let connected = state
         .db
         .list_connections(user.user_id)
@@ -403,22 +406,25 @@ async fn get_settings(
     if !user.is_admin {
         return err(403, "Admin only");
     }
-    let from_env = TidalApp::from_env().is_some();
-    // What is stored is the answer: unread, it would say "not configured".
-    let mut set = [false; 2];
-    for (i, key) in [tidal::CLIENT_ID_KEY, tidal::CLIENT_SECRET_KEY].into_iter().enumerate() {
-        match state.db.get_app_setting(key).await {
-            Ok(v) => set[i] = v.is_some_and(|v| !v.trim().is_empty()),
-            Err(e) => return super::read_failed("the TIDAL settings", &e).into_response(),
+    // What is set is the answer: unread, it would say "not configured".
+    let sources = &state.instance_config.sources;
+    let read = |key| credentials_store::get(&state.db, sources, key);
+    let (id, secret) = match (
+        read(credentials_store::TIDAL_CLIENT_ID).await,
+        read(credentials_store::TIDAL_CLIENT_SECRET).await,
+    ) {
+        (Ok(id), Ok(secret)) => (id, secret),
+        (Err(e), _) | (_, Err(e)) => {
+            return super::read_failed("the TIDAL settings", &e).into_response()
         }
-    }
-    let [stored, has_secret] = set;
+    };
+    let from_env = id.as_ref().is_some_and(|f| f.from.is_environment());
     (
         StatusCode::OK,
         Json(TidalSettings {
-            configured: stored || from_env,
-            stored,
-            has_secret: stored && has_secret,
+            configured: id.is_some(),
+            stored: id.is_some() && !from_env,
+            has_secret: id.is_some() && secret.is_some(),
             from_env,
             // The exact string TIDAL must have registered, built by the same
             // function the flow sends. It was `PUBLIC_URL` alone, so with that
@@ -454,8 +460,8 @@ pub struct SettingsUpdate {
 /// Store the TIDAL app registration.
 ///
 /// **Admin only.** Each field is written only when present, so saving one
-/// does not wipe the other; clearing is an explicit empty string. Stored
-/// encrypted at rest.
+/// does not wipe the other; clearing is an explicit empty string. Saved in
+/// `tapedeck.kdl`, or encrypted in the database when there is no such file.
 ///
 /// **Changing the client id disconnects every account on the instance** —
 /// the stored tokens were issued by the old app and are meaningless to a
@@ -471,6 +477,8 @@ pub struct SettingsUpdate {
         (status = 200, description = "OK.", body = TidalConfigured),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
+        (status = 409, description = "Set by the environment, or the file can't be written.",
+            body = ErrorResponse),
     )
 )]
 async fn set_settings(
@@ -481,43 +489,62 @@ async fn set_settings(
     if !user.is_admin {
         return err(403, "Admin only");
     }
-    // Both sides of the comparison are read, or nothing is compared: a failed
-    // read reads as `None`, which differs from any stored id and would drop
-    // every TIDAL connection for a registration that never changed.
-    let before = match state.db.get_app_setting(tidal::CLIENT_ID_KEY).await {
+    let sources = &state.instance_config.sources;
+    // Read before the save, or nothing is compared: a failed read looks like
+    // "none", and would drop every connection for an unchanged registration.
+    let before = match registration(&state).await {
         Ok(v) => v,
         Err(e) => return super::read_failed("the TIDAL settings", &e).into_response(),
     };
-
-    for (key, value) in
-        [(tidal::CLIENT_ID_KEY, &body.client_id), (tidal::CLIENT_SECRET_KEY, &body.client_secret)]
-    {
-        if let Some(v) = value {
-            if let Err(e) = state.db.set_app_setting(key, v.trim()).await {
-                return err(500, e.to_string());
-            }
-        }
+    let values: Vec<_> = [
+        (credentials_store::TIDAL_CLIENT_ID, body.client_id),
+        (credentials_store::TIDAL_CLIENT_SECRET, body.client_secret),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| v.map(|v| (k, v)))
+    .collect();
+    if let Err(e) = credentials_store::put(&state.db, sources, &values).await {
+        return put_failed(e);
     }
-
-    let after = match state.db.get_app_setting(tidal::CLIENT_ID_KEY).await {
-        Ok(v) => v,
-        Err(e) => {
-            return super::read_failed("the TIDAL settings back after saving them", &e)
-                .into_response()
-        }
-    };
-    if before != after {
-        match state.db.delete_connections_for_service(tidal::SERVICE).await {
-            Ok(n) if n > 0 => {
-                info!("TIDAL registration changed — dropped {n} now-invalid connection(s)")
-            }
-            Ok(_) => {}
-            Err(e) => warn!("Could not clear stale TIDAL connections: {e}"),
-        }
+    if let Err(e) = drop_stale_connections(&state, before).await {
+        return super::read_failed("the TIDAL settings back after saving them", &e).into_response();
     }
-
-    let configured = TidalApp::resolve(&state.db).await.is_some();
+    let configured = TidalApp::resolve(&state.db, sources).await.is_some();
     (StatusCode::OK, Json(TidalConfigured { configured })).into_response()
+}
+
+fn put_failed(e: credentials_store::PutError) -> axum::response::Response {
+    match e {
+        credentials_store::PutError::Locked(why) => err(409, why),
+        credentials_store::PutError::Failed(why) => err(500, why),
+    }
+}
+
+/// The client id in force.
+pub(super) async fn registration(state: &AppState) -> Result<Option<String>, sqlx::Error> {
+    let sources = &state.instance_config.sources;
+    Ok(credentials_store::get(&state.db, sources, credentials_store::TIDAL_CLIENT_ID)
+        .await?
+        .map(|f| f.value))
+}
+
+/// Tokens issued by another registration mean nothing to this one: after the
+/// client id changed from `before`, every TIDAL connection goes.
+pub(super) async fn drop_stale_connections(
+    state: &AppState,
+    before: Option<String>,
+) -> Result<(), sqlx::Error> {
+    if registration(state).await? == before {
+        return Ok(());
+    }
+    match state.db.delete_connections_for_service(tidal::SERVICE).await {
+        Ok(n) if n > 0 => {
+            info!("TIDAL registration changed — dropped {n} now-invalid connection(s)")
+        }
+        Ok(_) => {}
+        Err(e) => warn!("Could not clear stale TIDAL connections: {e}"),
+    }
+    Ok(())
 }
 
 #[derive(utoipa::OpenApi)]

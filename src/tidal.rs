@@ -29,7 +29,6 @@
 //! * **Adding items is capped at 50 per request** (`maxItems` on the payload),
 //!   so a full push is batched rather than sent in one call.
 
-use crate::logging::OrWarn;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tracing::{debug, warn};
@@ -160,42 +159,23 @@ pub struct TidalApp {
     pub client_secret: Option<String>,
 }
 
-/// Where the stored registration lives. Encrypted at rest by `set_app_setting`
-/// like every other credential this application replays, and server-wide rather
-/// than per-user: it is the *operator's* app registration, and every user of the
-/// instance connects their own account through it.
-pub const CLIENT_ID_KEY: &str = "tidal_client_id";
-pub const CLIENT_SECRET_KEY: &str = "tidal_client_secret";
-
 impl TidalApp {
-    /// The registration as configured in Settings, falling back to the
-    /// environment.
-    ///
-    /// **Stored wins over environment**, which is the order Discogs already
-    /// uses: what somebody typed into this instance's own settings screen is a
-    /// more deliberate statement than a variable inherited from a shell.
-    pub async fn resolve(db: &crate::db::Database) -> Option<Self> {
-        let stored_id = db
-            .get_app_setting(CLIENT_ID_KEY)
-            .await
-            .or_warn("resolve: get_app_setting")
-            .flatten()
-            .filter(|v| !v.trim().is_empty());
-        if let Some(id) = stored_id {
-            let secret = db
-                .get_app_setting(CLIENT_SECRET_KEY)
-                .await
-                .or_warn("resolve: get_app_setting")
-                .flatten()
-                .filter(|v| !v.trim().is_empty());
-            return Some(Self { client_id: id.trim().to_string(), client_secret: secret });
-        }
-        Self::from_env()
+    /// The registration in force: environment, `tapedeck.kdl`, then the stored
+    /// row. The operator's, server-wide: everybody here connects their own
+    /// account through it.
+    pub async fn resolve(
+        db: &crate::db::Database,
+        sources: &crate::config::layers::Sources,
+    ) -> Option<Self> {
+        use crate::instance_credentials::{value, TIDAL_CLIENT_ID, TIDAL_CLIENT_SECRET};
+        Some(Self {
+            client_id: value(db, sources, TIDAL_CLIENT_ID).await?,
+            client_secret: value(db, sources, TIDAL_CLIENT_SECRET).await,
+        })
     }
 
-    /// Resolution order mirrors Discogs: the house-style name first, then the
-    /// bare names TIDAL's own portal uses, which is what people already have
-    /// exported when they come to configure this.
+    /// For the live test alone, which has no database.
+    #[cfg(test)]
     pub fn from_env() -> Option<Self> {
         let id = first_env(&["TAPEDECK_TIDAL_CLIENT_ID", "TIDAL_CLIENTID", "TIDAL_CLIENT_ID"])?;
         let secret = first_env(&[
@@ -207,6 +187,7 @@ impl TidalApp {
     }
 }
 
+#[cfg(test)]
 fn first_env(names: &[&str]) -> Option<String> {
     names
         .iter()

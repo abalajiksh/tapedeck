@@ -216,6 +216,10 @@ pub async fn build(
     // edits from the UI. Startup only migrates the old server-wide Plex row.
     crate::db::migrations::migrate_global_plex(&db, &config.plex).await?;
 
+    // ── Instance credentials (#194) ──
+    // Rows until v0.141.0, copied into an existing `tapedeck.kdl` once.
+    crate::instance_credentials::carry_over(&db, &config.sources).await;
+
     // ── Sessions ──
     // Every history not yet grouped by the current rules is marked for the
     // settler, which `run` starts beside the engine (#102). Only marks: the

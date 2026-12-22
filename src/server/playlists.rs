@@ -474,7 +474,9 @@ pub async fn push_tracks(
     let (protocol, target): (&'static str, Box<dyn playlists::PlaylistTarget>) = if source_id
         == TIDAL_TARGET_ID
     {
-        let Some(app) = crate::tidal::TidalApp::resolve(&state.db).await else {
+        let Some(app) =
+            crate::tidal::TidalApp::resolve(&state.db, &state.instance_config.sources).await
+        else {
             return Err(fail(501, "TIDAL is not configured on this instance".into()));
         };
         let Some(creds) = crate::server::tidal::credentials(state, user_id).await else {

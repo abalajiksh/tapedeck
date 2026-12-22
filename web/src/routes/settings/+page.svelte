@@ -3112,10 +3112,10 @@
 						{#if tidalSaved}
 							<p style="font-size:12.5px;color:var(--td-accent);margin:10px 0 0;">{tidalSaved}</p>
 						{/if}
-						{#if tidalFromEnv && !tidalStored}
+						{#if tidalFromEnv}
 							<p style="font-size:12.5px;color:var(--td-muted-2);margin:10px 0 0;">
-								Currently using the client id from the environment. Saving one here
-								takes precedence over it.
+								The client id comes from the environment, which wins. Change it where the
+								service is started.
 							</p>
 						{/if}
 						{#if tidalStored}
@@ -3196,10 +3196,11 @@
 					{/if}
 					<p style="font-size:12.5px;color:var(--td-muted-2);margin:10px 0 0;">
 						{#if discogsFromEnv && discogsKind === 'key_secret'}
-							Currently supplied by the environment as a consumer key and secret. Saving
-							one here overrides it.
+							A consumer key and secret come from the environment, which wins. Change them
+							where the service is started.
 						{:else if discogsFromEnv}
-							Currently supplied by TAPEDECK_DISCOGS_TOKEN. Saving one here overrides it.
+							The token comes from TAPEDECK_DISCOGS_TOKEN, which wins. Change it where the
+							service is started.
 						{:else if discogsConfigured}
 							Configured ({discogsKind === 'key_secret' ? 'consumer key and secret' : 'personal access token'}).
 							Barcode lookups ask Discogs first, at 60 requests a minute.

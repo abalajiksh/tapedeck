@@ -8713,8 +8713,8 @@ paths:
       summary: Store the TIDAL app registration.
       description: |-
         **Admin only.** Each field is written only when present, so saving one
-        does not wipe the other; clearing is an explicit empty string. Stored
-        encrypted at rest.
+        does not wipe the other; clearing is an explicit empty string. Saved in
+        `tapedeck.kdl`, or encrypted in the database when there is no such file.
 
         **Changing the client id disconnects every account on the instance** —
         the stored tokens were issued by the old app and are meaningless to a
@@ -8740,6 +8740,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Set by the environment, or the file can't be written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -11750,6 +11756,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Set by the environment, or the file can't be written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -13041,7 +13053,8 @@ paths:
         consumer key/secret pair — either is enough, since Tapedeck only reads
         the public database. The three-legged OAuth flow is deliberately not
         implemented: it exists so an app can act *as a user*, and registering an
-        app hands you a key and secret that work directly. Stored encrypted.
+        app hands you a key and secret that work directly. Saved in
+        `tapedeck.kdl`, or encrypted in the database when there is no such file.
       operationId: set_discogs
       requestBody:
         content:
@@ -13062,6 +13075,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: Admin only.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Set by the environment, or the file can't be written.
           content:
             application/json:
               schema:
@@ -20719,7 +20738,10 @@ components:
           example: true
         origin:
           type: string
-          description: '`file`, `toml`, `dotenv`, `environment` or `default`.'
+          description: |-
+            `file`, `toml`, `dotenv`, `environment`, `database` or `default`.
+            `database` is a value saved while there was no `tapedeck.kdl`; it is
+            copied into the file at the first start that finds one.
           example: https://deck.example
         variable:
           type:
@@ -40584,15 +40606,19 @@ components:
           example: true
         stored:
           type: boolean
-          description: A client id is stored in the database — which wins over the environment.
+          description: |-
+            The client id was saved here: in `tapedeck.kdl`, or in the database when
+            there is no such file.
           example: true
         has_secret:
           type: boolean
-          description: A stored client id has a stored secret beside it.
+          description: The client id has a secret beside it.
           example: true
         from_env:
           type: boolean
-          description: '`TAPEDECK_TIDAL_CLIENT_ID` and its secret are set.'
+          description: |-
+            The client id comes from the environment, which wins, so it can't be
+            changed here.
           example: false
         redirect_uri:
           type: string

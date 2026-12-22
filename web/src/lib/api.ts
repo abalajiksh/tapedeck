@@ -1818,7 +1818,7 @@ export type UserSourceUpdate = Partial<
 
 // ── Instance configuration, tapedeck.kdl (#142) ──
 
-export type ConfigOrigin = 'file' | 'toml' | 'dotenv' | 'environment' | 'default';
+export type ConfigOrigin = 'file' | 'toml' | 'dotenv' | 'environment' | 'database' | 'default';
 export type ConfigKind = 'text' | 'int' | 'bool' | 'list' | 'path' | 'url' | 'secret' | 'secret_url';
 export type ConfigValue = string | number | boolean | string[];
 

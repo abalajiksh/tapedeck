@@ -154,3 +154,37 @@ bio {
     // Environment: TAPEDECK_APPLE_MUSIC_STOREFRONT. Takes effect after a restart.
     // apple-music-storefront ""
 }
+
+discogs {
+    // Discogs personal token. For barcode lookups. Either this or the key and secret; this
+    // wins when both are set.
+    // Environment: TAPEDECK_DISCOGS_TOKEN. Used as soon as it's saved in Settings.
+    // token ""
+
+    // Discogs consumer key. An application's key and secret, from
+    // discogs.com/settings/developers.
+    // Environment: TAPEDECK_DISCOGS_KEY or Consumer_Key. Used as soon as it's saved in Settings.
+    // key ""
+
+    // Discogs consumer secret.
+    // Environment: TAPEDECK_DISCOGS_SECRET or Consumer_Secret. Used as soon as it's saved in Settings.
+    // secret ""
+}
+
+tidal {
+    // TIDAL client ID. This instance's own application, from developer.tidal.com. Changing
+    // it disconnects every TIDAL account here.
+    // Environment: TAPEDECK_TIDAL_CLIENT_ID or TIDAL_CLIENTID or TIDAL_CLIENT_ID. Used as soon as it's saved in Settings.
+    // client-id ""
+
+    // TIDAL client secret.
+    // Environment: TAPEDECK_TIDAL_CLIENT_SECRET or TIDAL_CLIENTSECRET or TIDAL_CLIENT_SECRET. Used as soon as it's saved in Settings.
+    // client-secret ""
+}
+
+everynoise {
+    // Genre map contact. An email address sent with the genre-map scrape, so the site's
+    // owner can reach you. The scrape doesn't start without one.
+    // Environment: TAPEDECK_EVERYNOISE_CONTACT. Used as soon as it's saved in Settings.
+    // contact ""
+}
