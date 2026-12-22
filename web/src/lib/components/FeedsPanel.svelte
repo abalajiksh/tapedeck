@@ -169,7 +169,7 @@
 						{copied === `${secret}journal.${format}` ? '✓ Copied' : 'Copy'}
 					</button>
 				</div>
-				<p class="quiet">Copy it now: it is not shown again.</p>
+				<p class="quiet">Copy it now: it is not shown again. With radar in place of journal, it is what’s new on your <a href="/radar">radar</a>.</p>
 			{/if}
 			<label class="line">
 				<span class="what">

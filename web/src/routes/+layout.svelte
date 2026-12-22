@@ -53,6 +53,7 @@
 			label: 'Discover',
 			tabs: [
 				{ href: '/rediscover', label: 'Rediscovery' },
+				{ href: '/radar', label: 'Radar' },
 				{ href: '/playlists/saved', label: 'Playlists' },
 				{ href: '/playlists', label: 'Playlist Lab' },
 				{ href: '/map', label: 'Genre Map' },

@@ -2588,6 +2588,55 @@ mod tests {
     /// its listens find their way back to it.
     #[tokio::test]
     #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn the_radar_works_on_postgres() {
+        use crate::radar::{Named, Prefs, Release, Settings};
+        let db =
+            Database::new(&fresh("radar").await, Arc::new(SecretBox::test_key())).await.unwrap();
+        let uid = db.setup_admin("tester", None, "h").await.unwrap();
+        let mbid = "11111111-2222-4333-8444-555555555555";
+        let mut prefs = Prefs {
+            settings: Settings { enabled: true, ..Settings::default() },
+            followed: vec![Named { mbid: mbid.into(), name: "Low Water".into() }],
+            muted: vec![],
+        };
+        db.set_radar_prefs(uid, &prefs).await.unwrap();
+        assert_eq!(db.radar_stale_users(1).await.unwrap(), [uid]);
+        assert_eq!(crate::radar::track(&db, uid).await.unwrap(), 1);
+        assert!(db.radar_stale_users(1).await.unwrap().is_empty());
+        let q = db.radar_queue().await.unwrap();
+        assert_eq!((q.len(), q[0].followed, q[0].checked_at), (1, 1, None));
+
+        db.radar_tried(mbid, "Low Water", 5).await.unwrap();
+        let r =
+            Release { mbid: "r".into(), date: "2027".into(), found_at: 5, ..Default::default() };
+        db.radar_keep(mbid, std::slice::from_ref(&r), &[], 6).await.unwrap();
+        assert_eq!(db.radar_known(mbid).await.unwrap().unwrap().0, [r]);
+        assert_eq!(db.radar_artists(uid).await.unwrap()[0].checked_at, Some(6));
+        db.radar_due(mbid).await.unwrap();
+        assert_eq!(db.radar_queue().await.unwrap()[0].checked_at, None);
+
+        db.set_radar_item(uid, "r", Some(("snoozed", Some("2027-01-01")))).await.unwrap();
+        db.set_radar_item(uid, "r", Some(("dismissed", None))).await.unwrap();
+        let items = db.radar_items(uid).await.unwrap();
+        assert_eq!(
+            (items.len(), items[0].state.as_str(), items[0].until.as_deref()),
+            (1, "dismissed", None)
+        );
+        db.set_radar_item(uid, "r", None).await.unwrap();
+        assert!(db.radar_items(uid).await.unwrap().is_empty());
+        assert!(db.heard_since(uid, 0).await.unwrap().is_empty());
+        assert!(db.shelf_titles(uid).await.unwrap().is_empty());
+        assert!(db.artist_times(uid).await.unwrap().is_empty());
+
+        // Nobody watches them now, so nothing is kept about them.
+        prefs.followed.clear();
+        db.set_radar_prefs(uid, &prefs).await.unwrap();
+        crate::radar::track(&db, uid).await.unwrap();
+        assert!(db.radar_known(mbid).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a real Postgres"]
     async fn concerts_work_on_postgres() {
         use crate::db::concerts::{ActDraft, ConcertDraft, SongDraft, SOURCE};
         let url = fresh("concerts").await;

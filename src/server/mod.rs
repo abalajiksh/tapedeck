@@ -41,6 +41,7 @@ pub mod playlists;
 mod preferences;
 pub mod public_np;
 pub mod rack;
+pub mod radar;
 mod radio;
 mod radio_world;
 pub mod ratelimit;
@@ -248,6 +249,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         everynoise::Api::openapi(),
         artist_map::Api::openapi(),
         rack::Api::openapi(),
+        radar::Api::openapi(),
         mcp::Api::openapi(),
         oauth::Api::openapi(),
         physical::Api::openapi(),
@@ -312,6 +314,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(everynoise::create_everynoise_router())
         .merge(artist_map::create_artist_map_router())
         .merge(rack::create_rack_router())
+        .merge(radar::create_radar_router())
         .merge(pairing::create_pairing_router())
         .merge(patch::create_patch_router())
         .merge(reports::create_reports_router())

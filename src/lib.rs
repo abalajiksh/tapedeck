@@ -42,6 +42,7 @@ mod patch;
 mod playlist_lab;
 mod playlists;
 mod rack;
+mod radar;
 mod radio;
 mod radiodns;
 mod ratings;

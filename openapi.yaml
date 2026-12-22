@@ -12966,6 +12966,232 @@ paths:
       - apiToken:
         - read
       - sessionCookie: []
+  /api/v1/radar:
+    get:
+      tags:
+      - Radar
+      summary: New records and concerts by the artists you play.
+      description: |-
+        Scope: `read`. From MusicBrainz, which each watched artist is asked about
+        once a week, or once a day if you follow them by hand. Nothing here is
+        presented as yours: a record leaves once you have heard it or have it on
+        your shelf.
+      operationId: get_radar
+      parameters:
+      - name: show
+        in: query
+        description: '`open` (the default), or `away` for what you dismissed or snoozed.'
+        required: false
+        schema:
+          type: string
+          default: open
+          example: open
+          pattern: ^(open|away)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Radar'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+  /api/v1/radar/settings:
+    put:
+      tags:
+      - Radar
+      summary: Set what the radar watches and shows.
+      description: |-
+        Scope: `write`. The whole of it: a setting left out goes back to its
+        default. The places you name are compared here and sent nowhere.
+      operationId: save_radar_settings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Settings'
+            example:
+              enabled: true
+              places:
+              - name: Mannheim
+              top: 50
+        required: true
+      responses:
+        '200':
+          description: 'Saved: the radar as it now is.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Radar'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/radar/artists:
+    get:
+      tags:
+      - Radar
+      summary: The artists the radar watches, and those you muted.
+      description: 'Scope: `read`.'
+      operationId: list_radar_artists
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RadarArtists'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - read
+    post:
+      tags:
+      - Radar
+      summary: Follow or mute an artist.
+      description: 'Scope: `write`.'
+      operationId: set_radar_artist
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RadarArtistSet'
+        required: true
+      responses:
+        '200':
+          description: The artists as they now are.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RadarArtists'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Nobody by that name in your history has a MusicBrainz id yet, or MusicBrainz knows no such artist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '502':
+          description: MusicBrainz could not be asked who that id is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/radar/artists/{mbid}/refresh:
+    post:
+      tags:
+      - Radar
+      summary: Ask MusicBrainz about an artist again.
+      description: |-
+        Scope: `write`. Puts them at the head of the queue, which the server works
+        through in the background; usually under a minute.
+      operationId: refresh_radar_artist
+      parameters:
+      - name: mbid
+        in: path
+        description: One of your watched artists.
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+      responses:
+        '204':
+          description: In the queue.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: This instance may not ask MusicBrainz.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
+  /api/v1/radar/items/{mbid}:
+    put:
+      tags:
+      - Radar
+      summary: Put a record or a concert away, or bring it back.
+      description: 'Scope: `write`.'
+      operationId: set_radar_item
+      parameters:
+      - name: mbid
+        in: path
+        description: Of the release group or event.
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RadarItemSet'
+        required: true
+      responses:
+        '204':
+          description: Done.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - sessionCookie: []
+      - apiToken:
+        - write
   /mcp:
     get:
       tags:
@@ -15462,6 +15688,7 @@ paths:
       description: |-
         **No credential but the address itself.** Holds every kind of entry
         whatever is published, and private notes only when that is switched on.
+        `radar` is what is new on your radar; it is not in `journal`.
         Making a new address, or removing it, ends the old one at once.
       operationId: private_feed
       parameters:
@@ -15478,7 +15705,7 @@ paths:
         required: true
         schema:
           type: string
-          pattern: ^(journal|notes|reviews|shelf|concerts)\.(rss|atom|json)$
+          pattern: ^(journal|notes|reviews|shelf|concerts|radar)\.(rss|atom|json)$
         example: journal.atom
       - name: limit
         in: query
@@ -34738,6 +34965,46 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PinnedLine'
+    Place:
+      type: object
+      description: Somewhere a person would go to a concert.
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          description: |-
+            A town, region or country, matched against where MusicBrainz says the
+            venue is. Not blank.
+          example: Mannheim
+          maxLength: 100
+          pattern: \S
+        latitude:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: 'With `longitude` and `km`: any venue within that distance also counts.'
+          example: 52.52
+          maximum: 90
+          minimum: -90
+        longitude:
+          type:
+          - number
+          - 'null'
+          format: double
+          example: 13.405
+          maximum: 180
+          minimum: -180
+        km:
+          type:
+          - number
+          - 'null'
+          format: double
+          example: 1.0
+          maximum: 2000
+          minimum: 1
+      additionalProperties: false
     PlaylistDeleted:
       type: object
       required:
@@ -36185,6 +36452,295 @@ components:
           type: integer
           format: int64
           example: 128
+    Radar:
+      type: object
+      required:
+      - settings
+      - lookups
+      - artists
+      - checked
+      - releases
+      - concerts
+      - elsewhere
+      properties:
+        settings:
+          $ref: '#/components/schemas/Settings'
+        lookups:
+          type: string
+          description: |-
+            `ok`; `no_contact`, when this instance has no contact address for
+            MusicBrainz and so may not ask it; or `replica`, when it is a copy that
+            asks nobody.
+          example: Lookups
+        artists:
+          type: integer
+          format: int64
+          description: Artists watched, and how many of them have been asked about yet.
+          example: 128
+        checked:
+          type: integer
+          format: int64
+          example: 1
+        releases:
+          type: array
+          items:
+            $ref: '#/components/schemas/RadarRelease'
+          description: |-
+            What is coming, soonest first, then what is out, newest first. What
+            you have listened to or have on your shelf is left out.
+        concerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/RadarConcert'
+          description: Soonest first.
+        elsewhere:
+          type: integer
+          format: int64
+          description: Concerts left out because they are in none of your places.
+          example: 1
+    RadarArtist:
+      type: object
+      required:
+      - mbid
+      - name
+      - why
+      properties:
+        mbid:
+          type: string
+          format: uuid
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        name:
+          type: string
+          example: Nina Simone
+        why:
+          type: string
+          description: |-
+            `followed`, `loved`, `played` or `shelf`: why they are watched. `muted`
+            ones are not.
+          example: Nothing new since the last run.
+        checked_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When MusicBrainz was last asked about them, Unix seconds.
+          example: 1765520716
+    RadarArtistSet:
+      type: object
+      required:
+      - artist
+      - mode
+      properties:
+        artist:
+          type: string
+          description: |-
+            An artist in your history, by name; or anyone, by their MusicBrainz
+            artist id or the address of their page there.
+          example: Low Water
+          pattern: \S
+        mode:
+          type: string
+          description: |-
+            `follow`, to watch them and ask daily; `mute`, never to; or `auto`, to
+            leave it to the settings.
+          example: follow
+          pattern: ^(follow|mute|auto)$
+      additionalProperties: false
+    RadarArtists:
+      type: object
+      required:
+      - artists
+      properties:
+        artists:
+          type: array
+          items:
+            $ref: '#/components/schemas/RadarArtist'
+    RadarConcert:
+      type: object
+      required:
+      - mbid
+      - name
+      - festival
+      - because
+      - acts
+      - date
+      - cancelled
+      - state
+      - found_at
+      properties:
+        mbid:
+          type: string
+          format: uuid
+          description: The MusicBrainz event.
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        name:
+          type: string
+          example: Desk setup
+        festival:
+          type: boolean
+          example: true
+        because:
+          type: array
+          items:
+            type: string
+            example: Nothing new since the last run.
+          description: Which of your watched artists are playing.
+          example:
+          - Nothing new since the last run.
+        acts:
+          type: array
+          items:
+            type: string
+            example: Act
+          description: Everyone playing, as far as MusicBrainz knows, main acts first.
+          example:
+          - Act
+        date:
+          type: string
+          description: '`YYYY`, `YYYY-MM` or `YYYY-MM-DD`.'
+          example: 2026-12-12
+        end:
+          type:
+          - string
+          - 'null'
+          description: The last day, when there is more than one.
+          example: End
+        time:
+          type:
+          - string
+          - 'null'
+          description: Local time, `HH:MM`.
+          example: Time
+        venue:
+          type:
+          - string
+          - 'null'
+          example: Venue
+        area:
+          type:
+          - string
+          - 'null'
+          description: The town or region.
+          example: Area
+        cancelled:
+          type: boolean
+          example: true
+        concert_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Your own concert made from it.
+          example: 7
+        state:
+          type: string
+          description: '`open`, `snoozed` or `dismissed`.'
+          example: ok
+        until:
+          type:
+          - string
+          - 'null'
+          format: date
+          example: 2026-12-12
+        found_at:
+          type: integer
+          format: int64
+          example: 1765520716
+    RadarItemSet:
+      type: object
+      required:
+      - state
+      properties:
+        state:
+          type: string
+          description: '`dismissed`, `snoozed`, or `open` to bring it back.'
+          example: dismissed
+          pattern: ^(dismissed|snoozed|open)$
+        until:
+          type:
+          - string
+          - 'null'
+          format: date
+          description: |-
+            The day a snoozed one comes back. Left out, the day it is released or
+            takes place.
+          example: 2027-01-15
+      additionalProperties: false
+    RadarRelease:
+      type: object
+      required:
+      - mbid
+      - title
+      - artist
+      - because
+      - kind
+      - secondary
+      - date
+      - upcoming
+      - in_crate
+      - state
+      - found_at
+      properties:
+        mbid:
+          type: string
+          format: uuid
+          description: The MusicBrainz release group.
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          description: The credit as printed.
+          example: Nina Simone
+        because:
+          type: array
+          items:
+            type: string
+            example: Nothing new since the last run.
+          description: Which of your watched artists are on it.
+          example:
+          - Nothing new since the last run.
+        kind:
+          type: string
+          description: '`album`, `ep` or `single`.'
+          example: album
+        secondary:
+          type: array
+          items:
+            type: string
+            example: live
+          description: '`live`, `compilation`, `remix`, `soundtrack` and the like.'
+          example:
+          - live
+        date:
+          type: string
+          description: '`YYYY`, `YYYY-MM` or `YYYY-MM-DD`: as much as is known.'
+          example: 2026-12-12
+        upcoming:
+          type: boolean
+          description: Not out yet.
+          example: true
+        in_crate:
+          type: boolean
+          description: Already in your Crate.
+          example: true
+        state:
+          type: string
+          description: '`open`, `snoozed` or `dismissed`.'
+          example: ok
+        until:
+          type:
+          - string
+          - 'null'
+          format: date
+          description: The day a snoozed one comes back.
+          example: 2026-12-12
+        found_at:
+          type: integer
+          format: int64
+          description: When this instance first saw it, Unix seconds.
+          example: 1765520716
     RadioPreset:
       type: object
       description: A station the listener saved, where it sits on their dial.
@@ -39851,6 +40407,95 @@ components:
           format: int64
           description: The listen it became.
           example: 7
+    Settings:
+      type: object
+      description: What the radar watches, and what of it is shown.
+      properties:
+        enabled:
+          type: boolean
+          description: |-
+            Off until you turn it on. On, MusicBrainz is asked about the artists
+            below, by their ids.
+          default: false
+          example: true
+        top:
+          type: integer
+          format: int64
+          description: How many of your most played artists to watch. 0 for none.
+          default: 50
+          example: 50
+          maximum: 200
+          minimum: 0
+        top_days:
+          type: integer
+          format: int64
+          description: Most played over how many days. 0 is all time.
+          default: 365
+          example: 30
+          maximum: 3650
+          minimum: 0
+        min_plays:
+          type: integer
+          format: int64
+          description: Fewer plays than this and an artist is not one of them.
+          default: 10
+          example: 128
+          maximum: 10000
+          minimum: 1
+        loved:
+          type: boolean
+          description: Watch the artists you love.
+          default: true
+          example: true
+        shelf:
+          type: boolean
+          description: Watch the artists on your shelf.
+          default: true
+          example: true
+        albums:
+          type: boolean
+          default: true
+          example: true
+        eps:
+          type: boolean
+          default: true
+          example: true
+        singles:
+          type: boolean
+          default: false
+          example: true
+        live:
+          type: boolean
+          default: false
+          example: true
+        compilations:
+          type: boolean
+          default: false
+          example: true
+        remixes:
+          type: boolean
+          default: false
+          example: true
+        days:
+          type: integer
+          format: int64
+          description: How many days a record stays on the radar once it is out.
+          default: 90
+          example: 30
+          maximum: 365
+          minimum: 1
+        concerts:
+          type: boolean
+          default: true
+          example: true
+        places:
+          type: array
+          items:
+            $ref: '#/components/schemas/Place'
+          description: Where you would go. Empty shows every concert there is.
+          default: []
+          maxItems: 20
+      additionalProperties: false
     SettingsUpdate:
       type: object
       description: |-
@@ -46473,6 +47118,8 @@ tags:
   description: 'Stations, presets and the tuner that logs what they play: German public radio through RadioDNS, any station with a stream, and your own FM or DAB+ receiver.'
 - name: Concerts
   description: 'Shows you went to or are going to: who played, the setlist and the listens it became, and your ticket.'
+- name: Radar
+  description: New records and concerts by the artists you play, from MusicBrainz. Off until switched on.
 - name: Feeds
   description: RSS, Atom and JSON feeds of the notes and records you choose to publish, and a private address for your own reader. All off until switched on.
 - name: Genre map

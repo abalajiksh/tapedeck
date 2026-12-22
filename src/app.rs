@@ -29,6 +29,8 @@ use crate::{crypto, replica, server, sources};
 pub struct App {
     router: Router,
     db: Arc<Database>,
+    /// For the radar, which asks it in the background.
+    mb_client: Arc<MusicBrainzClient>,
     engine: ScrobbleEngine,
     /// `host:port` from the configuration, bound by [`App::run`].
     addr: String,
@@ -293,8 +295,12 @@ pub async fn build(
     );
     let router = server::build_app(app_state);
 
-    let mut engine =
-        ScrobbleEngine::new(db.clone(), mb_client, now_playing, config.listenbrainz_url.clone());
+    let mut engine = ScrobbleEngine::new(
+        db.clone(),
+        mb_client.clone(),
+        now_playing,
+        config.listenbrainz_url.clone(),
+    );
     if let Some(l) = lyrics {
         engine = engine.with_lyrics(l);
     }
@@ -307,6 +313,7 @@ pub async fn build(
     Ok(App {
         router,
         db,
+        mb_client,
         engine,
         everynoise: everynoise_for_stats,
         addr: format!("{}:{}", config.server.host, config.server.port),
@@ -337,7 +344,7 @@ impl App {
     where
         F: Future<Output = ()> + Send + 'static,
     {
-        let App { router, db, mut engine, addr, everynoise } = self;
+        let App { router, db, mb_client, mut engine, addr, everynoise } = self;
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
         // ── Session settler (background) ── keeps every listen in its sitting.
@@ -348,6 +355,8 @@ impl App {
         // ── Artist Map (background) ── similar artists from genres (#160).
         let artist_map =
             crate::artist_map::spawn_worker(db.clone(), everynoise.clone(), shutdown_rx.clone());
+        // ── Radar (background) ── new records and concerts (#189).
+        let radar = crate::radar::spawn_worker(db.clone(), mb_client.clone(), shutdown_rx.clone());
         let stats = crate::db::spawn_stats_worker(db, Some(everynoise), shutdown_rx.clone());
 
         // ── HTTP server (background task; drains in-flight requests on shutdown) ──
@@ -382,5 +391,6 @@ impl App {
         let _ = stats.await;
         let _ = rescorer.await;
         let _ = artist_map.await;
+        let _ = radar.await;
     }
 }

@@ -109,6 +109,10 @@ pub(crate) const USER_ROWS: &[(&str, &str)] = &[
     ("web_sessions", "user_id = ?"),
     ("user_connections", "user_id = ?"),
     ("artist_pictures", "user_id = ?"),
+    // Which artists the radar watches, and what was put away.
+    ("radar_items", "user_id = ?"),
+    ("radar_tracked", "user_id = ?"),
+    ("radar_prefs", "user_id = ?"),
     // Derived caches, rebuilt from the history.
     ("artist_similar", "user_id = ?"),
     ("artist_map_nodes", "user_id = ?"),

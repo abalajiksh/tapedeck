@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 use super::auth::AuthUser;
 use super::models::ErrorResponse;
+use super::radar::{RadarConcert, RadarRelease};
 use super::AppState;
 use crate::db::feeds::{FeedNote, FeedOwner, FeedRelease, FeedShow, STREAMS};
 use crate::db::{NoteRow, NoteTarget};
@@ -70,6 +71,8 @@ enum Item {
     Note(FeedNote),
     Release(FeedRelease),
     Show(FeedShow),
+    Record(super::radar::RadarRelease),
+    Concert(super::radar::RadarConcert),
 }
 
 impl Item {
@@ -78,14 +81,20 @@ impl Item {
             Item::Note(n) => n.updated_at,
             Item::Release(r) => r.added_at,
             Item::Show(c) => c.updated_at,
+            Item::Record(r) => r.found_at,
+            Item::Concert(c) => c.found_at,
         }
     }
 }
 
+/// What is new on the owner's radar. At their private address only, and not
+/// part of the journal: it is news for them, not something they wrote.
+const RADAR: &str = "radar";
+
 /// `journal.atom` → its stream and format.
 fn parse_file(file: &str) -> Option<(&str, Format)> {
     let (stream, format) = file.rsplit_once('.')?;
-    (stream == "journal" || STREAMS.contains(&stream)).then_some(())?;
+    (stream == "journal" || stream == RADAR || STREAMS.contains(&stream)).then_some(())?;
     Some((stream, Format::parse(format)?))
 }
 
@@ -109,6 +118,11 @@ async fn items(
     }
     if streams.contains(&"concerts") {
         out.extend(db.feed_shows(owner.user_id, limit).await?.into_iter().map(Item::Show));
+    }
+    if streams.contains(&RADAR) {
+        let r = super::radar::on_radar(state, owner.user_id).await?;
+        out.extend(r.releases.into_iter().filter(|x| x.state == "open").map(Item::Record));
+        out.extend(r.concerts.into_iter().filter(|x| x.state == "open").map(Item::Concert));
     }
     out.sort_by_key(|i| std::cmp::Reverse(i.updated()));
     out.truncate(limit as usize);
@@ -277,6 +291,62 @@ fn show_entry(c: FeedShow, reader: Reader, base: &str) -> FeedEntry {
     }
 }
 
+fn radar_release_entry(r: RadarRelease, base: &str) -> FeedEntry {
+    let kind = match r.kind.as_str() {
+        "ep" => "EP",
+        "single" => "Single",
+        _ => "Album",
+    };
+    let summary = format!("{kind} · {} {}", if r.upcoming { "out" } else { "released" }, r.date);
+    FeedEntry {
+        id: format!("urn:mbid:{}", r.mbid),
+        title: format!("{} — {}", r.title, r.artist),
+        html: notes::for_feed(&format!("<p>{}</p>", notes::escape_html(&summary)), None),
+        summary,
+        link: Some(format!("{base}/radar")),
+        image: None,
+        tags: vec!["radar".into(), kind.into()],
+        published: r.found_at,
+        updated: r.found_at,
+        about: About {
+            kind: "radar".into(),
+            artist: Some(r.artist),
+            title: Some(r.title),
+            mbid: Some(r.mbid),
+            ..About::default()
+        },
+    }
+}
+
+fn radar_concert_entry(c: RadarConcert, base: &str) -> FeedEntry {
+    let place = [c.venue, c.area].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let summary = [c.date, place].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>();
+    let summary = summary.join(" · ");
+    let html = format!(
+        "<p>{}</p><p>{}</p>",
+        notes::escape_html(&summary),
+        notes::escape_html(&c.acts.join(", "))
+    );
+    FeedEntry {
+        id: format!("urn:mbid:{}", c.mbid),
+        title: c.name.clone(),
+        html: notes::for_feed(&html, None),
+        summary,
+        link: Some(format!("{base}/radar")),
+        image: None,
+        tags: vec!["radar".into(), "concert".into()],
+        published: c.found_at,
+        updated: c.found_at,
+        about: About {
+            kind: "radar".into(),
+            artist: c.because.into_iter().next(),
+            title: Some(c.name),
+            mbid: Some(c.mbid),
+            ..About::default()
+        },
+    }
+}
+
 /// Does the reader already have it? `If-None-Match` decides when it is sent;
 /// a date alone cannot say that an entry was taken back.
 fn unchanged(headers: &HeaderMap, etag: &str, updated: i64) -> bool {
@@ -297,6 +367,7 @@ fn what(stream: &str) -> &'static str {
         "reviews" => "reviews",
         "shelf" => "new on the shelf",
         "concerts" => "concerts",
+        RADAR => "radar",
         _ => "music journal",
     }
 }
@@ -320,8 +391,13 @@ async fn answer(
         Reader::Public => owner.streams(),
         Reader::Owner => STREAMS.to_vec(),
     };
-    let streams: Vec<&str> =
-        if stream == "journal" { on } else { on.into_iter().filter(|s| *s == stream).collect() };
+    let streams: Vec<&str> = if stream == RADAR && ask.reader == Reader::Owner {
+        vec![RADAR]
+    } else if stream == "journal" {
+        on
+    } else {
+        on.into_iter().filter(|s| *s == stream).collect()
+    };
     if streams.is_empty() {
         return no_feed();
     }
@@ -376,6 +452,8 @@ async fn answer(
         match i {
             Item::Release(r) => entries.push(release_entry(r, ask.reader, &base)),
             Item::Show(c) => entries.push(show_entry(c, ask.reader, &base)),
+            Item::Record(r) => entries.push(radar_release_entry(r, &base)),
+            Item::Concert(c) => entries.push(radar_concert_entry(c, &base)),
             Item::Note(n) => {
                 let note = state.db.get_note(owner.user_id, n.id).await.or_warn("feed: get_note");
                 // Read again since it was listed: it may have been taken back.
@@ -472,6 +550,7 @@ async fn public_feed(
 ///
 /// **No credential but the address itself.** Holds every kind of entry
 /// whatever is published, and private notes only when that is switched on.
+/// `radar` is what is new on your radar; it is not in `journal`.
 /// Making a new address, or removing it, ends the old one at once.
 #[utoipa::path(
     get,
@@ -480,7 +559,7 @@ async fn public_feed(
     security(),
     params(
         ("token" = String, Path, description = "From `POST /api/v1/profile/feeds/private`."),
-        ("file" = String, Path, description = "The feed and its format, e.g. `journal.atom`.", pattern = "^(journal|notes|reviews|shelf|concerts)\\.(rss|atom|json)$", example = "journal.atom"),
+        ("file" = String, Path, description = "The feed and its format, e.g. `journal.atom`.", pattern = "^(journal|notes|reviews|shelf|concerts|radar)\\.(rss|atom|json)$", example = "journal.atom"),
         FeedQuery,
     ),
     responses(

@@ -4098,6 +4098,7 @@ mod sanitise;
 pub use rooms::{Room, RoomRefusal, ROOM_NAME_MAX};
 pub mod ab;
 mod artist_map;
+pub mod radar;
 mod schema;
 pub use artist_map::{MapNodeRow, SimilarRow};
 mod scoring;

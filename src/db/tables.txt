@@ -135,6 +135,14 @@ main plex_settings
   users_allow text
   users_block text
 
+main radar_artists
+  checked_at int
+  events text
+  mbid text
+  name text
+  releases text
+  tried_at int
+
 main recording_facts
   composed_year int
   composer_mbid text
@@ -480,6 +488,24 @@ main pushed_playlists
   remote_id text
   source_id int
   user_id int
+
+main radar_items
+  acted_at int
+  mbid text
+  state text
+  until text
+  user_id int
+
+main radar_prefs
+  prefs text
+  tracked_at int
+  user_id int
+
+main radar_tracked
+  artist_mbid text
+  name text
+  user_id int
+  why text
 
 main radio_presets
   band text

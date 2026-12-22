@@ -525,6 +525,18 @@ starting point for 'what should I put on'.",
             ),
         },
         ToolDef {
+            name: "radar",
+            title: "Release and concert radar",
+            description:
+                "New and upcoming records, and upcoming concerts, by the artists this person \
+plays, from MusicBrainz. None of it is in their collection: records they have heard or own are \
+left out. Empty with `settings.enabled` false means they have not switched it on. Dates can be \
+a year or a month only; say no more than the date says.",
+            scope: scopes::LIBRARY_READ,
+            read_only: true,
+            schema: obj(vec![], &[]),
+        },
+        ToolDef {
             name: "save_playlist",
             title: "Save a playlist to Tapedeck",
             description:
@@ -1306,6 +1318,11 @@ pub async fn call(
                     .into_response(),
             )
             .await?
+        }
+
+        "radar" => {
+            let q = crate::server::radar::RadarQuery { show: None };
+            handler_json(crate::server::radar::get_radar(st(), read(), Query(q)).await).await?
         }
 
         "save_playlist" => return save_playlist(state, auth, args).await,

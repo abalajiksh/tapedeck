@@ -1551,6 +1551,7 @@ impl Database {
         self.init_crate().await?;
         self.init_radio().await?;
         self.init_concerts().await?;
+        self.init_radar().await?;
         self.init_artist_pictures().await?;
         self.init_artwork_lookups().await?;
         self.init_facets().await?;
@@ -1828,6 +1829,47 @@ impl Database {
     /// because somebody once tuned in through it.
     /// Concerts (#178). Listens they became live in `scrobbles`; the link is
     /// `concert_songs.scrobble_id`, and deleting the listen only empties it.
+    /// The radar (#189). `radar_artists` is what MusicBrainz said, one row an
+    /// artist for everybody here; the other three are a person's own.
+    async fn init_radar(&self) -> Result<(), sqlx::Error> {
+        for sql in [
+            "CREATE TABLE IF NOT EXISTS radar_prefs (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id),
+                -- `radar::Prefs`, as JSON.
+                prefs TEXT NOT NULL,
+                -- When `radar_tracked` was last worked out from them. 0: due.
+                tracked_at INTEGER NOT NULL DEFAULT 0
+            )",
+            "CREATE TABLE IF NOT EXISTS radar_tracked (
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                artist_mbid TEXT NOT NULL,
+                name TEXT NOT NULL,
+                why TEXT NOT NULL,
+                PRIMARY KEY (user_id, artist_mbid)
+            )",
+            "CREATE TABLE IF NOT EXISTS radar_artists (
+                mbid TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                -- `radar::Release` and `radar::Event` lists, as JSON.
+                releases TEXT,
+                events TEXT,
+                checked_at INTEGER,
+                tried_at INTEGER
+            )",
+            "CREATE TABLE IF NOT EXISTS radar_items (
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                mbid TEXT NOT NULL,
+                state TEXT NOT NULL,
+                until TEXT,
+                acted_at INTEGER NOT NULL,
+                PRIMARY KEY (user_id, mbid)
+            )",
+        ] {
+            self.ddl(sql).await?;
+        }
+        Ok(())
+    }
+
     async fn init_concerts(&self) -> Result<(), sqlx::Error> {
         for sql in [
             "CREATE TABLE IF NOT EXISTS concerts (

@@ -2474,6 +2474,26 @@ impl MusicBrainzClient {
         .await;
     }
 
+    /// Why this instance never asks MusicBrainz, if it doesn't.
+    pub fn refuses(&self) -> Option<&'static str> {
+        if crate::replica::is_replica() {
+            Some("replica")
+        } else if contact_is_placeholder(&self.config.user_agent) {
+            Some("no_contact")
+        } else {
+            None
+        }
+    }
+
+    /// One page of a browse, uncached: the radar keeps what it needs of it.
+    pub async fn browse<T: Default>(
+        &self,
+        path: &str,
+        parse: fn(&serde_json::Value) -> T,
+    ) -> Result<T> {
+        self.facts_api(path, parse).await
+    }
+
     /// One API lookup, parsed. A 404 is an answer — the empty value — so a
     /// recording MusicBrainz has merged away is not asked about forever.
     async fn facts_api<T: Default>(

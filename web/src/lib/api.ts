@@ -2730,6 +2730,73 @@ export interface ArtistDossier {
 	capped: boolean;
 }
 
+export interface RadarSettings {
+	enabled: boolean;
+	top: number;
+	/** 0 is all time. */
+	top_days: number;
+	min_plays: number;
+	loved: boolean;
+	shelf: boolean;
+	albums: boolean;
+	eps: boolean;
+	singles: boolean;
+	live: boolean;
+	compilations: boolean;
+	remixes: boolean;
+	days: number;
+	concerts: boolean;
+	places: { name: string; latitude: number | null; longitude: number | null; km: number | null }[];
+}
+type RadarState = 'open' | 'snoozed' | 'dismissed';
+export interface RadarRelease {
+	mbid: string;
+	title: string;
+	artist: string;
+	because: string[];
+	kind: string;
+	secondary: string[];
+	/** A year, a month or a day. */
+	date: string;
+	upcoming: boolean;
+	in_crate: boolean;
+	state: RadarState;
+	until: string | null;
+	found_at: number;
+}
+export interface RadarConcert {
+	mbid: string;
+	name: string;
+	festival: boolean;
+	because: string[];
+	acts: string[];
+	date: string;
+	end: string | null;
+	time: string | null;
+	venue: string | null;
+	area: string | null;
+	cancelled: boolean;
+	concert_id: number | null;
+	state: RadarState;
+	until: string | null;
+	found_at: number;
+}
+export interface Radar {
+	settings: RadarSettings;
+	lookups: 'ok' | 'no_contact' | 'replica';
+	artists: number;
+	checked: number;
+	releases: RadarRelease[];
+	concerts: RadarConcert[];
+	/** Concerts in none of your places. */
+	elsewhere: number;
+}
+export interface RadarArtist {
+	mbid: string;
+	name: string;
+	why: 'followed' | 'loved' | 'played' | 'shelf' | 'muted';
+	checked_at: number | null;
+}
 export type RackSort = 'plays' | 'hours' | 'az' | 'first_heard';
 export type RackFamilyKey = 'french' | 'pop' | 'tamil' | 'rock' | 'other';
 export interface RackArtist {
@@ -5765,6 +5832,25 @@ class TapedeckAPI {
 	/** Similar artists by genre (#160): yours first, then up to four "New to you". */
 	async getSimilarArtists(id: number, limit = 12): Promise<{ status: ArtistMapStatus; similar: SimilarArtist[]; exemplars_available: boolean }> {
 		return this.get(`/api/v1/artists/${id}/similar?limit=${limit}`);
+	}
+	async getRadar(away = false): Promise<Radar> {
+		return this.get(`/api/v1/radar${away ? '?show=away' : ''}`);
+	}
+	async saveRadarSettings(s: RadarSettings): Promise<Radar> {
+		return this.put('/api/v1/radar/settings', s);
+	}
+	async getRadarArtists(): Promise<{ artists: RadarArtist[] }> {
+		return this.get('/api/v1/radar/artists');
+	}
+	/** By name, or by MusicBrainz id or link for someone not in the history. */
+	async setRadarArtist(artist: string, mode: 'follow' | 'mute' | 'auto'): Promise<{ artists: RadarArtist[] }> {
+		return this.post('/api/v1/radar/artists', { artist, mode });
+	}
+	async refreshRadarArtist(mbid: string): Promise<void> {
+		return this.post(`/api/v1/radar/artists/${mbid}/refresh`, {});
+	}
+	async setRadarItem(mbid: string, state: RadarState, until?: string): Promise<void> {
+		return this.put(`/api/v1/radar/items/${mbid}`, { state, until });
 	}
 	/** The rack: your artists, a page at a time, in the order asked for. */
 	async getRack(q: { sort?: RackSort; family?: RackFamilyKey | ''; offset?: number; limit?: number; find?: string } = {}): Promise<RackPage> {
