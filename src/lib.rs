@@ -20,6 +20,7 @@ mod dvinyl;
 mod engine;
 mod enrich;
 mod everynoise;
+mod formats;
 mod graphs;
 mod heartbeat;
 mod instance_credentials;

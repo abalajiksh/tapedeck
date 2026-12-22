@@ -627,6 +627,10 @@ impl Database {
                 delivery_codec TEXT, delivery_bitrate INTEGER,
                 delivery_sample_rate INTEGER, delivery_bit_depth INTEGER,
                 is_transcoded BOOLEAN, transcode_reason TEXT, quality_score REAL,
+                -- The format a rule or a listening profile declared for a
+                -- listen whose client sent none (#155), as JSON, and what said
+                -- so. Never a measurement, so never in the columns above.
+                declared_format TEXT, declared_by TEXT,
                 -- What kind of listen this is (#162), which decides how it is
                 -- scored: digital, video, cd, sacd, vinyl, cassette, live.
                 medium TEXT NOT NULL DEFAULT 'digital',
@@ -2630,6 +2634,59 @@ impl Database {
                 created_at INTEGER NOT NULL,
                 UNIQUE (user_id, field, value)
             )",
+        )
+        .await?;
+
+        // #155: what became of `chain_rules`, which is copied here once and
+        // then left alone. Player and service may both be named; '' is any.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS listen_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                media_player TEXT NOT NULL DEFAULT '',
+                music_service TEXT NOT NULL DEFAULT '',
+                chain_id INTEGER REFERENCES signal_chains(id) ON DELETE SET NULL,
+                preset TEXT,
+                created_at INTEGER NOT NULL,
+                CHECK (media_player <> '' OR music_service <> ''),
+                UNIQUE (user_id, media_player, music_service)
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS format_presets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                codec TEXT NOT NULL,
+                bitrate INTEGER, sample_rate INTEGER, bit_depth INTEGER,
+                created_at INTEGER NOT NULL
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS listening_profiles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                preset TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )",
+        )
+        .await?;
+        // When each profile was on; the one that is on has no end.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS listening_profile_spans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                profile_id INTEGER NOT NULL REFERENCES listening_profiles(id) ON DELETE CASCADE,
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE INDEX IF NOT EXISTS idx_profile_spans_user ON listening_profile_spans(user_id, started_at)",
         )
         .await?;
 

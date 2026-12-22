@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Scrobble } from '#lib/api.js';
-	import { qualityLabel, tierTagClass, mediumLabel, formatDuration, timeAgo } from '#lib/utils.js';
+	import { declaredLabel, qualityLabel, tierTagClass, mediumLabel, formatDuration, timeAgo } from '#lib/utils.js';
 	import CoverArt from './CoverArt.svelte';
 	import SourceIcon from './SourceIcon.svelte';
 	import ChainIcon from './ChainIcon.svelte';
@@ -28,6 +28,8 @@
 	const dispatch = createEventDispatcher<{ menu: { scrobble: Scrobble; rect: DOMRect }; toggle: Scrobble }>();
 
 	$: q = qualityLabel(scrobble);
+	/** Said by a rule or a profile (#155), so its badge says so. */
+	$: declared = !q.text && scrobble.declared_format ? declaredLabel(scrobble.declared_format) : '';
 	// A side of vinyl has no codec, so the fidelity badge is empty for one and the
 	// slot sat blank — a record and an unlabelled import looked the same. The two
 	// never both apply: a listen either came off an object or out of a file.
@@ -80,7 +82,8 @@
 			     line. Rendering it twice and letting CSS choose is what avoids a
 			     resize listener for something that is purely a layout question. -->
 			{#if medium}<span class="tag tag-medium qtag-inline">{medium}</span>
-			{:else if q.text}<span class="{tierTagClass(q.tier)} qtag-inline">{q.text}</span>{/if}
+			{:else if q.text}<span class="{tierTagClass(q.tier)} qtag-inline">{q.text}</span>
+			{:else if declared}<span class="tag tag-declared qtag-inline" title="Your player sent no format; a rule or listening profile says this">{declared}</span>{/if}
 			<!--
 				Who it was heard with. On the subline beside the source and chain
 				icons, never on the title line — that line was only just rescued
@@ -144,7 +147,8 @@
 		</button>
 	{/if}
 	{#if medium}<span class="tag tag-medium qtag-row">{medium}</span>
-	{:else if q.text}<span class="{tierTagClass(q.tier)} qtag-row">{q.text}</span>{/if}
+	{:else if q.text}<span class="{tierTagClass(q.tier)} qtag-row">{q.text}</span>
+			{:else if declared}<span class="tag tag-declared qtag-row" title="Your player sent no format; a rule or listening profile says this">{declared}</span>{/if}
 	<span class="dur">{formatDuration(scrobble.duration)}</span>
 	<span class="when">{showMenu ? time : timeAgo(scrobble.timestamp)}</span>
 	{#if showMenu && !selectable}
@@ -155,6 +159,7 @@
 </div>
 
 <style>
+	.tag-declared { border: 1px dashed var(--td-border); color: var(--td-muted); }
 	/* The page the client said it came from: as quiet as who it was heard
 	   with, and only coloured on hover, so it never reads as a second title. */
 	.onservice {

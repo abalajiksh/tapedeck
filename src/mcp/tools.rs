@@ -200,6 +200,11 @@ own coverage — read it before quoting them.",
                             &["plays", "hours"],
                         ),
                     ),
+                    (
+                        "music_service",
+                        str_arg("Only listens from this service, by exact name, such as 'Tidal'"),
+                    ),
+                    ("media_player", str_arg("Only listens from this player, by exact name")),
                 ],
                 &[],
             ),
@@ -1016,9 +1021,17 @@ pub async fn call(
                 metric: arg_str(args, "metric"),
             };
             handler_json(
-                crate::server::scrobbles::ranged_stats(st(), read(), Query(q))
-                    .await
-                    .into_response(),
+                crate::server::scrobbles::ranged_stats(
+                    st(),
+                    read(),
+                    Query(q),
+                    Query(crate::server::scrobbles::SourceScope {
+                        music_service: arg_str(args, "music_service"),
+                        media_player: arg_str(args, "media_player"),
+                    }),
+                )
+                .await
+                .into_response(),
             )
             .await?
         }

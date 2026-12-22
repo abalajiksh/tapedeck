@@ -1167,6 +1167,7 @@ async fn season_facts(
             Some(midnight(tz, from)),
             Some(midnight(tz, to + Duration::days(1))),
             cap,
+            &Default::default(),
         )
         .await
         .map_err(|e| e.to_string())?;
@@ -1205,6 +1206,7 @@ async fn season_facts(
             Some(midnight(tz, from - Duration::days(120))),
             Some(midnight(tz, from)),
             cap,
+            &Default::default(),
         )
         .await
         .map_err(|e| e.to_string())?;
@@ -1838,7 +1840,7 @@ pub struct Composition {
     path = "/api/v1/insights/composition",
     tag = "Statistics",
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
-    params(CompositionQuery),
+    params(CompositionQuery, super::scrobbles::SourceScope),
     responses(
         (status = 200, description = "OK.", body = Composition),
         (status = 401, response = Unauthorized),
@@ -1848,13 +1850,15 @@ pub async fn composition(
     State(state): State<Arc<AppState>>,
     ReadAuth { user }: ReadAuth,
     Query(q): Query<CompositionQuery>,
+    Query(scope): Query<super::scrobbles::SourceScope>,
 ) -> impl IntoResponse {
     let after = match q.range.as_deref().unwrap_or("year") {
         "all" => None,
         _ => super::scrobbles::range_after(Some("year")),
     };
     let cap = state.analytics_row_cap;
-    let rows = match state.db.facet_timeline(user.user_id, after, None, cap).await {
+    let rows = match state.db.facet_timeline(user.user_id, after, None, cap, &scope.source()).await
+    {
         Ok(r) => r,
         Err(e) => return err(500, e.to_string()),
     };

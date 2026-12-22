@@ -1319,6 +1319,30 @@ pub struct StatsQuery {
     pub metric: Option<String>,
 }
 
+/// Which listens the Statistics endpoints count (#155), beside their range.
+/// Its own extractor so every one of them takes the same two.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SourceScope {
+    /// Only listens from this service: its name as the client sent it, else
+    /// its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+    pub music_service: Option<String>,
+    /// Only listens from this player, exactly as the facets list it.
+    pub media_player: Option<String>,
+}
+
+impl SourceScope {
+    pub fn source(&self) -> crate::db::ChartSource {
+        let given = |v: &Option<String>| {
+            v.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+        };
+        crate::db::ChartSource {
+            music_service: given(&self.music_service),
+            media_player: given(&self.media_player),
+        }
+    }
+}
+
 impl StatsQuery {
     /// `range` is one of the windows its pattern names and `metric` one of
     /// its two, or absent (#91). An empty or misspelt range used to fall
@@ -1410,7 +1434,7 @@ fn to_listen_rows(
     path = "/api/v1/stats",
     tag = "Statistics",
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
-    params(StatsQuery),
+    params(StatsQuery, SourceScope),
     responses(
         (status = 200, description = "OK.", body = crate::db::RangedStats),
         (status = 401, response = Unauthorized),
@@ -1421,18 +1445,22 @@ pub async fn ranged_stats(
     State(state): State<Arc<AppState>>,
     ReadAuth { user }: ReadAuth,
     Query(q): Query<StatsQuery>,
+    Query(scope): Query<SourceScope>,
 ) -> impl IntoResponse {
+    let src = scope.source();
     if let Err(e) = q.checked_range() {
         return super::bad_input(e);
     }
     let after = range_after(q.range.as_deref());
     let by_hours = q.metric.as_deref() == Some("hours");
-    let mut stats = match state.db.get_ranged_stats(user.user_id, after, by_hours).await {
+    let mut stats = match state.db.get_ranged_stats(user.user_id, after, by_hours, &src).await {
         Ok(s) => s,
         Err(e) => return server_error(e.to_string()),
     };
     // Recompute the heatmap in the user's local timezone.
-    if let Ok(rows) = state.db.get_listen_rows(user.user_id, after, state.analytics_row_cap).await {
+    if let Ok(rows) =
+        state.db.get_listen_rows(user.user_id, after, state.analytics_row_cap, &src).await
+    {
         let tz = user_tz(&state, user.user_id).await;
         stats.heatmap = crate::analytics::heatmap_local(&to_listen_rows(rows), tz);
     }
@@ -1442,7 +1470,7 @@ pub async fn ranged_stats(
     // about the listening rather than a statement about the data.
     let counts = state
         .db
-        .genre_play_counts(user.user_id, after)
+        .genre_play_counts(user.user_id, after, &src)
         .await
         .or_warn("ranged_stats: genre_play_counts")
         .unwrap_or_default();
@@ -1464,7 +1492,7 @@ pub async fn ranged_stats(
     path = "/api/v1/personality",
     tag = "Statistics",
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
-    params(StatsQuery),
+    params(StatsQuery, SourceScope),
     responses(
         (status = 200, description = "OK.", body = crate::analytics::Personality),
         (status = 401, response = Unauthorized),
@@ -1474,13 +1502,20 @@ async fn personality(
     State(state): State<Arc<AppState>>,
     ReadAuth { user }: ReadAuth,
     Query(q): Query<StatsQuery>,
+    Query(scope): Query<SourceScope>,
 ) -> impl IntoResponse {
+    let src = scope.source();
     if let Err(e) = q.checked_range() {
         return super::bad_input(e);
     }
     match state
         .db
-        .get_listen_rows(user.user_id, range_after(q.range.as_deref()), state.analytics_row_cap)
+        .get_listen_rows(
+            user.user_id,
+            range_after(q.range.as_deref()),
+            state.analytics_row_cap,
+            &src,
+        )
         .await
     {
         Ok(rows) => {
@@ -1521,7 +1556,7 @@ pub struct GraphsQuery {
     path = "/api/v1/stats/graphs",
     tag = "Statistics",
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
-    params(GraphsQuery),
+    params(GraphsQuery, SourceScope),
     responses(
         (status = 200, description = "OK.", body = crate::graphs::StatsGraphs),
         (status = 401, response = Unauthorized),
@@ -1532,14 +1567,16 @@ pub async fn stats_graphs(
     State(state): State<Arc<AppState>>,
     ReadAuth { user }: ReadAuth,
     Query(q): Query<GraphsQuery>,
+    Query(scope): Query<SourceScope>,
 ) -> impl IntoResponse {
+    let src = scope.source();
     let range = match q.range.as_deref() {
         Some(r @ ("week" | "month" | "last30" | "year")) => r.to_string(),
         None | Some("all") => "all".to_string(),
         Some(_) => return bad_request("range must be week, month, last30, year or all"),
     };
     let after = range_after(Some(&range));
-    let rows = match state.db.graph_rows(user.user_id, state.analytics_row_cap).await {
+    let rows = match state.db.graph_rows(user.user_id, state.analytics_row_cap, &src).await {
         Ok(r) => r,
         Err(e) => {
             tracing::error!("Graph rows failed: {}", e);

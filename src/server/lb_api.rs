@@ -160,6 +160,10 @@ pub struct LbAudio {
     pub is_transcoded: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcode_reason: Option<String>,
+    /// `true` when nothing reported this format: you declared it, with a rule
+    /// or a listening profile. Omitted for a reported one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declared: Option<bool>,
 }
 
 impl LbAudio {
@@ -177,7 +181,7 @@ fn to_lb_listen(s: &ScrobbleRecord, include_listened_at: bool) -> LbListen {
             _ => serde_json::json!([m]),
         }
     });
-    let audio = LbAudio {
+    let mut audio = LbAudio {
         format_type: s.format_type.clone(),
         codec: s.codec.clone(),
         bitrate: s.bitrate,
@@ -196,7 +200,20 @@ fn to_lb_listen(s: &ScrobbleRecord, include_listened_at: bool) -> LbListen {
         delivery_bit_depth: s.delivery_bit_depth,
         is_transcoded: s.is_transcoded,
         transcode_reason: s.transcode_reason.clone(),
+        declared: None,
     };
+    let said = s.declared_format.as_deref().filter(|_| audio.is_empty());
+    if let Some(f) = said.and_then(|j| serde_json::from_str::<crate::formats::Format>(j).ok()) {
+        audio = LbAudio {
+            is_lossless: Some(f.is_lossless()),
+            codec: Some(f.codec),
+            bitrate: f.bitrate,
+            sample_rate: f.sample_rate,
+            bit_depth: f.bit_depth,
+            declared: Some(true),
+            ..Default::default()
+        };
+    }
     LbListen {
         listened_at: include_listened_at.then_some(s.timestamp),
         track_metadata: LbTrackMetadata {

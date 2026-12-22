@@ -676,7 +676,7 @@ pub async fn submit_listens(
         //   1. explicit chain name from the client
         //   2. an output of the reporter's box (when it is tied to one)
         //   3. an output by name, from anything (the bindings before boxes)
-        //   3½. a chain rule for the player, then the service (#155)
+        //   3½. a rule for the player and service, the player, or the service (#155)
         //   4. the submitting token's default chain
         //   5. source device's default chain
         //   none: stored with no chain, and asked about in the inbox
@@ -693,6 +693,34 @@ pub async fn submit_listens(
         // the hardware rather than evidence of it, so a binding still wins.
         let explicit_chain_name =
             info_ref.and_then(|ai| ai.tapedeck_chain.as_ref()).and_then(|tc| tc.chain_id.as_ref());
+        // What the rules say about this listen's player and service (#155):
+        // the chain is a rung below; the format is declared further down.
+        let ruled = match info_ref.map(|ai| &ai.report) {
+            Some(r) => state
+                .db
+                .rules_for(
+                    user.user_id,
+                    r.media_player.as_deref(),
+                    r.music_service_name.as_deref(),
+                    r.music_service.as_deref(),
+                )
+                .await
+                .or_warn("submit_listens: rules_for")
+                .unwrap_or_default(),
+            None => Default::default(),
+        };
+        // Declared only where the client said nothing at all: part of a
+        // format is still its claim.
+        let declared = if quality_opt.is_none_or(|q| q.is_blank()) {
+            state
+                .db
+                .format_to_declare(user.user_id, timestamp, ruled.preset.as_ref())
+                .await
+                .or_warn("submit_listens: format_to_declare")
+                .flatten()
+        } else {
+            None
+        };
         // `chain_source` names the rung that won, which is only reported by the
         // dry run — but it is the single most useful thing to see there, since
         // a chain arriving from the wrong rung looks identical to one arriving
@@ -734,20 +762,7 @@ pub async fn submit_listens(
                 None => None,
             } {
                 (Some(bound), variant, "output_binding")
-            } else if let Some((ruled, _)) = match info_ref.map(|ai| &ai.report) {
-                Some(r) => state
-                    .db
-                    .chain_by_rule(
-                        user.user_id,
-                        r.media_player.as_deref(),
-                        r.music_service_name.as_deref(),
-                        r.music_service.as_deref(),
-                    )
-                    .await
-                    .or_warn("submit_listens: chain_by_rule")
-                    .flatten(),
-                None => None,
-            } {
+            } else if let Some(ruled) = ruled.chain {
                 (Some(ruled), None, "source_rule")
             } else if let Some(tc) = token_chain_id {
                 (Some(tc), None, "token_default")
@@ -831,6 +846,7 @@ pub async fn submit_listens(
                 album: play.album.clone(),
                 timestamp,
                 quality_score: quality.quality_score,
+                declared_format: declared.map(|(format, _)| format),
                 chain_id,
                 chain_variant_id,
                 chain_name,
@@ -1022,6 +1038,13 @@ pub async fn submit_listens(
                             .await
                         {
                             debug!("Could not record the notes about a listen: {}", e);
+                        }
+                        if let Some(d) = &declared {
+                            state
+                                .db
+                                .declare_format(user.user_id, &play.source_id, &play.source_name, d)
+                                .await
+                                .or_warn("submit_listens: declare_format");
                         }
 
                         // Its sitting is the settler's business (#102): the

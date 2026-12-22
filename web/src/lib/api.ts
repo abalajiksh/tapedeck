@@ -53,6 +53,9 @@ export interface Scrobble {
 	delivery_sample_rate: number | null;
 	delivery_bit_depth: number | null;
 	quality_score: number | null;
+	/** The format a rule or profile said, for a listen nothing reported one for. */
+	declared_format?: DeclaredFormat | null;
+	declared_by?: string | null;
 	chain_id: number | null;
 	/** Which setup of that chain was fitted, when one was named. */
 	chain_variant_id: number | null;
@@ -346,14 +349,45 @@ export interface AliasSuggestion {
 	because: string;
 }
 
-export interface ChainRule {
+/** A rule (#155): listens from a player, through a service, or both. */
+export interface ListenRule {
 	id: number;
-	field: 'media_player' | 'music_service';
-	value: string;
-	chain_id: number;
-	chain_name: string;
+	/** Empty: any. */
+	media_player: string;
+	music_service: string;
+	chain_id: number | null;
+	chain_name: string | null;
+	preset: string | null;
 	created_at: number;
 }
+/** A format somebody said, as opposed to one a player reported. */
+export interface DeclaredFormat {
+	codec: string;
+	bitrate?: number;
+	sample_rate?: number;
+	bit_depth?: number;
+}
+export interface FormatPreset extends DeclaredFormat {
+	id: string;
+	name: string;
+	own: boolean;
+	is_lossless: boolean;
+}
+export interface ListeningProfile {
+	id: number;
+	name: string;
+	preset: string;
+	/** When it was switched on; null when it is off. */
+	active_since: number | null;
+}
+/** Which listens Statistics counts (#155). Empty: all of them. */
+export interface SourceScope { music_service?: string; media_player?: string }
+const scoped = (q: Record<string, string>, src: SourceScope = {}): string => {
+	const p = new URLSearchParams(q);
+	if (src.music_service) p.set('music_service', src.music_service);
+	if (src.media_player) p.set('media_player', src.media_player);
+	return p.toString();
+};
 export interface FacetValue { value: string; listens: number }
 export interface HistoryFacets {
 	music_service: FacetValue[];
@@ -3615,26 +3649,27 @@ class TapedeckAPI {
 	/** `metric` decides how the three top lists are *ranked*, not only what
 	 *  number is displayed — they are cut to 50 rows server-side, so sorting in
 	 *  the browser would only reorder the top 50 by plays. */
-	async getRangedStats(range: StatsRange = 'all', metric: 'plays' | 'hours' = 'plays'): Promise<RangedStats> {
-		return this.get(`/api/v1/stats?range=${range}&metric=${metric}`);
+	async getRangedStats(range: StatsRange = 'all', metric: 'plays' | 'hours' = 'plays', src?: SourceScope): Promise<RangedStats> {
+		return this.get(`/api/v1/stats?${scoped({ range, metric }, src)}`);
 	}
 	/** The range against the equal period before it, track lengths, rising and falling artists (#173). */
-	async getStatsCompare(range: StatsRange): Promise<StatsCompare> {
-		return this.get(`/api/v1/stats/compare?range=${range}`);
+	async getStatsCompare(range: StatsRange, src?: SourceScope): Promise<StatsCompare> {
+		return this.get(`/api/v1/stats/compare?${scoped({ range }, src)}`);
 	}
 	/** Genres with their artist counts (#173). `pct` is of tag mentions, not listens. */
-	async getStatsGenres(range: StatsRange): Promise<{ genres: GenreDetail[] }> {
-		return this.get(`/api/v1/stats/genres?range=${range}`);
+	async getStatsGenres(range: StatsRange, src?: SourceScope): Promise<{ genres: GenreDetail[] }> {
+		return this.get(`/api/v1/stats/genres?${scoped({ range }, src)}`);
 	}
-	async getStatsGenreArtists(range: StatsRange, genre: string): Promise<{ artists: { name: string; plays: number }[] }> {
-		return this.get(`/api/v1/stats/genre-artists?${new URLSearchParams({ range, genre })}`);
+	async getStatsGenreArtists(range: StatsRange, genre: string, src?: SourceScope): Promise<{ artists: { name: string; plays: number }[] }> {
+		return this.get(`/api/v1/stats/genre-artists?${scoped({ range, genre }, src)}`);
 	}
 	/** The tracks behind one top artist, or one album, in the range (#173). */
 	async getStatsTracks(
 		range: StatsRange,
-		of: { artist: string } | { album: string; album_artist: string }
+		of: { artist: string } | { album: string; album_artist: string },
+		src?: SourceScope
 	): Promise<{ tracks: StatsPeriodTrack[] }> {
-		return this.get(`/api/v1/stats/songs?${new URLSearchParams({ range, ...of })}`);
+		return this.get(`/api/v1/stats/songs?${scoped({ range, ...of }, src)}`);
 	}
 
 	/** Same tracks, two chains (#166). A side is `chain:<id>` or `gear:<id>`. */
@@ -3706,14 +3741,14 @@ class TapedeckAPI {
 		return res.blob();
 	}
 
-	async getPersonality(range: StatsRange = 'all'): Promise<Personality> {
-		return this.get(`/api/v1/personality?range=${range}`);
+	async getPersonality(range: StatsRange = 'all', src?: SourceScope): Promise<Personality> {
+		return this.get(`/api/v1/personality?${scoped({ range }, src)}`);
 	}
 
 	/** The eight Statistics graphs for one range. A whole-history fold on the
 	 *  server, so it is fetched apart from the stats and may arrive later. */
-	async getStatsGraphs(range: StatsRange = 'all'): Promise<StatsGraphs> {
-		return this.get(`/api/v1/stats/graphs?range=${range}`);
+	async getStatsGraphs(range: StatsRange = 'all', src?: SourceScope): Promise<StatsGraphs> {
+		return this.get(`/api/v1/stats/graphs?${scoped({ range }, src)}`);
 	}
 
 	/** The graphs for one report period, by the period's `key`. */
@@ -5337,8 +5372,8 @@ class TapedeckAPI {
 		return this.get(`/api/v1/insights/anniversaries${year ? `?year=${year}` : ''}`);
 	}
 
-	async getComposition(range: 'year' | 'all'): Promise<{ months: CompositionMonth[]; capped: boolean; pending: number }> {
-		return this.get(`/api/v1/insights/composition?range=${range}`);
+	async getComposition(range: 'year' | 'all', src?: SourceScope): Promise<{ months: CompositionMonth[]; capped: boolean; pending: number }> {
+		return this.get(`/api/v1/insights/composition?${scoped({ range }, src)}`);
 	}
 
 	/** Correct what kind of listen something is. `value: null` removes your
@@ -5480,7 +5515,6 @@ class TapedeckAPI {
 	async deleteBinding(id: number): Promise<void> { return this.delNoBody(`/api/v1/bindings/${id}`); }
 
 	// ── Bulk chain reassignment (History) ──
-	/** Chain rules (#155): a player or service files new listens under a chain. */
 	/** Artist aliases and suggestions (#154). */
 	async artistAliases(
 		artist?: string
@@ -5497,11 +5531,37 @@ class TapedeckAPI {
 	async removeArtistAlias(alias: string): Promise<{ moved: number }> {
 		return this.del(`/api/v1/artist-aliases?${new URLSearchParams({ alias })}`);
 	}
-	async chainRules(): Promise<{ rules: ChainRule[] }> { return this.get('/api/v1/chains/rules'); }
-	async putChainRule(field: 'media_player' | 'music_service', value: string, chain_id: number): Promise<{ id: number }> {
-		return this.post('/api/v1/chains/rules', { field, value, chain_id });
+	/** Rules by player and service (#155): a chain, a format, or both. */
+	async listenRules(): Promise<{ rules: ListenRule[] }> { return this.get('/api/v1/chains/rules'); }
+	async putListenRule(r: {
+		media_player: string;
+		music_service: string;
+		chain_id: number | null;
+		preset: string | null;
+	}): Promise<{ id: number }> {
+		return this.post('/api/v1/chains/rules', r);
 	}
-	async deleteChainRule(id: number): Promise<void> { await this.del(`/api/v1/chains/rules/${id}`); }
+	async deleteListenRule(id: number): Promise<void> { await this.del(`/api/v1/chains/rules/${id}`); }
+	/** Declare a rule's format for the listens already here, or take it back. */
+	async ruleFormats(id: number, action: 'apply' | 'clear', dry_run = false): Promise<{ listens: number }> {
+		return this.post(`/api/v1/chains/rules/${id}/formats`, { action, dry_run });
+	}
+	async formatPresets(): Promise<{ presets: FormatPreset[] }> { return this.get('/api/v1/formats/presets'); }
+	async addFormatPreset(p: DeclaredFormat & { name?: string }): Promise<{ id: string }> {
+		return this.post('/api/v1/formats/presets', p);
+	}
+	async deleteFormatPreset(id: string): Promise<void> {
+		await this.del(`/api/v1/formats/presets/${encodeURIComponent(id)}`);
+	}
+	async listeningProfiles(): Promise<{ profiles: ListeningProfile[] }> { return this.get('/api/v1/now-playing/profile'); }
+	async addListeningProfile(name: string, preset: string): Promise<{ id: number }> {
+		return this.post('/api/v1/formats/profiles', { name, preset });
+	}
+	async deleteListeningProfile(id: number): Promise<void> { await this.del(`/api/v1/formats/profiles/${id}`); }
+	/** Null switches the current one off. */
+	async switchListeningProfile(profile_id: number | null): Promise<void> {
+		await this.post('/api/v1/now-playing/profile', { profile_id });
+	}
 	/** The services, players and clients your listens came through (#155). */
 	async historyFacets(): Promise<HistoryFacets> {
 		return this.get('/api/v1/scrobbles/facets');

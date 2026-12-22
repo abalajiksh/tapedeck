@@ -289,6 +289,16 @@ impl Database {
         // in the first place.
         self.link_scrobble_artists(user_id, &play.source_id, &play.source_name, play).await?;
 
+        // The listening profile that was on, for a listen nothing reported a
+        // format for (#155). Here so a polled source without one (Roon) gets
+        // it too; ingest adds the rules, which need what the client named.
+        if quality.is_none_or(|q| q.is_blank()) && !disposition.imported && !disposition.skipped {
+            let at = play.timestamp as i64;
+            if let Some(d) = self.format_to_declare(user_id, at, None).await? {
+                self.declare_format(user_id, &play.source_id, &play.source_name, &d).await?;
+            }
+        }
+
         // Offer it to anyone else in the sitting, if there is one.
         //
         // **Live and unskipped only**, and the guard is here rather than inside
@@ -792,7 +802,7 @@ impl Database {
                 dsd_rate = ?, dsd_multiplier = ?, dsd_to_pcm_converted = ?,
                 delivery_codec = ?, delivery_bitrate = ?, delivery_sample_rate = ?,
                 delivery_bit_depth = ?, is_transcoded = ?, transcode_reason = ?,
-                quality_score = ?
+                quality_score = ?, declared_format = NULL, declared_by = NULL
              WHERE id = ? AND user_id = ?
                AND format_type IS NULL AND codec IS NULL AND bitrate IS NULL
                AND sample_rate IS NULL AND bit_depth IS NULL AND channels IS NULL

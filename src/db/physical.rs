@@ -1323,16 +1323,23 @@ impl Database {
         user_id: i64,
         after: Option<i64>,
         limit: i64,
+        src: &ChartSource,
     ) -> Result<Vec<(i64, String, String, Option<String>, Option<i32>)>, sqlx::Error> {
         let rows: Vec<(i64, String, String, Option<String>, super::dialect::Int32)> =
             sqlx::query_as(&crate::sql!(
                 "SELECT timestamp, artist, title, album, track_number FROM scrobbles
                  WHERE user_id = ? AND skipped = FALSE AND (? IS NULL OR timestamp >= ?)
+                AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
+                AND (? IS NULL OR media_player = ?)
                  ORDER BY timestamp DESC LIMIT ?"
             ))
             .bind(user_id)
             .bind(after)
             .bind(after)
+            .bind(&src.music_service)
+            .bind(&src.music_service)
+            .bind(&src.media_player)
+            .bind(&src.media_player)
             .bind(limit)
             .fetch_all(&self.pool)
             .await?;
@@ -1688,17 +1695,24 @@ impl Database {
         &self,
         user_id: i64,
         after: Option<i64>,
+        src: &ChartSource,
     ) -> Result<Vec<(String, i64)>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
             "SELECT MAX(g.value) AS name, COUNT(*) AS plays
                FROM scrobbles s, json_each(s.genres) g
               WHERE s.user_id = ? AND s.skipped = FALSE AND s.genres IS NOT NULL
                 AND (? IS NULL OR s.timestamp >= ?)
+                AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
+                AND (? IS NULL OR s.media_player = ?)
               GROUP BY LOWER(g.value) ORDER BY plays DESC"
         ))
         .bind(user_id)
         .bind(after)
         .bind(after)
+        .bind(&src.music_service)
+        .bind(&src.music_service)
+        .bind(&src.media_player)
+        .bind(&src.media_player)
         .fetch_all(&self.pool)
         .await
     }

@@ -134,6 +134,18 @@ pub struct ScrobbleRecord {
     /// imported, so an average over it has the same narrow population as the
     /// audio fields.
     pub quality_score: Option<f64>,
+    /// The format you said this was, through a rule or a listening profile:
+    /// only ever for a listen whose client sent none, and never counted as
+    /// measured.
+    // JSON text in the column.
+    #[serde(default, with = "crate::formats::as_json_text")]
+    #[schema(value_type = Option<crate::formats::Format>)]
+    #[sqlx(default)]
+    pub declared_format: Option<String>,
+    /// What said so: `rule:<id>` or `profile:<id>`.
+    #[serde(default)]
+    #[sqlx(default)]
+    pub declared_by: Option<String>,
     pub device_id: Option<i64>,
     /// The resolved signal chain.
     pub chain_id: Option<i64>,
@@ -4003,10 +4015,10 @@ pub use facets::{
     PerformerStatRow, RoleCoverage, TimelineRow,
 };
 pub(crate) mod aliases;
-pub(crate) mod chain_rules;
 pub(crate) mod deck;
 pub mod dialect;
 pub(crate) mod feedback;
+pub(crate) mod listen_rules;
 pub use feedback::NotForMe;
 pub mod gear;
 #[cfg(test)]

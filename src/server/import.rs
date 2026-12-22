@@ -1453,6 +1453,7 @@ fn listen_to_play(l: &serde_json::Value) -> Option<ImportedListen> {
             // read by the same function the live API uses.
             client: crate::models::ClientReport::from_additional_info(info),
             quality: exported_quality(tm),
+            declared: exported_declared(tm),
             ..Default::default()
         },
     };
@@ -1555,6 +1556,16 @@ fn exported_quality(l: &serde_json::Value) -> Option<crate::models::AudioQuality
         || q.is_lossless.is_some()
         || q.quality_score.is_some();
     any.then_some(q)
+}
+
+/// The format a listen in Tapedeck's own export was declared to be (#155). A
+/// malformed one costs the field, never the listen. The rule or profile that
+/// said so belongs to the instance it came from, so only its kind is kept.
+fn exported_declared(l: &serde_json::Value) -> Option<(crate::formats::Format, String)> {
+    let f: crate::formats::Format = serde_json::from_value(l["declared_format"].clone()).ok()?;
+    let by = l["declared_by"].as_str().and_then(|b| b.split(':').next()).unwrap_or("import");
+    let by = if matches!(by, "rule" | "profile") { by } else { "import" };
+    Some((f.check().ok()?, by.to_string()))
 }
 
 /// Is an imported listen a skip?
@@ -2810,5 +2821,21 @@ mod tests {
             got.sort_by_key(|r| r.1);
             assert_eq!(got, vec![(true, Some(212)), (false, Some(191430))], "{who}");
         }
+    }
+
+    /// #155: Tapedeck's own export carries a declared format as declared; a
+    /// malformed one is nothing, and a foreign rule's id is not kept.
+    #[test]
+    fn a_declared_format_comes_back_as_declared() {
+        let of = |l: serde_json::Value| exported_declared(&l).map(|(f, by)| (f.label(), by));
+        assert_eq!(
+            of(serde_json::json!({
+                "declared_format": {"codec": "opus", "bitrate": 128}, "declared_by": "rule:7"
+            })),
+            Some(("Opus 128 kbps".into(), "rule".into()))
+        );
+        assert_eq!(of(serde_json::json!({"declared_format": {"bitrate": 128}})), None);
+        assert_eq!(of(serde_json::json!({"declared_format": null})), None);
+        assert_eq!(of(serde_json::json!({"codec": "flac"})), None);
     }
 }

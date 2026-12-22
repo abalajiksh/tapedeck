@@ -247,6 +247,17 @@ impl Database {
             self.backfill_listen_mediums().await?;
         }
 
+        // v0.141.0 (#155): a format said rather than measured.
+        for column in ["declared_format", "declared_by"] {
+            if !has_column(&self.pool, "scrobbles", column).await? {
+                info!("⚙️ Migrating: scrobbles.{column}...");
+                sqlx::query(&format!("ALTER TABLE scrobbles ADD COLUMN {column} TEXT"))
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+        self.carry_chain_rules_once().await?;
+
         Ok(())
     }
 
@@ -1993,6 +2004,18 @@ impl Database {
                 .await?;
             self.backfill_listen_mediums().await?;
         }
+
+        // ── A format said rather than measured, and rules that name both a
+        // player and a service (#155) ──
+        for column in ["declared_format", "declared_by"] {
+            if !has_column(&self.pool, "scrobbles", column).await {
+                info!("⚙️ Migrating: scrobbles.{column}...");
+                sqlx::query(&format!("ALTER TABLE scrobbles ADD COLUMN {column} TEXT"))
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+        self.carry_chain_rules_once().await?;
 
         // ── A corrected capture remembers the play it came from (#130) ──
         //

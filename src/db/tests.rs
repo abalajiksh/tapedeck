@@ -160,9 +160,10 @@ async fn an_existing_production_database_opens_and_keeps_its_listens() {
     println!("  dashboard        {:>7.0?}  total={}", t.elapsed(), dash["total"]);
 
     let t = std::time::Instant::now();
-    let ranged =
-        serde_json::to_value(db2.get_ranged_stats(uid, None, false).await.expect("ranged stats"))
-            .unwrap();
+    let ranged = serde_json::to_value(
+        db2.get_ranged_stats(uid, None, false, &Default::default()).await.expect("ranged stats"),
+    )
+    .unwrap();
     let totals = &ranged["totals"];
     println!(
         "  stats?range=all  {:>7.0?}  plays={} hours={}",
@@ -1690,8 +1691,10 @@ async fn the_placeholder_reaches_no_artist_shaped_readout() {
     assert!(chart.iter().any(|n| n == "Burial"), "a real artist still charts");
 
     // ── Statistics ──
-    let ranged =
-        serde_json::to_value(db.get_ranged_stats(uid, None, false).await.unwrap()).unwrap();
+    let ranged = serde_json::to_value(
+        db.get_ranged_stats(uid, None, false, &Default::default()).await.unwrap(),
+    )
+    .unwrap();
     let top: Vec<String> = ranged["top_artists"]
         .as_array()
         .unwrap()
@@ -1870,7 +1873,10 @@ async fn the_shape_figures_count_the_right_populations() {
         .unwrap();
     }
 
-    let all = serde_json::to_value(db.get_ranged_stats(uid, None, false).await.unwrap()).unwrap();
+    let all = serde_json::to_value(
+        db.get_ranged_stats(uid, None, false, &Default::default()).await.unwrap(),
+    )
+    .unwrap();
     let t = &all["totals"];
 
     assert_eq!(t["plays"].as_i64(), Some(10), "plays still exclude skips");
@@ -1888,7 +1894,7 @@ async fn the_shape_figures_count_the_right_populations() {
     // a one-week view answers with the start of that week.
     let first = t["first_listen"].as_i64().expect("first_listen");
     let week = serde_json::to_value(
-        db.get_ranged_stats(uid, Some(now - 7 * 86_400), false).await.unwrap(),
+        db.get_ranged_stats(uid, Some(now - 7 * 86_400), false, &Default::default()).await.unwrap(),
     )
     .unwrap();
     assert_eq!(week["totals"]["first_listen"].as_i64(), Some(first), "first_listen is not ranged");
@@ -1903,7 +1909,10 @@ async fn the_shape_figures_count_the_right_populations() {
     assert_eq!(t["loves"].as_i64(), Some(0));
     let e = db.upsert_entity("recording", "Track 1", "Real Artist", None).await.unwrap();
     db.set_love(uid, e, true).await.unwrap();
-    let after = serde_json::to_value(db.get_ranged_stats(uid, None, false).await.unwrap()).unwrap();
+    let after = serde_json::to_value(
+        db.get_ranged_stats(uid, None, false, &Default::default()).await.unwrap(),
+    )
+    .unwrap();
     assert_eq!(after["totals"]["loves"].as_i64(), Some(1));
 }
 
@@ -8997,8 +9006,10 @@ async fn a_fidelity_share_ignores_listens_of_unknown_format() {
     // Two of the three known, not two of a hundred.
     assert_eq!(dash["lossless_pct"], 67);
 
-    let ranged =
-        serde_json::to_value(db.get_ranged_stats(uid, None, false).await.unwrap()).unwrap();
+    let ranged = serde_json::to_value(
+        db.get_ranged_stats(uid, None, false, &Default::default()).await.unwrap(),
+    )
+    .unwrap();
     assert_eq!(ranged["totals"]["fidelity_known"], 3);
     assert_eq!(ranged["totals"]["lossless_pct"], 67);
 
@@ -15324,7 +15335,7 @@ async fn where_listened_shares_are_of_the_listens_that_said() {
         .await
         .unwrap();
 
-    let w = db.where_listened(uid, None).await.unwrap();
+    let w = db.where_listened(uid, None, &Default::default()).await.unwrap();
     assert_eq!(w.service_known, 3);
     let names: Vec<(&str, i64, i64)> =
         w.services.iter().map(|s| (s.name.as_str(), s.plays, s.pct)).collect();
@@ -15335,7 +15346,7 @@ async fn where_listened_shares_are_of_the_listens_that_said() {
     assert_eq!((w.players[0].name.as_str(), w.players[0].pct), ("Pano", 100));
 
     // A range that starts after them all has nothing to say.
-    let later = db.where_listened(uid, Some(1_800_000_000)).await.unwrap();
+    let later = db.where_listened(uid, Some(1_800_000_000), &Default::default()).await.unwrap();
     assert_eq!((later.service_known, later.services.len()), (0, 0));
 }
 
@@ -16213,11 +16224,10 @@ async fn history_filters_facets_and_assign_all_matching() {
     );
 }
 
-/// #155 (c): a player's rule beats a service's; a service rule matches the
-/// name sent or the domain, case-insensitively; a rule moves when set again
-/// and goes with its chain.
+/// #155: a rule for both beats the player's, which beats the service's; the
+/// chain and the format are chosen apart; and v0.139.0's rules are carried once.
 #[tokio::test]
-async fn chain_rules_pick_the_player_first_then_the_service() {
+async fn listen_rules_pick_the_closest_for_the_chain_and_the_format() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
     let mk = |name: &str| SignalChain {
@@ -16235,32 +16245,239 @@ async fn chain_rules_pick_the_player_first_then_the_service() {
     };
     let phone = db.create_chain(&mk("Phone")).await.unwrap();
     let desk = db.create_chain(&mk("Desk")).await.unwrap();
-    db.put_chain_rule(uid, "music_service", "YouTube Music", phone).await.unwrap();
-    db.put_chain_rule(uid, "media_player", "Poweramp", desk).await.unwrap();
+    db.put_listen_rule(uid, "", "YouTube Music", Some(phone), Some("opus-128")).await.unwrap();
+    db.put_listen_rule(uid, "Sonora", "", Some(desk), None).await.unwrap();
+    let both =
+        db.put_listen_rule(uid, "Sonora", "Tidal", None, Some("flac-16-44100")).await.unwrap();
 
     let by = |p: Option<&'static str>, n: Option<&'static str>, d: Option<&'static str>| {
         let db = &db;
-        async move { db.chain_by_rule(uid, p, n, d).await.unwrap() }
+        async move {
+            let r = db.rules_for(uid, p, n, d).await.unwrap();
+            (r.chain, r.preset.map(|(p, _)| p))
+        }
     };
+    let some = |s: &str| Some(s.to_string());
+    assert_eq!(by(Some("sonora"), Some("Tidal"), None).await, (Some(desk), some("flac-16-44100")));
+    assert_eq!(by(Some("Other"), Some("Tidal"), None).await, (None, None), "both must match");
     assert_eq!(
-        by(Some("poweramp"), Some("YouTube Music"), None).await,
-        Some((desk, "media_player"))
+        by(Some("Sonora"), Some("youtube music"), None).await,
+        (Some(desk), some("opus-128")),
+        "the player's chain, the service's format"
     );
-    assert_eq!(by(Some("Pano"), Some("youtube music"), None).await, Some((phone, "music_service")));
-    assert_eq!(
-        by(None, None, Some("YouTube Music")).await,
-        Some((phone, "music_service")),
-        "domain tried too"
-    );
-    assert_eq!(by(Some(" "), None, None).await, None);
+    assert_eq!(by(None, None, Some("YouTube Music")).await, (Some(phone), some("opus-128")));
+    assert_eq!(by(Some(" "), None, None).await, (None, None));
 
-    // Set again: one rule, moved.
-    db.put_chain_rule(uid, "music_service", "YouTube Music", desk).await.unwrap();
-    assert_eq!(db.chain_rules(uid).await.unwrap().len(), 2);
-    assert_eq!(by(None, Some("YouTube Music"), None).await, Some((desk, "music_service")));
-    // The chain goes, its rules go.
+    // Set again: one rule, changed.
+    let again = db.put_listen_rule(uid, "Sonora", "Tidal", Some(phone), None).await.unwrap();
+    assert_eq!(again, both);
+    assert_eq!(db.listen_rules(uid).await.unwrap().len(), 3);
+    // A chain goes: a rule that only named it is no rule any more.
     db.delete_chain(uid, desk).await.unwrap();
-    assert!(db.chain_rules(uid).await.unwrap().is_empty());
+    assert_eq!(db.listen_rules(uid).await.unwrap().len(), 2);
+
+    // The old table's rules, once.
+    sqlx::query("DELETE FROM app_settings WHERE key = 'chain_rules_carried'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO chain_rules (user_id, field, value, chain_id, created_at)
+         VALUES (?, 'media_player', 'Poweramp', ?, 1), (?, 'music_service', 'YouTube Music', ?, 1)",
+    )
+    .bind(uid)
+    .bind(phone)
+    .bind(uid)
+    .bind(phone)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    db.carry_chain_rules_once().await.unwrap();
+    assert_eq!(by(Some("Poweramp"), None, None).await.0, Some(phone));
+    let rules = db.listen_rules(uid).await.unwrap();
+    let old = rules.iter().find(|r| r.media_player == "Poweramp").unwrap();
+    db.delete_listen_rule(uid, old.id).await.unwrap();
+    db.carry_chain_rules_once().await.unwrap();
+    assert_eq!(by(Some("Poweramp"), None, None).await.0, None, "a removed rule stays removed");
+}
+
+/// #155: a declared format only fills a listen nothing reported one for, is
+/// outside every fidelity share, follows the profile of the time it was
+/// played, gives way to a reported one, and can be taken back.
+#[tokio::test]
+async fn a_declared_format_is_never_counted_as_a_reported_one() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let now = Database::now_secs();
+    let play = |n: u64, at: i64| {
+        let title = format!("Track {n}");
+        Play::new(title, "Ilse Varga".into(), at as u64, format!("d-{n}"), "ingest".into())
+    };
+    let save = |p: Play, q: Option<AudioQuality>| {
+        let db = &db;
+        async move {
+            db.save_scrobble(
+                uid,
+                &p,
+                q.as_ref(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                ListenDisposition::LIVE,
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let said = |n: u64| {
+        let db = &db;
+        async move {
+            let r: (Option<String>, Option<String>) = sqlx::query_as(
+                "SELECT declared_format, declared_by FROM scrobbles WHERE source_id = ?",
+            )
+            .bind(format!("d-{n}"))
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+            r
+        }
+    };
+    let flac = AudioQuality {
+        codec: Some("flac".into()),
+        format_type: Some("pcm".into()),
+        is_lossless: Some(true),
+        ..Default::default()
+    };
+
+    let profile = db.add_listening_profile(uid, "Tidal", "flac-24-96000").await.unwrap();
+    assert!(!db.switch_listening_profile(uid, Some(profile + 9), now).await.unwrap());
+    assert!(db.switch_listening_profile(uid, Some(profile), now - 5000).await.unwrap());
+    assert!(db.switch_listening_profile(uid, None, now - 3000).await.unwrap());
+
+    save(play(1, now - 4000), None).await;
+    save(play(2, now - 2000), None).await;
+    save(play(3, now - 4500), Some(flac.clone())).await;
+    let (format, by) = said(1).await;
+    assert!(format.unwrap().contains("96000"), "sent late, the profile of when it was played");
+    assert_eq!(by, Some(format!("profile:{profile}")));
+    assert_eq!(said(2).await, (None, None), "the profile was off by then");
+    assert_eq!(said(3).await, (None, None), "the player said");
+
+    // A rule over what is already here.
+    sqlx::query("UPDATE scrobbles SET media_player = 'Pano'").execute(&db.pool).await.unwrap();
+    let id = db.put_listen_rule(uid, "pano", "", None, Some("opus-128")).await.unwrap();
+    let rule = db.listen_rules(uid).await.unwrap().remove(0);
+    let opus = db.format_preset(uid, "opus-128").await.unwrap().unwrap().format;
+    assert_eq!(db.apply_rule_format(uid, &rule, &opus, true).await.unwrap(), 1);
+    assert_eq!(db.apply_rule_format(uid, &rule, &opus, false).await.unwrap(), 1);
+    assert_eq!(said(2).await.1, Some(format!("rule:{id}")));
+
+    let stats = db.get_ranged_stats(uid, None, false, &Default::default()).await.unwrap();
+    let mix = serde_json::to_value(&stats).unwrap();
+    assert_eq!(mix["totals"]["fidelity_known"], 1, "{mix}");
+    assert_eq!(mix["totals"]["lossless_pct"], 100);
+    let declared = mix["fidelity"].as_array().unwrap().iter().find(|f| f["name"] == "Declared");
+    assert_eq!(declared.unwrap()["plays"], 2);
+
+    // The player's own report arrives after all.
+    let two = sqlx::query_scalar("SELECT id FROM scrobbles WHERE source_id = 'd-2'")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert!(db.fill_quality_blanks(uid, two, &flac).await.unwrap());
+    assert_eq!(said(2).await, (None, None), "a reported format replaces a declared one");
+
+    assert_eq!(db.clear_rule_formats(uid, id).await.unwrap(), 0);
+    // A preset in use stays; an unused one goes.
+    let f = crate::formats::Format {
+        codec: "opus".into(),
+        bitrate: Some(510),
+        sample_rate: None,
+        bit_depth: None,
+    };
+    let own = db.add_format_preset(uid, "Mine", &f).await.unwrap();
+    db.put_listen_rule(uid, "pano", "", None, Some(&own)).await.unwrap();
+    assert_eq!(db.delete_format_preset(uid, &own).await.unwrap(), Some(1));
+    db.delete_listen_rule(uid, id).await.unwrap();
+    assert_eq!(db.delete_format_preset(uid, &own).await.unwrap(), Some(0));
+    assert_eq!(db.delete_format_preset(uid, "opus-128").await.unwrap(), None);
+}
+
+/// #155: Statistics for one service or player. Every figure on the screen is
+/// over the same listens, and a scope nothing matches is zeroes, not all.
+#[tokio::test]
+async fn statistics_narrow_to_a_service_and_a_player() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let now = Database::now_secs();
+    for (n, artist, service, domain, player) in [
+        (1, "Ilse Varga", Some("Tidal"), Some("tidal.com"), Some("Sonora")),
+        (2, "Ilse Varga", None, Some("tidal.com"), Some("Sonora")),
+        (3, "Joren Bly", Some("Tidal"), Some("tidal.com"), Some("Pano")),
+        (4, "Mette Aas", None, None, None),
+    ] {
+        let p = play(&format!("Track {n}"), artist, (now - 1000 * n) as u64);
+        db.save_scrobble(
+            uid,
+            &p,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            ListenDisposition::LIVE,
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE scrobbles SET music_service_name = ?, music_service = ?, media_player = ?,
+                    duration = 200, genres = '[\"folk\"]' WHERE source_id = ?",
+        )
+        .bind(service)
+        .bind(domain)
+        .bind(player)
+        .bind(&p.source_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    let src = |s: Option<&str>, p: Option<&str>| ChartSource {
+        music_service: s.map(Into::into),
+        media_player: p.map(Into::into),
+    };
+    let cases = [
+        (src(None, None), 4),
+        (src(Some("Tidal"), None), 2),
+        (src(Some("tidal.com"), None), 1),
+        (src(None, Some("Sonora")), 2),
+        (src(Some("Tidal"), Some("Sonora")), 1),
+        (src(Some("Deezer"), None), 0),
+    ];
+    for (s, want) in cases {
+        let r = db.get_ranged_stats(uid, None, false, &s).await.unwrap();
+        assert_eq!(r.totals.plays, want, "{s:?}");
+        assert_eq!(r.totals.duration_known, want, "{s:?}");
+        assert_eq!(r.top_artists.iter().map(|a| a.plays).sum::<i64>(), want, "{s:?}");
+        assert_eq!(r.fidelity.iter().map(|f| f.plays).sum::<i64>(), want, "{s:?}");
+        assert_eq!(r.genres.iter().map(|g| g.plays).sum::<i64>(), want, "{s:?}");
+        assert_eq!(r.totals.first_listen.is_some(), want > 0, "{s:?}");
+        let w = db.window_totals(uid, None, None, &s).await.unwrap();
+        assert_eq!((w.plays, w.artists), (want, r.totals.artists), "{s:?}");
+        assert_eq!(db.graph_rows(uid, 100, &s).await.unwrap().len() as i64, want);
+        assert_eq!(db.get_listen_rows(uid, None, 100, &s).await.unwrap().len() as i64, want);
+        assert_eq!(db.facet_timeline(uid, None, None, 100, &s).await.unwrap().len() as i64, want);
+        let folk = db.genre_details(uid, None, 30, &s).await.unwrap();
+        assert_eq!(folk.iter().map(|g| g.mentions).sum::<i64>(), want, "{s:?}");
+        let by = db.genre_artists(uid, "folk", None, &s).await.unwrap();
+        assert_eq!(by.iter().map(|a| a.plays).sum::<i64>(), want, "{s:?}");
+        let (long, _) = db.track_lengths(uid, None, &s).await.unwrap();
+        assert_eq!(long.is_some(), want > 0);
+    }
 }
 
 /// v0.139.0's one-time requeue: MusicBrainz and LRCLIB misses are cleared and
@@ -16764,18 +16981,20 @@ async fn statistics_compare_trends_genres_and_drill_downs() {
 
     let since = now - 7 * day;
     let before = since - 7 * day;
-    let current = db.window_totals(uid, Some(since), None).await.unwrap();
-    let ranged = db.get_ranged_stats(uid, Some(since), false).await.unwrap();
+    let current = db.window_totals(uid, Some(since), None, &Default::default()).await.unwrap();
+    let ranged = db.get_ranged_stats(uid, Some(since), false, &Default::default()).await.unwrap();
     assert_eq!(
         (current.plays, current.artists, current.albums, current.tracks),
         (ranged.totals.plays, ranged.totals.artists, ranged.totals.albums, ranged.totals.tracks),
         "the same population as the page's cards"
     );
     assert_eq!(current.plays, 6 + 1 + 2 + 5);
-    let previous = db.window_totals(uid, Some(before), Some(since)).await.unwrap();
+    let previous =
+        db.window_totals(uid, Some(before), Some(since), &Default::default()).await.unwrap();
     assert_eq!((previous.plays, previous.artists), (1 + 6 + 1, 3));
 
-    let (rising, falling) = db.artist_trends(uid, before, since).await.unwrap();
+    let (rising, falling) =
+        db.artist_trends(uid, before, since, &Default::default()).await.unwrap();
     let t = |name: &str, current, previous, change_pct| ArtistTrend {
         name: name.into(),
         current,
@@ -16785,27 +17004,31 @@ async fn statistics_compare_trends_genres_and_drill_downs() {
     assert_eq!(rising, [t("Alpha", 6, 1, Some(500)), t("Delta", 5, 0, None)]);
     assert_eq!(falling, [t("Bravo", 1, 6, Some(-83))], "Charlie is under the floor");
 
-    let (longest, shortest) = db.track_lengths(uid, Some(since)).await.unwrap();
+    let (longest, shortest) =
+        db.track_lengths(uid, Some(since), &Default::default()).await.unwrap();
     assert_eq!(longest.map(|l| (l.title, l.seconds)), Some(("A1".into(), 600)));
     assert_eq!(shortest.map(|l| (l.title, l.seconds)), Some(("A2".into(), 45)), "20 s is left out");
 
-    let genres = db.genre_details(uid, Some(since), 30).await.unwrap();
+    let genres = db.genre_details(uid, Some(since), 30, &Default::default()).await.unwrap();
     let g: Vec<_> = genres.iter().map(|g| (g.name.as_str(), g.mentions, g.artists)).collect();
     assert_eq!(g, [("rock", 11, 2), ("pop", 5, 1)], "skipped listens carry no mentions");
-    let artists = db.genre_artists(uid, "ROCK", Some(since)).await.unwrap();
+    let artists = db.genre_artists(uid, "ROCK", Some(since), &Default::default()).await.unwrap();
     let a: Vec<_> = artists.iter().map(|a| (a.name.as_str(), a.plays)).collect();
     assert_eq!(a, [("Alpha", 6), ("Delta", 5)]);
 
     let top = ranged.top_artists.iter().find(|a| a.name == "Alpha").unwrap().plays;
-    let tracks = db.artist_period_tracks(uid, "alpha", Some(since)).await.unwrap();
+    let tracks =
+        db.artist_period_tracks(uid, "alpha", Some(since), &Default::default()).await.unwrap();
     assert_eq!(tracks.iter().map(|t| t.plays).sum::<i64>(), top);
     assert_eq!(tracks.len(), 3);
     let album = ranged.top_albums.iter().find(|a| a.name == "Bravo Album").unwrap();
-    let tracks =
-        db.album_period_tracks(uid, &album.name, &album.artist, Some(since)).await.unwrap();
+    let tracks = db
+        .album_period_tracks(uid, &album.name, &album.artist, Some(since), &Default::default())
+        .await
+        .unwrap();
     assert_eq!(tracks.iter().map(|t| t.plays).sum::<i64>(), album.plays);
     assert_eq!(album.plays, 1, "the skips are not tracks of it");
-    let all = db.artist_period_tracks(uid, "Bravo", None).await.unwrap();
+    let all = db.artist_period_tracks(uid, "Bravo", None, &Default::default()).await.unwrap();
     assert_eq!(all.iter().map(|t| t.plays).sum::<i64>(), 7, "all time: 1 + 6, no skips");
 }
 

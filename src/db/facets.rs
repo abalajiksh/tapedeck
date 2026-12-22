@@ -771,11 +771,14 @@ impl Database {
         after: Option<i64>,
         before: Option<i64>,
         cap: i64,
+        src: &crate::db::ChartSource,
     ) -> Result<Vec<(i64, i64, i64)>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
             "SELECT timestamp, COALESCE(duration, 0), facets FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE
                 AND (? IS NULL OR timestamp >= ?) AND (? IS NULL OR timestamp < ?)
+                AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
+                AND (? IS NULL OR media_player = ?)
               ORDER BY timestamp DESC LIMIT ?"
         ))
         .bind(user_id)
@@ -783,6 +786,10 @@ impl Database {
         .bind(after)
         .bind(before)
         .bind(before)
+        .bind(&src.music_service)
+        .bind(&src.music_service)
+        .bind(&src.media_player)
+        .bind(&src.media_player)
         .bind(cap)
         .fetch_all(&self.pool)
         .await

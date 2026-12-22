@@ -13,7 +13,7 @@ use std::sync::Arc;
 use utoipa::{IntoParams, ToSchema};
 
 use super::auth::ReadAuth;
-use super::scrobbles::range_after;
+use super::scrobbles::{range_after, SourceScope};
 use super::AppState;
 use crate::db::stats_detail::{
     ArtistTrend, GenreDetail, NamedPlays, PeriodTrack, TrackLength, WindowTotals,
@@ -77,7 +77,7 @@ pub struct StatsCompare {
     path = "/api/v1/stats/compare",
     tag = "Statistics",
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
-    params(DetailRange),
+    params(DetailRange, SourceScope),
     responses(
         (status = 200, description = "OK.", body = StatsCompare),
         (status = 400, response = BadRequest),
@@ -89,29 +89,31 @@ pub async fn stats_compare(
     State(state): State<Arc<AppState>>,
     ReadAuth { user }: ReadAuth,
     Query(q): Query<DetailRange>,
+    Query(scope): Query<SourceScope>,
 ) -> Response {
+    let src = scope.source();
     let after = match checked(q.range.as_deref()) {
         Ok(a) => a,
         Err(e) => return super::bad_input(e),
     };
     let db = &state.db;
     let uid = user.user_id;
-    let current = match db.window_totals(uid, after, None).await {
+    let current = match db.window_totals(uid, after, None, &src).await {
         Ok(t) => t,
         Err(e) => return super::read_failed("your statistics", &e).into_response(),
     };
-    let (longest, shortest) = match db.track_lengths(uid, after).await {
+    let (longest, shortest) = match db.track_lengths(uid, after, &src).await {
         Ok(l) => l,
         Err(e) => return super::read_failed("your statistics", &e).into_response(),
     };
     let (mut previous, mut rising, mut falling) = (None, Vec::new(), Vec::new());
     if let Some(since) = after {
         let before = since - (now() - since);
-        previous = match db.window_totals(uid, Some(before), Some(since)).await {
+        previous = match db.window_totals(uid, Some(before), Some(since), &src).await {
             Ok(t) => Some(t),
             Err(e) => return super::read_failed("your statistics", &e).into_response(),
         };
-        (rising, falling) = match db.artist_trends(uid, before, since).await {
+        (rising, falling) = match db.artist_trends(uid, before, since, &src).await {
             Ok(t) => t,
             Err(e) => return super::read_failed("your statistics", &e).into_response(),
         };
@@ -136,7 +138,7 @@ pub struct GenreDetails {
     path = "/api/v1/stats/genres",
     tag = "Statistics",
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
-    params(DetailRange),
+    params(DetailRange, SourceScope),
     responses(
         (status = 200, description = "OK.", body = GenreDetails),
         (status = 400, response = BadRequest),
@@ -148,12 +150,14 @@ pub async fn stats_genres(
     State(state): State<Arc<AppState>>,
     ReadAuth { user }: ReadAuth,
     Query(q): Query<DetailRange>,
+    Query(scope): Query<SourceScope>,
 ) -> Response {
+    let src = scope.source();
     let after = match checked(q.range.as_deref()) {
         Ok(a) => a,
         Err(e) => return super::bad_input(e),
     };
-    match state.db.genre_details(user.user_id, after, 30).await {
+    match state.db.genre_details(user.user_id, after, 30, &src).await {
         Ok(genres) => Json(GenreDetails { genres }).into_response(),
         Err(e) => super::read_failed("your genres", &e).into_response(),
     }
@@ -184,7 +188,7 @@ pub struct GenreArtists {
     path = "/api/v1/stats/genre-artists",
     tag = "Statistics",
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
-    params(GenreQuery),
+    params(GenreQuery, SourceScope),
     responses(
         (status = 200, description = "OK.", body = GenreArtists),
         (status = 400, response = BadRequest),
@@ -196,7 +200,9 @@ pub async fn stats_genre_artists(
     State(state): State<Arc<AppState>>,
     ReadAuth { user }: ReadAuth,
     Query(q): Query<GenreQuery>,
+    Query(scope): Query<SourceScope>,
 ) -> Response {
+    let src = scope.source();
     let after = match checked(q.range.as_deref()) {
         Ok(a) => a,
         Err(e) => return super::bad_input(e),
@@ -204,7 +210,7 @@ pub async fn stats_genre_artists(
     if q.genre.trim().is_empty() {
         return super::bad_input("genre is required");
     }
-    match state.db.genre_artists(user.user_id, &q.genre, after).await {
+    match state.db.genre_artists(user.user_id, &q.genre, after, &src).await {
         Ok(artists) => Json(GenreArtists { artists }).into_response(),
         Err(e) => super::read_failed("that genre's artists", &e).into_response(),
     }
@@ -244,7 +250,7 @@ pub struct PeriodTracks {
     path = "/api/v1/stats/songs",
     tag = "Statistics",
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
-    params(TracksQuery),
+    params(TracksQuery, SourceScope),
     responses(
         (status = 200, description = "OK.", body = PeriodTracks),
         (status = 400, response = BadRequest),
@@ -256,7 +262,9 @@ pub async fn stats_songs(
     State(state): State<Arc<AppState>>,
     ReadAuth { user }: ReadAuth,
     Query(q): Query<TracksQuery>,
+    Query(scope): Query<SourceScope>,
 ) -> Response {
+    let src = scope.source();
     let after = match checked(q.range.as_deref()) {
         Ok(a) => a,
         Err(e) => return super::bad_input(e),
@@ -266,10 +274,10 @@ pub async fn stats_songs(
     }
     let found = match (given(&q.artist), given(&q.album), given(&q.album_artist)) {
         (Some(artist), None, None) => {
-            state.db.artist_period_tracks(user.user_id, artist, after).await
+            state.db.artist_period_tracks(user.user_id, artist, after, &src).await
         }
         (None, Some(album), Some(by)) => {
-            state.db.album_period_tracks(user.user_id, album, by, after).await
+            state.db.album_period_tracks(user.user_id, album, by, after, &src).await
         }
         _ => {
             return (
@@ -297,7 +305,7 @@ pub async fn stats_songs(
     path = "/api/v1/stats/tracks",
     tag = "Statistics",
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
-    params(TracksQuery),
+    params(TracksQuery, SourceScope),
     responses(
         (status = 200, description = "OK.", body = PeriodTracks),
         (status = 400, response = BadRequest),
@@ -310,8 +318,9 @@ pub async fn stats_tracks_v0_140_0(
     state: State<Arc<AppState>>,
     auth: ReadAuth,
     q: Query<TracksQuery>,
+    scope: Query<SourceScope>,
 ) -> Response {
-    stats_songs(state, auth, q).await
+    stats_songs(state, auth, q, scope).await
 }
 
 #[derive(utoipa::OpenApi)]

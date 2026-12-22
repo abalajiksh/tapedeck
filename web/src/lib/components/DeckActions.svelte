@@ -3,7 +3,8 @@
 	// chain, and jot a line about it. The note is an ordinary liner note on
 	// the track, by name; the chain follows the listen when it lands.
 	import { api } from '#lib/api.js';
-	import type { SignalChain } from '#lib/api.js';
+	import { onMount } from 'svelte';
+	import type { ListeningProfile, SignalChain } from '#lib/api.js';
 	import { ApiError } from '#lib/errors.js';
 
 	export let artist: string;
@@ -17,6 +18,24 @@
 	let busy = false;
 	let msg = '';
 	let err = '';
+
+	// The listening profile (#155): what the player is sending, when it never
+	// says. Shown once there is one to switch to.
+	let profiles: ListeningProfile[] = [];
+	$: on = profiles.find((p) => p.active_since !== null) ?? null;
+	onMount(() => { api.listeningProfiles().then((r) => (profiles = r.profiles)).catch(() => {}); });
+	async function switchTo(e: Event) {
+		const el = e.currentTarget as HTMLSelectElement;
+		err = ''; msg = '';
+		try {
+			await api.switchListeningProfile(el.value ? Number(el.value) : null);
+			profiles = (await api.listeningProfiles()).profiles;
+			msg = on ? `${on.name} is on` : 'Listening profile off';
+		} catch (x) {
+			err = why(x, 'Could not switch the profile');
+			el.value = on ? String(on.id) : '';
+		}
+	}
 
 	// A new track starts with nothing open and nothing said.
 	let forKey = '';
@@ -75,6 +94,13 @@
 		<svg viewBox="0 0 24 24" width="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
 		Note
 	</button>
+	{#if profiles.length}
+		<select class="chip" class:on={!!on} value={on ? String(on.id) : ''} on:change={switchTo}
+			aria-label="Listening profile" title="The format to declare while your player sends none">
+			<option value="">No profile</option>
+			{#each profiles as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
+		</select>
+	{/if}
 	{#if msg}<span class="said">✓ {msg}</span>{/if}
 </div>
 

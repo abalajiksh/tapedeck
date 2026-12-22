@@ -541,6 +541,10 @@ impl Database {
                 self.fill_quality_blanks(user_id, id, q).await?;
             }
         }
+        // Then what was declared, which only fills a listen with no format.
+        if let Some(d) = &provenance.declared {
+            self.declare_format(user_id, &play.source_id, &play.source_name, d).await?;
+        }
 
         Ok(ImportOutcome::Inserted)
     }

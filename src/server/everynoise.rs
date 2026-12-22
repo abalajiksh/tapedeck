@@ -537,7 +537,7 @@ pub async fn genre_map(
     }
 
     // Your genres are the map's point: unread, it would plot nobody.
-    let counts = match state.db.genre_play_counts(user.user_id, None).await {
+    let counts = match state.db.genre_play_counts(user.user_id, None, &Default::default()).await {
         Ok(v) => v,
         Err(e) => return super::read_failed("your genres", &e).into_response(),
     };
@@ -962,7 +962,7 @@ pub async fn genre_neighbours(
     ReadAuth { user }: ReadAuth,
 ) -> impl IntoResponse {
     // Unread, this would be the empty answer below: "no genres yet".
-    let counts = match state.db.genre_play_counts(user.user_id, None).await {
+    let counts = match state.db.genre_play_counts(user.user_id, None, &Default::default()).await {
         Ok(v) => v,
         Err(e) => return super::read_failed("your genres", &e).into_response(),
     };

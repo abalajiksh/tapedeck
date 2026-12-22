@@ -168,6 +168,20 @@ export function qualityLabel(scrobble: {
 	return { text: '', tier: 'lossy' };
 }
 
+/** The badge for a format somebody declared (#155), never mistaken for one a
+ *  player reported: it says so, and has no tier colour. */
+export function declaredLabel(f: {
+	codec: string;
+	bitrate?: number;
+	sample_rate?: number;
+	bit_depth?: number;
+}): string {
+	const shape = f.bit_depth && f.sample_rate
+		? ` ${f.bit_depth}/${Math.round(f.sample_rate / 100) / 10}`
+		: f.bitrate ? ` ${f.bitrate}` : '';
+	return `${f.codec.toUpperCase()}${shape} declared`;
+}
+
 /** Map a quality tier to the DS tag class used for badges. */
 export function tierTagClass(tier: 'dsd' | 'lossless' | 'lossy' | 'bt'): string {
 	return 'tag ' + ({ lossless: 'tag-accent-2', dsd: 'tag-accent', lossy: 'tag-neutral', bt: 'tag-outline' }[tier] ?? 'tag-neutral');

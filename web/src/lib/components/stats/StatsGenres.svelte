@@ -2,13 +2,15 @@
 	// Genres with how many artists each covers, and the artists behind one
 	// (#173). Shares are of tag mentions, not listens: a track carries several
 	// tags. A genre's artists are read when it is opened, for the same range.
-	import { api, type GenreDetail, type StatsRange } from '#lib/api.js';
+	import { api, type GenreDetail, type SourceScope, type StatsRange } from '#lib/api.js';
 	import { openArtist } from '#lib/entities.js';
 
 	export let range: StatsRange;
+	export let src: SourceScope = {};
 
 	let genres: GenreDetail[] = [];
-	let loadedFor: StatsRange | null = null;
+	let loadedFor = '';
+	$: want = JSON.stringify([range, src]);
 	let failed = false;
 	let open: string | null = null;
 	let artists: { name: string; plays: number }[] = [];
@@ -16,14 +18,14 @@
 	let showAll = false;
 	const COLLAPSED = 12;
 
-	$: if (range !== loadedFor) load(range);
+	$: if (want !== loadedFor) load(want);
 
-	async function load(r: StatsRange) {
+	async function load(r: string) {
 		loadedFor = r;
 		open = null;
 		failed = false;
 		try {
-			const g = await api.getStatsGenres(r);
+			const g = await api.getStatsGenres(range, src);
 			if (loadedFor === r) genres = g.genres;
 		} catch {
 			if (loadedFor === r) failed = true;
@@ -38,10 +40,10 @@
 		open = name;
 		artists = [];
 		artistsBusy = true;
-		const r = range;
+		const r = want;
 		try {
-			const a = await api.getStatsGenreArtists(r, name);
-			if (open === name && range === r) artists = a.artists;
+			const a = await api.getStatsGenreArtists(range, name, src);
+			if (open === name && want === r) artists = a.artists;
 		} catch {
 			/* the list stays empty; the row says so */
 		}

@@ -2021,6 +2021,22 @@ paths:
           default: plays
           example: plays
           pattern: ^(plays|hours)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
       responses:
         '200':
           description: OK.
@@ -2064,6 +2080,22 @@ paths:
           default: all
           example: week
           pattern: ^(week|month|last30|year|all)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
       responses:
         '200':
           description: OK.
@@ -2115,6 +2147,22 @@ paths:
           default: plays
           example: plays
           pattern: ^(plays|hours)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
       responses:
         '200':
           description: OK.
@@ -5219,6 +5267,22 @@ paths:
         schema:
           type: string
           example: month
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
       responses:
         '200':
           description: OK.
@@ -6487,36 +6551,43 @@ paths:
     get:
       tags:
       - Chains
-      summary: Your chain rules.
+      summary: Your rules for listens by player and service.
       description: |-
-        Session-only. A rule files new listens from a player, or through a
-        service, under one of your chains: a rung of the chain ladder below the
-        output bindings and above the submitting token's default chain, with a
-        player's rule beating a service's. It changes no listen already saved;
-        History's filters and "assign all matching" do that.
-      operationId: list_chain_rules
+        Session-only. A rule files new listens from a player, through a service,
+        or both at once under one of your chains, declares their format, or does
+        both. A rule naming both beats a player's, which beats a service's; the
+        chain and the format are chosen separately. For the chain it is a rung of
+        the ladder below the output bindings and above the submitting token's
+        default chain. A format is only declared for a listen whose client sent
+        none, and never counted as a measured one.
+      operationId: list_listen_rules
       responses:
         '200':
           description: OK.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ChainRules'
+                $ref: '#/components/schemas/ListenRules'
         '401':
           $ref: '#/components/responses/Unauthorized'
     post:
       tags:
       - Chains
-      summary: Add a chain rule, or point an existing one at another chain.
+      summary: Add a rule, or change an existing one.
       description: |-
-        Session-only. One rule per player or service: sending the same field and
-        value again moves it to the new chain.
-      operationId: put_chain_rule
+        Session-only. One rule per pair of player and service: sending the same
+        pair again replaces its chain and format. **400** without a player or a
+        service, or without a chain or a format.
+      operationId: put_listen_rule
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PutChainRule'
+              $ref: '#/components/schemas/PutListenRule'
+            example:
+              media_player: Sonora
+              music_service: YouTube Music
+              preset: opus-128
         required: true
       responses:
         '200':
@@ -6530,7 +6601,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          description: The chain is not yours.
+          description: No such chain or preset.
           content:
             application/json:
               schema:
@@ -6543,9 +6614,9 @@ paths:
     delete:
       tags:
       - Chains
-      summary: Remove a chain rule.
-      description: Session-only. Listens it already filed keep their chain.
-      operationId: delete_chain_rule
+      summary: Remove a rule.
+      description: Session-only. Listens it already filed keep their chain and format.
+      operationId: delete_listen_rule
       parameters:
       - name: id
         in: path
@@ -6563,6 +6634,248 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/chains/rules/{id}/formats:
+    post:
+      tags:
+      - Chains
+      summary: Declare a rule's format for listens already here, or take it back.
+      description: |-
+        Session-only. Listens with a format, reported or declared, are never
+        touched by `apply`, and `clear` only undoes what this rule declared.
+      operationId: rule_formats
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleFormats'
+        required: true
+      responses:
+        '200':
+          description: Done, or counted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuleFormatsDone'
+        '400':
+          description: An unknown action, or the rule names no format.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/formats/presets:
+    get:
+      tags:
+      - Chains
+      summary: The format presets.
+      description: |-
+        Session-only. The usual bitrates of MP3, AAC, Opus and Ogg Vorbis, the
+        usual depths and rates of FLAC, ALAC, WAV and AIFF, and your own.
+      operationId: list_format_presets
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FormatPresets'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Chains
+      summary: Add a format preset of your own.
+      description: Session-only.
+      operationId: add_format_preset
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewFormatPreset'
+        required: true
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FormatPresetId'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/formats/presets/{id}:
+    delete:
+      tags:
+      - Chains
+      summary: Remove one of your format presets.
+      description: |-
+        Session-only. Formats already declared with it stay. **409** while a rule
+        or a listening profile uses it.
+      operationId: delete_format_preset
+      parameters:
+      - name: id
+        in: path
+        description: Such as `own-7`. A built-in one can't be removed.
+        required: true
+        schema:
+          type: string
+          example: 4f1c2a9e
+      responses:
+        '204':
+          description: Removed.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: In use.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/formats/profiles:
+    post:
+      tags:
+      - Chains
+      summary: Add a listening profile.
+      description: Session-only. It starts switched off.
+      operationId: add_listening_profile
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewListeningProfile'
+        required: true
+      responses:
+        '200':
+          description: Saved; the profile's id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChainRuleId'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such preset.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/formats/profiles/{id}:
+    delete:
+      tags:
+      - Chains
+      summary: Remove a listening profile.
+      description: Session-only. Switches it off if it is on; formats it declared stay.
+      operationId: delete_listening_profile
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      responses:
+        '204':
+          description: Removed.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/now-playing/profile:
+    get:
+      tags:
+      - Listens
+      summary: Your listening profiles, and which one is on.
+      description: |-
+        Scope: `read`. While a profile is on, every listen played then whose
+        client sent no format gets the profile's, declared rather than measured.
+      operationId: listening_profiles
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListeningProfiles'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+    post:
+      tags:
+      - Listens
+      summary: Switch to a listening profile, or switch the current one off.
+      description: |-
+        Scope: `write`. It stays on until you switch it off or to another. It beats
+        a rule's format, and never replaces one the player reported.
+      operationId: switch_listening_profile
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SwitchProfile'
+            example:
+              profile_id: null
+        required: true
+      responses:
+        '200':
+          description: Switched.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListeningProfiles'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      security:
+      - apiToken:
+        - write
+      - sessionCookie: []
   /api/v1/chains:
     get:
       tags:
@@ -9892,6 +10205,22 @@ paths:
           default: all
           example: today
           pattern: ^(today|d7|week|month|last30|year|all)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
       responses:
         '200':
           description: OK.
@@ -9931,6 +10260,22 @@ paths:
           default: all
           example: today
           pattern: ^(today|d7|week|month|last30|year|all)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
       responses:
         '200':
           description: OK.
@@ -9974,6 +10319,22 @@ paths:
           default: all
           example: today
           pattern: ^(today|d7|week|month|last30|year|all)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
       responses:
         '200':
           description: OK.
@@ -10032,6 +10393,22 @@ paths:
           default: all
           example: today
           pattern: ^(today|d7|week|month|last30|year|all)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
       responses:
         '200':
           description: OK.
@@ -10088,6 +10465,22 @@ paths:
           default: all
           example: today
           pattern: ^(today|d7|week|month|last30|year|all)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
       responses:
         '200':
           description: OK.
@@ -19990,39 +20383,6 @@ components:
             The chain Shared Spool plays land on instead, when one was named the
             old way (`PUT /api/v1/profile/spool-chain`).
           example: 7
-    ChainRule:
-      type: object
-      description: One rule, as the settings list shows it.
-      required:
-      - id
-      - field
-      - value
-      - chain_id
-      - chain_name
-      - created_at
-      properties:
-        id:
-          type: integer
-          format: int64
-          example: 42
-        field:
-          type: string
-          description: '`music_service` or `media_player`.'
-          example: music_service
-        value:
-          type: string
-          example: Value
-        chain_id:
-          type: integer
-          format: int64
-          example: 3
-        chain_name:
-          type: string
-          example: 'Desk: DAC into headphone amp'
-        created_at:
-          type: integer
-          format: int64
-          example: 1765520716
     ChainRuleId:
       type: object
       required:
@@ -20032,16 +20392,6 @@ components:
           type: integer
           format: int64
           example: 42
-    ChainRules:
-      type: object
-      description: Every chain rule of yours.
-      required:
-      - rules
-      properties:
-        rules:
-          type: array
-          items:
-            $ref: '#/components/schemas/ChainRule'
     ChainShareSwitch:
       type: object
       required:
@@ -22454,6 +22804,13 @@ components:
             a Bluetooth codec or transcode in `delivery_codec` caps it as the
             weakest link.
           example: 0.5
+        declared_format:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Format'
+            description: |-
+              The format a listening profile or one of your rules would declare,
+              because the client sent none.
         chain_id:
           type:
           - integer
@@ -23763,6 +24120,36 @@ components:
             This one carries variants of its own, so it cannot be the side that
             folds. Surfaced here rather than left for the fold to refuse.
           example: true
+    Format:
+      type: object
+      description: A format to declare.
+      required:
+      - codec
+      properties:
+        codec:
+          type: string
+          description: 'Lowercase: `opus`, `flac`.'
+          example: FLAC
+        bitrate:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: kbps.
+          example: 1411
+        sample_rate:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: Hz.
+          example: 44100
+        bit_depth:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          example: 16
     FormatCount:
       type: object
       required:
@@ -23790,6 +24177,54 @@ components:
           format: int32
           example: 128
           minimum: 0
+    FormatPreset:
+      allOf:
+      - $ref: '#/components/schemas/Format'
+      - type: object
+        required:
+        - id
+        - name
+        - own
+        - is_lossless
+        properties:
+          id:
+            type: string
+            description: |-
+              What a rule or a profile names it by: `opus-128`, `flac-24-96000`, or
+              `own-7` for one of yours.
+            example: opus-128
+          name:
+            type: string
+            example: Radio Example
+          own:
+            type: boolean
+            description: One you made, rather than built in.
+            example: true
+          is_lossless:
+            type: boolean
+            description: Worked out from the codec.
+            example: true
+      description: One preset.
+    FormatPresetId:
+      type: object
+      description: The id a new preset got.
+      required:
+      - id
+      properties:
+        id:
+          type: string
+          example: 4f1c2a9e
+    FormatPresets:
+      type: object
+      description: Every format preset you can use.
+      required:
+      - presets
+      properties:
+        presets:
+          type: array
+          items:
+            $ref: '#/components/schemas/FormatPreset'
+          description: The built-in ones, then yours.
     GapChange:
       type: object
       description: A session the previewed gap would treat differently.
@@ -26211,6 +26646,14 @@ components:
           - string
           - 'null'
           example: The client asked for a lower bitrate.
+        declared:
+          type:
+          - boolean
+          - 'null'
+          description: |-
+            `true` when nothing reported this format: you declared it, with a rule
+            or a listening profile. Omitted for a reported one.
+          example: true
     LbConnect:
       type: object
       required:
@@ -27102,6 +27545,20 @@ components:
             imported, so an average over it has the same narrow population as the
             audio fields.
           example: 0.5
+        declared_format:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Format'
+            description: |-
+              The format you said this was, through a rule or a listening profile:
+              only ever for a listen whose client sent none, and never counted as
+              measured.
+        declared_by:
+          type:
+          - string
+          - 'null'
+          description: 'What said so: `rule:<id>` or `profile:<id>`.'
+          example: rule:<id>
         device_id:
           type:
           - integer
@@ -27308,6 +27765,58 @@ components:
           type: integer
           format: int64
           example: 0
+    ListenRule:
+      type: object
+      description: One rule, as the settings list shows it.
+      required:
+      - id
+      - media_player
+      - music_service
+      - created_at
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        media_player:
+          type: string
+          description: Empty when the rule is about any player.
+          example: Example Player
+        music_service:
+          type: string
+          description: Empty when the rule is about any service.
+          example: spotify.com
+        chain_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 3
+        chain_name:
+          type:
+          - string
+          - 'null'
+          example: 'Desk: DAC into headphone amp'
+        preset:
+          type:
+          - string
+          - 'null'
+          description: A format preset's id.
+          example: Preset
+        created_at:
+          type: integer
+          format: int64
+          example: 1765520716
+    ListenRules:
+      type: object
+      description: Every rule of yours.
+      required:
+      - rules
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListenRule'
     ListenType:
       type: string
       description: |-
@@ -27346,6 +27855,42 @@ components:
       - background
       - unknown
       example: active
+    ListeningProfile:
+      type: object
+      description: A listening profile.
+      required:
+      - id
+      - name
+      - preset
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        name:
+          type: string
+          example: alex
+        preset:
+          type: string
+          description: A format preset's id.
+          example: Preset
+        active_since:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When it was switched on, epoch seconds; null when it is off.
+          example: 1765520716
+    ListeningProfiles:
+      type: object
+      description: Your listening profiles.
+      required:
+      - profiles
+      properties:
+        profiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListeningProfile'
     LiveDeck:
       allOf:
       - $ref: '#/components/schemas/SharedFormat'
@@ -29497,6 +30042,68 @@ components:
           description: '**Required** — what in *their* listening prompted this.'
           example: Nothing new since the last run.
           pattern: \S
+    NewFormatPreset:
+      type: object
+      description: A preset of your own.
+      required:
+      - codec
+      properties:
+        name:
+          type:
+          - string
+          - 'null'
+          description: 'Empty or absent: named after the format, such as "Opus 510 kbps".'
+          example: Radio Example
+          maxLength: 100
+        codec:
+          type: string
+          example: opus
+          maxLength: 32
+          pattern: \S
+        bitrate:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: kbps.
+          example: 1411
+          maximum: 50000
+          minimum: 8
+        sample_rate:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: Hz.
+          example: 44100
+          maximum: 50000000
+          minimum: 8000
+        bit_depth:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          example: 16
+          maximum: 64
+          minimum: 1
+      additionalProperties: false
+    NewListeningProfile:
+      type: object
+      description: A new listening profile.
+      required:
+      - name
+      - preset
+      properties:
+        name:
+          type: string
+          example: Tidal on the kitchen player
+          maxLength: 100
+          pattern: \S
+        preset:
+          type: string
+          description: A format preset's id.
+          example: flac-16-44100
+      additionalProperties: false
     NewMcpConnection:
       type: object
       properties:
@@ -32952,33 +33559,41 @@ components:
           description: |-
             Enabled, writable sources, and TIDAL when it is connected. Empty is a
             normal answer.
-    PutChainRule:
+    PutListenRule:
       type: object
-      description: A new rule, or a new chain for an existing one.
-      required:
-      - field
-      - value
-      - chain_id
+      description: |-
+        What a listen's player and service decide. Name a player, a service or
+        both; give a chain, a format or both.
       properties:
-        field:
-          type: string
-          description: '`music_service` or `media_player`.'
-          example: music_service
-          pattern: ^(music_service|media_player)$
-        value:
-          type: string
+        media_player:
+          type:
+          - string
+          - 'null'
           description: |-
-            The player or service as listens name it (History's facets list
-            them). Matched case-insensitively; a service matches the name the
-            client sent or its domain. At most 200 characters.
-          example: Value
+            The player as listens name it (History's facets list them). Matched
+            case-insensitively. At most 200 characters.
+          example: Example Player
           maxLength: 200
-          pattern: \S
+        music_service:
+          type:
+          - string
+          - 'null'
+          description: 'The service: the name the client sent, or its domain.'
+          example: spotify.com
+          maxLength: 200
         chain_id:
-          type: integer
+          type:
+          - integer
+          - 'null'
           format: int64
           description: One of your chains.
           example: 3
+        preset:
+          type:
+          - string
+          - 'null'
+          description: A format preset's id, from `GET /api/v1/formats/presets`.
+          example: opus-128
       additionalProperties: false
     RadioPreset:
       type: object
@@ -34997,6 +35612,34 @@ components:
           type: string
           description: '`updated`.'
           example: ok
+    RuleFormats:
+      type: object
+      description: What to do about the listens already here.
+      required:
+      - action
+      properties:
+        action:
+          type: string
+          description: |-
+            `apply` declares the rule's format for every listen it matches that
+            has none. `clear` takes back every format this rule declared.
+          example: apply
+          pattern: ^(apply|clear)$
+        dry_run:
+          type: boolean
+          description: 'With `apply`: count the listens and change nothing.'
+          example: false
+      additionalProperties: false
+    RuleFormatsDone:
+      type: object
+      description: How many listens.
+      required:
+      - listens
+      properties:
+        listens:
+          type: integer
+          format: int64
+          example: 128
     Run:
       type: object
       description: |-
@@ -39981,6 +40624,20 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ClassicalShare'
+    SwitchProfile:
+      type: object
+      description: The profile to switch to.
+      required:
+      - profile_id
+      properties:
+        profile_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: A profile's id, or `null` to switch the current one off. Required.
+          example: 7
+      additionalProperties: false
     Takeaways:
       type: object
       properties:

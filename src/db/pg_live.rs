@@ -1414,12 +1414,20 @@ mod tests {
         let suggestions =
             db.score_suggestions(uid, 20).await.unwrap_or_else(die("score_suggestions"));
         assert_eq!(suggestions.len(), 1, "{suggestions:?}");
-        let tl =
-            db.facet_timeline(uid, None, None, 100).await.unwrap_or_else(die("facet_timeline"));
-        println!("facet timeline: {tl:?}");
-        db.facet_timeline(uid, Some(base as i64), Some(base as i64 + 86_400), 100)
+        let tl = db
+            .facet_timeline(uid, None, None, 100, &Default::default())
             .await
-            .unwrap_or_else(die("facet_timeline window"));
+            .unwrap_or_else(die("facet_timeline"));
+        println!("facet timeline: {tl:?}");
+        db.facet_timeline(
+            uid,
+            Some(base as i64),
+            Some(base as i64 + 86_400),
+            100,
+            &Default::default(),
+        )
+        .await
+        .unwrap_or_else(die("facet_timeline window"));
         let ts = db
             .facet_timestamps(uid, classify::CHRISTMAS)
             .await
@@ -1665,9 +1673,12 @@ mod tests {
             .unwrap_or_else(|e| panic!("get_dashboard_stats: {}", crate::logging::error_chain(&e)));
         println!("dashboard: {}", serde_json::to_value(&dash).unwrap());
         for (after, by_hours) in [(None, false), (Some(0), true)] {
-            let ranged = db.get_ranged_stats(uid, after, by_hours).await.unwrap_or_else(|e| {
-                panic!("get_ranged_stats {by_hours}: {}", crate::logging::error_chain(&e))
-            });
+            let ranged = db
+                .get_ranged_stats(uid, after, by_hours, &Default::default())
+                .await
+                .unwrap_or_else(|e| {
+                    panic!("get_ranged_stats {by_hours}: {}", crate::logging::error_chain(&e))
+                });
             let v = serde_json::to_value(&ranged).unwrap();
             println!(
                 "ranged (hours={by_hours}): {}",
@@ -1686,7 +1697,10 @@ mod tests {
             .unwrap_or_else(die("artist_summary"))
             .expect("the artist has listens");
         assert_eq!((artist.plays, artist.seconds), (4, 960));
-        let genres = db.genre_play_counts(uid, None).await.unwrap_or_else(die("genre_play_counts"));
+        let genres = db
+            .genre_play_counts(uid, None, &Default::default())
+            .await
+            .unwrap_or_else(die("genre_play_counts"));
         assert_eq!(genres.len(), 2, "{genres:?}");
         assert_eq!(genres[0].1, 4);
         db.artists_by_genre(uid).await.unwrap_or_else(die("artists_by_genre"));
@@ -1887,7 +1901,7 @@ mod tests {
             .unwrap_or_else(die("artist_dossier_rows"));
         assert!(rows.iter().any(|l| l.track_number == Some(2)));
         let rows = db
-            .get_listen_rows(uid, None, 100)
+            .get_listen_rows(uid, None, 100, &Default::default())
             .await
             .unwrap_or_else(die("get_listen_rows (personality)"));
         assert_eq!(rows.len(), 3, "skips are not listens");
@@ -2668,23 +2682,58 @@ mod tests {
         let last = db.latest_listens(uid, 1).await.unwrap_or_else(die("latest_listens"));
         assert_eq!(last[0].1, "Lumen");
 
-        // Chain rules (#155 c): the upsert returns the same id when moved.
+        // Rules, presets and profiles (#155): the upsert returns the same id
+        // when changed, and each statement runs here.
         let a = db
-            .put_chain_rule(uid, "media_player", "Pano", cid)
+            .put_listen_rule(uid, "Pano", "", Some(cid), None)
             .await
-            .unwrap_or_else(die("put_chain_rule"));
+            .unwrap_or_else(die("put_listen_rule"));
+        let own = crate::formats::Format {
+            codec: "opus".into(),
+            bitrate: Some(510),
+            sample_rate: None,
+            bit_depth: None,
+        };
+        let preset =
+            db.add_format_preset(uid, "Mine", &own).await.unwrap_or_else(die("add_format_preset"));
         let b = db
-            .put_chain_rule(uid, "media_player", "Pano", cid)
+            .put_listen_rule(uid, "Pano", "", Some(cid), Some(&preset))
             .await
-            .unwrap_or_else(die("put_chain_rule again"));
+            .unwrap_or_else(die("put_listen_rule again"));
         assert_eq!(a, b);
-        assert_eq!(
-            db.chain_by_rule(uid, Some("pano"), None, None)
+        let ruled =
+            db.rules_for(uid, Some("pano"), None, None).await.unwrap_or_else(die("rules_for"));
+        assert_eq!((ruled.chain, ruled.preset), (Some(cid), Some((preset.clone(), a))));
+        let rule = db.listen_rules(uid).await.unwrap_or_else(die("listen_rules")).remove(0);
+        for dry in [true, false] {
+            db.apply_rule_format(uid, &rule, &own, dry)
                 .await
-                .unwrap_or_else(die("chain_by_rule")),
-            Some((cid, "media_player"))
-        );
-        assert_eq!(db.chain_rules(uid).await.unwrap_or_else(die("chain_rules")).len(), 1);
+                .unwrap_or_else(die("apply_rule_format"));
+        }
+        db.clear_rule_formats(uid, a).await.unwrap_or_else(die("clear_rule_formats"));
+        let used =
+            db.delete_format_preset(uid, &preset).await.unwrap_or_else(die("delete_format_preset"));
+        assert_eq!(used, Some(1));
+        let profile = db
+            .add_listening_profile(uid, "Kitchen", "flac-16-44100")
+            .await
+            .unwrap_or_else(die("add_listening_profile"));
+        assert!(db
+            .switch_listening_profile(uid, Some(profile), now - 100)
+            .await
+            .unwrap_or_else(die("switch_listening_profile")));
+        let on =
+            db.listening_profiles(uid).await.unwrap_or_else(die("listening_profiles")).remove(0);
+        assert_eq!(on.active_since, Some(now - 100));
+        let d = db
+            .format_to_declare(uid, now, None)
+            .await
+            .unwrap_or_else(die("format_to_declare"))
+            .expect("the profile is on");
+        db.declare_format(uid, "none", "none", &d).await.unwrap_or_else(die("declare_format"));
+        db.delete_listening_profile(uid, profile)
+            .await
+            .unwrap_or_else(die("delete_listening_profile"));
     }
 
     /// The same bare `title, artist` under `GROUP BY LOWER(TRIM(…))` that hid
@@ -2952,33 +3001,47 @@ mod tests {
             .unwrap_or_else(die("set genres"));
         let since = now - 7 * 86_400;
         let before = since - 7 * 86_400;
-        let cur = db.window_totals(uid, Some(since), None).await.unwrap_or_else(die("totals"));
+        let cur = db
+            .window_totals(uid, Some(since), None, &Default::default())
+            .await
+            .unwrap_or_else(die("totals"));
         assert_eq!((cur.plays, cur.artists, cur.albums, cur.tracks), (6, 1, 1, 2));
         let prev = db
-            .window_totals(uid, Some(before), Some(since))
+            .window_totals(uid, Some(before), Some(since), &Default::default())
             .await
             .unwrap_or_else(die("previous totals"));
         assert_eq!(prev.plays, 0);
-        let (rising, falling) =
-            db.artist_trends(uid, before, since).await.unwrap_or_else(die("trends"));
+        let (rising, falling) = db
+            .artist_trends(uid, before, since, &Default::default())
+            .await
+            .unwrap_or_else(die("trends"));
         assert_eq!((rising.len(), falling.len()), (1, 0));
         assert_eq!((rising[0].current, rising[0].previous, rising[0].change_pct), (6, 0, None));
-        let (longest, shortest) =
-            db.track_lengths(uid, Some(since)).await.unwrap_or_else(die("lengths"));
+        let (longest, shortest) = db
+            .track_lengths(uid, Some(since), &Default::default())
+            .await
+            .unwrap_or_else(die("lengths"));
         assert_eq!(longest.map(|l| l.seconds), Some(150));
         assert_eq!(shortest.map(|l| l.seconds), Some(100));
-        let genres = db.genre_details(uid, None, 30).await.unwrap_or_else(die("genres"));
+        let genres = db
+            .genre_details(uid, None, 30, &Default::default())
+            .await
+            .unwrap_or_else(die("genres"));
         assert_eq!(genres.len(), 2);
         assert!(genres.iter().all(|g| g.mentions == 6 && g.artists == 1 && g.pct == 50));
-        let artists =
-            db.genre_artists(uid, "Rock", None).await.unwrap_or_else(die("genre artists"));
+        let artists = db
+            .genre_artists(uid, "Rock", None, &Default::default())
+            .await
+            .unwrap_or_else(die("genre artists"));
         assert_eq!(artists.len(), 1);
         assert_eq!(artists[0].plays, 6);
-        let by_artist =
-            db.artist_period_tracks(uid, "Alpha", Some(since)).await.unwrap_or_else(die("artist"));
+        let by_artist = db
+            .artist_period_tracks(uid, "Alpha", Some(since), &Default::default())
+            .await
+            .unwrap_or_else(die("artist"));
         assert_eq!(by_artist.iter().map(|t| t.plays).sum::<i64>(), 6);
         let by_album = db
-            .album_period_tracks(uid, "Alpha Album", "Alpha", Some(since))
+            .album_period_tracks(uid, "Alpha Album", "Alpha", Some(since), &Default::default())
             .await
             .unwrap_or_else(die("album"));
         assert_eq!(by_album.len(), 2);
