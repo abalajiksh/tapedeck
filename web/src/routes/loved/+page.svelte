@@ -285,13 +285,11 @@
 	{#if showNfm}
 		{#if !marks.length}
 			<div class="empty">
-				{filter === 'artist'
-					? 'Artists can’t be marked “not for me” — only tracks and albums.'
-					: q
-						? `Nothing marked “not for me” matching “${q}”.`
-						: filter !== 'all'
-							? `No ${filter === 'release' ? 'albums' : 'tracks'} marked “not for me”.`
-							: 'Nothing marked “not for me”. The thumbs-down on the deck, on a listen or on an album puts it here — kept, and nothing else.'}
+				{q
+					? `Nothing marked “not for me” matching “${q}”.`
+					: filter !== 'all'
+						? `No ${filter === 'release' ? 'albums' : filter === 'artist' ? 'artists' : 'tracks'} marked “not for me”.`
+						: 'Nothing marked “not for me”. The thumbs-down on the deck, on a listen, an album or an artist puts it here — kept, and nothing else.'}
 			</div>
 		{:else}
 			<div class="panel list">
@@ -302,7 +300,7 @@
 						</div>
 						<button class="main" on:click={() => openMark(m)}>
 							<span class="t">{m.name}</span>
-							<span class="a">{m.artist_name}</span>
+							{#if m.kind !== 'artist'}<span class="a">{m.artist_name}</span>{/if}
 						</button>
 						<span class="kind">{KIND_LABEL[m.kind] ?? m.kind}</span>
 						<span class="plays"></span>

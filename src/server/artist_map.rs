@@ -77,6 +77,10 @@ pub struct ArtistMapNode {
     /// On the neighbourhood view: 0 the centre, 1 or 2 hops out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hop: Option<u8>,
+    /// The portrait you see for this artist, as on the artist page. Left out
+    /// when there is none, and always for "New to you" *(since v0.141)*.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
 }
 
 #[derive(Serialize, ToSchema, Debug)]
@@ -177,6 +181,7 @@ fn history_node(n: &MapNodeRow) -> ArtistMapNode {
         in_history: true,
         shared: Vec::new(),
         hop: None,
+        image_url: None,
     }
 }
 
@@ -286,6 +291,7 @@ async fn full_map(
                         in_history: false,
                         shared: shared_of(l),
                         hop: None,
+                        image_url: None,
                     });
                 }
                 edges.add(&from, &to, l.score);
@@ -355,6 +361,7 @@ async fn neighbourhood(
             in_history: l.in_history,
             shared: shared_of(l),
             hop: Some(1),
+            image_url: None,
         });
         ids.insert(id.clone());
         edges.add(&centre_id, &id, l.score);
@@ -397,6 +404,7 @@ async fn neighbourhood(
                     in_history: l.in_history,
                     shared: shared_of(l),
                     hop: Some(2),
+                    image_url: None,
                 });
                 if l.in_history {
                     far_keys.push(l.other_key.clone());
@@ -412,6 +420,18 @@ async fn neighbourhood(
         }
     }
     Ok(Some((nodes, edges.out, centre_id)))
+}
+
+/// Portraits for the artists on the map that are theirs (#184). A failed read
+/// costs the pictures, never the map.
+async fn add_pictures(db: &Database, user_id: i64, nodes: &mut [ArtistMapNode]) {
+    let names: Vec<String> =
+        nodes.iter().filter(|n| n.in_history).map(|n| n.name.clone()).collect();
+    let images =
+        db.artist_images(user_id, &names).await.or_warn("artist map pictures").unwrap_or_default();
+    for n in nodes.iter_mut().filter(|n| n.in_history) {
+        n.image_url = images.get(&Database::artist_key(&n.name)).cloned();
+    }
 }
 
 // GET /api/v1/artist-map
@@ -487,7 +507,8 @@ pub async fn artist_map(
         }
     };
     match read {
-        Ok(Some((nodes, edges, centre))) => {
+        Ok(Some((mut nodes, edges, centre))) => {
+            add_pictures(&state.db, user.user_id, &mut nodes).await;
             answer.nodes = nodes;
             answer.edges = edges;
             answer.center = centre;
@@ -619,7 +640,7 @@ pub async fn similar_artists(
     });
     yours.truncate(limit);
     // Portraits for the cards (#184), only for the artists shown and only
-    // your own: the graph keeps its lettered nodes.
+    // your own.
     let names: Vec<String> = yours.iter().map(|s| s.name.clone()).collect();
     let images = state
         .db
@@ -650,4 +671,47 @@ pub fn create_artist_map_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/artist-map", get(artist_map))
         .route("/api/v1/artists/:id/similar", get(similar_artists))
+}
+
+#[cfg(all(test, not(feature = "postgres")))]
+mod tests {
+    use super::*;
+
+    /// #184: your artists carry the portrait you see; an exemplar never does,
+    /// even one whose name happens to have a picture here.
+    #[tokio::test]
+    async fn only_your_own_artists_carry_a_picture() {
+        let path = std::env::temp_dir().join(format!(
+            "td-artist-map-{}-{}.db",
+            std::process::id(),
+            rand::random::<u32>()
+        ));
+        let db = Database::new(
+            &format!("sqlite:{}", path.display()),
+            Arc::new(crate::crypto::SecretBox::test_key()),
+        )
+        .await
+        .unwrap();
+        let uid = db.setup_admin("tester", None, "x").await.unwrap();
+        for name in ["Low Water", "Fen Lantern"] {
+            let id = db.artist_row_id(name).await.unwrap().unwrap();
+            db.set_artist_image(id, Some("https://img.example/x.jpg")).await.unwrap();
+        }
+        let node = |name: &str, in_history| ArtistMapNode {
+            id: name.into(),
+            name: name.into(),
+            plays: 1,
+            x: 0.0,
+            y: 0.0,
+            in_history,
+            shared: Vec::new(),
+            hop: None,
+            image_url: None,
+        };
+        let mut nodes =
+            vec![node("Low Water", true), node("Fen Lantern", false), node("Ilse Varga", true)];
+        add_pictures(&db, uid, &mut nodes).await;
+        let got: Vec<bool> = nodes.iter().map(|n| n.image_url.is_some()).collect();
+        assert_eq!(got, [true, false, false]);
+    }
 }

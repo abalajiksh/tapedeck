@@ -296,49 +296,14 @@ pub async fn stats_songs(
     }
 }
 
-/// The tracks behind one top artist or album — the old path.
-///
-/// Deprecated: use `GET /api/v1/stats/songs`, which answers the same. Ad
-/// blockers refuse this path, and it goes in a later release.
-#[utoipa::path(
-    get,
-    path = "/api/v1/stats/tracks",
-    tag = "Statistics",
-    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
-    params(TracksQuery, SourceScope),
-    responses(
-        (status = 200, description = "OK.", body = PeriodTracks),
-        (status = 400, response = BadRequest),
-        (status = 401, response = Unauthorized),
-        (status = 403, response = Forbidden),
-    )
-)]
-#[deprecated = "use GET /api/v1/stats/songs"]
-pub async fn stats_tracks_v0_140_0(
-    state: State<Arc<AppState>>,
-    auth: ReadAuth,
-    q: Query<TracksQuery>,
-    scope: Query<SourceScope>,
-) -> Response {
-    stats_songs(state, auth, q, scope).await
-}
-
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(
-    stats_compare,
-    stats_genres,
-    stats_genre_artists,
-    stats_songs,
-    stats_tracks_v0_140_0
-))]
+#[openapi(paths(stats_compare, stats_genres, stats_genre_artists, stats_songs))]
 pub struct Api;
 
-#[allow(deprecated)] // the old stats/tracks path, kept for one release
 pub fn create_stats_detail_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/stats/compare", get(stats_compare))
         .route("/api/v1/stats/genres", get(stats_genres))
         .route("/api/v1/stats/genre-artists", get(stats_genre_artists))
         .route("/api/v1/stats/songs", get(stats_songs))
-        .route("/api/v1/stats/tracks", get(stats_tracks_v0_140_0))
 }

@@ -10,8 +10,14 @@
 	// empty. So each axis is half its true position and half its rank among
 	// what's shown, which spreads the panel evenly and keeps every neighbour on
 	// the side it was on; then circles are pushed apart on screen, pulled back
-	// towards where they belong. Zoom is the Genre Map's stepped zoom, and the
-	// map is dragged (or moved with the arrow keys) to look around.
+	// towards where they belong. The map is dragged (or moved with the arrow
+	// keys) to look around, and zooms (#184) with the buttons, a pinch, Ctrl or
+	// ⌘ and the wheel, a double click, or + − 0. A plain wheel still scrolls the
+	// page: the map fills most of it, and would otherwise be a trap.
+	//
+	// Circles are pushed apart once for each whole stage, and a zoom between
+	// two stages sits between their layouts, so a pinch never works it out
+	// again on every frame.
 	//
 	// `radial`, the artist page's embed: the centre in the middle, played
 	// neighbours on an inner ring, "New to you" further out, two hops
@@ -22,13 +28,16 @@
 	import { createEventDispatcher, onDestroy } from 'svelte';
 	import type { ArtistMapData, ArtistMapNode } from '#lib/api.js';
 	import { copyText } from '#lib/copy.js';
+	import { showArtwork } from '#lib/prefs.js';
 
 	export let data: ArtistMapData;
 	export let layout: 'genre' | 'radial' = 'genre';
 	export let selected: string | null = null;
 	export let height = 600;
-	/** Genre layout only: 0 frames everything shown; each stage is closer. */
+	/** Genre layout only: 0 frames everything shown; each stage is closer.
+	 *  Bound: the map zooms itself too, and not only by whole stages. */
 	export let zoom = 0;
+	export let maxZoom = 4;
 
 	const dispatch = createEventDispatcher<{ select: ArtistMapNode }>();
 
@@ -75,20 +84,23 @@
 
 	// ── Sizes ──
 	$: maxPlays = Math.max(1, ...data.nodes.filter((n) => n.in_history && n.hop !== 0).map((n) => n.plays));
-	function size(n: ArtistMapNode): number {
+	/** How much a circle grows with the zoom: enough for a face to be one. */
+	const grow = (z: number) => 1 + z * 0.3;
+	function size(n: ArtistMapNode, z = 0): number {
 		if (layout === 'radial') {
 			if (n.id === centre) return 64;
 			if (n.hop === 2) return 16;
 			if (!n.in_history) return 20;
 			return Math.round(18 + 26 * Math.sqrt(n.plays / maxPlays));
 		}
-		return n.in_history ? Math.round(Math.min(48, 12 + 0.7 * Math.sqrt(n.plays))) : 16;
+		return Math.round((n.in_history ? Math.min(48, 12 + 0.7 * Math.sqrt(n.plays)) : 16) * grow(z));
 	}
 	const labelW = (n: ArtistMapNode, big: boolean) => n.name.length * (big ? 8.2 : 6.6) + 16;
 	const sub = (n: ArtistMapNode) =>
 		n.hop === 2 ? '2 hops' : n.in_history ? `${n.plays.toLocaleString()} plays` : 'new to you';
 
 	// ── Genre layout ──
+	type Places2 = Map<string, { u: number; v: number }>;
 	// Where each artist belongs, 0–1 on each axis: half true position, half rank.
 	$: unit = (() => {
 		const out = new Map<string, { u: number; v: number }>();
@@ -107,18 +119,24 @@
 		return out;
 	})();
 
-	$: scale = Math.pow(1.7, zoom);
+	const scaleAt = (z: number) => Math.pow(1.7, z);
+	$: scale = scaleAt(zoom);
 	$: worldW = Math.max(1, (width - PAD * 2) * scale);
 	$: worldH = Math.max(1, (height - PAD * 2) * scale);
 
-	// On screen, laid out in world pixels for this zoom: circles kept apart,
-	// each pulled back towards its place. Worked out once per zoom stage.
-	$: world = (() => {
-		const out = new Map<string, { x: number; y: number }>();
-		if (layout !== 'genre') return out;
+	// Laid out for one whole stage, as shares of the world: circles kept
+	// apart, each pulled back towards its place. Kept until the data or the
+	// panel changes.
+	type Places = Map<string, { x: number; y: number }>;
+	let stages = new Map<number, Places>();
+	let laidOut: unknown[] = [];
+	function stage(z: number, unit: Places2, worldW: number, worldH: number): Places {
+		const known = stages.get(z);
+		if (known) return known;
+		const out: Places = new Map();
 		const pts = data.nodes.map((n) => {
 			const p = unit.get(n.id) ?? { u: 0.5, v: 0.5 };
-			return { id: n.id, x: p.u * worldW, y: p.v * worldH, tx: p.u * worldW, ty: p.v * worldH, r: size(n) / 2 };
+			return { id: n.id, x: p.u * worldW, y: p.v * worldH, tx: p.u * worldW, ty: p.v * worldH, r: size(n, z) / 2 };
 		});
 		const gap = 6;
 		for (let pass = 0; pass < 40; pass++) {
@@ -150,9 +168,51 @@
 			}
 			if (worst < 0.5) break;
 		}
-		for (const p of pts) out.set(p.id, { x: p.x, y: p.y });
+		for (const p of pts) out.set(p.id, { x: p.x / worldW, y: p.y / worldH });
+		stages.set(z, out);
 		return out;
-	})();
+	}
+	function between(unit: Places2, z: number, w: number, h: number): Places {
+		const out: Places = new Map();
+		if (layout !== 'genre') return out;
+		if (laidOut[0] !== unit || laidOut[1] !== w || laidOut[2] !== h) {
+			laidOut = [unit, w, h];
+			stages = new Map();
+		}
+		const at = (s: number) =>
+			stage(s, unit, Math.max(1, (w - PAD * 2) * scaleAt(s)), Math.max(1, (h - PAD * 2) * scaleAt(s)));
+		const lo = Math.floor(z), f = z - lo;
+		const a = at(lo), b = f ? at(lo + 1) : a;
+		const ww = Math.max(1, (w - PAD * 2) * scaleAt(z)), wh = Math.max(1, (h - PAD * 2) * scaleAt(z));
+		for (const [id, p] of a) {
+			const q = b.get(id) ?? p;
+			out.set(id, { x: (p.x + (q.x - p.x) * f) * ww, y: (p.y + (q.y - p.y) * f) * wh });
+		}
+		return out;
+	}
+	$: world = between(unit, zoom, width, height);
+
+	/** The point a gesture zooms about, for the one rescale it causes. */
+	let about: { x: number; y: number } | null = null;
+	let root: HTMLElement;
+	function zoomTo(z: number, clientX: number, clientY: number) {
+		const next = Math.min(maxZoom, Math.max(0, z));
+		if (next === zoom) return;
+		const r = root.getBoundingClientRect();
+		about = { x: clientX - r.left, y: clientY - r.top };
+		zoom = next;
+	}
+	function wheel(e: WheelEvent) {
+		// A trackpad's pinch arrives as a wheel with Ctrl held.
+		if (layout !== 'genre' || !(e.ctrlKey || e.metaKey)) return;
+		e.preventDefault();
+		const px = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+		zoomTo(zoom - Math.max(-60, Math.min(60, px)) / 100, e.clientX, e.clientY);
+	}
+	function doubleClick(e: MouseEvent) {
+		if (layout !== 'genre' || (e.target as HTMLElement).closest('.node')) return;
+		zoomTo(Math.floor(zoom) + 1, e.clientX, e.clientY);
+	}
 
 	// The view: where the world's top-left corner sits on screen.
 	let offX = PAD, offY = PAD;
@@ -161,13 +221,16 @@
 	$: if (data !== lastData) { lastData = data; offX = PAD; offY = PAD; lastScale = scale; }
 	$: if (layout === 'genre' && scale !== lastScale) rescale(scale);
 	function rescale(next: number) {
-		// Zooming in keeps the selection in view if there is one, else the middle.
+		// A pinch or the wheel zooms about where it is. The buttons keep the
+		// selection in view if there is one, else the middle.
 		const p = selected ? world.get(selected) : null;
 		const k = next / lastScale;
 		if (next === 1) { offX = PAD; offY = PAD; }
+		else if (about) { offX = about.x - (about.x - offX) * k; offY = about.y - (about.y - offY) * k; }
 		else if (p && k > 1) { offX = width / 2 - p.x; offY = height / 2 - p.y; }
 		else { const cx = width / 2, cy = height / 2; offX = cx - (cx - offX) * k; offY = cy - (cy - offY) * k; }
 		lastScale = next;
+		about = null;
 		clampView();
 	}
 	function clampView() {
@@ -182,12 +245,34 @@
 	// ── Dragging ──
 	let startX = 0, startY = 0, baseX = 0, baseY = 0;
 	$: pannable = layout === 'genre' && zoom > 0;
+	// Fingers on the map, for the pinch.
+	const fingers = new Map<number, { x: number; y: number }>();
+	let pinch: { gap: number; zoom: number } | null = null;
+	const spread = () => {
+		const [a, b] = [...fingers.values()];
+		return { gap: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+	};
 	function down(e: PointerEvent) {
-		if (!pannable || e.button !== 0) return;
+		if (layout === 'genre' && e.pointerType === 'touch') {
+			fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+			if (fingers.size === 2) {
+				pinch = { gap: spread().gap, zoom };
+				dragging = false;
+				moved = true;
+				return;
+			}
+		}
+		if (!pannable || e.button !== 0 || pinch) return;
 		dragging = true; moved = false;
 		startX = e.clientX; startY = e.clientY; baseX = offX; baseY = offY;
 	}
 	function move(e: PointerEvent) {
+		if (fingers.has(e.pointerId)) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+		if (pinch && fingers.size === 2) {
+			const s = spread();
+			zoomTo(pinch.zoom + Math.log(s.gap / pinch.gap) / Math.log(1.7), s.x, s.y);
+			return;
+		}
 		if (!dragging) return;
 		const dx = e.clientX - startX, dy = e.clientY - startY;
 		if (!moved && Math.hypot(dx, dy) < 4) return;
@@ -196,12 +281,22 @@
 		offX = baseX + dx; offY = baseY + dy;
 		clampView();
 	}
-	function up() {
+	function up(e: PointerEvent) {
+		fingers.delete(e.pointerId);
+		if (fingers.size < 2) pinch = null;
 		dragging = false;
 		// Let the click that ends a drag see `moved`, then forget it.
 		setTimeout(() => (moved = false), 0);
 	}
 	function panKey(e: KeyboardEvent) {
+		if (layout !== 'genre' || e.metaKey || e.ctrlKey || e.altKey) return;
+		// Zooming works from an artist too; moving is the map's own.
+		const z = e.key === '+' || e.key === '=' ? Math.floor(zoom + 1) : e.key === '-' ? Math.ceil(zoom - 1) : e.key === '0' ? 0 : null;
+		if (z !== null) {
+			e.preventDefault();
+			zoom = Math.min(maxZoom, Math.max(0, z));
+			return;
+		}
 		if (!pannable || e.target !== e.currentTarget) return;
 		const step = 80;
 		const d = ({ ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] } as Record<string, number[]>)[e.key];
@@ -349,7 +444,7 @@
 		const boxes: Box[] = [];
 		for (const n of data.nodes) {
 			const p = positions.get(n.id);
-			const d = size(n);
+			const d = size(n, zoom);
 			if (p && d >= 30) boxes.push({ x: p.px - d / 2 + 4, y: p.py - d / 2 + 4, w: d - 8, h: d - 8 });
 		}
 		const order = [...data.nodes].sort((a, b) => {
@@ -360,7 +455,7 @@
 			const p = positions.get(n.id);
 			if (!p || p.px < 0 || p.px > width || p.py < 0 || p.py > height) continue;
 			const big = n.id === selected;
-			const lw = labelW(n, big), top = p.py + size(n) / 2 + 3;
+			const lw = labelW(n, big), top = p.py + size(n, zoom) / 2 + 3;
 			const box = { x: p.px - lw / 2, y: top, w: lw, h: big ? 22 : 18 };
 			const forced = n.id === selected || neighbours.has(n.id);
 			if (!forced) {
@@ -372,13 +467,24 @@
 		}
 		return keep;
 	})();
+
+	/** How far a name moves along to stay inside the panel, at its edges. */
+	$: nudge = (x: number, w: number) => Math.round(Math.max(0, w / 2 + 4 - x) - Math.max(0, x + w / 2 + 4 - width));
+
+	// ── Pictures (#184) ──
+	// Only yours have one, and only on a circle big enough to tell a face:
+	// below that a picture is a smudge, and the plain dot says more.
+	let failed = new Set<string>();
+	const face = (n: ArtistMapNode, d: number, broken: Set<string>, show: boolean) =>
+		show && d >= 24 && n.image_url && !broken.has(n.image_url) ? n.image_url : null;
 </script>
 
 <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
-<div class="amap" class:pannable class:dragging style="height:{height}px;" bind:clientWidth={width}
+<div class="amap" class:pannable class:dragging style="height:{height}px;" bind:clientWidth={width} bind:this={root}
+	on:wheel|nonpassive={wheel} on:dblclick={doubleClick}
 	on:pointerdown={down} on:pointermove={move} on:pointerup={up} on:pointercancel={up}
-	tabindex={pannable ? 0 : -1} role={pannable ? 'application' : undefined}
-	aria-label={pannable ? 'Artist map. Drag, or use the arrow keys, to move around.' : undefined}
+	tabindex={layout === 'genre' ? 0 : -1} role={layout === 'genre' ? 'application' : undefined}
+	aria-label={layout === 'genre' ? 'Artist map. Plus and minus zoom; drag, or use the arrow keys, to move around.' : undefined}
 	on:keydown={panKey}>
 	<svg width={width} height={height} aria-hidden="true">
 		{#each drawn as e (e.from + '|' + e.to)}
@@ -397,7 +503,8 @@
 	{#each data.nodes as n (n.id)}
 		{@const p = positions.get(n.id)}
 		{#if p}
-			{@const d = size(n)}
+			{@const d = size(n, zoom)}
+			{@const pic = face(n, d, failed, $showArtwork)}
 			{@const sel = layout === 'radial' ? n.id === centre : n.id === selected}
 			<button class="node" class:new={!n.in_history} class:sel class:far={n.hop === 2}
 				class:dim={layout === 'genre' && !!selected && n.id !== selected && !neighbours.has(n.id)}
@@ -406,8 +513,13 @@
 				aria-label={n.in_history ? `${n.name}, ${n.plays.toLocaleString()} plays` : `${n.name}, not in your history`}
 				aria-pressed={sel}
 				on:click={(e) => click(e, n)} on:keydown={(e) => nodeKey(e, n)}>
-				<span class="dot" style="width:{d}px;height:{d}px;"></span>
-				<span class="label" class:always={labelled.has(n.id)} class:radial={layout === 'radial'}>
+				<span class="dot" class:pic={!!pic} style="width:{d}px;height:{d}px;">
+					{#if pic}
+						<img src={pic} alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer"
+							on:error={() => (failed = new Set(failed).add(pic))}>
+					{/if}
+				</span>
+				<span class="label" class:always={labelled.has(n.id)} class:radial={layout === 'radial'} style="margin-left:{nudge(p.px, labelW(n, sel))}px;">
 					<span class="nm">{n.name}</span>
 					{#if layout === 'radial' && !sel}<span class="sub">{sub(n)}</span>{/if}
 				</span>
@@ -419,12 +531,12 @@
 
 <style>
 	.amap {
-		position: relative; width: 100%; overflow: hidden; outline: none; touch-action: none;
+		position: relative; width: 100%; overflow: hidden; outline: none; touch-action: pan-y; user-select: none;
 		background:
 			radial-gradient(circle at 25% 30%, color-mix(in srgb, var(--td-accent) 9%, transparent) 0, transparent 40%),
 			radial-gradient(circle at 75% 75%, color-mix(in srgb, var(--td-accent-2) 11%, transparent) 0, transparent 42%);
 	}
-	.amap.pannable { cursor: grab; }
+	.amap.pannable { cursor: grab; touch-action: none; }
 	.amap.dragging { cursor: grabbing; }
 	.amap:focus-visible { box-shadow: inset 0 0 0 2px var(--td-accent); }
 	svg { position: absolute; inset: 0; pointer-events: none; }
@@ -440,6 +552,8 @@
 	}
 	.amap.dragging .node { cursor: grabbing; }
 	.dot { display: block; box-sizing: border-box; border-radius: 50%; background: var(--td-accent); }
+	.dot.pic { overflow: hidden; border: 2px solid var(--td-accent); }
+	.dot img { display: block; width: 100%; height: 100%; object-fit: cover; }
 	.node.new .dot {
 		background: color-mix(in srgb, var(--td-accent-2) 14%, var(--td-surface));
 		border: 2.5px solid var(--td-accent-2);

@@ -16057,6 +16057,28 @@ async fn an_album_can_be_not_for_me() {
     assert_eq!(db.not_for_me(uid).await.unwrap().len(), 1);
 }
 
+/// #184: an artist can be "not for me" as well, on the same terms, and it says
+/// nothing about their records.
+#[tokio::test]
+async fn an_artist_can_be_not_for_me() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let artist = db.upsert_entity("artist", "Ilse Varga", "Ilse Varga", None).await.unwrap();
+    let album = db.upsert_entity("release", "Garten", "Ilse Varga", None).await.unwrap();
+    db.set_love(uid, artist, true).await.unwrap();
+    db.set_love(uid, album, true).await.unwrap();
+
+    let a = db.apply_feedback(uid, Some(artist), None, None, -1, "web").await.unwrap();
+    assert_eq!(a.love_changed, Some(false), "the mark takes the love back");
+    let listed = db.not_for_me(uid).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].kind.as_str(), listed[0].name.as_str()), ("artist", "Ilse Varga"));
+    assert!(db.is_loved(uid, album).await.unwrap(), "their record keeps its love");
+
+    db.set_love(uid, artist, true).await.unwrap();
+    assert!(db.not_for_me(uid).await.unwrap().is_empty(), "a love takes the mark back");
+}
+
 async fn retag_save(db: &Database, uid: i64, title: &str, ts: u64) {
     db.save_scrobble(
         uid,

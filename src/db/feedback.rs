@@ -15,7 +15,8 @@
 //!
 //! Since #171 an **album** can be marked "not for me" too: the same row,
 //! with `entity_id` naming a release entity and no recording MBID ever. A
-//! love of the album clears it the way it clears a track's.
+//! love of the album clears it the way it clears a track's. Since #184 an
+//! **artist** can as well, on the same terms.
 
 use super::Database;
 
@@ -31,12 +32,12 @@ pub struct Applied {
     pub pending: bool,
 }
 
-/// A track or album marked "not for me".
+/// A track, album or artist marked "not for me".
 #[derive(Debug, Clone, sqlx::FromRow, serde::Serialize, utoipa::ToSchema)]
 pub struct NotForMe {
     /// The entity: open it, or take the mark back, by this id.
     pub id: i64,
-    /// `recording` or `release`.
+    /// `recording`, `release` or `artist`.
     pub kind: String,
     pub name: String,
     pub artist_name: String,
@@ -151,7 +152,7 @@ impl Database {
         Ok(out)
     }
 
-    /// Every track and album this user marked "not for me", newest first
+    /// Every track, album and artist this user marked "not for me", newest first
     /// (#171). Only marks tied to an entity: one a ListenBrainz client sent
     /// for a recording never listened to here has nothing to show yet.
     pub async fn not_for_me(&self, user_id: i64) -> Result<Vec<NotForMe>, sqlx::Error> {

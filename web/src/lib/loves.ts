@@ -220,7 +220,7 @@ async function loadNotForMe(): Promise<void> {
 		const { items } = await api.getNotForMe();
 		const keys = new Set<string>();
 		for (const m of items) {
-			const kind: LoveKind = m.kind === 'release' ? 'album' : 'track';
+			const kind: LoveKind = m.kind === 'artist' ? 'artist' : m.kind === 'release' ? 'album' : 'track';
 			const exact = loveKeyOf(kind, m.artist_name, m.name);
 			if (exact) keys.add(exact);
 			keys.add(foldedKeyFor(kind, m.artist_name, m.name));

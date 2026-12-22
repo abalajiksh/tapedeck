@@ -368,13 +368,13 @@ pub async fn set_deck_feedback(
     .into_response()
 }
 
-/// The tracks and albums marked "not for me".
+/// The tracks, albums and artists marked "not for me".
 #[derive(Serialize, ToSchema)]
 pub struct NotForMeList {
     pub items: Vec<crate::db::NotForMe>,
 }
 
-/// Mark a track or an album "not for me", or take the mark back.
+/// Mark a track, an album or an artist "not for me", or take the mark back.
 #[derive(Deserialize, ToSchema)]
 pub struct NotForMeRequest {
     #[serde(flatten)]
@@ -392,7 +392,7 @@ pub struct NotForMeSet {
     pub unloved: bool,
 }
 
-/// Every track and album marked "not for me".
+/// Every track, album and artist marked "not for me".
 ///
 /// Scope: `read` *(since v0.140)*. Newest first. A mark is stored and does
 /// nothing else: nothing is hidden, ranked down or forwarded.
@@ -417,12 +417,13 @@ pub async fn list_not_for_me(
     }
 }
 
-/// Mark a track or an album "not for me", or take the mark back.
+/// Mark a track, an album or an artist "not for me", or take the mark back.
 ///
 /// Scope: `write` *(since v0.140)*. The same mark as the deck's thumbs-down,
-/// for an album as well as a track. One standing answer: marking something
+/// for an album as well as a track, and *(since v0.141)* an artist. One standing answer: marking something
 /// takes back its love (mirrored outward for a track, as un-loving is), and
-/// loving it later takes the mark back. Artists can't be marked.
+/// loving it later takes the mark back. An artist's mark says nothing about
+/// their tracks and albums, which keep their own.
 #[utoipa::path(
     post,
     path = "/api/v1/not-for-me",
@@ -445,7 +446,7 @@ pub async fn set_not_for_me(
     let entity_id = match super::notes::resolve_target(&state.db, user.user_id, &body.target).await
     {
         Ok(crate::db::NoteTarget::Entity(id)) => id,
-        Ok(_) => return err(StatusCode::BAD_REQUEST, "Mark a track or an album"),
+        Ok(_) => return err(StatusCode::BAD_REQUEST, "Mark a track, an album or an artist"),
         Err(msg) => return super::notes::target_refused(msg),
     };
     let kind = match state.db.get_entity(entity_id).await {
@@ -453,8 +454,11 @@ pub async fn set_not_for_me(
         Ok(None) => return err(StatusCode::NOT_FOUND, "No such entity"),
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
-    if kind != "recording" && kind != "release" {
-        return err(StatusCode::BAD_REQUEST, "Only a track or an album can be not for you");
+    if !matches!(kind.as_str(), "recording" | "release" | "artist") {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "Only a track, an album or an artist can be not for you",
+        );
     }
     let mark = body.not_for_me.unwrap_or(true);
     // Taking a mark back must not take a love with it: 0 clears both, so

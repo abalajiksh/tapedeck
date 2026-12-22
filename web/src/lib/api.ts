@@ -6,10 +6,10 @@ export { ApiError } from './errors.js';
 
 const BASE = '';
 
-/** A track or album marked "not for me" (#171). */
+/** A track, album or artist marked "not for me" (#171, #184). */
 export interface NotForMe {
 	id: number;
-	kind: 'recording' | 'release';
+	kind: 'recording' | 'release' | 'artist';
 	name: string;
 	artist_name: string;
 	marked_at: number;
@@ -2127,6 +2127,8 @@ export interface ArtistMapNode {
 	shared?: string[];
 	/** Neighbourhood view only: 0 the centre, 1 or 2 hops out. */
 	hop?: number;
+	/** Your own artists only, when they have a portrait. */
+	image_url?: string;
 }
 
 export interface ArtistMapData {
@@ -6171,11 +6173,11 @@ class TapedeckAPI {
 	async setLove(target: NoteTarget, loved: boolean): Promise<{ entity: Entity; loved: boolean }> {
 		return this.post('/api/v1/loves', { ...target, loved });
 	}
-	/** Tracks and albums marked "not for me" (#171), newest first. */
+	/** Tracks, albums and artists marked "not for me", newest first. */
 	async getNotForMe(): Promise<{ items: NotForMe[] }> {
 		return this.get('/api/v1/not-for-me');
 	}
-	/** Mark a track or album "not for me", or take it back. Marking takes back a love. */
+	/** Mark a track, album or artist "not for me", or take it back. Marking takes back a love. */
 	async setNotForMe(
 		target: NoteTarget,
 		notForMe: boolean
