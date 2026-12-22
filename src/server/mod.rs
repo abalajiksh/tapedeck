@@ -1,7 +1,6 @@
 mod ab;
 mod admin;
 pub mod amai;
-pub mod vafthrudnir;
 mod artist_aliases;
 pub mod artist_map;
 pub(crate) mod artwork;
@@ -52,6 +51,7 @@ pub mod rediscovery;
 mod rejections;
 pub mod scoring;
 mod stats_detail;
+pub mod vafthrudnir;
 /// Every JSON request body is read through this, not axum's `Json` (#114).
 pub(crate) use rejections::{speaks_oauth, JsonObject};
 pub mod report_image;

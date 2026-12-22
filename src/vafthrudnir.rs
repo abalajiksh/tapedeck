@@ -114,7 +114,9 @@ impl Vafthrudnir {
             return Err(anyhow!("Vafthrudnir has no address configured"));
         }
         if !base.starts_with("http://") && !base.starts_with("https://") {
-            return Err(anyhow!("Vafthrudnir's address must start with http:// or https:// — got {base}"));
+            return Err(anyhow!(
+                "Vafthrudnir's address must start with http:// or https:// — got {base}"
+            ));
         }
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
@@ -174,7 +176,12 @@ impl Vafthrudnir {
 
     /// The analysis of one file as `server` sees it; `track` for an SACD or
     /// cue-sheet image, `None` for a plain file.
-    pub async fn analysis(&self, server: &str, path: &str, track: Option<u32>) -> Result<Lookup<Analysis>> {
+    pub async fn analysis(
+        &self,
+        server: &str,
+        path: &str,
+        track: Option<u32>,
+    ) -> Result<Lookup<Analysis>> {
         let track_s = track.map(|t| t.to_string());
         let mut query = vec![("server", server), ("path", path)];
         if let Some(t) = &track_s {
@@ -199,7 +206,11 @@ impl Vafthrudnir {
         self.decode(resp, "/api/v1/external/analysis").await.map(Lookup::Found)
     }
 
-    async fn decode<T: serde::de::DeserializeOwned>(&self, resp: reqwest::Response, path: &str) -> Result<T> {
+    async fn decode<T: serde::de::DeserializeOwned>(
+        &self,
+        resp: reqwest::Response,
+        path: &str,
+    ) -> Result<T> {
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(anyhow!(
@@ -213,14 +224,20 @@ impl Vafthrudnir {
                 body.chars().take(200).collect::<String>()
             ));
         }
-        resp.json::<T>().await.map_err(|e| anyhow!("Vafthrudnir sent something unreadable at {path}: {e}"))
+        resp.json::<T>()
+            .await
+            .map_err(|e| anyhow!("Vafthrudnir sent something unreadable at {path}: {e}"))
     }
 }
 
 /// The name Vafthrudnir's path maps know this media server by: the source's
 /// label, which is what tells two servers of one kind apart here too.
 pub fn server_name(source: &UserSource) -> String {
-    if source.label.trim().is_empty() { source.kind.clone() } else { source.label.trim().to_string() }
+    if source.label.trim().is_empty() {
+        source.kind.clone()
+    } else {
+        source.label.trim().to_string()
+    }
 }
 
 /// Where the media server keeps an item: the file Vafthrudnir will know.
@@ -238,7 +255,8 @@ pub async fn item_path(source: &UserSource, item_id: &str) -> Result<Option<Stri
     let base = source.url.trim_end_matches('/');
     match source.kind.as_str() {
         "plex" => {
-            let token = source.credential("token").ok_or_else(|| anyhow!("Plex token is missing"))?;
+            let token =
+                source.credential("token").ok_or_else(|| anyhow!("Plex token is missing"))?;
             let v: serde_json::Value = http
                 .get(format!("{base}/library/metadata/{}", urlencoding::encode(item_id)))
                 .header("X-Plex-Token", token)
@@ -272,11 +290,14 @@ pub async fn item_path(source: &UserSource, item_id: &str) -> Result<Option<Stri
             Ok(v["Items"][0]["Path"].as_str().filter(|p| !p.is_empty()).map(str::to_string))
         }
         "navidrome" => {
-            let (Some(user), Some(password)) = (source.credential("username"), source.credential("password")) else {
+            let (Some(user), Some(password)) =
+                (source.credential("username"), source.credential("password"))
+            else {
                 return Err(anyhow!("Navidrome credentials are missing"));
             };
             use rand::Rng;
-            let salt: String = (0..12).map(|_| rand::rng().sample(rand::distr::Alphanumeric) as char).collect();
+            let salt: String =
+                (0..12).map(|_| rand::rng().sample(rand::distr::Alphanumeric) as char).collect();
             let token = format!("{:x}", md5::compute(format!("{password}{salt}")));
             let v: serde_json::Value = http
                 .get(format!("{base}/rest/getSong"))
@@ -334,7 +355,10 @@ mod tests {
     fn an_address_without_a_scheme_is_refused_rather_than_guessed_at() {
         assert!(Vafthrudnir::new("192.168.178.20:8780", None).is_err());
         assert!(Vafthrudnir::new("", None).is_err());
-        assert_eq!(Vafthrudnir::new("http://box:8780/", None).unwrap().base_url(), "http://box:8780");
+        assert_eq!(
+            Vafthrudnir::new("http://box:8780/", None).unwrap().base_url(),
+            "http://box:8780"
+        );
     }
 
     #[test]
@@ -353,7 +377,8 @@ mod tests {
     fn a_made_up_navidrome_path_is_said_to_be_one_not_sent() {
         let real = json!({"subsonic-response": {"song": {"path": "/music/A/01.flac"}}});
         assert_eq!(navidrome_path(&real).unwrap().as_deref(), Some("/music/A/01.flac"));
-        let made_up = json!({"subsonic-response": {"song": {"path": "Artist/Album/01 - Title.flac"}}});
+        let made_up =
+            json!({"subsonic-response": {"song": {"path": "Artist/Album/01 - Title.flac"}}});
         assert!(navidrome_path(&made_up).is_err());
         let windows = json!({"subsonic-response": {"song": {"path": "D:\\Music\\01.flac"}}});
         assert!(navidrome_path(&windows).unwrap().is_some());
@@ -361,7 +386,8 @@ mod tests {
 
     #[test]
     fn not_analysed_is_an_answer_and_not_a_failure() {
-        let miss: Lookup<Analysis> = Lookup::NotAnalysed { reason: "queued".into(), message: String::new() };
+        let miss: Lookup<Analysis> =
+            Lookup::NotAnalysed { reason: "queued".into(), message: String::new() };
         assert!(!matches!(miss, Lookup::Found(_)));
     }
 }

@@ -157,7 +157,10 @@ fn is_media_server(kind: &str) -> bool {
         (status = 403, description = "Admin only.", body = ErrorResponse),
     )
 )]
-async fn get_vafthrudnir_settings(State(state): State<Arc<AppState>>, user: AuthUser) -> impl IntoResponse {
+async fn get_vafthrudnir_settings(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+) -> impl IntoResponse {
     if !user.is_admin {
         return err(403, "Admin only");
     }
@@ -291,7 +294,11 @@ async fn test_vafthrudnir(State(state): State<Arc<AppState>>, user: AuthUser) ->
         ),
         Err(e) => (false, e.to_string(), None),
     };
-    (StatusCode::OK, Json(VafthrudnirTest { ok, reachable: true, authenticated: ok, message, summary })).into_response()
+    (
+        StatusCode::OK,
+        Json(VafthrudnirTest { ok, reachable: true, authenticated: ok, message, summary }),
+    )
+        .into_response()
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -363,7 +370,8 @@ async fn vafthrudnir_coverage(
     let joinable_plays: i64 = joinable.iter().map(|t| t.plays).sum();
 
     let started = Instant::now();
-    let (mut asked, mut analysed, mut analysed_plays, mut asked_plays) = (0usize, 0usize, 0i64, 0i64);
+    let (mut asked, mut analysed, mut analysed_plays, mut asked_plays) =
+        (0usize, 0usize, 0i64, 0i64);
     let mut first_error: Option<String> = None;
     let mut by_reason: BTreeMap<String, usize> = BTreeMap::new();
     let mut missing: Vec<VafthrudnirMissing> = Vec::new();
@@ -413,14 +421,21 @@ async fn vafthrudnir_coverage(
         if let Some(reason) = reason {
             *by_reason.entry(reason.clone()).or_default() += 1;
             if missing.len() < 20 {
-                missing.push(VafthrudnirMissing { artist: t.artist.clone(), title: t.title.clone(), plays: t.plays, reason });
+                missing.push(VafthrudnirMissing {
+                    artist: t.artist.clone(),
+                    title: t.title.clone(),
+                    plays: t.plays,
+                    reason,
+                });
             }
         }
         asked += 1;
         asked_plays += t.plays;
     }
 
-    let pct = |part: i64, whole: i64| -> Option<f64> { (whole > 0).then(|| (part as f64 / whole as f64) * 100.0) };
+    let pct = |part: i64, whole: i64| -> Option<f64> {
+        (whole > 0).then(|| (part as f64 / whole as f64) * 100.0)
+    };
     (
         StatusCode::OK,
         Json(VafthrudnirCoverage {
@@ -445,7 +460,12 @@ async fn vafthrudnir_coverage(
 }
 
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(get_vafthrudnir_settings, set_vafthrudnir_settings, test_vafthrudnir, vafthrudnir_coverage))]
+#[openapi(paths(
+    get_vafthrudnir_settings,
+    set_vafthrudnir_settings,
+    test_vafthrudnir,
+    vafthrudnir_coverage
+))]
 pub struct Api;
 
 pub fn create_vafthrudnir_router() -> Router<Arc<AppState>> {
