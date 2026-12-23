@@ -549,8 +549,9 @@ pub struct SimilarArtists {
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct SimilarQuery {
-    /// How many of your own artists: default 12, at most 24.
-    pub limit: Option<usize>,
+    /// How many of your own artists.
+    #[param(minimum = 1, maximum = 24, default = 12)]
+    pub limit: Option<i64>,
 }
 
 // GET /api/v1/artists/:id/similar
@@ -568,6 +569,7 @@ pub struct SimilarQuery {
     params(("id" = i64, Path, description = "The artist's entity id, from `GET /api/v1/resolve`."), SimilarQuery),
     responses(
         (status = 200, description = "OK.", body = SimilarArtists),
+        (status = 400, response = crate::openapi::BadRequest),
         (status = 401, response = Unauthorized),
         (status = 403, response = crate::openapi::Forbidden),
         (status = 404, description = "No such entity, or it is not an artist.", body = ErrorResponse),
@@ -579,6 +581,10 @@ pub async fn similar_artists(
     Path(id): Path<i64>,
     Query(q): Query<SimilarQuery>,
 ) -> impl IntoResponse {
+    let limit = match super::bounded("limit", q.limit, 12, 1..=24) {
+        Ok(n) => n as usize,
+        Err(e) => return super::bad_input(e),
+    };
     let entity = match state.db.get_entity(id).await {
         Ok(Some(e)) if e.kind == "artist" => e,
         Ok(_) => return err(StatusCode::NOT_FOUND, "No such artist"),
@@ -609,7 +615,6 @@ pub async fn similar_artists(
         }
         return (StatusCode::OK, Json(answer)).into_response();
     }
-    let limit = q.limit.unwrap_or(12).clamp(1, 24);
     let mine: Vec<String> =
         links.iter().filter(|l| l.in_history).map(|l| l.other_key.clone()).collect();
     let plays: HashMap<String, i64> = state

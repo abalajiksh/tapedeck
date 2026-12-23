@@ -15,7 +15,9 @@ use super::AppState;
 use crate::models::ScrobbleThreshold;
 use crate::openapi::{BadRequest, Unauthorized};
 use serde::Serialize;
-use utoipa::openapi::schema::{AdditionalProperties, ArrayBuilder, ObjectBuilder, Schema, Type};
+use utoipa::openapi::schema::{
+    AdditionalProperties, ArrayBuilder, KnownFormat, ObjectBuilder, Schema, SchemaFormat, Type,
+};
 use utoipa::openapi::RefOr;
 use utoipa::ToSchema;
 
@@ -52,7 +54,16 @@ pub struct Preferences;
 
 impl utoipa::PartialSchema for Preferences {
     fn schema() -> RefOr<Schema> {
-        let prop = |t: Type, d: &str| ObjectBuilder::new().schema_type(t).description(Some(d));
+        let prop = |t: Type, d: &str| {
+            let whole = matches!(t, Type::Integer);
+            let b = ObjectBuilder::new().schema_type(t).description(Some(d));
+            // `mistyped_key` refuses a number too large to be one.
+            if whole {
+                b.format(Some(SchemaFormat::KnownFormat(KnownFormat::Int64)))
+            } else {
+                b
+            }
+        };
         ObjectBuilder::new()
             .schema_type(Type::Object)
             .description(Some(
@@ -239,7 +250,7 @@ fn mistyped_key(
         let (fits, name) = match want {
             Type::String => (value.is_string(), "a string"),
             Type::Boolean => (value.is_boolean(), "true or false"),
-            Type::Integer => (value.is_i64() || value.is_u64(), "a whole number"),
+            Type::Integer => (value.is_i64(), "a whole number"),
             Type::Number => (value.is_number(), "a number"),
             _ => continue,
         };
@@ -671,6 +682,8 @@ mod tests {
         );
         assert_eq!(check(json!({ "timezone": null })).map(|k| k.0), Some("timezone".into()));
         assert_eq!(check(json!({ "week_start": 1.5 })).map(|k| k.1), Some("a whole number"));
+        assert!(check(json!({ "scrobble_threshold_secs": i64::MAX as u64 + 1 })).is_some());
+        assert!(check(json!({ "scrobble_threshold_secs": -3 })).is_none());
         assert_eq!(check(json!({ "split_classical": "yes" })).map(|k| k.1), Some("true or false"));
         assert_eq!(
             check(json!({ "scrobble_threshold_percent": 50 })),

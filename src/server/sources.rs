@@ -357,11 +357,12 @@ async fn resolve_save(
 
     let players: Vec<String> = match body.players.take() {
         Some(p) => {
+            let sent = p.len();
             let mut p: Vec<String> =
                 p.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
             p.sort();
             p.dedup();
-            if p.len() > MAX_PLAYERS || p.iter().any(|s| s.len() > 200) {
+            if sent > MAX_PLAYERS || p.iter().any(|s| s.len() > 200) {
                 return Err(err(400, format!("At most {MAX_PLAYERS} players")));
             }
             p

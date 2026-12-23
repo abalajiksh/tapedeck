@@ -316,6 +316,7 @@ pub async fn export_scoring_script(
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
+        (status = 413, description = "The request is too large to read.", body = ErrorResponse),
     )
 )]
 pub async fn preview_scoring_script(

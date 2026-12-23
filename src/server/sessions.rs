@@ -294,7 +294,10 @@ pub(crate) async fn session_stats_body(
 pub struct OverviewQuery {
     /// `90d`, `1y` (the default), `all`, or a report period's key: `2026`,
     /// `2026-08`, `2026-W31`.
-    #[param(example = "1y", pattern = "^(90d|1y|all|[0-9]{4}(-W?[0-9]{1,2})?)$")]
+    #[param(
+        example = "1y",
+        pattern = "^(90d|1y|all|[0-9]{4}(-(0?[1-9]|1[0-2])|-W(0?[1-9]|[1-4][0-9]|5[0-3]))?)$"
+    )]
     pub range: Option<String>,
 }
 

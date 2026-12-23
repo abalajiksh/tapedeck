@@ -57,6 +57,7 @@ pub struct ChainList {
     // fact about listens, not about the chain, and one grouped query here is
     // one scan where a correlated subquery in `CHAIN_COLUMNS` would be one per
     // chain on every read of a chain anywhere.
+    #[schema(value_type = std::collections::BTreeMap<String, i64>)]
     pub last_used: std::collections::BTreeMap<i64, i64>,
     /// What is on now at each slot, for chains with slots: chain id →
     /// (step position → equipment id). See `GET /api/v1/chains/{id}/whats-on`.
@@ -2008,7 +2009,8 @@ async fn file_spool(
 #[derive(Deserialize, ToSchema)]
 pub struct SaveRouteRequest {
     /// The steps in order, as the editor wired them. Slot `options` travel
-    /// on the steps; leaving them out keeps the ones a step had. At least one.
+    /// on the steps; leaving them out keeps the ones a step had. At least one
+    /// step has a name.
     #[schema(min_items = 1)]
     pub components: Vec<ChainComponent>,
     /// `keep`: plays already logged keep the route they had (from now on).
