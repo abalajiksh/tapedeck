@@ -398,11 +398,14 @@ pub(super) async fn read_upload(multipart: &mut Multipart) -> Result<Upload, Str
                 }
                 up.include = Some(ids);
             }
-            _ => {
+            // A file under another name is still a file (`curl -F log=@…`); a
+            // text field nobody knows is not one.
+            part if part == "file" || field.file_name().is_some() => {
                 let name = field.file_name().unwrap_or("").to_string();
                 let bytes = field.bytes().await.map_err(|e| format!("Unreadable upload: {e}"))?;
                 up.files.push((name, Vec::from(bytes)));
             }
+            _ => {}
         }
     }
     if up.files.is_empty() {
@@ -2126,6 +2129,28 @@ pub fn create_import_router() -> Router<Arc<AppState>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_a_file_is_taken_as_one() {
+        use axum::extract::FromRequest;
+        let read = |part: &str| {
+            let body =
+                format!("--b\r\nContent-Disposition: form-data; {part}\r\n\r\n[]\r\n--b--\r\n");
+            async move {
+                let req = axum::http::Request::post("/")
+                    .header("content-type", "multipart/form-data; boundary=b")
+                    .body(axum::body::Body::from(body))
+                    .unwrap();
+                let mut parts = Multipart::from_request(req, &()).await.unwrap();
+                read_upload(&mut parts).await.map(|u| u.files.len())
+            }
+        };
+        assert_eq!(read("name=\"file\"").await, Ok(1));
+        assert_eq!(read("name=\"file\"; filename=\"a.json\"").await, Ok(1));
+        assert_eq!(read("name=\"log\"; filename=\".scrobbler.log\"").await, Ok(1));
+        assert!(read("name=\"note\"").await.unwrap_err().contains("No file"));
+        assert!(read("name=\"\"").await.is_err());
+    }
 
     /// Running jobs stay however old; a finished one stays an hour after it
     /// finished (not after it started), so a page polling a long import can

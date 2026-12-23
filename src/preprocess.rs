@@ -26,6 +26,8 @@ use utoipa::ToSchema;
 /// them.
 const MOST_RULES: usize = 200;
 const LONGEST_TEXT: usize = 500;
+/// A day, in seconds.
+const LONGEST_HEARD: u32 = 86_400;
 /// Compiled size of one expression, which bounds `\w{1000}{1000}`.
 const LARGEST_REGEX: usize = 1 << 20;
 
@@ -99,12 +101,13 @@ pub struct Edit {
     pub field: Field,
     /// Plain text, matched exactly, or `/a regular expression/` with the flags
     /// `i`, `m`, `s` and `x`. Every match is replaced.
-    #[schema(example = "/ - Remastered( \\d{4})?$/i")]
+    #[schema(example = "/ - Remastered( \\d{4})?$/i", min_length = 1, max_length = 500)]
     pub search: String,
     /// What to put there; empty removes the match. `$1` and `$<name>` are the
     /// expression's groups. An album left empty is removed; a title or an
     /// artist never is.
     #[serde(default)]
+    #[schema(max_length = 500)]
     pub replace: String,
     /// Only for listens where all of these hold, read from the listen as it
     /// was sent. Empty is every listen.
@@ -135,6 +138,7 @@ pub enum About {
 pub struct Condition {
     pub field: About,
     /// Plain text the field contains, or `/a regular expression/`.
+    #[schema(min_length = 1, max_length = 500)]
     pub matches: String,
 }
 
@@ -146,13 +150,15 @@ pub struct Condition {
 pub struct Review {
     /// Shown beside what it held.
     #[serde(default)]
+    #[schema(max_length = 100)]
     pub name: String,
     /// All of these hold, read from the listen as it would be recorded.
     #[serde(default)]
     pub when: Vec<Condition>,
-    /// And it was heard for less than this many seconds. A listen whose
-    /// source never said how long matches no such rule.
+    /// And it was heard for less than this many seconds, at most a day. A
+    /// listen whose source never said how long matches no such rule.
     #[serde(default)]
+    #[schema(maximum = 86400)]
     pub heard_under: Option<u32>,
 }
 
@@ -305,6 +311,11 @@ impl Rules {
             }
             if r.name.chars().count() > 100 {
                 return Err(format!("{what}: its name is longer than 100 characters"));
+            }
+            if r.heard_under.is_some_and(|s| s > LONGEST_HEARD) {
+                return Err(format!(
+                    "{what}: heard for less than is at most {LONGEST_HEARD} seconds"
+                ));
             }
             Ok(Held {
                 name: r.name.trim().to_string(),
@@ -753,5 +764,18 @@ mod tests {
         }
         let r = rules(json!({"edits": [{"field": "title", "search": "USD", "replace": "$1"}]}));
         assert_eq!(r.prepare(&play("USD", "A", "x"), None).play.title, "$1");
+    }
+
+    #[test]
+    fn a_review_rule_reaches_back_a_day_at_most() {
+        let under = |s: u32| {
+            let doc: Document =
+                serde_json::from_value(serde_json::json!({"review": [{"heard_under": s}]}))
+                    .unwrap();
+            Rules::compile(&doc).map(|_| ())
+        };
+        assert_eq!(under(86_400), Ok(()));
+        assert!(under(86_401).unwrap_err().contains("at most 86400"));
+        assert!(under(2_147_483_648).is_err());
     }
 }

@@ -935,7 +935,7 @@ pub struct NameDeviceRequest {
     /// What to call it, at most 100 characters. **Required: `null` or an empty
     /// name goes back to what the player calls itself; absent is a 400.**
     #[serde(default, deserialize_with = "deserialize_some")]
-    #[schema(value_type = Option<String>, required = true)]
+    #[schema(value_type = Option<String>, required = true, max_length = 100)]
     pub name: Option<Option<String>>,
 }
 

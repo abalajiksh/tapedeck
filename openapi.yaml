@@ -33407,6 +33407,7 @@ components:
             What to call it, at most 100 characters. **Required: `null` or an empty
             name goes back to what the player calls itself; absent is a 400.**
           example: Living room streamer
+          maxLength: 100
     NameSong:
       type: object
       description: Who made it.
@@ -36731,6 +36732,8 @@ components:
           type: string
           description: Plain text the field contains, or `/a regular expression/`.
           example: Matches
+          maxLength: 500
+          minLength: 1
       additionalProperties: false
     PreprocessingConditionField:
       type: string
@@ -36758,6 +36761,8 @@ components:
             Plain text, matched exactly, or `/a regular expression/` with the flags
             `i`, `m`, `s` and `x`. Every match is replaced.
           example: / - Remastered( \d{4})?$/i
+          maxLength: 500
+          minLength: 1
         replace:
           type: string
           description: |-
@@ -36765,6 +36770,7 @@ components:
             expression's groups. An album left empty is removed; a title or an
             artist never is.
           example: $1
+          maxLength: 500
         when:
           type: array
           items:
@@ -36813,6 +36819,7 @@ components:
           type: string
           description: Shown beside what it held.
           example: Desk setup
+          maxLength: 100
         when:
           type: array
           items:
@@ -36824,9 +36831,10 @@ components:
           - 'null'
           format: int32
           description: |-
-            And it was heard for less than this many seconds. A listen whose
-            source never said how long matches no such rule.
+            And it was heard for less than this many seconds, at most a day. A
+            listen whose source never said how long matches no such rule.
           example: 1
+          maximum: 86400
           minimum: 0
       additionalProperties: false
     PreprocessingRules:
