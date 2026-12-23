@@ -60,7 +60,7 @@
 		{
 			v: 'mpd',
 			label: 'MPD',
-			blurb: 'Watches a Music Player Daemon. Plays are seen while Tapedeck can reach it; for a player that is often offline, listenbrainz-mpd can send its listens to Tapedeck later instead.'
+			blurb: 'Watches a Music Player Daemon. Plays are seen while Tapedeck can reach it; for a player that is often offline, tapedeck-mpd can send its listens to Tapedeck later instead.'
 		},
 		{
 			v: 'lyrion',
