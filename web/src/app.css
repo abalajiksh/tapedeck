@@ -172,7 +172,11 @@
 
      Anything added above this from now on is a bug, not a layer. */
   .dialog-backdrop {
-    position: fixed; inset: 0; display: grid; place-items: center; padding: 18px;
+    /* The column is the window's, never the content's: an `auto` one grows to
+       the longest unbroken line inside (a JSON row in Inspect listen), and the
+       dialog is then centred in that, off the right of the screen. */
+    position: fixed; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr);
+    place-items: center; padding: 18px;
     background: rgba(30,27,22,.5); z-index: 90;
   }
   /* `color` beside `background`, always. A dialog is a surface of its own, and
