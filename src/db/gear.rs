@@ -88,6 +88,24 @@ impl Database {
         .fetch_all(&self.pool)
         .await
     }
+    /// Name a machine, or with `None` go back to what the player calls itself.
+    /// `false` when it is not one of this user's.
+    pub async fn set_device_custom_name(
+        &self,
+        user_id: i64,
+        device_id: i64,
+        name: Option<&str>,
+    ) -> Result<bool, sqlx::Error> {
+        let done = sqlx::query(&crate::sql!(
+            "UPDATE devices SET custom_name = ? WHERE id = ? AND user_id = ?"
+        ))
+        .bind(name)
+        .bind(device_id)
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
     pub async fn upsert_equipment(
         &self,
         user_id: i64,
@@ -905,7 +923,7 @@ impl Database {
         // Who reports from each box: devices by their name (or product, or
         // machine id) and tokens by theirs.
         let mut reporters: Vec<(i64, String)> = sqlx::query_as(&crate::sql!(
-            "SELECT equipment_id, COALESCE(name, product, machine_id) FROM devices
+            "SELECT equipment_id, COALESCE(custom_name, name, product, machine_id) FROM devices
               WHERE user_id = ? AND equipment_id IS NOT NULL"
         ))
         .bind(user_id)

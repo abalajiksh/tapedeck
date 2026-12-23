@@ -23,8 +23,10 @@ const SOURCE_TYPES: &[&str] =
 /// Unfiled plays from one place: device, token, output, source name, then
 /// how many and the first and last of them.
 type UnfiledGroup = (Option<i64>, Option<i64>, Option<String>, String, i64, i64, i64);
-/// A device's id, machine id, name, platform, product and box.
-type DeviceNames = (i64, String, Option<String>, Option<String>, Option<String>, Option<i64>);
+/// A device's id, machine id, name, platform, product, box, and what its owner
+/// calls it.
+type DeviceNames =
+    (i64, String, Option<String>, Option<String>, Option<String>, Option<i64>, Option<String>);
 /// A piece of gear's id, name, type, model and aliases.
 type GearNames = (i64, String, String, Option<String>, Option<String>);
 
@@ -494,7 +496,7 @@ impl Database {
         .fetch_all(&self.pool)
         .await?;
         let devices: Vec<DeviceNames> = sqlx::query_as(&crate::sql!(
-            "SELECT id, machine_id, name, platform, product, equipment_id
+            "SELECT id, machine_id, name, platform, product, equipment_id, custom_name
                    FROM devices WHERE user_id = ?"
         ))
         .bind(user_id)
@@ -527,24 +529,27 @@ impl Database {
             .collect();
 
         let device_rep = |id: i64| {
-            devices.iter().find(|d| d.0 == id).map(|(id, mid, name, platform, product, eq)| {
-                (
-                    InboxReporter {
-                        kind: "device",
-                        id: *id,
-                        name: name
-                            .clone()
-                            .or_else(|| product.clone())
-                            .unwrap_or_else(|| mid.clone()),
-                        sub: platform.clone().unwrap_or_else(|| "a player".into()),
-                        equipment_id: *eq,
-                    },
-                    [name.clone(), product.clone(), Some(mid.clone())]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>(),
-                )
-            })
+            devices.iter().find(|d| d.0 == id).map(
+                |(id, mid, name, platform, product, eq, custom)| {
+                    (
+                        InboxReporter {
+                            kind: "device",
+                            id: *id,
+                            name: custom
+                                .clone()
+                                .or_else(|| name.clone())
+                                .or_else(|| product.clone())
+                                .unwrap_or_else(|| mid.clone()),
+                            sub: platform.clone().unwrap_or_else(|| "a player".into()),
+                            equipment_id: *eq,
+                        },
+                        [custom.clone(), name.clone(), product.clone(), Some(mid.clone())]
+                            .into_iter()
+                            .flatten()
+                            .collect::<Vec<_>>(),
+                    )
+                },
+            )
         };
         let token_rep = |id: i64| {
             tokens.iter().find(|t| t.0 == id).map(|(id, name, eq)| {

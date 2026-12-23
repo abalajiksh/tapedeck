@@ -6,6 +6,7 @@
 	import type { Device, Equipment } from '#lib/api.js';
 	import ChainIcon from '#lib/components/ChainIcon.svelte';
 	import { groupOf } from './gear';
+	import { machineName } from './format';
 
 	export let equipment: Equipment[] = [];
 	export let devices: Device[] = [];
@@ -53,7 +54,7 @@
 	{:else if machine}
 		<div class="heard panel">
 			<span class="hb">
-				<b>Tapedeck has already heard from {machine.name ?? machine.machine_id}</b>
+				<b>Tapedeck has already heard from {machineName(machine)}</b>
 				<small>{machine.total_listens} plays are kept and waiting. Make a chain for it, and the inbox will offer to file them.</small>
 			</span>
 		</div>

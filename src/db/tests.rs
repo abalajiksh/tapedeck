@@ -17666,6 +17666,23 @@ async fn a_members_script_scores_their_history() {
 /// for in the way they are stored (#195). SQLite's `LOWER` leaves "Á" alone and
 /// Rust's `to_lowercase` does not, so a query folding one side with each found
 /// nothing, wrote to nothing, and said nothing.
+/// #206: a person's name for a machine outlives what the player calls itself,
+/// and only its owner can set it.
+#[tokio::test]
+async fn a_machine_keeps_the_name_its_owner_gave_it() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let id = db.upsert_device(uid, "m-1", Some("Chrome"), Some("Web"), None).await.unwrap();
+    assert!(db.set_device_custom_name(uid, id, Some("Kitchen laptop")).await.unwrap());
+    assert!(!db.set_device_custom_name(uid + 1, id, Some("Theirs")).await.unwrap());
+    db.upsert_device(uid, "m-1", Some("Firefox"), Some("Web"), None).await.unwrap();
+    let d = &db.get_devices(uid).await.unwrap()[0];
+    assert_eq!(d.custom_name.as_deref(), Some("Kitchen laptop"));
+    assert_eq!(d.name.as_deref(), Some("Firefox"));
+    assert!(db.set_device_custom_name(uid, id, None).await.unwrap());
+    assert_eq!(db.get_devices(uid).await.unwrap()[0].custom_name, None);
+}
+
 #[tokio::test]
 async fn a_name_with_an_accented_capital_is_found_like_any_other() {
     let db = testdb().await;

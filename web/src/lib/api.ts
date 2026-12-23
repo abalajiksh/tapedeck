@@ -1830,7 +1830,10 @@ export interface Binding {
 export interface Device {
 	id: number;
 	machine_id: string;
+	/** What the player calls itself. */
 	name: string | null;
+	/** What you call it. */
+	custom_name?: string | null;
 	platform: string | null;
 	product: string | null;
 	device_type: string | null;
@@ -6046,6 +6049,10 @@ class TapedeckAPI {
 	async getDevices(): Promise<{ devices: Device[] }> { return this.get('/api/v1/devices'); }
 	async setDeviceChain(id: number, chain_id: number | null): Promise<void> {
 		await this.patch(`/api/v1/devices/${id}`, { chain_id });
+	}
+	/** Name a machine; null goes back to what the player calls itself. */
+	async nameDevice(id: number, name: string | null): Promise<void> {
+		await this.put(`/api/v1/devices/${id}/name`, { name });
 	}
 	async getEquipment(): Promise<{ equipment: Equipment[] }> { return this.get('/api/v1/equipment'); }
 	async createEquipment(data: EquipmentInput): Promise<{ id: number }> {

@@ -14,6 +14,7 @@
 	import GearRack from '#lib/components/chains/GearRack.svelte';
 	import RoomChips from '#lib/components/chains/RoomChips.svelte';
 	import RoomSuggest from '#lib/components/chains/RoomSuggest.svelte';
+	import Machines from '#lib/components/chains/Machines.svelte';
 	import InboxCard from '#lib/components/chains/InboxCard.svelte';
 	import FirstRun from '#lib/components/chains/FirstRun.svelte';
 	import { gearInUse } from '#lib/components/chains/layout.js';
@@ -471,6 +472,7 @@
 		loading = false;
 	}
 
+	// Machines are named, and their ids found, in the Machines section (#206).
 	// Outputs and machines are set from the chain drawer ("How plays find
 	// this chain"), the route editor's source box and the inbox, since the
 	// Outputs and Machines tabs went (phase 4). `bindFor` is the output a new
@@ -922,6 +924,8 @@
 				<button class="btn btn-ghost" on:click={newGear}>Add your first</button>
 			</div>
 	{/if}
+
+	<Machines {devices} {chains} on:change={load} />
 
 	<ChainRules {chains} />
 

@@ -13,6 +13,7 @@
 	import { isGone } from '#lib/gear.js';
 	import RoomIcon from '#lib/components/chains/RoomIcon.svelte';
 	import { roomGlyph } from '#lib/components/chains/layout.js';
+	import { machineName } from '#lib/components/chains/format.js';
 	import {
 		CHAIN_ICON_FOR_SOURCE,
 		NEW_GEAR_TYPES,
@@ -261,7 +262,7 @@
 					<span class="ct">
 						<b>Everything from {srcGear?.name ?? 'that device'} with no other match</b>
 						<small>{reporters.length
-							? `Makes this the fallback for ${reporters.map((d) => d.name ?? d.machine_id).join(', ')}`
+							? `Makes this the fallback for ${reporters.map((d) => machineName(d)).join(', ')}`
 							: `Nothing reports as ${srcGear?.name ?? 'it'} yet; the inbox ties them together when it does`}</small>
 					</span>
 				</button>

@@ -32,7 +32,7 @@
 	import { formatHours } from '#lib/utils.js';
 	import { COLUMNS, columnOf, roomGlyph } from './layout';
 	import RoomIcon from './RoomIcon.svelte';
-	import { lastUsedPhrase, variantLabel } from './format';
+	import { lastUsedPhrase, machineName, variantLabel } from './format';
 	import WhatsOnPicker from './WhatsOnPicker.svelte';
 
 	export let chain: SignalChain;
@@ -144,10 +144,10 @@
 			.filter((d) => d.default_chain_id === chain.id)
 			.map((d) => ({
 				key: `d${d.id}`,
-				label: d.name ?? d.machine_id,
+				label: machineName(d),
 				kind: d.platform ?? 'machine',
 				says: 'Comes here when nothing more specific says where',
-				rule: { kind: 'device', id: d.id, identifier: '', equipmentId: null, label: d.name ?? d.machine_id } as const
+				rule: { kind: 'device', id: d.id, identifier: '', equipmentId: null, label: machineName(d) } as const
 			}))
 	];
 	function move(r: (typeof routing)[number], value: string) {

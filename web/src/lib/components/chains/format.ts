@@ -1,6 +1,9 @@
 // Small wording helpers shared by the Signal Chains list, drawer and graph.
 
-import type { ChainVariant, Equipment, SignalChain } from '#lib/api.js';
+import type { ChainVariant, Device, Equipment, SignalChain } from '#lib/api.js';
+
+/** What to call a machine: your name for it, else its own, else its id. */
+export const machineName = (d: Device): string => d.custom_name || d.name || d.product || d.machine_id;
 
 /** "Today", a weekday within the week, otherwise "29 Oct" (with the year
  *  when it is not this one). The list is scanned, not read, so this is short. */

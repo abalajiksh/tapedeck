@@ -373,6 +373,9 @@ impl Database {
                 -- `equipment` is created after this table; `delete_equipment`
                 -- clears it. `migrate()` adds it.
                 equipment_id INTEGER,
+                -- What its owner calls it (#206). Apart from `name`, which is what
+                -- the player says and is rewritten by every listen.
+                custom_name TEXT,
                 first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
                 total_listens INTEGER DEFAULT 0,
                 UNIQUE(user_id, machine_id)

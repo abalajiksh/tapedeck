@@ -3921,7 +3921,11 @@ pub struct DeviceRow {
     pub user_id: i64,
     /// `tapedeck_device.machine_id` — the key.
     pub machine_id: String,
+    /// What the player calls itself. Every listen can change it.
     pub name: Option<String>,
+    /// What you call it, shown instead of `name` where set.
+    #[sqlx(default)]
+    pub custom_name: Option<String>,
     pub platform: Option<String>,
     pub product: Option<String>,
     pub device_type: Option<String>,

@@ -975,7 +975,7 @@ impl Database {
                     -- it once. With `idx_scrobbles_session` that one is a seek.
                     sv.chain_variant_id AS chain_variant_id,
                     v.name AS chain_variant_name,
-                    s.device_id, d.name AS device_name,
+                    s.device_id, COALESCE(d.custom_name, d.name) AS device_name,
                     s.token_id, t.name AS token_name, s.clients
                FROM sessions s
                LEFT JOIN signal_chains c ON c.id = s.chain_id
@@ -1026,7 +1026,7 @@ impl Database {
                     -- it once. With `idx_scrobbles_session` that one is a seek.
                     sv.chain_variant_id AS chain_variant_id,
                     v.name AS chain_variant_name,
-                    s.device_id, d.name AS device_name,
+                    s.device_id, COALESCE(d.custom_name, d.name) AS device_name,
                     s.token_id, t.name AS token_name, s.clients
                FROM sessions s
                LEFT JOIN signal_chains c ON c.id = s.chain_id
