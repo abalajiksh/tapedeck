@@ -22,12 +22,12 @@ use std::time::Duration;
 use tokio::time::sleep;
 use tracing::warn;
 
-use super::auth::AuthUser;
+use super::auth::{AuthUser, ReadAuth};
 use super::models::ErrorResponse;
 use super::AppState;
 use crate::db::{Database, ImportOutcome};
 use crate::models::{ImportProvenance, Play};
-use crate::openapi::{BadRequest, NotFound, Unauthorized};
+use crate::openapi::{BadRequest, Forbidden, NotFound, Unauthorized};
 use utoipa::ToSchema;
 
 /// The id to poll `/api/v1/import/jobs/{job_id}` with.
@@ -174,7 +174,7 @@ pub(super) async fn start(
 
 /// After a job finishes, update its persisted row so history survives restarts
 /// (the live registry stays in-memory for progress).
-async fn persist_job(reg: &ImportRegistry, id: &str, db: &Database) {
+pub(super) async fn persist_job(reg: &ImportRegistry, id: &str, db: &Database) {
     let job = reg.lock().ok().and_then(|mut m| {
         let j = m.get_mut(id)?;
         j.finished_at = Some(chrono_now());
@@ -502,6 +502,9 @@ async fn import_file(
 }
 
 /// One job's progress.
+///
+/// Takes a session, or a token with `read`: what a client polls after
+/// `/import/archive`.
 #[utoipa::path(
     get,
     path = "/api/v1/import/jobs/{job_id}",
@@ -510,12 +513,14 @@ async fn import_file(
     responses(
         (status = 200, description = "OK.", body = ImportJob),
         (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
         (status = 404, response = NotFound),
-    )
+    ),
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
 )]
 async fn job_status(
     State(state): State<Arc<AppState>>,
-    user: AuthUser,
+    ReadAuth { user }: ReadAuth,
     Path(job): Path<String>,
 ) -> impl IntoResponse {
     let found = state
@@ -989,6 +994,18 @@ async fn run_spotify_archive(
     update(reg, id, |j| j.status = "Reading the export…".into());
     let parsed = crate::spotify::parse(&files);
 
+    import_spotify(reg, id, db, uid, &parsed).await
+}
+
+/// The inserting half, shared with `import_archive`: whoever read the export,
+/// the plays land under the same keys and judged by the same rule.
+pub(super) async fn import_spotify(
+    reg: &ImportRegistry,
+    id: &str,
+    db: &Database,
+    uid: i64,
+    parsed: &crate::spotify::Parsed,
+) -> Result<(), String> {
     if parsed.entries.is_empty() {
         return Err("No music listens found in that archive — is it a Spotify \
                     Extended Streaming History export?"
@@ -1155,7 +1172,7 @@ async fn run_listenbrainz_archive(
 ///
 /// Never fails the import: the listens are the point, and losing a love is not
 /// worth failing a 50,000-row import over.
-async fn import_feedback(db: &Database, uid: i64, jsonl: &str) -> usize {
+pub(super) async fn import_feedback(db: &Database, uid: i64, jsonl: &str) -> usize {
     let mut loved = 0usize;
     for line in jsonl.lines().filter(|l| !l.trim().is_empty()) {
         let Ok(mut v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
@@ -1201,7 +1218,17 @@ async fn run_scrobbler_log(
                 .to_string()),
     };
 
-    let parsed = parse(text, tz);
+    import_log(reg, id, db, uid, &parse(text, tz)).await
+}
+
+/// The inserting half, shared with `import_archive`.
+pub(super) async fn import_log(
+    reg: &ImportRegistry,
+    id: &str,
+    db: &Database,
+    uid: i64,
+    parsed: &crate::rockbox::ParsedLog,
+) -> Result<(), String> {
     update(reg, id, |j| j.total = Some(parsed.entries.len()));
 
     let mut skips = 0usize;
@@ -1311,13 +1338,13 @@ fn parse_listens(text: &str) -> Result<Vec<ImportedListen>, String> {
 
 /// One listen read out of a ListenBrainz-shaped document, with what the insert
 /// needs beyond the `Play` itself.
-struct ImportedListen {
-    play: Play,
+pub(super) struct ImportedListen {
+    pub(super) play: Play,
     /// What the listen said (`additional_info.skipped`), what a play-time with
     /// no track length implies (`imported_skip`), or — for a Spotify play
     /// relayed through ListenBrainz — Spotify's rule, recomputed; see
     /// `listen_to_play`.
-    skipped: bool,
+    pub(super) skipped: bool,
     provenance: ImportProvenance,
 }
 
@@ -1329,7 +1356,7 @@ impl From<Play> for ImportedListen {
 
 /// One listen of a run. `claimed` lives as long as the run does — see
 /// `Database::import_listen_in_run`.
-async fn import_one(
+pub(super) async fn import_one(
     db: &Database,
     uid: i64,
     l: &ImportedListen,
@@ -1366,7 +1393,7 @@ pub(super) fn count(j: &mut ImportJob, outcome: ImportOutcome, skipped: bool) {
 /// listens skip MusicBrainz enrichment *and* the artwork chain entirely. Losing
 /// them would mean re-looking-up a decade of history one rate-limited request at
 /// a time.
-fn listen_to_play(l: &serde_json::Value) -> Option<ImportedListen> {
+pub(super) fn listen_to_play(l: &serde_json::Value) -> Option<ImportedListen> {
     let ts = l["listened_at"].as_i64().or_else(|| l["timestamp"].as_i64())?;
     let tm = if l["track_metadata"].is_object() { &l["track_metadata"] } else { l };
     let title = tm["track_name"].as_str().or(tm["title"].as_str())?.to_string();

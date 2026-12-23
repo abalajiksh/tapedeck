@@ -18,6 +18,7 @@ mod feedback;
 mod feeds;
 pub mod forwarded;
 pub mod import;
+mod import_archive;
 pub mod ingest;
 pub mod insights;
 pub mod instance_config;
@@ -50,6 +51,7 @@ pub mod rediscovery;
 mod rejections;
 pub mod scoring;
 mod stats_detail;
+pub mod vafthrudnir;
 /// Every JSON request body is read through this, not axum's `Json` (#114).
 pub(crate) use rejections::{speaks_oauth, JsonObject};
 pub mod report_image;
@@ -234,6 +236,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         notes::Api::openapi(),
         tidal::Api::openapi(),
         amai::Api::openapi(),
+        vafthrudnir::Api::openapi(),
         crate_shelf::Api::openapi(),
         ops::Api::openapi(),
         instance_config::Api::openapi(),
@@ -247,6 +250,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         sources::Api::openapi(),
         connections::Api::openapi(),
         import::Api::openapi(),
+        import_archive::Api::openapi(),
         exports::Api::openapi(),
         playlists::Api::openapi(),
         everynoise::Api::openapi(),
@@ -289,6 +293,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(sources::create_sources_router())
         .merge(export::create_export_router())
         .merge(import::create_import_router())
+        .merge(import_archive::create_import_archive_router())
         .merge(exports::create_exports_router())
         .merge(connections::create_connections_router())
         .merge(notes::create_notes_router())
@@ -330,6 +335,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(oauth::create_oauth_router())
         .merge(tidal::create_tidal_router())
         .merge(amai::create_amai_router())
+        .merge(vafthrudnir::create_vafthrudnir_router())
         // The spec describes *this* instance at *this* version — the one
         // thing a separately hosted docs site cannot do.
         .route("/api/openapi.yaml", axum::routing::get(crate::openapi::spec))

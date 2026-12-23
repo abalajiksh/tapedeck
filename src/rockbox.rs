@@ -26,9 +26,10 @@
 
 use chrono::TimeZone;
 use chrono_tz::Tz;
+use serde::{Deserialize, Serialize};
 
 /// One parsed row. `skipped` mirrors the `S` rating.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LogEntry {
     pub artist: String,
     pub album: Option<String>,
