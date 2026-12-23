@@ -51,6 +51,7 @@ mod ratings;
 mod replica;
 mod report_image;
 mod report_video;
+mod rhythm;
 mod rockbox;
 mod romanize;
 mod scoring;

@@ -709,6 +709,30 @@ export interface StatsCompare {
 	rising: ArtistTrend[];
 	falling: ArtistTrend[];
 }
+/** Days are `YYYY-MM-DD` in the user's timezone. */
+export interface Streak { days: number; from: string; to: string }
+export interface DayPlays { day: string; plays: number }
+/** Streaks, busiest day and week, and repeats (#205). */
+export interface StatsRhythm {
+	longest_streak?: Streak | null;
+	/** Over the whole history, whatever the range. */
+	current_streak?: Streak | null;
+	busiest_day?: DayPlays | null;
+	busiest_week?: { from: string; to: string; plays: number } | null;
+	plays: number;
+	/** Of `plays`, those of a track played before. */
+	repeats: number;
+}
+/** One album's or artist's plays by day; days without one are left out. */
+export interface Timeline {
+	days: DayPlays[];
+	plays: number;
+	repeats: number;
+	longest_gap?: { from: string; to: string; days: number } | null;
+	quiet_days?: number | null;
+	/** 0 for Sunday. */
+	week_start: number;
+}
 export interface GenreDetail { name: string; mentions: number; pct: number; artists: number }
 export interface StatsPeriodTrack {
 	title: string; artist: string; artist_credit?: string | null;
@@ -4052,6 +4076,9 @@ class TapedeckAPI {
 	async getStatsCompare(range: StatsRange, src?: SourceScope): Promise<StatsCompare> {
 		return this.get(`/api/v1/stats/compare?${scoped({ range }, src)}`);
 	}
+	async getStatsRhythm(range: StatsRange, src?: SourceScope): Promise<StatsRhythm> {
+		return this.get(`/api/v1/stats/rhythm?${scoped({ range }, src)}`);
+	}
 	/** Genres with their artist counts (#173). `pct` is of tag mentions, not listens. */
 	async getStatsGenres(range: StatsRange, src?: SourceScope): Promise<{ genres: GenreDetail[] }> {
 		return this.get(`/api/v1/stats/genres?${scoped({ range }, src)}`);
@@ -6031,6 +6058,9 @@ class TapedeckAPI {
 		if (q.hops) p.set('hops', String(q.hops));
 		if (q.limit) p.set('limit', String(q.limit));
 		return this.get(`/api/v1/artist-map?${p}`);
+	}
+	async getTimeline(kind: 'album' | 'artist', id: number): Promise<Timeline> {
+		return this.get(`/api/v1/${kind}s/${id}/timeline`);
 	}
 	async getArtistDossier(id: number): Promise<ArtistDossier> {
 		return this.get(`/api/v1/artists/${id}/dossier`);

@@ -168,6 +168,101 @@ impl Database {
         })
     }
 
+    /// When every counted listen in the scope happened, oldest first.
+    pub async fn listen_stamps(
+        &self,
+        user_id: i64,
+        src: &ChartSource,
+    ) -> Result<Vec<i64>, sqlx::Error> {
+        sqlx::query_scalar(&crate::sql!(
+            "SELECT timestamp FROM scrobbles
+              WHERE user_id = ? AND skipped = FALSE
+                AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
+              ORDER BY timestamp"
+        ))
+        .bind(user_id)
+        .bind(&src.music_service)
+        .bind(&src.music_service)
+        .bind(&src.media_player)
+        .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// `(plays, repeats)` since `from`: repeats are the plays of a track heard
+    /// before, at any time and through anything. Both from one pass, so they
+    /// share a population.
+    pub async fn repeats(
+        &self,
+        user_id: i64,
+        from: Option<i64>,
+        src: &ChartSource,
+    ) -> Result<(i64, i64), sqlx::Error> {
+        sqlx::query_as(&crate::sql!(
+            "SELECT COUNT(*), CAST(COALESCE(SUM(CASE WHEN nth > 1 THEN 1 ELSE 0 END), 0) AS BIGINT)
+               FROM (SELECT timestamp, medium, media_player,
+                            COALESCE(music_service_name, music_service) AS service,
+                            ROW_NUMBER() OVER (PARTITION BY LOWER(TRIM(title)), LOWER(TRIM(artist))
+                                               ORDER BY timestamp, id) AS nth
+                       FROM scrobbles WHERE user_id = ? AND skipped = FALSE) h
+              WHERE (? IS NULL OR timestamp >= ?)
+                AND (? IS NULL OR service = ?)
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium"
+        ))
+        .bind(user_id)
+        .bind(from)
+        .bind(from)
+        .bind(&src.music_service)
+        .bind(&src.music_service)
+        .bind(&src.media_player)
+        .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    /// `(timestamp, folded title)` of every listen of one album.
+    pub async fn album_plays(
+        &self,
+        user_id: i64,
+        artist: &str,
+        album: &str,
+    ) -> Result<Vec<(i64, String)>, sqlx::Error> {
+        sqlx::query_as(&crate::sql!(
+            "SELECT timestamp, LOWER(TRIM(title)) FROM scrobbles
+              WHERE user_id = ? AND skipped = FALSE
+                AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?))
+                AND LOWER(TRIM(album)) = LOWER(TRIM(?))"
+        ))
+        .bind(user_id)
+        .bind(artist)
+        .bind(album)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// The same for one artist, over every listen crediting them.
+    pub async fn artist_listens(
+        &self,
+        user_id: i64,
+        artist: &str,
+    ) -> Result<Vec<(i64, String)>, sqlx::Error> {
+        sqlx::query_as(&crate::sql!(&format!(
+            "SELECT timestamp, LOWER(TRIM(title)) FROM scrobbles s
+              WHERE user_id = ? AND skipped = FALSE AND {CREDITS_ARTIST}"
+        )))
+        .bind(user_id)
+        .bind(Database::artist_key(artist))
+        .fetch_all(&self.pool)
+        .await
+    }
+
     /// The longest track played in the window, and the shortest of at least
     /// [`SHORTEST_FLOOR_SECS`]. By the track's length, not how long it played.
     pub async fn track_lengths(
@@ -426,4 +521,40 @@ impl Database {
         .fetch_all(&self.pool)
         .await
     }
+}
+
+/// One case for both backends: `db::tests` runs it on SQLite, `pg_live` on
+/// Postgres.
+#[cfg(test)]
+pub(crate) async fn repeats_and_plays_case(db: &Database, uid: i64) {
+    let t0 = 1_760_000_000i64;
+    let day = 86_400;
+    // (title, artist, album, days in, skipped)
+    let listens = [
+        ("Svefn", "Ágúst", "Ágætis", 0, false),
+        ("SVEFN", "Ágúst", "Ágætis", 3, false),
+        ("Olsen", "Ágúst", "Ágætis", 3, false),
+        ("Olsen", "Ágúst", "Ágætis", 5, true),
+        ("Svefn", "Someone", "Other", 6, false),
+        ("Olsen", "Ágúst", "Ágætis", 20, false),
+    ];
+    for (i, (title, artist, album, d, skipped)) in listens.into_iter().enumerate() {
+        let ts = t0 + d * day + i as i64 * 3_600;
+        let mut p =
+            Play::new(title.into(), artist.into(), ts as u64, format!("rhythm-{i}"), "test".into());
+        p.album = Some(album.into());
+        let how = ListenDisposition { skipped, ..ListenDisposition::LIVE };
+        db.save_scrobble(uid, &p, None, None, None, None, None, None, None, how).await.unwrap();
+    }
+    let any = ChartSource::default();
+    assert_eq!(db.repeats(uid, None, &any).await.unwrap(), (5, 2));
+    // The first plays are outside the window, and still make these repeats.
+    assert_eq!(db.repeats(uid, Some(t0 + 10 * day), &any).await.unwrap(), (1, 1));
+    assert_eq!(db.repeats(uid, Some(t0 + 90 * day), &any).await.unwrap(), (0, 0));
+    assert_eq!(db.repeats(uid + 1, None, &any).await.unwrap(), (0, 0));
+    assert_eq!(db.listen_stamps(uid, &any).await.unwrap().len(), 5);
+    assert_eq!(db.album_plays(uid, "Ágúst", "Ágætis").await.unwrap().len(), 4);
+    let by = db.artist_listens(uid, " Ágúst").await.unwrap();
+    let titles: std::collections::HashSet<_> = by.iter().map(|r| r.1.as_str()).collect();
+    assert_eq!((by.len(), titles.len()), (4, 2));
 }

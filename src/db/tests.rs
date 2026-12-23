@@ -17736,3 +17736,12 @@ async fn a_name_with_an_accented_capital_is_found_like_any_other() {
     assert_eq!(db.set_recording_mbid_for_track(title, artist, &found).await.unwrap(), 2);
     assert!(db.tracks_needing_recording_mbid(10, 0).await.unwrap().is_empty());
 }
+
+/// #205: repeats look back past the window, skips count nowhere, and an
+/// album's or artist's plays fold case.
+#[tokio::test]
+async fn repeats_look_back_past_the_window() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    super::stats_detail::repeats_and_plays_case(&db, uid).await;
+}
