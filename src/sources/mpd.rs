@@ -5,8 +5,8 @@
 //! at once and a quiet player costs nothing.
 //!
 //! MPD keeps no history. What it plays while Tapedeck is off is only caught by
-//! a client on MPD's own machine, such as `tapedeck-mpd`; the two can run
-//! side by side, since copies of one play merge.
+//! a client on MPD's own machine, such as `tapedeck-mpd`. One of the two is
+//! enough; where both run, copies of one play merge.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

@@ -87,7 +87,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.141.1
+  version: 0.142.0
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -28491,7 +28491,7 @@ components:
         version:
           type: string
           description: The running binary's version.
-          example: 0.141.1
+          example: 0.142.0
         replica:
           type: boolean
           description: |-
@@ -34586,7 +34586,7 @@ components:
       properties:
         version:
           type: string
-          example: 0.141.1
+          example: 0.142.0
         uptime_secs:
           type: integer
           format: int64
@@ -40822,7 +40822,7 @@ components:
         version:
           type: string
           description: The start of its SHA-256.
-          example: 0.141.1
+          example: 0.142.0
         api_version:
           type: integer
           format: int64
@@ -45907,7 +45907,7 @@ components:
       properties:
         version:
           type: string
-          example: 0.141.1
+          example: 0.142.0
         analysis_signature:
           type: string
           example: Analysis signature
@@ -46991,7 +46991,7 @@ components:
             So a client shipped against one version can tell which extensions this
             instance understands without parsing this document to find out. Present
             only when `valid`.
-          example: 0.141.1
+          example: 0.142.0
     TopAlbum:
       type: object
       required:
