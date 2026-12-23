@@ -5322,7 +5322,7 @@ async fn the_mbid_queue_asks_once_per_track_and_includes_imports() {
     .await
     .unwrap();
 
-    let queue = db.tracks_needing_recording_mbid(50).await.unwrap();
+    let queue = db.tracks_needing_recording_mbid(50, 0).await.unwrap();
     assert_eq!(queue.len(), 1, "five plays of one track are one question: {queue:?}");
     assert_eq!(queue[0].0, "Xtal");
     assert_eq!(
@@ -5343,7 +5343,7 @@ async fn the_mbid_queue_asks_once_per_track_and_includes_imports() {
 
     let (total, resolved) = db.recording_mbid_coverage(uid).await.unwrap();
     assert_eq!((total, resolved), (6, 6));
-    assert!(db.tracks_needing_recording_mbid(50).await.unwrap().is_empty());
+    assert!(db.tracks_needing_recording_mbid(50, 0).await.unwrap().is_empty());
 }
 
 /// The resolution cache, and the one rule that makes it worth having.
@@ -17660,4 +17660,62 @@ async fn a_concert_keeps_its_listens_through_edits_and_deletes() {
 #[tokio::test]
 async fn a_members_script_scores_their_history() {
     super::scripts::check(testdb().await).await;
+}
+
+/// Names with a capital outside ASCII are found, whichever case they are asked
+/// for in the way they are stored (#195). SQLite's `LOWER` leaves "Á" alone and
+/// Rust's `to_lowercase` does not, so a query folding one side with each found
+/// nothing, wrote to nothing, and said nothing.
+#[tokio::test]
+async fn a_name_with_an_accented_capital_is_found_like_any_other() {
+    let db = testdb().await;
+    let me = db.setup_admin("tester", None, "x").await.unwrap();
+    let (artist, album, title) = ("Édith Ólafs", "Ágætis Lög", "Öll Birtan");
+    for ts in [1_000u64, 2_000] {
+        let mut p = play(title, artist, ts);
+        p.album = Some(album.into());
+        db.save_scrobble(
+            me,
+            &p,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            ListenDisposition { imported: true, skipped: false, skip_unknown: false, short: false },
+        )
+        .await
+        .unwrap();
+    }
+
+    assert_eq!(db.album_summary(me, artist, album).await.unwrap().map(|a| a.plays), Some(2));
+    assert_eq!(db.album_tracks(me, artist, album).await.unwrap().len(), 1);
+    assert_eq!(db.track_by_name(me, title, artist).await.unwrap().unwrap().0, title);
+    assert_eq!(db.already_heard(me, "album", artist, Some(album)).await.unwrap(), 2);
+    assert_eq!(db.set_track_language(artist, title, "is", "script").await.unwrap(), 2);
+
+    // The Crate's own unique index folds as SQL does, so a second tip that
+    // missed the first was an error rather than an update.
+    let tip = NewRecommendation {
+        kind: "album".into(),
+        artist: artist.into(),
+        name: Some(album.into()),
+        mbid: None,
+        reason: None,
+        because: Some("you play the rest of theirs".into()),
+    };
+    let (first, new) = db.add_recommendation(me, &tip, "manual", None).await.unwrap();
+    assert!(new);
+    assert_eq!(db.add_recommendation(me, &tip, "manual", None).await.unwrap(), (first, false));
+
+    // And the write that never landed: one lookup settles both listens, and
+    // the track leaves the queue.
+    assert_eq!(db.tracks_needing_recording_mbid(10, 0).await.unwrap().len(), 1);
+    assert!(db.tracks_needing_recording_mbid(10, 1).await.unwrap().is_empty());
+    let mut found = play(title, artist, 0);
+    found.mbid_recording = Some("rec".into());
+    assert_eq!(db.set_recording_mbid_for_track(title, artist, &found).await.unwrap(), 2);
+    assert!(db.tracks_needing_recording_mbid(10, 0).await.unwrap().is_empty());
 }

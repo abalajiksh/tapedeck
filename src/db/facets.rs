@@ -451,8 +451,8 @@ impl Database {
             let (album, filed) = key.split_once('\u{1f}').unwrap_or((key, ""));
             sqlx::query(&crate::sql!(
                 "UPDATE scrobbles SET facets_version = 0
-                  WHERE user_id = ? AND LOWER(TRIM(album)) = ?
-                    AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = ?"
+                  WHERE user_id = ? AND LOWER(TRIM(album)) = LOWER(TRIM(?))
+                    AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?))"
             ))
             .bind(user_id)
             .bind(album)
@@ -1120,12 +1120,12 @@ impl Database {
     ) -> Result<Option<DatedArtist>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
             "SELECT mbid, name, kind, begin, end_date, ended, CAST(0 AS BIGINT) AS plays FROM artist_dates
-              WHERE (? IS NOT NULL AND mbid = ?) OR LOWER(name) = ?
+              WHERE (? IS NOT NULL AND mbid = ?) OR LOWER(name) = LOWER(TRIM(?))
               ORDER BY CASE WHEN mbid = ? THEN 0 ELSE 1 END LIMIT 1"
         ))
         .bind(mbid)
         .bind(mbid)
-        .bind(name.trim().to_lowercase())
+        .bind(name)
         .bind(mbid.unwrap_or(""))
         .fetch_optional(&self.pool)
         .await

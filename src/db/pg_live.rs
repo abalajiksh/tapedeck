@@ -2895,7 +2895,7 @@ mod tests {
             n
         };
         let mbid = db
-            .tracks_needing_recording_mbid(10)
+            .tracks_needing_recording_mbid(10, 0)
             .await
             .unwrap_or_else(die("tracks_needing_recording_mbid"));
         assert_eq!(mbid.len(), 2, "tracks_needing_recording_mbid");

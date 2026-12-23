@@ -1269,13 +1269,15 @@ impl Database {
             "SELECT MAX(album) AS album, MAX(COALESCE(album_filed_under, artist)) AS artist,
                     COUNT(*) AS plays FROM scrobbles
              WHERE user_id = ? AND skipped = FALSE AND album IS NOT NULL AND album != ''
-               AND (LOWER(album) LIKE '%' || ? || '%'
+               AND (LOWER(album) LIKE '%' || LOWER(?) || '%'
+                    OR LOWER(album) LIKE '%' || ? || '%'
                     OR id IN (SELECT scrobble_id FROM scrobble_artists
                                WHERE artist_key LIKE '%' || ? || '%'))
              GROUP BY LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist)))
              ORDER BY plays DESC LIMIT ?"
         ))
         .bind(user_id)
+        .bind(q.trim())
         .bind(&needle)
         .bind(&needle)
         .bind(limit)
@@ -1294,12 +1296,14 @@ impl Database {
                         MAX(COALESCE(album_filed_under, artist)) AS album_artist,
                         COUNT(*) AS plays FROM scrobbles
                  WHERE user_id = ? AND skipped = FALSE
-                   AND (LOWER(title) LIKE '%' || ? || '%'
+                   AND (LOWER(title) LIKE '%' || LOWER(?) || '%'
+                        OR LOWER(title) LIKE '%' || ? || '%'
                         OR id IN (SELECT scrobble_id FROM scrobble_artists
                                    WHERE artist_key LIKE '%' || ? || '%'))
                  GROUP BY LOWER(title), LOWER(artist) ORDER BY plays DESC LIMIT ?"
             ))
             .bind(user_id)
+            .bind(q.trim())
             .bind(&needle)
             .bind(&needle)
             .bind(limit)

@@ -23,11 +23,11 @@ impl Database {
                     MAX(release_year) AS year
              FROM scrobbles
              WHERE user_id = ? AND skipped = FALSE
-               AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = ? AND LOWER(TRIM(album)) = ?"
+               AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?)) AND LOWER(TRIM(album)) = LOWER(TRIM(?))"
         ))
         .bind(user_id)
-        .bind(artist.trim().to_lowercase())
-        .bind(album.trim().to_lowercase())
+        .bind(artist)
+        .bind(album)
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.filter(|r| r.plays > 0))
@@ -58,13 +58,13 @@ impl Database {
                     MIN(track_number) AS track_number
                FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE
-                AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = ? AND LOWER(TRIM(COALESCE(album, ''))) = ?
+                AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?)) AND LOWER(TRIM(COALESCE(album, ''))) = LOWER(TRIM(?))
               GROUP BY LOWER(TRIM(title))
               ORDER BY MIN(track_number) IS NULL, MIN(track_number) ASC, LOWER(TRIM(title)) ASC"
         ))
         .bind(user_id)
-        .bind(artist.trim().to_lowercase())
-        .bind(album.trim().to_lowercase())
+        .bind(artist)
+        .bind(album)
         .fetch_all(&self.pool)
         .await
     }
@@ -78,11 +78,11 @@ impl Database {
         let row: (i64,) = sqlx::query_as(&crate::sql!(
             "SELECT COUNT(*) FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE
-                AND LOWER(TRIM(artist)) = ? AND LOWER(TRIM(title)) = ?"
+                AND LOWER(TRIM(artist)) = LOWER(TRIM(?)) AND LOWER(TRIM(title)) = LOWER(TRIM(?))"
         ))
         .bind(user_id)
-        .bind(artist.trim().to_lowercase())
-        .bind(title.trim().to_lowercase())
+        .bind(artist)
+        .bind(title)
         .fetch_one(&self.pool)
         .await?;
         Ok(row.0)
@@ -109,31 +109,31 @@ impl Database {
             "SELECT t.title, t.plays, t.duration, t.track_number, NULL AS album, t.artist_credit, t.origin_url,
                     (SELECT s2.format_type FROM scrobbles s2 WHERE s2.user_id = ?1
                        AND LOWER(TRIM(s2.title)) = t.title_key
-                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = ?2
+                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = LOWER(TRIM(?2))
                        AND s2.skipped = FALSE ORDER BY s2.timestamp DESC LIMIT 1) AS format_type,
                     (SELECT s2.codec FROM scrobbles s2 WHERE s2.user_id = ?1
                        AND LOWER(TRIM(s2.title)) = t.title_key
-                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = ?2
+                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = LOWER(TRIM(?2))
                        AND s2.skipped = FALSE ORDER BY s2.timestamp DESC LIMIT 1) AS codec,
                     (SELECT s2.bit_depth FROM scrobbles s2 WHERE s2.user_id = ?1
                        AND LOWER(TRIM(s2.title)) = t.title_key
-                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = ?2
+                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = LOWER(TRIM(?2))
                        AND s2.skipped = FALSE ORDER BY s2.timestamp DESC LIMIT 1) AS bit_depth,
                     (SELECT s2.sample_rate FROM scrobbles s2 WHERE s2.user_id = ?1
                        AND LOWER(TRIM(s2.title)) = t.title_key
-                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = ?2
+                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = LOWER(TRIM(?2))
                        AND s2.skipped = FALSE ORDER BY s2.timestamp DESC LIMIT 1) AS sample_rate,
                     (SELECT s2.dsd_multiplier FROM scrobbles s2 WHERE s2.user_id = ?1
                        AND LOWER(TRIM(s2.title)) = t.title_key
-                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = ?2
+                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = LOWER(TRIM(?2))
                        AND s2.skipped = FALSE ORDER BY s2.timestamp DESC LIMIT 1) AS dsd_multiplier,
                     (SELECT s2.delivery_codec FROM scrobbles s2 WHERE s2.user_id = ?1
                        AND LOWER(TRIM(s2.title)) = t.title_key
-                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = ?2
+                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = LOWER(TRIM(?2))
                        AND s2.skipped = FALSE ORDER BY s2.timestamp DESC LIMIT 1) AS delivery_codec,
                     (SELECT s2.is_lossless FROM scrobbles s2 WHERE s2.user_id = ?1
                        AND LOWER(TRIM(s2.title)) = t.title_key
-                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = ?2
+                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = LOWER(TRIM(?2))
                        AND s2.skipped = FALSE ORDER BY s2.timestamp DESC LIMIT 1) AS is_lossless
              FROM (SELECT LOWER(TRIM(title)) AS title_key, MAX(title) AS title,
                           COUNT(*) AS plays, MAX(duration) AS duration,
@@ -141,14 +141,14 @@ impl Database {
                           MAX(origin_url) AS origin_url
                      FROM scrobbles
                     WHERE user_id = ?1 AND skipped = FALSE
-                      AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = ?2
-                      AND LOWER(TRIM(album)) = ?3
+                      AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?2))
+                      AND LOWER(TRIM(album)) = LOWER(TRIM(?3))
                     GROUP BY LOWER(TRIM(title))) t
              ORDER BY t.plays DESC, t.track_number ASC"
         ))
         .bind(user_id)
-        .bind(artist.trim().to_lowercase())
-        .bind(album.trim().to_lowercase())
+        .bind(artist)
+        .bind(album)
         .fetch_all(&self.pool)
         .await
     }
@@ -168,14 +168,14 @@ impl Database {
             "SELECT MAX(sa.name) AS name, COUNT(*) AS plays
              FROM scrobble_artists sa JOIN scrobbles s ON s.id = sa.scrobble_id
              WHERE s.user_id = ? AND s.skipped = FALSE
-               AND LOWER(TRIM(COALESCE(s.album_filed_under, s.artist))) = ? AND LOWER(TRIM(s.album)) = ?
+               AND LOWER(TRIM(COALESCE(s.album_filed_under, s.artist))) = LOWER(TRIM(?)) AND LOWER(TRIM(s.album)) = LOWER(TRIM(?))
              GROUP BY sa.artist_key
              ORDER BY MAX(CASE WHEN sa.artist_key = ? THEN 1 ELSE 0 END) DESC, plays DESC
              LIMIT ?"
         ))
         .bind(user_id)
-        .bind(artist.trim().to_lowercase())
-        .bind(album.trim().to_lowercase())
+        .bind(artist)
+        .bind(album)
         .bind(Database::artist_key(artist))
         .bind(limit)
         .fetch_all(&self.pool)
@@ -198,14 +198,14 @@ impl Database {
              FROM scrobbles s
              WHERE user_id = ? AND skipped = FALSE AND {CREDITS_ARTIST}
                AND album IS NOT NULL AND TRIM(album) != ''
-               AND (? IS NULL OR LOWER(TRIM(album)) != ?)
+               AND (? IS NULL OR LOWER(TRIM(album)) != LOWER(TRIM(?)))
              GROUP BY LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist)))
              ORDER BY plays DESC LIMIT ?"
         )))
         .bind(user_id)
         .bind(artist.trim().to_lowercase())
-        .bind(exclude.map(|e| e.trim().to_lowercase()))
-        .bind(exclude.map(|e| e.trim().to_lowercase()))
+        .bind(exclude)
+        .bind(exclude)
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
@@ -444,14 +444,13 @@ impl Database {
         artist: &str,
         album: &str,
     ) -> Result<bool, sqlx::Error> {
-        let (a, al) = (artist.trim().to_lowercase(), album.trim().to_lowercase());
         let held: (i64,) = sqlx::query_as(&crate::sql!(
             // Cast for Postgres, where a bare CASE is INT4 and is not read as
             // an i64 (the #127 shape).
             "SELECT
                CAST(CASE WHEN EXISTS(
                  SELECT 1 FROM scrobbles
-                  WHERE user_id = ? AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = ? AND LOWER(TRIM(album)) = ?
+                  WHERE user_id = ? AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?)) AND LOWER(TRIM(album)) = LOWER(TRIM(?))
                     AND (artwork_url IS NOT NULL AND artwork_url != '' OR caa_id > 0)
                ) OR EXISTS(
                  SELECT 1 FROM entities
@@ -459,8 +458,8 @@ impl Database {
                ) THEN 1 ELSE 0 END AS BIGINT)"
         ))
         .bind(user_id)
-        .bind(&a)
-        .bind(&al)
+        .bind(artist)
+        .bind(album)
         .bind(Self::entity_key("release", artist, album))
         .fetch_one(&self.pool)
         .await?;
@@ -492,13 +491,13 @@ impl Database {
     ) -> Result<u64, sqlx::Error> {
         let r = sqlx::query(&crate::sql!(
             "UPDATE scrobbles SET artwork_url = ?
-              WHERE user_id = ? AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = ? AND LOWER(TRIM(album)) = ?
+              WHERE user_id = ? AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?)) AND LOWER(TRIM(album)) = LOWER(TRIM(?))
                 AND COALESCE(artwork_url, '') = ''",
         ))
         .bind(url)
         .bind(user_id)
-        .bind(artist.trim().to_lowercase())
-        .bind(album.trim().to_lowercase())
+        .bind(artist)
+        .bind(album)
         .execute(&self.pool)
         .await?;
         Ok(r.rows_affected())
@@ -513,13 +512,13 @@ impl Database {
         sqlx::query_as(&crate::sql!(
             "SELECT artwork_url, caa_id, caa_release_mbid FROM scrobbles
              WHERE user_id = ? AND skipped = FALSE
-               AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = ? AND LOWER(TRIM(album)) = ?
+               AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?)) AND LOWER(TRIM(album)) = LOWER(TRIM(?))
                AND (artwork_url IS NOT NULL AND artwork_url != '' OR caa_id > 0)
              ORDER BY timestamp DESC LIMIT 1"
         ))
         .bind(user_id)
-        .bind(artist.trim().to_lowercase())
-        .bind(album.trim().to_lowercase())
+        .bind(artist)
+        .bind(album)
         .fetch_optional(&self.pool)
         .await
     }
@@ -548,20 +547,19 @@ impl Database {
         artist: &str,
         title: &str,
     ) -> Result<Option<String>, sqlx::Error> {
-        let artist = artist.trim().to_lowercase();
         sqlx::query_scalar(&crate::sql!(
             "SELECT MAX(album) FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE
-                AND LOWER(TRIM(artist)) = ? AND LOWER(TRIM(title)) = ?
-                AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = ?
+                AND LOWER(TRIM(artist)) = LOWER(TRIM(?)) AND LOWER(TRIM(title)) = LOWER(TRIM(?))
+                AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?))
                 AND TRIM(COALESCE(album, '')) != ''
               GROUP BY LOWER(TRIM(album))
               ORDER BY COUNT(*) DESC, MAX(timestamp) DESC LIMIT 1"
         ))
         .bind(user_id)
-        .bind(&artist)
-        .bind(title.trim().to_lowercase())
-        .bind(&artist)
+        .bind(artist)
+        .bind(title)
+        .bind(artist)
         .fetch_optional(&self.pool)
         .await
     }

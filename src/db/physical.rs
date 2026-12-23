@@ -863,12 +863,12 @@ impl Database {
     ) -> Result<Option<String>, sqlx::Error> {
         let row: Option<(String,)> = sqlx::query_as(&crate::sql!(
             "SELECT tracks FROM physical_releases
-              WHERE user_id = ? AND LOWER(TRIM(artist)) = ? AND LOWER(TRIM(title)) = ?
+              WHERE user_id = ? AND LOWER(TRIM(artist)) = LOWER(TRIM(?)) AND LOWER(TRIM(title)) = LOWER(TRIM(?))
               ORDER BY id LIMIT 1"
         ))
         .bind(user_id)
-        .bind(artist.trim().to_lowercase())
-        .bind(album.trim().to_lowercase())
+        .bind(artist)
+        .bind(album)
         .fetch_optional(&self.pool)
         .await?;
         let Some((json,)) = row else { return Ok(None) };
@@ -1143,11 +1143,11 @@ impl Database {
         to: &str,
     ) -> Result<u64, sqlx::Error> {
         let res = sqlx::query(&crate::sql!(
-            "UPDATE scrobbles SET artist = ? WHERE user_id = ? AND LOWER(TRIM(artist)) = ?",
+            "UPDATE scrobbles SET artist = ? WHERE user_id = ? AND LOWER(TRIM(artist)) = LOWER(TRIM(?))",
         ))
         .bind(to)
         .bind(user_id)
-        .bind(from.trim().to_lowercase())
+        .bind(from)
         .execute(&self.pool)
         .await?;
         Ok(res.rows_affected())
@@ -1166,11 +1166,11 @@ impl Database {
         let res = sqlx::query(&crate::sql!(
             "UPDATE scrobbles
                 SET artist_credit = COALESCE(artist_credit, artist), artist = ?
-              WHERE user_id = ? AND LOWER(TRIM(artist)) = ?"
+              WHERE user_id = ? AND LOWER(TRIM(artist)) = LOWER(TRIM(?))"
         ))
         .bind(to)
         .bind(user_id)
-        .bind(from.trim().to_lowercase())
+        .bind(from)
         .execute(&self.pool)
         .await?;
         Ok(res.rows_affected())
@@ -1661,12 +1661,12 @@ impl Database {
     ) -> Result<u64, sqlx::Error> {
         let r = sqlx::query(&crate::sql!(
             "UPDATE scrobbles SET language = ?, language_source = ?
-              WHERE LOWER(TRIM(artist)) = ? AND LOWER(TRIM(title)) = ? AND skipped = FALSE"
+              WHERE LOWER(TRIM(artist)) = LOWER(TRIM(?)) AND LOWER(TRIM(title)) = LOWER(TRIM(?)) AND skipped = FALSE"
         ))
         .bind(language)
         .bind(source)
-        .bind(artist.trim().to_lowercase())
-        .bind(title.trim().to_lowercase())
+        .bind(artist)
+        .bind(title)
         .execute(&self.pool)
         .await?;
         Ok(r.rows_affected())
@@ -1873,13 +1873,9 @@ impl Database {
         if tracks.is_empty() {
             return Ok(HashMap::new());
         }
-        let keys: Vec<String> = tracks
-            .iter()
-            .map(|(_, artist)| Self::artist_key(artist))
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let placeholders = vec!["?"; keys.len()].join(",");
+        let names: std::collections::BTreeSet<&str> =
+            tracks.iter().map(|(_, artist)| artist.trim()).collect();
+        let placeholders = vec!["LOWER(TRIM(?))"; names.len()].join(",");
         let sql = format!(
             "SELECT LOWER(TRIM(title)), LOWER(TRIM(artist)), isrc
                FROM scrobbles
@@ -1889,10 +1885,15 @@ impl Database {
         );
         let stmt = crate::sql!(&sql);
         let mut q = sqlx::query_as::<_, (String, String, String)>(&stmt).bind(user_id);
-        for k in &keys {
-            q = q.bind(k);
+        for name in names {
+            q = q.bind(name);
         }
-        Ok(q.fetch_all(&self.pool).await?.into_iter().map(|(t, a, i)| ((t, a), i)).collect())
+        // The caller looks these up under Rust's fold, so the keys go out in it.
+        Ok(q.fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(|(t, a, i)| ((Self::artist_key(&t), Self::artist_key(&a)), i))
+            .collect())
     }
     /// Distinct tracks with no recording MBID, newest first.
     ///
@@ -1917,15 +1918,17 @@ impl Database {
     pub async fn tracks_needing_recording_mbid(
         &self,
         limit: i64,
+        offset: i64,
     ) -> Result<Vec<(String, String, Option<String>)>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
             "SELECT MAX(title), MAX(artist), MAX(album) FROM scrobbles
               WHERE mbid_recording IS NULL AND skipped = FALSE
               GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
-              ORDER BY MAX(timestamp) DESC
-              LIMIT ?"
+              ORDER BY MAX(timestamp) DESC, LOWER(TRIM(title)), LOWER(TRIM(artist))
+              LIMIT ? OFFSET ?"
         ))
         .bind(limit)
+        .bind(offset)
         .fetch_all(&self.pool)
         .await
     }
@@ -1937,15 +1940,21 @@ impl Database {
     pub async fn unresolved_track_keys(
         &self,
         user_id: i64,
-    ) -> Result<Vec<(String, String)>, sqlx::Error> {
-        sqlx::query_as(&crate::sql!(
-            "SELECT LOWER(TRIM(title)), LOWER(TRIM(artist)) FROM scrobbles
+    ) -> Result<std::collections::HashSet<(String, String)>, sqlx::Error> {
+        let rows: Vec<(String, String)> = sqlx::query_as(&crate::sql!(
+            "SELECT MAX(title), MAX(artist) FROM scrobbles
               WHERE user_id = ? AND mbid_recording IS NULL AND skipped = FALSE
-              GROUP BY 1, 2"
+              GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
-        .await
+        .await?;
+        // Folded in Rust, as the negative cache is: SQLite's `LOWER` touches
+        // ASCII only, and the two sets have to meet.
+        Ok(rows
+            .into_iter()
+            .map(|(t, a)| (t.trim().to_lowercase(), a.trim().to_lowercase()))
+            .collect())
     }
     /// Write a resolved recording onto every listen of that track.
     ///
@@ -1970,15 +1979,15 @@ impl Database {
                  caa_id           = COALESCE(caa_id, ?),
                  caa_release_mbid = COALESCE(caa_release_mbid, ?)
               WHERE mbid_recording IS NULL
-                AND LOWER(TRIM(title)) = ? AND LOWER(TRIM(artist)) = ?"
+                AND LOWER(TRIM(title)) = LOWER(TRIM(?)) AND LOWER(TRIM(artist)) = LOWER(TRIM(?))"
         ))
         .bind(&play.mbid_recording)
         .bind(&play.mbid_release)
         .bind(&artists_json)
         .bind(play.caa_id)
         .bind(&play.caa_release_mbid)
-        .bind(title.trim().to_lowercase())
-        .bind(artist.trim().to_lowercase())
+        .bind(title)
+        .bind(artist)
         .execute(&self.pool)
         .await?;
         Ok(r.rows_affected())

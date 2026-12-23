@@ -22,13 +22,13 @@ impl Database {
         let now = Self::now_secs();
         let existing: Option<(i64,)> = sqlx::query_as(&crate::sql!(
             "SELECT id FROM recommendations
-             WHERE user_id = ? AND kind = ? AND LOWER(TRIM(artist)) = ?
-               AND LOWER(TRIM(COALESCE(name,''))) = ?"
+             WHERE user_id = ? AND kind = ? AND LOWER(TRIM(artist)) = LOWER(TRIM(?))
+               AND LOWER(TRIM(COALESCE(name,''))) = LOWER(TRIM(?))"
         ))
         .bind(user_id)
         .bind(&rec.kind)
-        .bind(Self::artist_key(&rec.artist))
-        .bind(Self::artist_key(rec.name.as_deref().unwrap_or("")))
+        .bind(&rec.artist)
+        .bind(rec.name.as_deref().unwrap_or(""))
         .fetch_optional(&self.pool)
         .await?;
 
@@ -86,13 +86,13 @@ impl Database {
     ) -> Result<bool, sqlx::Error> {
         let row: Option<(i64,)> = sqlx::query_as(&crate::sql!(
             "SELECT id FROM recommendations
-             WHERE user_id = ? AND kind = ? AND LOWER(TRIM(artist)) = ?
-               AND LOWER(TRIM(COALESCE(name,''))) = ?"
+             WHERE user_id = ? AND kind = ? AND LOWER(TRIM(artist)) = LOWER(TRIM(?))
+               AND LOWER(TRIM(COALESCE(name,''))) = LOWER(TRIM(?))"
         ))
         .bind(user_id)
         .bind(kind)
-        .bind(Self::artist_key(artist))
-        .bind(Self::artist_key(name.unwrap_or("")))
+        .bind(artist)
+        .bind(name.unwrap_or(""))
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.is_some())
@@ -121,13 +121,9 @@ impl Database {
             return Ok(Vec::new());
         }
 
-        let keys: Vec<String> = rows
-            .iter()
-            .map(|r| Self::artist_key(&r.artist))
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let placeholders = vec!["?"; keys.len()].join(",");
+        let names: std::collections::BTreeSet<&str> =
+            rows.iter().map(|r| r.artist.trim()).collect();
+        let placeholders = vec!["LOWER(TRIM(?))"; names.len()].join(",");
         let sql = format!(
             "SELECT LOWER(TRIM(artist)) AS ak,
                     LOWER(TRIM(COALESCE(album,''))) AS bk,
@@ -140,10 +136,18 @@ impl Database {
         );
         let stmt = crate::sql!(&sql);
         let mut q = sqlx::query_as::<_, (String, String, String, i64, i64)>(&stmt).bind(user_id);
-        for k in &keys {
-            q = q.bind(k);
+        for name in names {
+            q = q.bind(name);
         }
-        let heard = q.fetch_all(&self.pool).await?;
+        // Matched below under Rust's fold, so these are put in it too.
+        let heard: Vec<_> = q
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(|(a, b, t, at, n)| {
+                (Self::artist_key(&a), Self::artist_key(&b), Self::artist_key(&t), at, n)
+            })
+            .collect();
 
         let out = rows
             .into_iter()
@@ -181,26 +185,24 @@ impl Database {
         artist: &str,
         name: Option<&str>,
     ) -> Result<i64, sqlx::Error> {
-        let ak = Self::artist_key(artist);
-        let nk = Self::artist_key(name.unwrap_or(""));
         let sql = match kind {
             "album" => {
                 "SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND skipped = FALSE \
-                        AND LOWER(TRIM(artist)) = ? AND LOWER(TRIM(COALESCE(album,''))) = ?"
+                        AND LOWER(TRIM(artist)) = LOWER(TRIM(?)) AND LOWER(TRIM(COALESCE(album,''))) = LOWER(TRIM(?))"
             }
             "track" => {
                 "SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND skipped = FALSE \
-                        AND LOWER(TRIM(artist)) = ? AND LOWER(TRIM(title)) = ?"
+                        AND LOWER(TRIM(artist)) = LOWER(TRIM(?)) AND LOWER(TRIM(title)) = LOWER(TRIM(?))"
             }
             _ => {
                 "SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND skipped = FALSE \
-                  AND LOWER(TRIM(artist)) = ?"
+                  AND LOWER(TRIM(artist)) = LOWER(TRIM(?))"
             }
         };
         let stmt = crate::sql!(sql);
-        let mut q = sqlx::query_as::<_, (i64,)>(&stmt).bind(user_id).bind(&ak);
+        let mut q = sqlx::query_as::<_, (i64,)>(&stmt).bind(user_id).bind(artist);
         if kind == "album" || kind == "track" {
-            q = q.bind(&nk);
+            q = q.bind(name.unwrap_or(""));
         }
         Ok(q.fetch_one(&self.pool).await?.0)
     }
@@ -373,13 +375,9 @@ impl Database {
             return Ok(Vec::new());
         }
 
-        let keys: Vec<String> = tracks
-            .iter()
-            .map(|t| Self::artist_key(&t.artist))
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let placeholders = vec!["?"; keys.len()].join(",");
+        let names: std::collections::BTreeSet<&str> =
+            tracks.iter().map(|t| t.artist.trim()).collect();
+        let placeholders = vec!["LOWER(TRIM(?))"; names.len()].join(",");
         let sql = format!(
             "SELECT LOWER(TRIM(artist)) AS ak, LOWER(TRIM(title)) AS tk,
                     COUNT(*) AS plays,
@@ -390,10 +388,15 @@ impl Database {
         );
         let stmt = crate::sql!(&sql);
         let mut q = sqlx::query_as::<_, (String, String, i64, Option<String>)>(&stmt).bind(user_id);
-        for k in &keys {
-            q = q.bind(k);
+        for name in names {
+            q = q.bind(name);
         }
-        let heard = q.fetch_all(&self.pool).await?;
+        let heard: Vec<_> = q
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(|(a, t, n, cover)| (Self::artist_key(&a), Self::artist_key(&t), n, cover))
+            .collect();
 
         Ok(tracks
             .into_iter()

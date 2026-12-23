@@ -702,6 +702,61 @@ mod tests {
         );
     }
 
+    /// A folded column must be compared with something the **database** folded.
+    ///
+    /// `LOWER(TRIM(artist)) = ?` beside `.bind(artist.trim().to_lowercase())`
+    /// reads as the same fold twice and is not: SQLite's `LOWER` touches ASCII
+    /// only and Rust's is Unicode, so "Ágætis byrjun" matched no listen. Its
+    /// album page was empty, and the MBID backfill wrote its answer to nought
+    /// rows and asked again every round (#195). Nothing errors; the row is
+    /// just not there. Bind the name as it is and write `LOWER(TRIM(?))`.
+    #[test]
+    fn both_sides_of_a_fold_are_the_databases() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/db");
+        let (mut seen, mut bare) = (0usize, Vec::new());
+        for e in std::fs::read_dir(dir).expect("read src/db").flatten() {
+            let path = e.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+            if !name.ends_with(".rs") || matches!(name.as_str(), "guards.rs" | "dialect.rs") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).expect("read source");
+            for (at, _) in src.match_indices("LOWER(TRIM(") {
+                let (mut depth, mut end) = (0usize, src.len());
+                for (k, c) in src[at..].char_indices() {
+                    match c {
+                        '(' => depth += 1,
+                        ')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                end = at + k + 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let after = src[end..].trim_start();
+                let Some(rhs) = ["= ", "!= ", "<> "].iter().find_map(|op| after.strip_prefix(op))
+                else {
+                    continue;
+                };
+                seen += 1;
+                if rhs.starts_with('?') {
+                    let line = src[..at].matches('\n').count() + 1;
+                    bare.push(format!("  {name}:{line}  {}", &src[at..end]));
+                }
+            }
+        }
+        assert!(seen > 40, "only {seen} folded comparisons found — the scanner is broken");
+        assert!(
+            bare.is_empty(),
+            "these compare a column SQLite folded with a value it did not; bind the name as \
+             it is and write `LOWER(TRIM(?))`:\n{}",
+            bare.join("\n")
+        );
+    }
+
     /// Every index `migrate()` creates must also be created where **both**
     /// backends will run it.
     ///

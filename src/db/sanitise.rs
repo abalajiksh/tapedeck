@@ -112,13 +112,13 @@ impl Database {
             "UPDATE scrobbles
                 SET mbid_release = ?, artwork_url = NULL, caa_id = NULL, caa_release_mbid = NULL
               WHERE user_id = ?
-                AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = ? AND LOWER(TRIM(album)) = ?
+                AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?)) AND LOWER(TRIM(album)) = LOWER(TRIM(?))
                 AND (mbid_release IS NULL OR mbid_release != ?)"
         ))
         .bind(mbid_release)
         .bind(user_id)
-        .bind(artist.trim().to_lowercase())
-        .bind(album.trim().to_lowercase())
+        .bind(artist)
+        .bind(album)
         .bind(mbid_release)
         .execute(&self.pool)
         .await?;

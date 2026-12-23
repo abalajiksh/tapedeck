@@ -414,7 +414,7 @@ impl MusicBrainzClient {
     pub async fn negative_track_keys(&self) -> std::collections::HashSet<(String, String)> {
         let cutoff = chrono::Utc::now().timestamp() - NEGATIVE_CACHE_TTL_SECS;
         let rows: Vec<(String, String)> = sqlx::query_as(&crate::sql!(
-            "SELECT LOWER(TRIM(track_title)), LOWER(TRIM(artist_name))
+            "SELECT track_title, artist_name
                FROM musicbrainz_cache
               WHERE track_mbid IS NULL AND fetched_at > ?",
         ))
@@ -422,7 +422,12 @@ impl MusicBrainzClient {
         .fetch_all(&self.sqlite_pool)
         .await
         .unwrap_or_default();
-        rows.into_iter().collect()
+        // Folded here, not by `LOWER`: the callers compare against names they
+        // folded in Rust, and SQLite's touches ASCII only, so "Ólafur Arnalds"
+        // was never recognised as asked and was asked again every round (#195).
+        rows.into_iter()
+            .map(|(t, a)| (t.trim().to_lowercase(), a.trim().to_lowercase()))
+            .collect()
     }
 
     pub async fn fetch_metadata(

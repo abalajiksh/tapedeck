@@ -135,19 +135,19 @@ impl Database {
         user_id: i64,
         needle: &str,
     ) -> Result<Option<(i64, String)>, sqlx::Error> {
-        let needle = needle.trim().to_lowercase();
+        let needle = needle.trim();
         if needle.is_empty() {
             return Ok(None);
         }
         sqlx::query_as(&crate::sql!(
             "SELECT id, name FROM equipment
-             WHERE user_id = ? AND (LOWER(TRIM(name)) = ? OR LOWER(TRIM(model)) = ?)
-             ORDER BY (LOWER(TRIM(name)) = ?) DESC, id ASC LIMIT 1"
+             WHERE user_id = ? AND (LOWER(TRIM(name)) = LOWER(TRIM(?)) OR LOWER(TRIM(model)) = LOWER(TRIM(?)))
+             ORDER BY (LOWER(TRIM(name)) = LOWER(TRIM(?))) DESC, id ASC LIMIT 1"
         ))
         .bind(user_id)
-        .bind(&needle)
-        .bind(&needle)
-        .bind(&needle)
+        .bind(needle)
+        .bind(needle)
+        .bind(needle)
         .fetch_optional(&self.pool)
         .await
     }
