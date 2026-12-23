@@ -425,9 +425,7 @@ impl MusicBrainzClient {
         // Folded here, not by `LOWER`: the callers compare against names they
         // folded in Rust, and SQLite's touches ASCII only, so "Ólafur Arnalds"
         // was never recognised as asked and was asked again every round (#195).
-        rows.into_iter()
-            .map(|(t, a)| (t.trim().to_lowercase(), a.trim().to_lowercase()))
-            .collect()
+        rows.into_iter().map(|(t, a)| (t.trim().to_lowercase(), a.trim().to_lowercase())).collect()
     }
 
     pub async fn fetch_metadata(
