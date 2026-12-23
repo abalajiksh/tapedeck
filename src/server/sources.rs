@@ -65,7 +65,8 @@ pub struct Source {
     pub libraries_block: Vec<String>,
     pub devices_allow: Vec<String>,
     pub devices_block: Vec<String>,
-    /// Plex: concerts with named chapters and music videos count as listens.
+    /// Plex, Jellyfin and Emby: concerts with named chapters and music videos
+    /// count as listens.
     pub music_videos: bool,
     /// The players whose listens are yours: Lyrion and Music Assistant player
     /// ids, or MPD partitions (none means the default one).
@@ -284,7 +285,8 @@ struct SourceUpdate {
     libraries_block: Option<Vec<String>>,
     devices_allow: Option<Vec<String>>,
     devices_block: Option<Vec<String>>,
-    /// Plex: count concerts (one listen per named chapter) and music videos.
+    /// Plex, Jellyfin and Emby: count concerts (one listen per named chapter)
+    /// and music videos.
     /// Omitted keeps what is stored; off on create.
     music_videos: Option<bool>,
     /// Whose listens to take: Lyrion and Music Assistant player ids, at least

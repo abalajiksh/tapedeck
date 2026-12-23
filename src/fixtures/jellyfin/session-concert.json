@@ -1,0 +1,187 @@
+[
+  {
+    "PlayState": {
+      "PositionTicks": 3200000000,
+      "CanSeek": true,
+      "IsPaused": false,
+      "IsMuted": false,
+      "MediaSourceId": "7019ecb78fce15920383e63ffc774e84",
+      "PlayMethod": "DirectPlay",
+      "RepeatMode": "RepeatNone",
+      "PlaybackOrder": "Default"
+    },
+    "AdditionalUsers": [],
+    "Capabilities": {
+      "PlayableMediaTypes": [],
+      "SupportedCommands": [],
+      "SupportsMediaControl": false,
+      "SupportsPersistentIdentifier": true
+    },
+    "RemoteEndPoint": "192.0.2.10",
+    "PlayableMediaTypes": [],
+    "Id": "9b308bf1461542556f7669ead82d63c4",
+    "UserId": "11111111111111111111111111111111",
+    "UserName": "deck-a",
+    "Client": "Lab Player",
+    "LastActivityDate": "2026-12-23T16:13:20.3900554Z",
+    "LastPlaybackCheckIn": "2026-12-23T16:13:20.3900555Z",
+    "DeviceName": "deck-a",
+    "NowPlayingItem": {
+      "Name": "Blues Pills - Lady in Gold - Live in Paris (2016)",
+      "ServerId": "00000000000000000000000000000000",
+      "Id": "7019ecb78fce15920383e63ffc774e84",
+      "DateCreated": "2026-12-23T16:00:03.77Z",
+      "Container": "mkv",
+      "ExternalUrls": [],
+      "Path": "/srv/music/musicvideos/Blues Pills/Blues Pills - Lady in Gold - Live in Paris (2016).mkv",
+      "EnableMediaSourceDisplay": true,
+      "ChannelId": null,
+      "Taglines": [],
+      "Genres": [],
+      "RunTimeTicks": 32387199999,
+      "ProductionYear": 2016,
+      "ProviderIds": {},
+      "IsFolder": false,
+      "ParentId": "88eb63f88ae039b7155cca58fa7bda98",
+      "Type": "MusicVideo",
+      "Studios": [],
+      "GenreItems": [],
+      "LocalTrailerCount": 0,
+      "SpecialFeatureCount": 0,
+      "PrimaryImageAspectRatio": 1.7777777777777777,
+      "Artists": [],
+      "ArtistItems": [],
+      "MediaStreams": [
+        {
+          "Codec": "mpeg2video",
+          "Language": "eng",
+          "ColorSpace": "smpte170m",
+          "ColorTransfer": "bt470bg",
+          "ColorPrimaries": "bt470bg",
+          "TimeBase": "1/1000",
+          "VideoRange": "SDR",
+          "VideoRangeType": "SDR",
+          "AudioSpatialFormat": "None",
+          "DisplayTitle": "576i MPEG2VIDEO SDR",
+          "IsInterlaced": true,
+          "BitRate": 6583942,
+          "BitDepth": 8,
+          "RefFrames": 1,
+          "IsDefault": false,
+          "IsForced": false,
+          "IsHearingImpaired": false,
+          "IsOriginal": false,
+          "Height": 576,
+          "Width": 720,
+          "AverageFrameRate": 25,
+          "RealFrameRate": 25,
+          "ReferenceFrameRate": 25,
+          "Profile": "Main",
+          "Type": "Video",
+          "AspectRatio": "16:9",
+          "Index": 0,
+          "IsExternal": false,
+          "IsTextSubtitleStream": false,
+          "SupportsExternalStream": false,
+          "PixelFormat": "yuv420p",
+          "Level": 8,
+          "IsAnamorphic": true
+        },
+        {
+          "Codec": "flac",
+          "Language": "eng",
+          "TimeBase": "1/1000",
+          "VideoRange": "Unknown",
+          "VideoRangeType": "Unknown",
+          "AudioSpatialFormat": "None",
+          "LocalizedDefault": "Default",
+          "LocalizedExternal": "External",
+          "LocalizedLanguage": "English",
+          "LocalizedOriginal": "Original",
+          "DisplayTitle": "English - FLAC - Stereo",
+          "IsInterlaced": false,
+          "ChannelLayout": "stereo",
+          "BitRate": 960000,
+          "BitDepth": 16,
+          "Channels": 2,
+          "SampleRate": 48000,
+          "IsDefault": false,
+          "IsForced": false,
+          "IsHearingImpaired": false,
+          "IsOriginal": false,
+          "Type": "Audio",
+          "Index": 1,
+          "IsExternal": false,
+          "IsTextSubtitleStream": false,
+          "SupportsExternalStream": false
+        }
+      ],
+      "VideoType": "VideoFile",
+      "ImageTags": {
+        "Primary": "a7e128cada2eb22938bcdb7ce4b06467"
+      },
+      "BackdropImageTags": [],
+      "Chapters": [
+        {
+          "StartPositionTicks": 0,
+          "Name": "High Class Woman",
+          "ImageDateModified": "0001-01-01T00:00:00.0000000Z"
+        },
+        {
+          "StartPositionTicks": 2961600000,
+          "Name": "Ain't No Change",
+          "ImageDateModified": "0001-01-01T00:00:00.0000000Z"
+        },
+        {
+          "StartPositionTicks": 7920000000,
+          "Name": "Bliss",
+          "ImageDateModified": "0001-01-01T00:00:00.0000000Z"
+        },
+        {
+          "StartPositionTicks": 10502400000,
+          "Name": "Dig In",
+          "ImageDateModified": "0001-01-01T00:00:00.0000000Z"
+        },
+        {
+          "StartPositionTicks": 14198400000,
+          "Name": "No Hope Left for Me",
+          "ImageDateModified": "0001-01-01T00:00:00.0000000Z"
+        },
+        {
+          "StartPositionTicks": 16588800000,
+          "Name": "Devil Man",
+          "ImageDateModified": "0001-01-01T00:00:00.0000000Z"
+        },
+        {
+          "StartPositionTicks": 19641600000,
+          "Name": "Black Smoke",
+          "ImageDateModified": "0001-01-01T00:00:00.0000000Z"
+        },
+        {
+          "StartPositionTicks": 24254400000,
+          "Name": "Little Sun",
+          "ImageDateModified": "0001-01-01T00:00:00.0000000Z"
+        },
+        {
+          "StartPositionTicks": 27408000000,
+          "Name": "Astralplane",
+          "ImageDateModified": "0001-01-01T00:00:00.0000000Z"
+        }
+      ],
+      "Trickplay": {},
+      "LocationType": "FileSystem",
+      "MediaType": "Video",
+      "Width": 720,
+      "Height": 576
+    },
+    "DeviceId": "td-video-capture",
+    "ApplicationVersion": "1.0",
+    "IsActive": true,
+    "SupportsMediaControl": false,
+    "SupportsRemoteControl": false,
+    "NowPlayingQueue": [],
+    "HasCustomDeviceName": false,
+    "ServerId": "00000000000000000000000000000000",
+    "SupportedCommands": []
+  }
+]

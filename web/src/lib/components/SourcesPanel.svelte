@@ -20,6 +20,8 @@
 	const isPlayer = (k: string | undefined) =>
 		k === 'upnp' || k === 'mpd' || k === 'lyrion' || k === 'music_assistant';
 	/** One server, several rooms: which of them are yours has to be said. */
+	/** Servers that also play music videos (#161). */
+	const hasVideos = (k: string | undefined) => k === 'plex' || k === 'jellyfin' || k === 'emby';
 	const mustPick = (k: string | undefined) => k === 'lyrion' || k === 'music_assistant';
 
 	/** Jellyfin and Emby are one protocol with a prefix on it, so every place
@@ -93,7 +95,7 @@
 		 *  impossible for a Jellyfin API key — hence the picker. */
 		plexAccount: string;
 		filters: { libraries_allow: string; libraries_block: string; devices_allow: string; devices_block: string };
-		/** Plex: count concerts by chapter, and music videos (#161). */
+		/** Plex, Jellyfin, Emby: count concerts by chapter, and music videos (#161). */
 		musicVideos: boolean;
 		/** Navidrome: listens come from the Tapedeck plugin, not from polling. */
 		usePlugin: boolean;
@@ -237,7 +239,7 @@
 			libraries_block: split(d.filters.libraries_block),
 			devices_allow: split(d.filters.devices_allow),
 			devices_block: split(d.filters.devices_block),
-			...(d.kind === 'plex' ? { music_videos: d.musicVideos } : {})
+			...(hasVideos(d.kind) ? { music_videos: d.musicVideos } : {})
 		};
 		try {
 			if (d.id == null) {
@@ -562,7 +564,7 @@
 				{/if}
 			{/if}
 
-			{#if draft.kind === 'plex'}
+			{#if hasVideos(draft.kind)}
 				<label style="display:flex;gap:10px;align-items:flex-start;margin-top:14px;cursor:pointer;">
 					<input type="checkbox" bind:checked={draft.musicVideos} style="width:16px;height:16px;margin-top:2px;accent-color:var(--td-accent);cursor:pointer;">
 					<span>
@@ -570,10 +572,13 @@
 						<span style="display:block;font-size:12.5px;color:var(--td-muted-2);margin-top:2px;">
 							A concert film named "Artist - Title" counts like a record: each named chapter is a
 							song, judged by your scrobble settings. A music video counts as one song, filed under
-							the folder it sits in. Concerts with unnamed chapters aren't counted yet.
+							{draft.kind === 'plex' ? 'the folder it sits in' : 'its artist, or the folder it sits in when it has none'}.
+							Concerts with unnamed chapters aren't counted yet.
 						</span>
 					</span>
 				</label>
+			{/if}
+			{#if draft.kind === 'plex'}
 				<button class="btn btn-ghost" style="margin-top:12px;font-size:13px;" on:click={() => (advanced = !advanced)}>
 					{advanced ? '− Hide' : '+ Show'} filters
 				</button>

@@ -32,9 +32,10 @@ use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::time::Duration;
-use tracing::debug;
+use tracing::{debug, info};
 
 use crate::models::{AudioQuality, Play, ScrobbleThreshold};
+use crate::sources::plex_video::{chapter_at, concert_title, tracklist, PlexChapter};
 
 /// .NET ticks per second — both servers report positions and durations in these.
 pub(crate) const TICKS_PER_SECOND: u64 = 10_000_000;
@@ -148,6 +149,10 @@ pub struct MediaBrowserSource {
     account: String,
     client: Client,
     egress: Egress,
+    /// "Count music videos" (#161), off unless the owner turned it on.
+    music_videos: bool,
+    /// Videos already logged as not countable, so the reason is said once.
+    refused_videos: std::collections::HashSet<String>,
     /// Per-session progress, so a track is scrobbled once rather than every
     /// poll.
     tracker: SessionTracker,
@@ -420,6 +425,27 @@ pub(crate) struct NowPlayingItem {
     /// The source container as it sits on disk — `flac`, `dsf`, `m4a`.
     #[serde(default)]
     pub container: Option<String>,
+    /// Where the file is on the server; a music video's folder is its artist
+    /// when nothing else names one.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// A video's chapters. Both servers send them with the session.
+    #[serde(default)]
+    pub chapters: Option<Vec<MbChapter>>,
+}
+
+/// A chapter starts somewhere and ends where the next one begins.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(crate) struct MbChapter {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub start_position_ticks: Option<u64>,
+    /// Emby's only: `Chapter`, or `IntroStart`, `IntroEnd`, `CreditsStart`,
+    /// which mark a place and are no song.
+    #[serde(default)]
+    pub marker_type: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -538,6 +564,8 @@ impl MediaBrowserSource {
             account,
             client: http_client(egress),
             egress,
+            music_videos: false,
+            refused_videos: Default::default(),
             tracker: SessionTracker::new(),
         }
     }
@@ -548,6 +576,12 @@ impl MediaBrowserSource {
 
     pub fn emby(url: String, api_key: String, account: String, egress: Egress) -> Self {
         Self::new(Flavour::Emby, url, api_key, account, egress)
+    }
+
+    /// Count music videos, and concerts by their chapters.
+    pub fn with_music_videos(mut self, on: bool) -> Self {
+        self.music_videos = on;
+        self
     }
 
     pub fn flavour(&self) -> Flavour {
@@ -731,15 +765,52 @@ impl MediaBrowserSource {
             let Some(item) = session.now_playing_item.as_ref() else {
                 continue;
             };
-            // Sessions cover video too.
-            if !item.item_type.eq_ignore_ascii_case("Audio") {
+            let ticks = session.play_state.as_ref().and_then(|p| p.position_ticks).unwrap_or(0);
+            let mut play = Self::to_play(self.flavour, item, &session.device_name);
+            let mut position_ms = ticks / (TICKS_PER_SECOND / 1000);
+            // What the tracker judges as one track: the item, or on a concert
+            // the chapter, so each song crosses the threshold by itself.
+            let mut key = item.id.clone();
+            let mut kind = self.flavour.source_name().to_string();
+            if item.item_type.eq_ignore_ascii_case("MusicVideo") {
+                if !self.music_videos {
+                    continue;
+                }
+                match video_song(item, position_ms) {
+                    Ok(song) => {
+                        kind.push_str("-video");
+                        if let Some(chapter) = song.track_number {
+                            key = format!("{}:{chapter}", item.id);
+                        }
+                        position_ms = position_ms.saturating_sub(song.starts_ms);
+                        play.source_id = format!(
+                            "{kind}-{key}-{}",
+                            session.device_name.as_deref().unwrap_or("session")
+                        );
+                        play.title = song.title;
+                        play.artist = song.artist;
+                        play.album = song.album;
+                        play.duration = song.duration_ms.map(|d| d / 1000);
+                        play.track_number = song.track_number;
+                    }
+                    Err(why) => {
+                        if self.refused_videos.insert(item.id.clone()) {
+                            info!(
+                                "📼 {}: not counting '{}': {}",
+                                self.flavour.label(),
+                                item.name,
+                                why
+                            );
+                        }
+                        continue;
+                    }
+                }
+            } else if !item.item_type.eq_ignore_ascii_case("Audio") {
+                // Films, episodes, photos.
                 continue;
             }
-
-            let ticks = session.play_state.as_ref().and_then(|p| p.position_ticks).unwrap_or(0);
-            let position = ticks / TICKS_PER_SECOND;
-            let position_ms = ticks / (TICKS_PER_SECOND / 1000);
-            let duration = item.run_time_ticks.map(|t| t / TICKS_PER_SECOND);
+            let position = position_ms / 1000;
+            let duration = play.duration;
 
             // A paused track is still "now playing" for the deck, but its
             // position isn't advancing, so it shouldn't cross the threshold.
@@ -752,7 +823,7 @@ impl MediaBrowserSource {
                     session.transcoding_info.as_ref(),
                     session.play_state.as_ref().and_then(|p| p.play_method.as_deref()),
                 ),
-                play: Self::to_play(self.flavour, item, &session.device_name),
+                play,
                 position,
                 position_ms,
                 session_id: session.id.clone(),
@@ -760,14 +831,8 @@ impl MediaBrowserSource {
             };
             live_sessions.push(session.id.clone());
 
-            let observed = self.tracker.observe(
-                &session.id,
-                &item.id,
-                &track.play,
-                position,
-                duration,
-                paused,
-            );
+            let observed =
+                self.tracker.observe(&session.id, &key, &track.play, position, duration, paused);
 
             // The track this one replaced, if it never counted. It played on
             // this same session, so it carries this session's player — which is
@@ -794,8 +859,7 @@ impl MediaBrowserSource {
                 // window. Plex has always put the scrobble time in its suffix
                 // for exactly this reason.
                 let mut banked = track.clone();
-                banked.play.source_id =
-                    format!("{}-{}-scrobble-{}", self.flavour.source_name(), item.id, now_secs());
+                banked.play.source_id = format!("{kind}-{key}-scrobble-{}", now_secs());
                 // When the play started, not when it counted: a listen's
                 // timestamp is its start, as the API document says.
                 banked.play.timestamp = now_secs().saturating_sub(position);
@@ -2050,6 +2114,111 @@ pub(crate) struct MbRemoteImage {
     height: Option<i64>,
 }
 
+/// A video longer than this without chapters is a concert, not a song.
+const LONGEST_SONG_MS: u64 = 20 * 60 * 1000;
+
+/// The song a video session is on.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct VideoSong {
+    title: String,
+    artist: String,
+    album: Option<String>,
+    /// Where it starts in the file: zero, but for a concert's chapter.
+    starts_ms: u64,
+    duration_ms: Option<u64>,
+    /// A concert chapter's place in the set.
+    track_number: Option<i32>,
+}
+
+/// Read a music video, or the chapter of a concert at `at_ms`, or say why it
+/// can't be counted. The rules are Plex's (`plex_video`).
+//
+// Jellyfin 12.4 and Emby file a concert and a single song alike, as
+// `MusicVideo`, so the chapters tell them apart: a one-song rip from a disc
+// carries one, named after its file (lab captures, 2026-12-23).
+pub(crate) fn video_song(item: &NowPlayingItem, at_ms: u64) -> Result<VideoSong, &'static str> {
+    let given = item
+        .artists
+        .iter()
+        .flatten()
+        .chain(item.album_artist.iter())
+        .map(|a| a.trim())
+        .find(|a| !a.is_empty())
+        .map(str::to_string);
+    let length_ms = item.run_time_ticks.map(|t| t / (TICKS_PER_SECOND / 1000));
+    let marks: Vec<&MbChapter> = item
+        .chapters
+        .iter()
+        .flatten()
+        .filter(|c| c.marker_type.as_deref().is_none_or(|m| m == "Chapter"))
+        .collect();
+    if marks.len() < 2 {
+        match length_ms {
+            None => return Err("the server has not read the file yet"),
+            Some(ms) if ms > LONGEST_SONG_MS => {
+                return Err("it is as long as a concert and has no chapters")
+            }
+            Some(_) => {}
+        }
+        let named = concert_title(&item.name);
+        let folder = || item.path.as_deref().and_then(parent_folder);
+        // "Artist - Title" is read only when nothing better names the artist:
+        // a title may hold a dash of its own.
+        let (artist, title) = match (given, named) {
+            (Some(a), Some((named, t))) if named.eq_ignore_ascii_case(&a) => (a, t),
+            (Some(a), _) => (a, item.name.clone()),
+            (None, Some((a, t))) => (a, t),
+            (None, None) => (folder().ok_or("nothing names its artist")?, item.name.clone()),
+        };
+        return Ok(VideoSong {
+            title,
+            artist,
+            album: item.album.clone(),
+            starts_ms: 0,
+            duration_ms: length_ms,
+            track_number: None,
+        });
+    }
+    let (artist, album) = match (concert_title(&item.name), given) {
+        (Some((_, album)), Some(a)) => (a, album),
+        (Some(named), None) => named,
+        (None, Some(a)) => (a, item.name.clone()),
+        (None, None) => return Err("its name is not \"Artist - Title\""),
+    };
+    let starts: Vec<Option<u64>> = marks
+        .iter()
+        .map(|c| c.start_position_ticks.map(|t| t / (TICKS_PER_SECOND / 1000)))
+        .collect();
+    let chapters: Vec<PlexChapter> = marks
+        .iter()
+        .enumerate()
+        .map(|(n, c)| PlexChapter {
+            tag: c.name.clone(),
+            index: Some(n as u32 + 1),
+            start_time_offset: starts[n],
+            end_time_offset: starts.get(n + 1).copied().unwrap_or(length_ms),
+        })
+        .collect();
+    let set = tracklist(&chapters)?;
+    let song = chapter_at(&set, at_ms).ok_or("it has no chapters")?;
+    Ok(VideoSong {
+        title: song.title.clone(),
+        artist,
+        album: Some(album),
+        starts_ms: song.start_ms,
+        duration_ms: Some(song.end_ms - song.start_ms),
+        track_number: Some(song.index as i32),
+    })
+}
+
+/// The folder a file sits in, on a server of either kind of path.
+fn parent_folder(path: &str) -> Option<String> {
+    let mut parts = path.rsplit(['/', '\\']);
+    let _file = parts.next()?;
+    let folder = parts.next()?.trim();
+    (!folder.is_empty()).then(|| folder.to_string())
+}
+
 /// The held pictures of one type, keyed `item/Type/index`.
 pub(crate) fn held_images(
     item_id: &str,
@@ -2350,6 +2519,8 @@ mod tests {
             run_time_ticks: Some(secs * TICKS_PER_SECOND),
             index_number: Some(1),
             container: Some("flac".into()),
+            path: None,
+            chapters: None,
             provider_ids: Some(ProviderIds {
                 musicbrainz_track: Some("mb-track".into()),
                 musicbrainz_recording: None,
@@ -2539,5 +2710,111 @@ mod tests {
         t.retain_live(&[]);
         // Same session and item returning is a fresh play, not a suppressed one.
         assert!(t.observe("sess-1", "item-1", &named("track"), 195, Some(200), false).ready);
+    }
+
+    // ---- Music videos (#161), on sessions the lab's Jellyfin sent ---------
+
+    const CONCERT: &str = include_str!("../fixtures/jellyfin/session-concert.json");
+    const SONG: &str = include_str!("../fixtures/jellyfin/session-musicvideo.json");
+
+    fn lab(json: &str, at_secs: u64) -> Vec<MbSession> {
+        let mut s: Vec<MbSession> = serde_json::from_str(json).unwrap();
+        s[0].play_state.as_mut().unwrap().position_ticks = Some(at_secs * TICKS_PER_SECOND);
+        s
+    }
+    fn watching(on: bool) -> MediaBrowserSource {
+        MediaBrowserSource::jellyfin("http://x".into(), "k".into(), "deck-a".into(), Egress::Open)
+            .with_music_videos(on)
+    }
+
+    #[test]
+    fn videos_count_only_when_asked() {
+        let out = watching(false).consume_sessions(lab(SONG, 150));
+        assert!(out.now_playing.is_empty() && out.ready_to_scrobble.is_empty());
+    }
+
+    #[test]
+    fn a_music_video_is_one_song() {
+        let mut src = watching(true);
+        let out = src.consume_sessions(lab(SONG, 150));
+        let p = &out.ready_to_scrobble[0].play;
+        assert_eq!(
+            (p.title.as_str(), p.artist.as_str()),
+            ("Driving Like Maniacs", "The Pineapple Thief")
+        );
+        assert_eq!((p.duration, p.track_number, p.album.as_deref()), (Some(215), None, None));
+        assert!(p.source_id.starts_with(crate::scoring::JELLYFIN_VIDEO_PREFIX), "{}", p.source_id);
+        let q = out.ready_to_scrobble[0].quality.as_ref().unwrap();
+        assert_eq!(
+            (q.codec.as_deref(), q.sample_rate, q.channels),
+            (Some("truehd"), Some(48000), Some(8))
+        );
+        assert!(src.consume_sessions(lab(SONG, 160)).ready_to_scrobble.is_empty(), "once a play");
+    }
+
+    #[test]
+    fn a_concert_plays_as_its_chapters() {
+        let mut src = watching(true);
+        // 5:20 is 24 seconds into the second song, whose own length decides.
+        let out = src.consume_sessions(lab(CONCERT, 320));
+        let t = &out.now_playing[0];
+        assert_eq!(
+            (t.play.title.as_str(), t.play.artist.as_str()),
+            ("Ain't No Change", "Blues Pills")
+        );
+        assert_eq!(t.play.album.as_deref(), Some("Lady in Gold - Live in Paris"));
+        assert_eq!((t.play.track_number, t.play.duration, t.position), (Some(2), Some(495), 23));
+        assert!(out.ready_to_scrobble.is_empty());
+        assert_eq!(src.consume_sessions(lab(CONCERT, 700)).ready_to_scrobble.len(), 1);
+        // The next song is its own play, and the last ends with the film.
+        assert_eq!(
+            src.consume_sessions(lab(CONCERT, 1000)).ready_to_scrobble[0].play.title,
+            "Bliss"
+        );
+        let last = src.consume_sessions(lab(CONCERT, 3200));
+        assert_eq!(last.now_playing[0].play.title, "Astralplane");
+        assert_eq!(last.now_playing[0].play.duration, Some(497));
+    }
+
+    /// Emby marks an intro and the credits in the same list as the songs.
+    #[test]
+    fn embys_concert_is_the_same_set() {
+        let json = include_str!("../fixtures/emby/session-concert.json");
+        let mut src =
+            MediaBrowserSource::emby("http://x".into(), "k".into(), "deck-a".into(), Egress::Open)
+                .with_music_videos(true);
+        let mut s = lab(json, 700);
+        s[0].now_playing_item.as_mut().unwrap().chapters.as_mut().unwrap().insert(
+            2,
+            MbChapter {
+                name: Some("Credits".into()),
+                start_position_ticks: Some(600 * TICKS_PER_SECOND),
+                marker_type: Some("CreditsStart".into()),
+            },
+        );
+        let p = &src.consume_sessions(s).ready_to_scrobble[0].play;
+        assert_eq!((p.title.as_str(), p.artist.as_str()), ("Ain't No Change", "Blues Pills"));
+        assert_eq!((p.track_number, p.duration), (Some(2), Some(495)));
+        assert!(p.source_id.starts_with(crate::scoring::EMBY_VIDEO_PREFIX), "{}", p.source_id);
+    }
+
+    #[test]
+    fn a_video_that_cannot_be_named_counts_nothing() {
+        let with = |f: fn(&mut NowPlayingItem)| {
+            let mut s = lab(CONCERT, 320);
+            f(s[0].now_playing_item.as_mut().unwrap());
+            let i = s.remove(0).now_playing_item.unwrap();
+            video_song(&i, 320_000)
+        };
+        assert!(with(|i| i.chapters = None).is_err(), "an hour without chapters is no song");
+        assert!(with(|i| i.name = "Live in Paris".into()).is_err());
+        assert!(with(|i| i.chapters.as_mut().unwrap()[3].name = Some("Chapter 4".into())).is_err());
+        assert!(with(|i| (i.chapters, i.run_time_ticks) = (None, None)).is_err());
+        // A short one with no artist takes its folder's.
+        let song = with(|i| {
+            (i.chapters, i.run_time_ticks) = (None, Some(200 * TICKS_PER_SECOND));
+            i.name = "Bliss".into();
+        });
+        assert_eq!(song.unwrap().artist, "Blues Pills");
     }
 }

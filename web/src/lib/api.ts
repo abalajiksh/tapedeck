@@ -2041,7 +2041,7 @@ export interface UserSource {
 	libraries_block: string[];
 	devices_allow: string[];
 	devices_block: string[];
-	/** Plex: concerts with named chapters (a listen per song) and music videos count. */
+	/** Plex, Jellyfin, Emby: concerts with named chapters (a listen per song) and music videos count. */
 	music_videos: boolean;
 	/** Lyrion / Music Assistant player ids, or MPD partitions. */
 	players?: string[];

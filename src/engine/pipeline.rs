@@ -910,7 +910,8 @@ impl ScrobbleEngine {
                     MediaBrowserSource::emby(cfg.url.clone(), key, account, egress)
                 } else {
                     MediaBrowserSource::jellyfin(cfg.url.clone(), key, account, egress)
-                };
+                }
+                .with_music_videos(cfg.option_bool("music_videos"));
                 mb.initialize().await?;
                 Ok(Box::new(mb))
             }
