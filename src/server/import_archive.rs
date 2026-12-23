@@ -33,7 +33,8 @@ use tokio::sync::mpsc;
 ///
 /// For a client that reads a service's export on the person's own computer
 /// and sends only the listening history. Takes a session, or a token with
-/// `write`. At most 64 MB as sent and 1 GB unpacked; send a longer history as
+/// `write`. At most 64 MB as sent and 1 GB unpacked, or for every kind but
+/// `listens` 256 MB and 500,000 plays unpacked; send a longer history as
 /// several archives.
 ///
 /// The body is a tar compressed with zstd. Its first file is `manifest.json`:
@@ -203,12 +204,15 @@ async fn import_listens(
     body: Bytes,
 ) -> Result<(), String> {
     const BATCH: usize = 500;
+    // A line may be 256 KB, so a batch is also cut by the bytes it was read from.
+    const BATCH_BYTES: usize = 4 * 1024 * 1024;
     update(reg, id, |j| j.total = Some(total));
 
     let (tx, mut rx) = mpsc::channel::<Read>(2);
     let reader = tokio::task::spawn_blocking(move || {
         let gone = |_| "The import stopped".to_string();
         let mut batch = Vec::with_capacity(BATCH);
+        let mut batch_bytes = 0;
         let (mut feedback, mut malformed) = (String::new(), 0);
         archive::walk(&body, |_, f, line| {
             if f.path == archive::FEEDBACK {
@@ -217,11 +221,15 @@ async fn import_listens(
                 return Ok(());
             }
             match read_listen(line) {
-                Some(listen) => batch.push(listen),
+                Some(listen) => {
+                    batch.push(listen);
+                    batch_bytes += line.len();
+                }
                 None => malformed += 1,
             }
-            if batch.len() == BATCH {
+            if batch.len() == BATCH || batch_bytes >= BATCH_BYTES {
                 tx.blocking_send(Read::Listens(std::mem::take(&mut batch))).map_err(gone)?;
+                batch_bytes = 0;
             }
             Ok(())
         })?;

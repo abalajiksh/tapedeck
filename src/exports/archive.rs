@@ -37,6 +37,14 @@ pub const FEEDBACK: &str = "feedback.jsonl";
 /// Unpacked, all files together. 70,000 listens of our own export, which is
 /// the wordiest line there is, are 118 MB.
 const MAX_UNPACKED: u64 = 1024 * 1024 * 1024;
+/// Plays, Spotify and Rockbox archives are parsed whole before anything is
+/// stored (the importers they feed take a whole history), so they get a
+/// tighter bound than listens, which are stored as they are read. Half a
+/// million plays is fifty a day for 27 years; a parsed play is a few hundred
+/// bytes, so this holds what one archive can make the server keep to about
+/// half a gigabyte.
+const MAX_HELD_UNPACKED: u64 = 256 * 1024 * 1024;
+const MAX_HELD_ROWS: usize = 500_000;
 const MAX_MANIFEST: u64 = 1024 * 1024;
 const MAX_FEEDBACK: u64 = 32 * 1024 * 1024;
 const MAX_FILES: usize = 1000;
@@ -133,6 +141,13 @@ impl Manifest {
         }
         if total > MAX_UNPACKED {
             return Err("That archive unpacks to more than 1 GB. Send it as several".into());
+        }
+        if self.kind != Kind::Listens && (total > MAX_HELD_UNPACKED || self.plays() > MAX_HELD_ROWS)
+        {
+            return Err(format!(
+                "An archive of {:?} holds at most {MAX_HELD_ROWS} plays and 256 MB. Send it as several",
+                self.kind
+            ));
         }
         if self.plays() == 0 {
             return Err("That archive holds no plays".into());
@@ -393,6 +408,19 @@ mod tests {
             assert!(f("path", path.into()).contains("no place"), "{path}");
         }
         assert!(f("bytes", (MAX_UNPACKED + 1).into()).contains("1 GB"));
+        // A listens archive is stored as it is read; the others are held whole.
+        let held = |kind: &'static str, key: &'static str, v: u64| {
+            with(move |m| {
+                m["kind"] = kind.into();
+                m["files"][0][key] = v.into();
+            })
+            .unwrap_err()
+        };
+        let (bytes, rows) = (MAX_HELD_UNPACKED + 1, MAX_HELD_ROWS as u64 + 1);
+        assert!(held("spotify", "bytes", bytes).contains("256 MB"));
+        assert!(held("rockbox", "rows", rows).contains("500000 plays"));
+        assert!(held("listens", "bytes", bytes).contains("length"));
+        assert!(held("listens", "rows", rows).contains("lines"));
 
         let twice = with(|m| {
             let first = m["files"][0].clone();

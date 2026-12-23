@@ -12022,7 +12022,8 @@ paths:
       description: |-
         For a client that reads a service's export on the person's own computer
         and sends only the listening history. Takes a session, or a token with
-        `write`. At most 64 MB as sent and 1 GB unpacked; send a longer history as
+        `write`. At most 64 MB as sent and 1 GB unpacked, or for every kind but
+        `listens` 256 MB and 500,000 plays unpacked; send a longer history as
         several archives.
 
         The body is a tar compressed with zstd. Its first file is `manifest.json`:
