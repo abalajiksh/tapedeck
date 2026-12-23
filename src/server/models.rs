@@ -756,7 +756,11 @@ pub struct DryRunResponse {
 pub struct DryRunListen {
     /// Index into the submitted `payload`.
     pub index: usize,
+    /// The primary artist, after your preprocessing rules *(since v0.142)*,
+    /// as are `title` and `album`.
     pub artist: String,
+    /// Everyone who would be credited, primary first *(since v0.142)*.
+    pub artists: Vec<String>,
     pub title: String,
     pub album: Option<String>,
     pub timestamp: i64,
@@ -795,6 +799,9 @@ pub struct DryRunListen {
     /// to change.
     #[schema(value_type = String, pattern = "^(pending|imported)$")]
     pub status_if_stored: &'static str,
+    /// Whether a review rule would hold it back from being forwarded
+    /// *(since v0.142)*.
+    pub held: bool,
     pub skipped: bool,
     /// Whether dedup would have swallowed it, checked read-only against the
     /// real rules.

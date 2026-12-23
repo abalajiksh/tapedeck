@@ -30,12 +30,17 @@ impl Database {
         // up again. This is the whole point of being able to fix an MBID by
         // hand: the cover is what made the mistake visible in the first place.
         let clear_artwork = mbid_release.is_some();
+        // Everything that names the artist moves with it, not the one column.
+        if let Some(a) = artist {
+            self.recredit_by_hand(user_id, id, a).await?;
+        }
 
         let res = sqlx::query(&crate::sql!(
             "UPDATE scrobbles SET
+                sent_title = CASE WHEN COALESCE(?, title) <> title
+                                  THEN COALESCE(sent_title, title) ELSE sent_title END,
                 title = COALESCE(?, title),
-                artist = COALESCE(?, artist),
-                album = COALESCE(?, album),
+                album = NULLIF(COALESCE(?, album), ''),
                 mbid_recording = COALESCE(?, mbid_recording),
                 mbid_release = COALESCE(?, mbid_release),
                 chain_id = COALESCE(?, chain_id),
@@ -57,7 +62,7 @@ impl Database {
              WHERE id = ? AND user_id = ?"
         ))
         .bind(title)
-        .bind(artist)
+        .bind(title)
         .bind(album)
         .bind(mbid_recording)
         .bind(mbid_release)
@@ -75,6 +80,51 @@ impl Database {
         .execute(&self.pool)
         .await?;
         Ok(res.rows_affected() > 0)
+    }
+    /// A person's own correction of a listen's artist: split like a sent one,
+    /// and written everywhere the artist is read from. `artist_display` is what
+    /// gets forwarded and `scrobble_artists` what charts count, so correcting
+    /// `artist` alone left both naming the old one. The name it had is kept in
+    /// `sent_artist`, where the duplicate check still knows it by.
+    async fn recredit_by_hand(
+        &self,
+        user_id: i64,
+        id: i64,
+        artist: &str,
+    ) -> Result<(), sqlx::Error> {
+        let row: Option<(String, Option<String>, String, String)> = sqlx::query_as(&crate::sql!(
+            "SELECT artist, artist_display, source_id, source_name FROM scrobbles
+              WHERE id = ? AND user_id = ?"
+        ))
+        .bind(id)
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((primary, joined, source_id, source_name)) = row else { return Ok(()) };
+        let artist = artist.trim();
+        // The same credit back, in either form: nothing was corrected.
+        if artist.is_empty() || artist == primary || joined.as_deref() == Some(artist) {
+            return Ok(());
+        }
+        let mut play =
+            Play::new(String::new(), artist.into(), 0, source_id.clone(), source_name.clone());
+        let joined = normalise_credit(&mut play);
+        let credit = play.artists.as_ref().filter(|a| a.len() > 1).map(|a| a.join("; "));
+        sqlx::query(&crate::sql!(
+            "UPDATE scrobbles SET
+                sent_artist = COALESCE(sent_artist, artist_display, artist),
+                artist = ?, artist_display = ?, artist_credit = ?, mbid_artist = NULL
+              WHERE id = ? AND user_id = ?"
+        ))
+        .bind(&play.artist)
+        .bind(joined)
+        .bind(credit)
+        .bind(id)
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+        self.delete_artists_for_scrobbles(user_id, Some(id)).await?;
+        self.link_scrobble_artists(user_id, &source_id, &source_name, &play).await
     }
     /// Delete a single listen owned by the user. Returns false if not found.
     ///
@@ -405,8 +455,9 @@ impl Database {
         // The same rule `save_scrobble` applies, with the fuzzy check again
         // given the play as sent.
         let sent = play;
-        let mut play = play.clone();
-        let artist_display = normalise_credit(&mut play);
+        let client = provenance.submission_client.as_deref();
+        let done = self.prepare_listen(user_id, sent, client).await?;
+        let (mut play, artist_display) = (done.play, done.joined);
         let mut held = self.existing_id(user_id, &play.source_id, &play.source_name).await?;
         // Two plays of one track begun in the same second share a Spotify key.
         // The row under it is this play only if it heard as much; otherwise
@@ -484,9 +535,10 @@ impl Database {
                 mbid_release_track, mbid_work, mbid_album_artist, album_artist, album_filed_under,
                 caa_id, caa_release_mbid, isrc, submission_client, track_number, skipped,
                 spotify_track_id, listened_ms, music_service, music_service_name, origin_url,
-                media_player, media_player_version, submission_client_version, additional_info
+                media_player, media_player_version, submission_client_version, additional_info,
+                sent_title, sent_artist, sent_album
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'imported', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                      ?, ?, ?, ?, ?, ?, ?)"
+                      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ))
         .bind(user_id)
         .bind(&play.title)
@@ -522,6 +574,9 @@ impl Database {
         .bind(&provenance.client.media_player_version)
         .bind(&provenance.client.submission_client_version)
         .bind(&provenance.client.additional_info)
+        .bind(&done.sent.title)
+        .bind(&done.sent.artist)
+        .bind(&done.sent.album)
         .execute(&self.pool)
         .await?;
 

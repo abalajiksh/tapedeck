@@ -961,6 +961,7 @@ impl MediaBrowserSource {
             caa_id: None,
             caa_release_mbid: None,
             isrc: None,
+            heard: Default::default(),
         }
     }
 

@@ -95,6 +95,11 @@ const EXEMPT: &[(&str, &str)] = &[
          included; nothing is counted",
     ),
     (
+        "recredit_by_hand",
+        "reads one listen by id to correct its artist, a skip as much as a \
+         listen; counts nothing",
+    ),
+    (
         "set_track_ids",
         "an accepted review writes the recording onto every listen of the \
          track, skips included; counts nothing",

@@ -87,13 +87,16 @@ impl Database {
             let ids: Vec<(i64,)> = sqlx::query_as(&crate::sql!(
                 "SELECT id FROM scrobbles
                   WHERE user_id = ? AND timestamp >= ? AND timestamp <= ?
-                    AND LOWER(title) = LOWER(?)
-                    AND (LOWER(artist) = LOWER(?) OR LOWER(COALESCE(artist_display, '')) = LOWER(?))"
+                    AND (LOWER(title) = LOWER(?) OR LOWER(sent_title) = LOWER(?))
+                    AND (LOWER(artist) = LOWER(?) OR LOWER(artist_display) = LOWER(?)
+                         OR LOWER(sent_artist) = LOWER(?))"
             ))
             .bind(user_id)
             .bind(since)
             .bind(expires_at)
             .bind(&title)
+            .bind(&title)
+            .bind(&artist)
             .bind(&artist)
             .bind(&artist)
             .fetch_all(&self.pool)

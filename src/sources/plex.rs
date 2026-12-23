@@ -487,6 +487,7 @@ impl PlexTrack {
             caa_id: None,
             caa_release_mbid: None,
             isrc: None,
+            heard: Default::default(),
             source_id,
             source_name: "Plex".to_string(),
         }

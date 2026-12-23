@@ -709,6 +709,28 @@ export interface StatsCompare {
 	rising: ArtistTrend[];
 	falling: ArtistTrend[];
 }
+export type PreprocessingField = 'title' | 'artist' | 'album';
+export interface PreprocessingCondition { field: PreprocessingField | 'player' | 'service' | 'source'; matches: string }
+/** What a listen goes through before it is recorded (#207). */
+export interface PreprocessingRules {
+	edits: { field: PreprocessingField; search: string; replace: string; when: PreprocessingCondition[] }[];
+	artists: {
+		delimiters: string[]; delimiters_extra: string[]; ignore: string[];
+		from_artist: boolean; from_title: boolean; split_lists: boolean;
+	};
+	review: { name: string; when: PreprocessingCondition[]; heard_under: number | null }[];
+}
+export interface PreprocessedNames { title: string; artists: string[]; album?: string | null }
+export interface PreprocessingPreview {
+	listens: number;
+	affected: number;
+	changes: { before: PreprocessedNames; after: PreprocessedNames; plays: number; held: boolean }[];
+}
+export interface HeldListen {
+	scrobble_id: number; rule?: string | null; forwards: boolean;
+	title: string; artist: string; album?: string | null; timestamp: number;
+	listened_ms?: number | null; media_player?: string | null;
+}
 /** Days are `YYYY-MM-DD` in the user's timezone. */
 export interface Streak { days: number; from: string; to: string }
 export interface DayPlays { day: string; plays: number }
@@ -4075,6 +4097,22 @@ class TapedeckAPI {
 	/** The range against the equal period before it, track lengths, rising and falling artists (#173). */
 	async getStatsCompare(range: StatsRange, src?: SourceScope): Promise<StatsCompare> {
 		return this.get(`/api/v1/stats/compare?${scoped({ range }, src)}`);
+	}
+	async getPreprocessing(): Promise<{ rules: PreprocessingRules; builtin_delimiters: string[] }> {
+		return this.get('/api/v1/preprocessing');
+	}
+	async savePreprocessing(rules: PreprocessingRules): Promise<void> {
+		await this.put('/api/v1/preprocessing', rules);
+	}
+	/** What `rules` would have done to recent listens; changes nothing. */
+	async previewPreprocessing(rules: PreprocessingRules): Promise<PreprocessingPreview> {
+		return this.post('/api/v1/preprocessing/preview', rules);
+	}
+	async getHeldListens(): Promise<{ listens: HeldListen[]; total: number }> {
+		return this.get('/api/v1/preprocessing/held');
+	}
+	async releaseHeldListen(id: number, forward: boolean): Promise<void> {
+		await this.post(`/api/v1/preprocessing/held/${id}/release?forward=${forward}`, {});
 	}
 	async getStatsRhythm(range: StatsRange, src?: SourceScope): Promise<StatsRhythm> {
 		return this.get(`/api/v1/stats/rhythm?${scoped({ range }, src)}`);

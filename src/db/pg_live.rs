@@ -3690,4 +3690,16 @@ mod tests {
         let uid = db.setup_admin("tester", None, "x").await.unwrap_or_else(die("setup_admin"));
         crate::db::stats_detail::repeats_and_plays_case(&db, uid).await;
     }
+
+    /// #207, held to the same case as SQLite.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn preprocessing_rules_on_every_way_in() {
+        let url = fresh("preprocess").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db.setup_admin("tester", None, "x").await.unwrap_or_else(die("setup_admin"));
+        crate::db::preprocess::rules_case(&db, uid).await;
+    }
 }

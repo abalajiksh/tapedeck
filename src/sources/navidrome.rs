@@ -1132,6 +1132,7 @@ impl NavidromeSource {
                         caa_id: None,
                         caa_release_mbid: None,
                         isrc: None,
+                        heard: Default::default(),
                     },
                     username: e.username,
                     minutes_ago,
@@ -1168,6 +1169,7 @@ impl NavidromeSong {
             caa_id: None,
             caa_release_mbid: None,
             isrc: self.isrc.clone(),
+            heard: Default::default(),
         }
     }
 }

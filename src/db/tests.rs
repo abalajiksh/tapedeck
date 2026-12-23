@@ -17745,3 +17745,12 @@ async fn repeats_look_back_past_the_window() {
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
     super::stats_detail::repeats_and_plays_case(&db, uid).await;
 }
+
+/// #207: rules change what is recorded and forwarded, keep what was sent, and
+/// neither lose nor double a listen.
+#[tokio::test]
+async fn preprocessing_rules_on_every_way_in() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    super::preprocess::rules_case(&db, uid).await;
+}

@@ -5748,6 +5748,45 @@ paths:
       - apiToken:
         - read
       - sessionCookie: []
+  /api/v1/albums/{id}/timeline:
+    get:
+      tags:
+      - Library
+      summary: An album's plays over time.
+      description: |-
+        Scope: `read` *(since v0.142)*. One entry per day with a play, in your
+        timezone, with how many were repeats and the longest wait between plays.
+      operationId: album_timeline
+      parameters:
+      - name: id
+        in: path
+        description: The album's entity id, from `GET /api/v1/resolve`.
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaysTimeline'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such entity, or it is not an album.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
   /api/v1/artists/{id}:
     get:
       tags:
@@ -5816,6 +5855,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Dossier'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such entity, or it is not an artist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/artists/{id}/timeline:
+    get:
+      tags:
+      - Library
+      summary: An artist's plays over time.
+      description: |-
+        Scope: `read` *(since v0.142)*. One entry per day with a play, in your
+        timezone, with how many were repeats and the longest wait between plays.
+      operationId: artist_timeline
+      parameters:
+      - name: id
+        in: path
+        description: The artist's entity id, from `GET /api/v1/resolve`.
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaysTimeline'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -7543,6 +7621,51 @@ paths:
                 $ref: '#/components/schemas/Ok'
         '400':
           description: '`chain_id` absent.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/devices/{id}/name:
+    put:
+      tags:
+      - Chains
+      summary: Name a machine.
+      description: |-
+        Session-only. The name is yours and no listen changes it; what the player
+        calls itself stays in `name`, and `machine_id` stays the key.
+      operationId: name_device
+      parameters:
+      - name: id
+        in: path
+        description: The device.
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NameDeviceRequest'
+        required: true
+      responses:
+        '200':
+          description: Named. `status` is `ok`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '400':
+          description: '`name` absent or too long.'
           content:
             application/json:
               schema:
@@ -10437,6 +10560,161 @@ paths:
       - sessionCookie: []
       - apiToken:
         - write
+  /api/v1/preprocessing:
+    get:
+      tags:
+      - Settings
+      summary: Your preprocessing rules.
+      description: Session-only *(since v0.142)*.
+      operationId: get_preprocessing
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Preprocessing'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      tags:
+      - Settings
+      summary: Replace your preprocessing rules.
+      description: |-
+        Session-only *(since v0.142)*. They run on every listen from now on,
+        imports included, in the order edits, artists, review. What was sent is
+        kept on the listen, so a rule never doubles one. Listens already recorded
+        stay as they are. An empty object removes every rule. **400** names the
+        rule that could not run.
+      operationId: put_preprocessing
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreprocessingRules'
+            example:
+              artists:
+                delimiters_extra:
+                - '&'
+                ignore:
+                - Simon & Garfunkel
+              edits:
+              - field: title
+                search: / - Remastered( \d{4})?$/i
+              review:
+              - name: Live takes
+                when:
+                - field: title
+                  matches: (Live)
+        required: true
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/preprocessing/preview:
+    post:
+      tags:
+      - Settings
+      summary: What a set of rules would do.
+      description: |-
+        Session-only *(since v0.142)*. Runs the rules sent, not the saved ones,
+        over your latest 20,000 listens as they were sent. Nothing is changed.
+      operationId: preview_preprocessing
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreprocessingRules'
+            example:
+              edits:
+              - field: title
+                search: / - Remastered( \d{4})?$/i
+        required: true
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreprocessingPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /api/v1/preprocessing/held:
+    get:
+      tags:
+      - Settings
+      summary: Listens a rule held for review.
+      description: |-
+        Session-only *(since v0.142)*. They are recorded and counted already; only
+        their forwarding waits. Correct one with `PATCH /api/v1/scrobbles/{id}`,
+        then release it.
+      operationId: held_listens
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldListens'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/preprocessing/held/{id}/release:
+    post:
+      tags:
+      - Settings
+      summary: Release a held listen.
+      description: |-
+        Session-only *(since v0.142)*. It is forwarded to your connected services
+        as it is recorded now, unless `forward=false`. Last.fm refuses a listen
+        more than two weeks old. **404** when it is not held.
+      operationId: release_held_listen
+      parameters:
+      - name: id
+        in: path
+        description: The listen's id.
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      - name: forward
+        in: query
+        description: '`false` keeps the listen here and never forwards it.'
+        required: false
+        schema:
+          type: boolean
+          default: true
+          example: true
+      responses:
+        '200':
+          description: Released.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/stats/compare:
     get:
       tags:
@@ -10743,6 +11021,78 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PeriodTracks'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/rhythm:
+    get:
+      tags:
+      - Statistics
+      summary: Streaks, the busiest day and week, and repeats.
+      description: |-
+        Scope: `read` *(since v0.142)*. Days and weeks are in your timezone.
+        Skips are never counted.
+      operationId: stats_rhythm
+      parameters:
+      - name: range
+        in: query
+        description: |-
+          As `/api/v1/stats`: `today`, `d7` (or `week`), `month` (or `last30`),
+          `year`, or `all`, the default.
+        required: false
+        schema:
+          type: string
+          default: all
+          example: today
+          pattern: ^(today|d7|week|month|last30|year|all)$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsRhythm'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -22276,6 +22626,26 @@ components:
           format: int64
           example: 128
           minimum: 0
+    BusiestWeek:
+      type: object
+      required:
+      - from
+      - to
+      - plays
+      properties:
+        from:
+          type: string
+          format: date
+          description: The first day of the week, by your week start.
+          example: 2026-12-12
+        to:
+          type: string
+          format: date
+          example: 2026-12-12
+        plays:
+          type: integer
+          format: int64
+          example: 128
     Bytes:
       type: string
       format: binary
@@ -24367,6 +24737,21 @@ components:
           format: int64
           description: Every listen that day — the population `plays` is a share of.
           example: 1
+    DayPlays:
+      type: object
+      required:
+      - day
+      - plays
+      properties:
+        day:
+          type: string
+          format: date
+          description: '`YYYY-MM-DD`, in your timezone.'
+          example: 2026-12-12
+        plays:
+          type: integer
+          format: int64
+          example: 128
     DeckChain:
       type: object
       description: The chain to file the playing track under.
@@ -24714,7 +25099,14 @@ components:
           type:
           - string
           - 'null'
+          description: What the player calls itself. Every listen can change it.
           example: Living room streamer
+        custom_name:
+          type:
+          - string
+          - 'null'
+          description: What you call it, shown instead of `name` where set.
+          example: Desk setup
         platform:
           type:
           - string
@@ -25295,10 +25687,12 @@ components:
       required:
       - index
       - artist
+      - artists
       - title
       - timestamp
       - chain_source
       - status_if_stored
+      - held
       - skipped
       - duplicate
       properties:
@@ -25309,7 +25703,18 @@ components:
           minimum: 0
         artist:
           type: string
+          description: |-
+            The primary artist, after your preprocessing rules *(since v0.142)*,
+            as are `title` and `album`.
           example: Nina Simone
+        artists:
+          type: array
+          items:
+            type: string
+            example: Nina Simone
+          description: Everyone who would be credited, primary first *(since v0.142)*.
+          example:
+          - Nina Simone
         title:
           type: string
           example: Feeling Good
@@ -25393,6 +25798,12 @@ components:
             to change.
           example: pending
           pattern: ^(pending|imported)$
+        held:
+          type: boolean
+          description: |-
+            Whether a review rule would hold it back from being forwarded
+            *(since v0.142)*.
+          example: true
         skipped:
           type: boolean
           example: false
@@ -27099,6 +27510,28 @@ components:
             The station's own track list is known (a station pack describes it),
             so songs are named even where the stream names none.
           example: true
+    Gap:
+      type: object
+      description: The longest stretch without a play between two plays.
+      required:
+      - from
+      - to
+      - days
+      properties:
+        from:
+          type: string
+          format: date
+          description: The last day before it.
+          example: 2026-12-12
+        to:
+          type: string
+          format: date
+          description: The day it ended.
+          example: 2026-12-12
+        days:
+          type: integer
+          format: int64
+          example: 30
     GapChange:
       type: object
       description: A session the previewed gap would treat differently.
@@ -28193,6 +28626,98 @@ components:
           - 'null'
           description: Why the worker is not running, when it is switched off.
           example: Off
+    HeldListen:
+      type: object
+      description: A listen held for review.
+      required:
+      - scrobble_id
+      - forwards
+      - title
+      - artist
+      - timestamp
+      - source_name
+      properties:
+        scrobble_id:
+          type: integer
+          format: int64
+          example: 7
+        rule:
+          type:
+          - string
+          - 'null'
+          description: The rule that held it, when it has a name.
+          example: Rule
+        forwards:
+          type: boolean
+          description: Whether releasing it forwards it to your connected services.
+          example: true
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          description: Everyone credited, in one string.
+          example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        sent_title:
+          type:
+          - string
+          - 'null'
+          description: As it was sent, where a rule changed it.
+          example: Sent title
+        sent_artist:
+          type:
+          - string
+          - 'null'
+          example: Sent artist
+        sent_album:
+          type:
+          - string
+          - 'null'
+          example: Sent album
+        timestamp:
+          type: integer
+          format: int64
+          example: 1765520716
+        duration:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 245
+        listened_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 245000
+        source_name:
+          type: string
+          example: Navidrome
+        media_player:
+          type:
+          - string
+          - 'null'
+          example: Example Player
+    HeldListens:
+      type: object
+      required:
+      - listens
+      - total
+      properties:
+        listens:
+          type: array
+          items:
+            $ref: '#/components/schemas/HeldListen'
+          description: Newest first, at most 100.
+        total:
+          type: integer
+          format: int64
+          example: 128
     HistoryFacets:
       type: object
       description: What History can be narrowed to by source.
@@ -32865,6 +33390,19 @@ components:
         color:
           type: string
           example: '#a18430'
+    NameDeviceRequest:
+      type: object
+      required:
+      - name
+      properties:
+        name:
+          type:
+          - string
+          - 'null'
+          description: |-
+            What to call it, at most 100 characters. **Required: `null` or an empty
+            name goes back to what the player calls itself; absent is a 400.**
+          example: Living room streamer
     NameSong:
       type: object
       description: Who made it.
@@ -35634,6 +36172,47 @@ components:
             The recording's ISRC. Filled from the history when absent, and where a
             target can look one up no name matching is needed at all.
           example: USRC17607839
+    PlaysTimeline:
+      type: object
+      description: One album's or artist's plays over time.
+      required:
+      - days
+      - plays
+      - repeats
+      - week_start
+      properties:
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/DayPlays'
+          description: Every day with a play, oldest first. Days without one are left out.
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        repeats:
+          type: integer
+          format: int64
+          description: Of `plays`, those of a track that had been played before.
+          example: 12
+        longest_gap:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Gap'
+            description: Absent under two days with a play.
+        quiet_days:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Days since the last play. Absent without any.
+          example: 30
+        week_start:
+          type: integer
+          format: int32
+          description: 'The day your weeks start on, 0 for Sunday: for grouping `days`.'
+          example: 1
+          minimum: 0
     Playthrough:
       type: object
       description: |-
@@ -36018,6 +36597,264 @@ components:
           description: '`light`, `dark` or `system`. The web UI''s.'
           example: dark
       additionalProperties: true
+    PreprocessedNames:
+      type: object
+      description: A listen's three editable fields.
+      required:
+      - title
+      - artists
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        artists:
+          type: array
+          items:
+            type: string
+            example: Nina Simone
+          description: Everyone credited, primary first.
+          example:
+          - Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+    Preprocessing:
+      type: object
+      required:
+      - rules
+      - builtin_delimiters
+      properties:
+        rules:
+          $ref: '#/components/schemas/PreprocessingRules'
+        builtin_delimiters:
+          type: array
+          items:
+            type: string
+            example: Builtin delimiter
+          description: |-
+            What splits a joined artist string when `rules.artists.delimiters` is
+            empty.
+          example:
+          - Builtin delimiter
+    PreprocessingArtists:
+      type: object
+      description: How artists are found.
+      properties:
+        delimiters:
+          type: array
+          items:
+            type: string
+            example: Delimiter
+          description: Used instead of the built-in delimiters. Empty keeps the built-in ones.
+          example:
+          - Delimiter
+          default: []
+        delimiters_extra:
+          type: array
+          items:
+            type: string
+            example: x
+          description: |-
+            Used as well. A delimiter made of letters (`x`, `and`) only counts as a
+            word of its own; any other is found anywhere, as typed.
+          example:
+          - x
+          default: []
+        ignore:
+          type: array
+          items:
+            type: string
+            example: Ignore
+          description: |-
+            Names never cut, wherever they appear in the string: plain text in any
+            case, or `/a regular expression/`.
+          example:
+          - Ignore
+          default: []
+        from_artist:
+          type: boolean
+          description: Split the artist string. When false it is kept whole.
+          default: true
+          example: true
+        from_title:
+          type: boolean
+          description: |-
+            Also credit the guests a title names: "(feat. …)", "ft. …". The title
+            itself is left as it is.
+          default: false
+          example: true
+        split_lists:
+          type: boolean
+          description: Split even when the source sent a proper list of artists.
+          default: false
+          example: true
+      additionalProperties: false
+    PreprocessingChange:
+      type: object
+      required:
+      - before
+      - after
+      - plays
+      - held
+      properties:
+        before:
+          $ref: '#/components/schemas/PreprocessedNames'
+          description: As recorded without any rules.
+        after:
+          $ref: '#/components/schemas/PreprocessedNames'
+        plays:
+          type: integer
+          format: int64
+          description: Listens it would have changed.
+          example: 128
+        held:
+          type: boolean
+          description: |-
+            Whether a review rule would have held them. The rules about how long a
+            listen was heard are not tried here.
+          example: true
+    PreprocessingCondition:
+      type: object
+      required:
+      - field
+      - matches
+      properties:
+        field:
+          $ref: '#/components/schemas/PreprocessingConditionField'
+        matches:
+          type: string
+          description: Plain text the field contains, or `/a regular expression/`.
+          example: Matches
+      additionalProperties: false
+    PreprocessingConditionField:
+      type: string
+      description: What a condition reads.
+      enum:
+      - title
+      - artist
+      - album
+      - player
+      - service
+      - source
+      example: title
+    PreprocessingEdit:
+      type: object
+      description: Find and replace in one field.
+      required:
+      - field
+      - search
+      properties:
+        field:
+          $ref: '#/components/schemas/PreprocessingField'
+        search:
+          type: string
+          description: |-
+            Plain text, matched exactly, or `/a regular expression/` with the flags
+            `i`, `m`, `s` and `x`. Every match is replaced.
+          example: / - Remastered( \d{4})?$/i
+        replace:
+          type: string
+          description: |-
+            What to put there; empty removes the match. `$1` and `$<name>` are the
+            expression's groups. An album left empty is removed; a title or an
+            artist never is.
+          example: $1
+        when:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreprocessingCondition'
+          description: |-
+            Only for listens where all of these hold, read from the listen as it
+            was sent. Empty is every listen.
+      additionalProperties: false
+    PreprocessingField:
+      type: string
+      description: What an edit changes.
+      enum:
+      - title
+      - artist
+      - album
+      example: title
+    PreprocessingPreview:
+      type: object
+      required:
+      - listens
+      - affected
+      - changes
+      properties:
+        listens:
+          type: integer
+          format: int64
+          description: How many of your latest listens were looked at.
+          example: 128
+        affected:
+          type: integer
+          format: int64
+          description: Of those, how many the rules would have changed or held.
+          example: 1
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreprocessingChange'
+          description: Most played first, at most 100.
+    PreprocessingReview:
+      type: object
+      description: |-
+        Listens to hold for a look. They are recorded and counted at once, and
+        forwarded only when you say so.
+      properties:
+        name:
+          type: string
+          description: Shown beside what it held.
+          example: Desk setup
+        when:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreprocessingCondition'
+          description: All of these hold, read from the listen as it would be recorded.
+        heard_under:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: |-
+            And it was heard for less than this many seconds. A listen whose
+            source never said how long matches no such rule.
+          example: 1
+          minimum: 0
+      additionalProperties: false
+    PreprocessingRules:
+      type: object
+      description: |-
+        Your preprocessing rules, applied in this order to every listen before it
+        is recorded.
+      properties:
+        edits:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreprocessingEdit'
+          description: Changes to the title, artists or album.
+          default: []
+        artists:
+          oneOf:
+          - $ref: '#/components/schemas/PreprocessingArtists'
+            description: How a joined artist string is split into the people it credits.
+          default:
+            delimiters: []
+            delimiters_extra: []
+            from_artist: true
+            from_title: false
+            ignore: []
+            split_lists: false
+        review:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreprocessingReview'
+          description: Listens to look at before they are forwarded.
+          default: []
+      additionalProperties: false
     PresenceSet:
       type: object
       required:
@@ -42726,7 +43563,9 @@ components:
           - Living room streamer
         music_videos:
           type: boolean
-          description: 'Plex: concerts with named chapters and music videos count as listens.'
+          description: |-
+            Plex, Jellyfin and Emby: concerts with named chapters and music videos
+            count as listens.
           example: true
         players:
           type: array
@@ -43137,7 +43976,8 @@ components:
           - boolean
           - 'null'
           description: |-
-            Plex: count concerts (one listen per named chapter) and music videos.
+            Plex, Jellyfin and Emby: count concerts (one listen per named chapter)
+            and music videos.
             Omitted keeps what is stored; off on create.
           example: true
         players:
@@ -44794,6 +45634,42 @@ components:
           format: int64
           description: Unix seconds.
           example: 1765520716
+    StatsRhythm:
+      type: object
+      required:
+      - plays
+      - repeats
+      properties:
+        longest_streak:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Streak'
+            description: The most days in a row with a listen, within the range.
+        current_streak:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Streak'
+            description: |-
+              The run still going, over the whole history. A run that ended
+              yesterday still counts; absent when neither day has a listen.
+        busiest_day:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/DayPlays'
+        busiest_week:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/BusiestWeek'
+            description: By your week start. A week the range cuts counts its part.
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        repeats:
+          type: integer
+          format: int64
+          description: Of `plays`, those of a track you had played before, at any time.
+          example: 12
     Step:
       type: object
       description: |-
@@ -44822,6 +45698,27 @@ components:
           format: double
           description: And from that day on.
           example: 0.5
+    Streak:
+      type: object
+      description: Days in a row with at least one listen.
+      required:
+      - days
+      - from
+      - to
+      properties:
+        days:
+          type: integer
+          format: int64
+          example: 30
+        from:
+          type: string
+          format: date
+          description: '`YYYY-MM-DD`, in your timezone.'
+          example: 2026-12-12
+        to:
+          type: string
+          format: date
+          example: 2026-12-12
     StreamChoice:
       type: object
       description: |-

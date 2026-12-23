@@ -2389,6 +2389,7 @@ async fn play_side(
             caa_id: None,
             caa_release_mbid: None,
             isrc: None,
+            heard: Default::default(),
             // Stable per side play, so pressing the button twice by accident
             // is caught by the same dedup every other source relies on.
             source_id: format!("physical-{}-{}-{}-{}", release.id, side, start, t.position),
@@ -2692,6 +2693,7 @@ async fn set_now_playing(
         caa_id: None,
         caa_release_mbid: None,
         isrc: None,
+        heard: Default::default(),
         source_id: format!("physical-{}-{}-np", release.id, side),
         source_name: "physical".into(),
     };

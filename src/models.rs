@@ -52,6 +52,18 @@ pub struct Play {
     /// crosses between a library, a streaming catalogue and MusicBrainz, which
     /// is what makes it worth carrying on a listen at all.
     pub isrc: Option<String>,
+    /// Only for the listener's own rules to read; stored by other means.
+    #[serde(skip)]
+    pub heard: Heard,
+}
+
+/// What the client said about the playing that a preprocessing rule can ask
+/// about.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct Heard {
+    pub player: Option<String>,
+    pub service: Option<String>,
+    pub listened_ms: Option<i64>,
 }
 
 impl Play {
@@ -83,6 +95,7 @@ impl Play {
             caa_id: None,
             caa_release_mbid: None,
             isrc: None,
+            heard: Heard::default(),
         }
     }
 }

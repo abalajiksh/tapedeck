@@ -57,6 +57,7 @@ pub struct Gap {
 
 /// One album's or artist's plays over time.
 #[derive(Debug, Default, Serialize, ToSchema)]
+#[schema(as = PlaysTimeline)]
 pub struct Timeline {
     /// Every day with a play, oldest first. Days without one are left out.
     pub days: Vec<DayPlays>,

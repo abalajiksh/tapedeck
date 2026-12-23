@@ -43,6 +43,7 @@ mod openapi;
 mod patch;
 mod playlist_lab;
 mod playlists;
+mod preprocess;
 mod rack;
 mod radar;
 mod radio;

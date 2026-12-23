@@ -149,10 +149,14 @@ impl Database {
         // One primary in `artist`, everyone in `artists`. The fuzzy check gets
         // the play as sent, so it can compare both spellings (see
         // `fuzzy_existing_id`); normalising first would leave it only the primary.
+        // Their own rules (#207) run in the same step.
         let sent = play;
-        let mut play = play.clone();
-        let artist_display = normalise_credit(&mut play);
-        let play = &play;
+        let done = self.prepare_listen(user_id, sent, submission_client).await?;
+        let (play, artist_display) = (&done.play, done.joined);
+        // Held for a look: stored as any listen, and not forwarded until its
+        // owner lets it go.
+        let hold = done.review.filter(|_| !disposition.imported && !disposition.skipped);
+        let status = if hold.is_some() { "imported" } else { disposition.status() };
         // The same listen again, from the same source: a client retrying, or
         // resending once it knows the format. Its blanks are filled too (#66).
         if let Some(existing) =
@@ -226,13 +230,13 @@ impl Database {
                 delivery_codec, delivery_bitrate, delivery_sample_rate, delivery_bit_depth,
                 is_transcoded, transcode_reason, quality_score,
                 device_id, chain_id, chain_variant_id, listening_context, submission_client,
-                track_number, source_ref, medium
+                track_number, source_ref, medium, sent_title, sent_artist, sent_album
             ) VALUES (
                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?, ?, ?
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             )"
         ))
         .bind(user_id)
@@ -245,7 +249,7 @@ impl Database {
         .bind(play.duration.map(|d| d as i64))
         .bind(&play.source_id)
         .bind(&play.source_name)
-        .bind(disposition.status())
+        .bind(status)
         .bind(disposition.skipped)
         .bind(&play.mbid_recording)
         .bind(&play.mbid_release)
@@ -286,8 +290,16 @@ impl Database {
         .bind(play.track_number)
         .bind(source_ref)
         .bind(medium.as_str())
+        .bind(&done.sent.title)
+        .bind(&done.sent.artist)
+        .bind(&done.sent.album)
         .execute(&self.pool)
         .await?;
+        if let Some(rule) = &hold {
+            let forwards = disposition.status() == "pending";
+            self.hold_for_review(user_id, &play.source_id, &play.source_name, rule, forwards)
+                .await?;
+        }
 
         // Who actually played it. Written here rather than at each source,
         // because there are six write paths and a source that forgot would
@@ -703,11 +715,11 @@ impl Database {
         // Folded in SQL, not here: SQLite's `LOWER` touches ASCII only, and
         // Rust's `to_lowercase` would fold "Ólafur" where the column never is.
         let sent = &play.artist;
-        let primary = {
-            let mut p = play.clone();
-            normalise_credit(&mut p);
-            p.artist
-        };
+        // As sent, and as this listener's rules record it: a rule must never
+        // turn one play into two (#207).
+        let done = self.prepare_listen(user_id, play, None).await?;
+        let primary = done.play.artist;
+        let joined = done.joined.unwrap_or_else(|| primary.clone());
         let placeholders = VARIOUS_ARTISTS_KEYS.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
         let sql = format!(
             "SELECT id FROM scrobbles
@@ -715,10 +727,12 @@ impl Database {
                 AND skipped = ?
                 AND timestamp BETWEEN ? - ? - ? AND ? + ?
                 AND (? = FALSE OR timestamp + COALESCE(duration, 0) + ? >= ?)
-                AND LOWER(TRIM(title)) = LOWER(TRIM(?))
+                AND (LOWER(TRIM(title)) IN (LOWER(TRIM(?)), LOWER(TRIM(?)))
+                  OR LOWER(TRIM(sent_title)) IN (LOWER(TRIM(?)), LOWER(TRIM(?))))
                 AND (
-                      LOWER(TRIM(artist)) IN (LOWER(TRIM(?)), LOWER(TRIM(?)))
-                   OR LOWER(TRIM(artist_display)) IN (LOWER(TRIM(?)), LOWER(TRIM(?)))
+                      LOWER(TRIM(artist)) IN ({names})
+                   OR LOWER(TRIM(artist_display)) IN ({names})
+                   OR LOWER(TRIM(sent_artist)) IN ({names})
                    OR LOWER(TRIM(artist)) IN ({ph})
                    OR ? IN ({ph})
                    OR (? IS NOT NULL AND mbid_recording = ?)
@@ -728,7 +742,8 @@ impl Database {
                                        AND spotify_track_id IS NULL
                                        AND COALESCE(submission_client, 'import') = 'import'))
               ORDER BY ABS(timestamp - ?), id LIMIT ?",
-            ph = placeholders
+            ph = placeholders,
+            names = "LOWER(TRIM(?)), LOWER(TRIM(?)), LOWER(TRIM(?))"
         );
         let stmt = crate::sql!(&sql);
         let mut q = sqlx::query_as::<_, (i64,)>(&stmt)
@@ -743,10 +758,12 @@ impl Database {
             .bind(window)
             .bind(timestamp)
             .bind(&play.title)
-            .bind(sent)
-            .bind(&primary)
-            .bind(sent)
-            .bind(&primary);
+            .bind(&done.play.title)
+            .bind(&play.title)
+            .bind(&done.play.title);
+        for _ in 0..3 {
+            q = q.bind(sent).bind(&primary).bind(&joined);
+        }
         for k in VARIOUS_ARTISTS_KEYS {
             q = q.bind(*k);
         }
@@ -968,6 +985,7 @@ impl Database {
                         caa_id: r.caa_id,
                         caa_release_mbid: r.caa_release_mbid,
                         isrc: r.isrc,
+                        heard: Default::default(),
                     },
                 }
             })

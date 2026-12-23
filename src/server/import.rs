@@ -248,6 +248,7 @@ fn play(
         caa_id: None,
         caa_release_mbid: None,
         isrc: None,
+        heard: Default::default(),
     }
 }
 
@@ -1255,6 +1256,7 @@ pub(super) async fn import_log(
             caa_id: None,
             caa_release_mbid: None,
             isrc: None,
+            heard: Default::default(),
         };
         let outcome =
             db.import_listen_flagged(uid, &p, e.skipped).await.map_err(|e| e.to_string())?;

@@ -541,6 +541,17 @@ pub async fn submit_listens(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_uppercase),
+            heard: info_ref
+                .map(|ai| crate::models::Heard {
+                    player: ai.report.media_player.clone(),
+                    service: ai
+                        .report
+                        .music_service_name
+                        .clone()
+                        .or_else(|| ai.report.music_service.clone()),
+                    listened_ms: ai.listened_ms,
+                })
+                .unwrap_or_default(),
         };
 
         // A plugin inside Navidrome names the file it played. Stored under the
@@ -839,11 +850,26 @@ pub async fn submit_listens(
                 Ok(true)
             );
 
+            // What the rules make of it, the same way `save_scrobble` asks.
+            let prepared =
+                state.db.prepare_listen(user.user_id, &play, Some(submission_client)).await;
+            let done = match prepared {
+                Ok(d) => d,
+                Err(e) => {
+                    return super::read_failed("your preprocessing rules", &e).into_response()
+                }
+            };
+            let held = done.review.is_some() && !disposition.imported && !disposition.skipped;
             previews.push(DryRunListen {
                 index,
-                artist: play.artist.clone(),
-                title: play.title.clone(),
-                album: play.album.clone(),
+                artists: done
+                    .play
+                    .artists
+                    .filter(|a| a.len() > 1)
+                    .unwrap_or_else(|| vec![done.play.artist.clone()]),
+                artist: done.play.artist,
+                title: done.play.title,
+                album: done.play.album,
                 timestamp,
                 quality_score: quality.quality_score,
                 declared_format: declared.map(|(format, _)| format),
@@ -853,7 +879,8 @@ pub async fn submit_listens(
                 chain_source,
                 device_id,
                 listening_context,
-                status_if_stored: disposition.status(),
+                status_if_stored: if held { "imported" } else { disposition.status() },
+                held,
                 skipped: disposition.skipped,
                 duplicate,
             });
