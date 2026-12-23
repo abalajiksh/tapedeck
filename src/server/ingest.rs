@@ -412,7 +412,18 @@ pub async fn submit_listens(
         let timestamp = match body.listen_type {
             ListenType::PlayingNow => now,
             _ => match listen.listened_at {
-                Some(ts) => ts,
+                Some(ts) if crate::db::is_listen_time(ts) => ts,
+                Some(_) => {
+                    warn!("Listen dated outside 1970 to 9999, skipping");
+                    rejected.push(RejectedListen {
+                        index,
+                        reason: "listened_at is not a time between 1970 and 9999, \
+                                 in seconds since 1970"
+                            .into(),
+                        kept: false,
+                    });
+                    continue;
+                }
                 None => {
                     warn!("Listen missing listened_at, skipping");
                     rejected.push(RejectedListen {

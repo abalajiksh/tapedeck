@@ -1391,7 +1391,10 @@ impl Database {
         let mut tx = crate::db::begin_write(&self.pool).await?;
 
         for (id, timestamp, session_id, status, title, artist) in &rows {
-            let moved_to = timestamp + offset;
+            let moved_to = timestamp.saturating_add(offset);
+            if !crate::db::is_listen_time(moved_to) {
+                continue;
+            }
 
             // Would this land on top of another listen of the same track? The
             // window is the one `fuzzy_exists` uses, and this is the only place

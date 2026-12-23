@@ -15707,6 +15707,35 @@ async fn a_portrait_miss_waits_and_lets_the_next_artist_through() {
     assert!(later.contains(&"Often".to_string()), "{later:?}");
 }
 
+/// A listen stored with a time no calendar holds must not stop the settler:
+/// its window doubled past what an `i64` holds (Schemathesis, v0.142.0).
+#[tokio::test]
+async fn a_listen_dated_outside_the_calendar_still_settles() {
+    for odd in [i64::MIN, i64::MAX, -663_108_346_734_047_616] {
+        let db = testdb().await;
+        let uid = db.create_user("wes", None, "x", "user").await.unwrap();
+        for ts in [1_760_000_000, 1_760_000_300, odd as u64, 1_760_900_000] {
+            listen(&db, uid, None, &format!("t{ts}"), "A", ts).await;
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(20), db.settle_sessions_now(uid))
+            .await
+            .expect("settled for ever")
+            .unwrap();
+        assert_eq!(db.unsettled_session_hours(uid).await.unwrap(), 0, "{odd}");
+    }
+}
+
+/// Moving a listen never takes it out of the calendar.
+#[tokio::test]
+async fn a_listen_is_not_moved_before_1970() {
+    let db = testdb().await;
+    let uid = db.create_user("wes", None, "x", "user").await.unwrap();
+    listen(&db, uid, None, "t", "A", 100).await;
+    let id: i64 = sqlx::query_scalar("SELECT id FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(db.shift_listen_times(uid, &[id], -101).await.unwrap().moved, 0);
+    assert_eq!(db.shift_listen_times(uid, &[id], -100).await.unwrap().moved, 1);
+}
+
 /// A sitting that crosses an hour line settles, and stays settled: the two
 /// hours' marks used to re-mark each other for ever, because the sitting lies
 /// wholly inside one stretch while neither hour does. Found by settling the

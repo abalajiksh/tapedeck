@@ -47,7 +47,9 @@ pub enum ListenType {
 #[schema(as = SubmitListen)]
 pub struct ListenPayload {
     /// Unix seconds, UTC, **start** of play. Required for `single` and
-    /// `import`, and ignored for `playing_now`, which is always now.
+    /// `import`, and ignored for `playing_now`, which is always now. A listen
+    /// dated before 1970 or after 9999 is rejected on its own.
+    #[schema(minimum = 0, maximum = 253402300799i64)]
     pub listened_at: Option<i64>,
     pub track_metadata: TrackMetadata,
 }

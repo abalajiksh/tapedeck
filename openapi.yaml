@@ -3304,7 +3304,7 @@ paths:
         required: false
         schema:
           type: string
-          pattern: ^(90d|1y|all|[0-9]{4}(-W?[0-9]{1,2})?)$
+          pattern: ^(90d|1y|all|[0-9]{4}(-(0?[1-9]|1[0-2])|-W(0?[1-9]|[1-4][0-9]|5[0-3]))?)$
         example: 1y
       responses:
         '200':
@@ -13327,12 +13327,15 @@ paths:
           example: 42
       - name: limit
         in: query
-        description: 'How many of your own artists: default 12, at most 24.'
+        description: How many of your own artists.
         required: false
         schema:
           type: integer
-          example: 50
-          minimum: 0
+          format: int64
+          default: 12
+          example: 24
+          maximum: 24
+          minimum: 1
       responses:
         '200':
           description: OK.
@@ -13810,6 +13813,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          description: The request is too large to read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -17529,6 +17538,7 @@ paths:
         schema:
           type: string
           example: Desk setup
+          maxLength: 1000
       responses:
         '200':
           description: The actor document, or the SPA shell for a browser.
@@ -17574,6 +17584,7 @@ paths:
         schema:
           type: string
           example: Desk setup
+          maxLength: 1000
       responses:
         '200':
           description: An OrderedCollection with `totalItems` and `orderedItems`.
@@ -17627,6 +17638,7 @@ paths:
         schema:
           type: string
           example: Desk setup
+          maxLength: 1000
       requestBody:
         content:
           application/activity+json:
@@ -17677,6 +17689,7 @@ paths:
         schema:
           type: string
           example: Desk setup
+          maxLength: 1000
       responses:
         '200':
           description: An OrderedCollection carrying `totalItems` and no items.
@@ -17706,6 +17719,7 @@ paths:
         schema:
           type: string
           example: Desk setup
+          maxLength: 1000
       responses:
         '200':
           description: An OrderedCollection carrying `totalItems` and no items.
@@ -22894,8 +22908,7 @@ components:
             format: int64
             example: 1
           propertyNames:
-            type: integer
-            format: int64
+            type: string
         on_now:
           type: object
           description: |-
@@ -26407,7 +26420,7 @@ components:
             An email address, sent in the scraper's `User-Agent` so the site's
             owner can reach whoever is fetching. Empty clears it.
           example: alex@example.org
-          pattern: ^\s*$|^\s*[^@\s]+@[^.@\s][^@\s]*\.[^@\s]*[^.@\s]\s*$
+          pattern: ^\s*$|^\s*[^@\s\u0000-\u001f\u007f-\u009f]+@[^.@\s\u0000-\u001f\u007f-\u009f][^@\s\u0000-\u001f\u007f-\u009f]*\.[^@\s\u0000-\u001f\u007f-\u009f]*[^.@\s\u0000-\u001f\u007f-\u009f]\s*$
     EveryNoiseDone:
       type: object
       required:
@@ -31490,7 +31503,9 @@ components:
           playing:
             type: boolean
             description: Always `false`.
-            example: true
+            enum:
+            - false
+            example: false
       - allOf:
         - $ref: '#/components/schemas/LyricDocument'
         - type: object
@@ -31504,6 +31519,8 @@ components:
             playing:
               type: boolean
               description: Always `true`.
+              enum:
+              - true
               example: true
             position:
               type: integer
@@ -36506,6 +36523,7 @@ components:
           example: true
         week_start:
           type: integer
+          format: int64
           description: First day of the week, 0 = Sunday … 6 = Saturday. Monday (1) when unset.
           example: 1
         scrobble_threshold_percent:
@@ -36514,6 +36532,7 @@ components:
           example: 42.5
         scrobble_threshold_secs:
           type: integer
+          format: int64
           description: …or this many seconds, whichever comes first, 10–3600.
           example: 245
         forward_short_tracks:
@@ -36550,12 +36569,14 @@ components:
           example: original
         session_gap_secs:
           type: integer
+          format: int64
           description: Seconds of silence that start a new listening session, 300–14400. 1800 (30 minutes) when unset. Changing it regroups your history in the background; merges, splits, names and notes are kept. Preview a value first with `GET /api/v1/sessions/gap-preview`.
           example: 300
           maximum: 14400
           minimum: 300
         session_baseline_days:
           type: integer
+          format: int64
           description: Days of history before a session that its statistics compare it with (the trailing window), 7–365. 30 when unset. Changing it recomputes every session's statistics in the background.
           example: 30
           maximum: 365
@@ -40389,7 +40410,8 @@ components:
             $ref: '#/components/schemas/ChainComponent'
           description: |-
             The steps in order, as the editor wired them. Slot `options` travel
-            on the steps; leaving them out keeps the ones a step had. At least one.
+            on the steps; leaving them out keeps the ones a step had. At least one
+            step has a name.
           minItems: 1
         past:
           type: string
@@ -45803,8 +45825,11 @@ components:
           format: int64
           description: |-
             Unix seconds, UTC, **start** of play. Required for `single` and
-            `import`, and ignored for `playing_now`, which is always now.
+            `import`, and ignored for `playing_now`, which is always now. A listen
+            dated before 1970 or after 9999 is rejected on its own.
           example: 1765520716
+          maximum: 253402300799
+          minimum: 0
         track_metadata:
           $ref: '#/components/schemas/TrackMetadata'
     SubmitListensRequest:

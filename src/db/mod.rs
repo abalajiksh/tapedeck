@@ -1271,6 +1271,17 @@ pub struct TimeEdit {
 /// same play rather than a repeat. See `fuzzy_exists`.
 const DUPLICATE_WINDOW_SECS: i64 = 60;
 
+/// The last second of the year 9999.
+pub const LATEST_LISTEN: i64 = 253_402_300_799;
+
+/// Whether a listen can be dated `ts`: from 1970 to the year 9999. Generous on
+/// purpose, as a player's clock can be years out and its listen is still one.
+/// What it keeps out is a number no calendar holds, which overflowed every sum
+/// done on it (Schemathesis, v0.142.0).
+pub fn is_listen_time(ts: i64) -> bool {
+    (0..=LATEST_LISTEN).contains(&ts)
+}
+
 /// The `source_id` prefix of a listen read off Plex's play history.
 ///
 /// Such a row is stamped with Plex's `viewedAt`, the moment Plex marked the

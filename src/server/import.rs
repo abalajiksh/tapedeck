@@ -1491,6 +1491,9 @@ pub(super) fn count(j: &mut ImportJob, outcome: ImportOutcome, skipped: bool) {
 /// a time.
 pub(super) fn listen_to_play(l: &serde_json::Value) -> Option<ImportedListen> {
     let ts = l["listened_at"].as_i64().or_else(|| l["timestamp"].as_i64())?;
+    if !crate::db::is_listen_time(ts) {
+        return None;
+    }
     let tm = if l["track_metadata"].is_object() { &l["track_metadata"] } else { l };
     let title = tm["track_name"].as_str().or(tm["title"].as_str())?.to_string();
     let artist = tm["artist_name"].as_str().or(tm["artist"].as_str())?.to_string();

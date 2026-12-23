@@ -88,7 +88,7 @@ impl Listen {
     /// When the listen stops holding the sitting open.
     pub fn end(&self) -> i64 {
         let d = self.duration.filter(|d| *d > 0).unwrap_or(NOMINAL_DURATION_SECS);
-        self.ts + d.min(DURATION_CAP_SECS)
+        self.ts.saturating_add(d.min(DURATION_CAP_SECS))
     }
 }
 
@@ -126,7 +126,7 @@ pub fn opens(listens: &[Listen], gap: i64) -> Vec<Option<Opening>> {
             match l.mark {
                 Some(Mark::Cut) => Some(Opening::Cut),
                 Some(Mark::Join) => None,
-                None if l.ts - latest_end > gap => Some(Opening::Silence),
+                None if l.ts.saturating_sub(latest_end) > gap => Some(Opening::Silence),
                 None => match (prev.device_id, l.device_id) {
                     (Some(a), Some(b)) if a != b => Some(Opening::Device),
                     _ => None,
@@ -159,7 +159,9 @@ pub fn certain(
         None => true,
         Some(Opening::Cut) => true,
         Some(_) if i == 0 => covers_start,
-        Some(_) => listens[i].ts - gap - DURATION_CAP_SECS >= window_from || covers_start,
+        Some(_) => {
+            listens[i].ts.saturating_sub(gap + DURATION_CAP_SECS) >= window_from || covers_start
+        }
     }
 }
 
@@ -290,7 +292,7 @@ pub fn edges(listens: &[Listen]) -> Vec<Edge> {
                     _ => None,
                 },
             };
-            out.push(Edge { index: i, silence: l.ts - latest_end, forced });
+            out.push(Edge { index: i, silence: l.ts.saturating_sub(latest_end), forced });
         }
         latest_end = latest_end.max(l.end());
     }
