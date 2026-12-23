@@ -203,8 +203,10 @@ async fn backup(State(state): State<Arc<AppState>>, user: AuthUser) -> impl Into
     let (ext, content_type) = ("db", "application/x-sqlite3");
     #[cfg(feature = "postgres")]
     let (ext, content_type) = ("dump", "application/octet-stream");
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let tmp = std::env::temp_dir().join(format!("tapedeck-backup-{now}.{ext}"));
+    // Named at random: by the second, two backups at once shared a file, and
+    // one failed or was handed the other's half-written copy.
+    let tmp =
+        std::env::temp_dir().join(format!("tapedeck-backup-{:032x}.{ext}", rand::random::<u128>()));
     let tmp_str = tmp.to_string_lossy().to_string();
 
     match state.db.backup_to(&tmp_str).await {
