@@ -14,7 +14,7 @@ use super::{exports as service_exports, AppState};
 use crate::db::{Database, ImportOutcome};
 use crate::exports::archive::{self, Kind, Manifest};
 use crate::musicbrainz::MusicBrainzClient;
-use crate::openapi::{BadRequest, Unauthorized};
+use crate::openapi::{BadRequest, Forbidden, Unauthorized};
 use crate::rockbox::{LogTimezone, ParsedLog};
 use crate::spotify;
 use axum::{
@@ -74,6 +74,7 @@ use tokio::sync::mpsc;
         (status = 202, description = "Job started; poll it.", body = ImportStarted),
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
     ),
     security(("apiToken" = ["write"]), ("sessionCookie" = [])),
 )]

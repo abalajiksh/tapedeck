@@ -27,7 +27,7 @@ use super::models::ErrorResponse;
 use super::AppState;
 use crate::db::{Database, ImportOutcome};
 use crate::models::{ImportProvenance, Play};
-use crate::openapi::{BadRequest, NotFound, Unauthorized};
+use crate::openapi::{BadRequest, Forbidden, NotFound, Unauthorized};
 use utoipa::ToSchema;
 
 /// The id to poll `/api/v1/import/jobs/{job_id}` with.
@@ -513,6 +513,7 @@ async fn import_file(
     responses(
         (status = 200, description = "OK.", body = ImportJob),
         (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
         (status = 404, response = NotFound),
     ),
     security(("apiToken" = ["read"]), ("sessionCookie" = [])),
