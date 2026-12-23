@@ -175,7 +175,7 @@ impl Database {
         scrobble_id: i64,
         forward: bool,
     ) -> Result<bool, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
         let forwards: Option<bool> = sqlx::query_scalar(&crate::sql!(
             "DELETE FROM listen_reviews WHERE scrobble_id = ? AND user_id = ? RETURNING forwards"
         ))
