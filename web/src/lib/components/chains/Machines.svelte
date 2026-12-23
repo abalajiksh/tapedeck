@@ -46,7 +46,7 @@
 	const focus = (el: HTMLInputElement) => el.focus();
 </script>
 
-<div class="sechead" id="machines">
+<div class="sechead" id="machines" style="margin-top:24px;">
 	<h2 class="h-display" style="font-size:20px;margin:0;">Machines · {devices.length}</h2>
 </div>
 <div class="panel machines">
@@ -67,7 +67,7 @@
 								<button type="button" class="btn btn-ghost sm" on:click={() => (editing = null)}>Cancel</button>
 							</form>
 						{:else}
-							<strong>{machineName(d)}</strong>
+							<strong>{machineName(d) === d.machine_id ? 'Unnamed player' : machineName(d)}</strong>
 							{#if reports(d)}<span class="sub">{reports(d)}</span>{/if}
 						{/if}
 						<code class="id">{d.machine_id}</code>
