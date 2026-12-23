@@ -29,7 +29,7 @@ use super::auth::{ReadAuth, WriteAuth};
 use super::models::ErrorResponse;
 use super::AppState;
 use crate::db::{AlbumAggregate, ChartRow, TrackAggregate};
-use crate::openapi::{BadRequest, Unauthorized};
+use crate::openapi::{BadRequest, Forbidden, Unauthorized};
 
 fn err(code: StatusCode, msg: impl Into<String>) -> axum::response::Response {
     (code, Json(ErrorResponse { code: code.as_u16(), error: msg.into() })).into_response()
@@ -779,6 +779,7 @@ async fn timeline(
     responses(
         (status = 200, description = "OK.", body = crate::rhythm::Timeline),
         (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
         (status = 404, description = "No such entity, or it is not an album.", body = ErrorResponse),
     )
 )]
@@ -810,6 +811,7 @@ pub async fn album_timeline(
     responses(
         (status = 200, description = "OK.", body = crate::rhythm::Timeline),
         (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
         (status = 404, description = "No such entity, or it is not an artist.", body = ErrorResponse),
     )
 )]
