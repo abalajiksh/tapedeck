@@ -98,43 +98,12 @@ impl Database {
         artist: &str,
         album: &str,
     ) -> Result<Vec<TrackAggregate>, sqlx::Error> {
-        // Grouped in a derived table, and the per-track subqueries compare
-        // with its grouped key and with the binds. SQLite let them reach the
-        // outer row's ungrouped `title`, `user_id` and album artist; Postgres
-        // refuses an ungrouped outer column, and does not count
-        // `LOWER(TRIM(s.title))` as grouped inside a subquery (e2e on
-        // Postgres, v0.132.2). The `WHERE` pins the user and album artist to
-        // the binds already, so the rows are the same.
+        // Both halves are derived tables with their own grouped key: Postgres
+        // refuses an outer column that is not grouped (e2e, v0.132.2).
         sqlx::query_as(&crate::sql!(
             "SELECT t.title, t.plays, t.duration, t.track_number, NULL AS album, t.artist_credit, t.origin_url,
-                    (SELECT s2.format_type FROM scrobbles s2 WHERE s2.user_id = ?1
-                       AND LOWER(TRIM(s2.title)) = t.title_key
-                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = LOWER(TRIM(?2))
-                       AND s2.skipped = FALSE ORDER BY s2.timestamp DESC LIMIT 1) AS format_type,
-                    (SELECT s2.codec FROM scrobbles s2 WHERE s2.user_id = ?1
-                       AND LOWER(TRIM(s2.title)) = t.title_key
-                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = LOWER(TRIM(?2))
-                       AND s2.skipped = FALSE ORDER BY s2.timestamp DESC LIMIT 1) AS codec,
-                    (SELECT s2.bit_depth FROM scrobbles s2 WHERE s2.user_id = ?1
-                       AND LOWER(TRIM(s2.title)) = t.title_key
-                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = LOWER(TRIM(?2))
-                       AND s2.skipped = FALSE ORDER BY s2.timestamp DESC LIMIT 1) AS bit_depth,
-                    (SELECT s2.sample_rate FROM scrobbles s2 WHERE s2.user_id = ?1
-                       AND LOWER(TRIM(s2.title)) = t.title_key
-                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = LOWER(TRIM(?2))
-                       AND s2.skipped = FALSE ORDER BY s2.timestamp DESC LIMIT 1) AS sample_rate,
-                    (SELECT s2.dsd_multiplier FROM scrobbles s2 WHERE s2.user_id = ?1
-                       AND LOWER(TRIM(s2.title)) = t.title_key
-                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = LOWER(TRIM(?2))
-                       AND s2.skipped = FALSE ORDER BY s2.timestamp DESC LIMIT 1) AS dsd_multiplier,
-                    (SELECT s2.delivery_codec FROM scrobbles s2 WHERE s2.user_id = ?1
-                       AND LOWER(TRIM(s2.title)) = t.title_key
-                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = LOWER(TRIM(?2))
-                       AND s2.skipped = FALSE ORDER BY s2.timestamp DESC LIMIT 1) AS delivery_codec,
-                    (SELECT s2.is_lossless FROM scrobbles s2 WHERE s2.user_id = ?1
-                       AND LOWER(TRIM(s2.title)) = t.title_key
-                       AND LOWER(TRIM(COALESCE(s2.album_filed_under, s2.artist))) = LOWER(TRIM(?2))
-                       AND s2.skipped = FALSE ORDER BY s2.timestamp DESC LIMIT 1) AS is_lossless
+                    s2.format_type, s2.codec, s2.bit_depth, s2.sample_rate, s2.dsd_multiplier,
+                    s2.delivery_codec, s2.is_lossless
              FROM (SELECT LOWER(TRIM(title)) AS title_key, MAX(title) AS title,
                           COUNT(*) AS plays, MAX(duration) AS duration,
                           MIN(track_number) AS track_number, MAX(artist_credit) AS artist_credit,
@@ -144,6 +113,17 @@ impl Database {
                       AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?2))
                       AND LOWER(TRIM(album)) = LOWER(TRIM(?3))
                     GROUP BY LOWER(TRIM(title))) t
+             -- The format of the latest listen by this artist under that title,
+             -- on this record or another. One pass over the artist's listens:
+             -- a lookup per track and column took ten seconds on a long record.
+             LEFT JOIN (SELECT LOWER(TRIM(title)) AS title_key, format_type, codec, bit_depth,
+                               sample_rate, dsd_multiplier, delivery_codec, is_lossless,
+                               ROW_NUMBER() OVER (PARTITION BY LOWER(TRIM(title))
+                                                  ORDER BY timestamp DESC, id DESC) AS latest
+                          FROM scrobbles
+                         WHERE user_id = ?1 AND skipped = FALSE
+                           AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?2))) s2
+                    ON s2.title_key = t.title_key AND s2.latest = 1
              ORDER BY t.plays DESC, t.track_number ASC"
         ))
         .bind(user_id)
