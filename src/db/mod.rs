@@ -1570,16 +1570,19 @@ pub fn credited_artists(play: &Play) -> Vec<(String, Option<String>)> {
 /// `;` — the Vorbis/ID3 multi-value separator ingest has always honoured —
 /// and French `avec`, how French credits write "featuring" ("Cœur de pirate
 /// avec Loud", "Clara Luciani avec Kool & the Gang"), which unlike `with` is
-/// not found inside names.
-/// `,`, `&`, `and`, `x` and `with` are deliberately absent: they occur inside
-/// real names ("Simon & Garfunkel", "Earth, Wind & Fire"), and Navidrome leaves
-/// them alone for the same reason. Those credits are fixed only when the source
-/// sends a list.
-pub(crate) const CREDIT_SEPARATORS: [&str; 12] = [
+/// not found inside names. `with` counts only where a bracket opens on it
+/// ("Silk City (with Dua Lipa)").
+/// `,`, `&`, `and`, `x`, `vs.` and a bare `with` are deliberately absent: they
+/// occur inside real names ("Simon & Garfunkel", "Earth, Wind & Fire", "House
+/// vs. Hurricane"), and Navidrome leaves them alone for the same reason. Those
+/// credits are fixed only when the source sends a list, or by a listener's own
+/// delimiters (`preprocess`).
+pub(crate) const CREDIT_SEPARATORS: [&str; 13] = [
     " (feat. ",
     " (ft. ",
     " (featuring ",
     " (avec ",
+    " (with ",
     " / ",
     " feat. ",
     " feat ",
