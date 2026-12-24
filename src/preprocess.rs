@@ -573,9 +573,15 @@ mod tests {
     /// Without rules, a listen is recorded as it always was.
     #[test]
     fn no_rules_is_the_built_in_split_and_nothing_else() {
-        for artist in
-            ["A feat. B", "A / B", "Earth, Wind & Fire", "AC/DC", "Various Artists", "A;B"]
-        {
+        for artist in [
+            "A feat. B",
+            "A (with B)",
+            "A / B",
+            "Earth, Wind & Fire",
+            "AC/DC",
+            "Various Artists",
+            "A;B",
+        ] {
             let sent = play("T (feat. Z)", artist, "Al");
             let mut plain = sent.clone();
             let joined = crate::db::normalise_credit(&mut plain);

@@ -12395,6 +12395,25 @@ fn what_counts_as_a_hand_set_picture() {
     assert_eq!(hand_set_source("wide", "https://cdn-images.dzcdn.net/images/a.jpg"), Some("link"));
 }
 
+/// `with` cuts a credit only as "(with …)", and `vs.` never does: both are
+/// inside real names.
+#[test]
+fn a_bracketed_with_is_a_credit_and_a_bare_one_is_a_name() {
+    for (sent, want) in [
+        ("Silk City (with Dua Lipa)", vec!["Silk City", "Dua Lipa"]),
+        ("Silk City (With Dua Lipa)", vec!["Silk City", "Dua Lipa"]),
+        ("A (with B) feat. C", vec!["A", "B", "C"]),
+        ("A (with B (UK))", vec!["A", "B (UK)"]),
+        // `&` is not cut, so the guests stay one name, as after "feat.".
+        ("A (with B & C)", vec!["A", "B & C"]),
+        ("Dancing with Ghosts", vec!["Dancing with Ghosts"]),
+        ("A (without B)", vec!["A (without B)"]),
+        ("House vs. Hurricane", vec!["House vs. Hurricane"]),
+    ] {
+        assert_eq!(split_credit(sent), want, "{sent}");
+    }
+}
+
 /// A joined credit is stored as one primary plus everyone credited, and still
 /// forwarded as the client named it.
 ///

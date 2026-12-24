@@ -58,7 +58,13 @@ export CARGO_PROFILE_RELEASE_STRIP=symbols
 # package this spec disables, and on 2026-09-26 it ran a Fedora 43 aarch64
 # worker out of memory (rustc at ~9.9 GB). rustc takes the last of a repeated
 # -C option, so appending here restores what the comment above promises.
-export RUSTFLAGS="${RUSTFLAGS:-} -Cdebuginfo=0 -Cstrip=symbols"
+#
+# Fedora also sets -Ccodegen-units=1, which has rustc optimise the whole crate
+# as one piece. That peaked at 11.8 GB on Fedora 43 aarch64, whose OBS workers
+# have 10 GB, and v0.142.0 was OOM-killed on Fedora 44 aarch64 (2026-12-24).
+# 16 is cargo's own release default, what the non-Fedora distros here build with
+# (about 7 GB on the same workers).
+export RUSTFLAGS="${RUSTFLAGS:-} -Cdebuginfo=0 -Cstrip=symbols -Ccodegen-units=16"
 export CARGO_HOME=$PWD/.cargo-home
 cargo build --release --frozen
 

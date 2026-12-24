@@ -158,7 +158,8 @@ impl DeezerProvider {
 /// `[Deluxe Edition]`, ` - 2003 Remaster`, `- Mono Version`. Only suffixes
 /// that name an edition of the same recording; a bracket that says `Live`,
 /// `Remix`, `Acoustic` or anything else is kept, because that is a different
-/// recording and often a different cover.
+/// recording and often a different cover. `(Explicit)` and `(Clean)` come off
+/// only when that is all the suffix says: "(Clean Slate)" is part of a title.
 pub(crate) fn without_release_suffix(title: &str) -> &str {
     const EDITION: [&str; 12] = [
         "remaster",
@@ -174,14 +175,16 @@ pub(crate) fn without_release_suffix(title: &str) -> &str {
         "single",
         "album",
     ];
+    const ALONE: [&str; 2] = ["explicit", "clean"];
     const OTHER: [&str; 8] =
         ["live", "remix", "mix", "acoustic", "demo", "instrumental", "karaoke", "edit"];
     let names_an_edition = |tail: &str| {
         let t = tail.to_lowercase();
         let words: Vec<&str> =
             t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-        words.iter().any(|w| EDITION.iter().any(|e| w.starts_with(e)))
-            && !words.iter().any(|w| OTHER.contains(w))
+        matches!(words[..], [only] if ALONE.contains(&only))
+            || (words.iter().any(|w| EDITION.iter().any(|e| w.starts_with(e)))
+                && !words.iter().any(|w| OTHER.contains(w)))
     };
     let mut s = title.trim();
     loop {
@@ -473,6 +476,16 @@ mod tests {
             ("Song (Remix)", "Song (Remix)"),
             ("(Remastered)", "(Remastered)"),
             ("Love Song - Single Version", "Love Song"),
+            ("Song (Explicit)", "Song"),
+            ("Song [Clean]", "Song"),
+            ("Song - Explicit", "Song"),
+            ("Song (Explicit) [Deluxe Edition]", "Song"),
+            ("Song (Remix) (Explicit)", "Song (Remix)"),
+            ("Song (Clean Edit)", "Song (Clean Edit)"),
+            ("Song (Clean Slate)", "Song (Clean Slate)"),
+            ("Song (Cleaner)", "Song (Cleaner)"),
+            ("Song - Cleaning Day", "Song - Cleaning Day"),
+            ("(Explicit)", "(Explicit)"),
         ] {
             assert_eq!(without_release_suffix(t), want, "{t}");
         }
