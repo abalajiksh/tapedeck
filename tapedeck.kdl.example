@@ -35,6 +35,13 @@ server {
     // Proxies in front. How many reverse proxies sit in front of Tapedeck.
     // Environment: TAPEDECK_TRUSTED_PROXY_HOPS. Takes effect after a restart.
     // trusted-proxy-hops 1
+
+    // Memory pools. How many separate pools (malloc arenas) memory is handed out from.
+    // Each keeps what was freed in it, so fewer use less memory; more can be faster on a
+    // large machine. 0 leaves it to the system. Only where the system's C library is
+    // glibc, so not in the container image.
+    // Environment: MALLOC_ARENA_MAX. Takes effect after a restart.
+    // malloc-arenas 2
 }
 
 database {

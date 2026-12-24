@@ -10,8 +10,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use tapedeck::Config;
 use tracing::info;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `tapedeck openapi` prints this build's API description and exits,
     // before any configuration is read — it needs none, and regenerating the
     // committed `openapi.yaml` should not require a database.
@@ -25,8 +24,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("init-config") => Some(tapedeck::config::cli::init_config(&args[1..])),
         Some("config") => Some(tapedeck::config::cli::config(&args[1..])),
         // Moving and backing up a whole instance (#193).
-        Some("migrate-db") => Some(tapedeck::config::cli::migrate_db(&args[1..]).await),
-        Some("archive") => Some(tapedeck::config::cli::archive(&args[1..]).await),
+        Some("migrate-db") => {
+            Some(runtime()?.block_on(tapedeck::config::cli::migrate_db(&args[1..])))
+        }
+        Some("archive") => Some(runtime()?.block_on(tapedeck::config::cli::archive(&args[1..]))),
         _ => None,
     };
     if let Some(result) = cli {
@@ -41,6 +42,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // `.env` is loaded inside, after the environment it adds to is recorded.
     let config = Config::load().map_err(|e| format!("configuration: {e}"))?;
+    // Before the runtime: a thread takes its arena when it first allocates.
+    limit_malloc_arenas(config.server.malloc_arenas);
+    runtime()?.block_on(serve(config))
+}
+
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread().enable_all().build()
+}
+
+/// glibc gives each thread its own heap, up to eight per core, and each keeps
+/// what is freed in it: whole-history reads left hundreds of MB behind (#195).
+/// 0 leaves glibc to it. Other C libraries have no such setting.
+fn limit_malloc_arenas(arenas: u16) {
+    #[cfg(target_env = "gnu")]
+    if arenas > 0 {
+        // SAFETY: sets one of malloc's own parameters; no other thread runs yet.
+        unsafe { libc::mallopt(libc::M_ARENA_MAX, arenas.into()) };
+    }
+    #[cfg(not(target_env = "gnu"))]
+    let _ = arenas;
+}
+
+async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let log_handle = tapedeck::init_process(&config)?;
     let app = tapedeck::build(&config, log_handle).await?;
     app.run(shutdown_signal()).await;

@@ -528,6 +528,8 @@ impl Counts {
 pub struct Baseline {
     tz: chrono_tz::Tz,
     window_secs: i64,
+    /// Whether Shared Spool listens are folded in (#164).
+    keep_joint: bool,
     all: HashMap<Feature, Counts>,
     win: HashMap<Feature, Counts>,
     win_q: VecDeque<usize>,
@@ -546,10 +548,11 @@ pub struct Baseline {
 }
 
 impl Baseline {
-    pub fn new(tz: chrono_tz::Tz, window_days: i64) -> Self {
+    pub fn new(tz: chrono_tz::Tz, window_days: i64, keep_joint: bool) -> Self {
         Baseline {
             tz,
             window_secs: window_days.max(1) * 86_400,
+            keep_joint,
             all: HashMap::new(),
             win: HashMap::new(),
             win_q: VecDeque::new(),
@@ -565,10 +568,15 @@ impl Baseline {
         }
     }
 
-    /// Fold in every listen and skip strictly before `t`.
+    /// Fold in every listen and skip strictly before `t`, less the Shared
+    /// Spool ones unless they are kept.
     pub fn advance(&mut self, history: &[Listen], skips: &[Skip], pos: &Positions, t: i64) {
         while self.next < history.len() && history[self.next].ts < t {
             let l = &history[self.next];
+            if l.joint && !self.keep_joint {
+                self.next += 1;
+                continue;
+            }
             for f in FEATURES {
                 let v = l.feature(f);
                 self.all.entry(f).or_default().add(&v, 1.0);

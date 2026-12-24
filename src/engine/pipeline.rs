@@ -2086,9 +2086,7 @@ impl ScrobbleEngine {
         // **Not while an import writes** (#177): the backfills run forever and
         // can wait; an import competing with them for SQLite's one writer
         // fell from ~1,800 listens/s to ~15/s on the bench.
-        let job =
-            self.db.import_running().await.or_warn("backfills: import_running").unwrap_or(false);
-        if job || crate::engine::bulk::recent() {
+        if self.db.import_writing().await {
             debug!("⏸️ backfills paused while an import writes");
             return;
         }

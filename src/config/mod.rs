@@ -140,6 +140,8 @@ pub struct ServerConfig {
     /// is on. The client is the address this many entries from the right of
     /// `X-Forwarded-For`; see `server::forwarded`.
     pub trusted_proxy_hops: usize,
+    /// malloc arenas, 0 for glibc's own choice. `main` applies it.
+    pub malloc_arenas: u16,
     /// The address this instance is reached at from outside, when it differs
     /// from what the origin can see — `https://tapedeck.example.com`.
     ///
@@ -261,6 +263,7 @@ impl Config {
                 host: r.text("server.host"),
                 trust_proxy: r.bool("server.trust-proxy"),
                 trusted_proxy_hops: r.parse::<usize>("server.trusted-proxy-hops").max(1),
+                malloc_arenas: r.parse("server.malloc-arenas"),
                 public_url: r.text("server.public-url").trim().trim_end_matches('/').to_string(),
             },
             database: DatabaseConfig {

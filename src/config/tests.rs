@@ -405,6 +405,22 @@ fn a_dotenv_loaded_by_the_service_manager_is_still_dotenv() {
     assert!(!d.read("tapedeck.kdl").contains("file.example"));
 }
 
+/// #195: two malloc arenas unless the file or the environment says otherwise,
+/// under the name glibc itself reads.
+#[test]
+fn malloc_arenas_come_from_the_file_or_glibcs_own_variable() {
+    let d = Dir::new("arenas");
+    let arenas = |env: &[(&str, &str)]| {
+        let sources = d.sources(env);
+        let layers = Layers::read(&sources).unwrap();
+        super::Config::from_layers(sources, &layers).server.malloc_arenas
+    };
+    assert_eq!(arenas(&[]), 2);
+    d.write("tapedeck.kdl", "server {\n    malloc-arenas 0\n}\n");
+    assert_eq!(arenas(&[]), 0, "left to glibc");
+    assert_eq!(arenas(&[("MALLOC_ARENA_MAX", "4")]), 4);
+}
+
 /// The committed example is what the template says today. Regenerate it
 /// with `TAPEDECK_BLESS_CONFIG_EXAMPLE=1 cargo test --lib config::`.
 #[test]

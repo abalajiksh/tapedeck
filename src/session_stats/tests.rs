@@ -62,7 +62,7 @@ fn golden() -> (Vec<Listen>, Vec<Skip>) {
 
 fn run(ls: &[Listen], skips: &[Skip], hist: &[Listen]) -> Computed {
     let pos = Positions::default();
-    let mut base = Baseline::new(chrono_tz::Tz::UTC, 30);
+    let mut base = Baseline::new(chrono_tz::Tz::UTC, 30, true);
     base.advance(hist, &[], &pos, ls[0].ts);
     let mut split = HashMap::new();
     split.insert(
@@ -208,7 +208,7 @@ fn the_reader_pins_and_hides_headlines() {
 fn the_baseline_window_forgets_what_fell_out() {
     let hist = history();
     let pos = Positions::default();
-    let mut b = Baseline::new(chrono_tz::Tz::UTC, 1);
+    let mut b = Baseline::new(chrono_tz::Tz::UTC, 1, true);
     b.advance(&hist, &[], &pos, hist[399].ts + 1);
     let w = b.win[&Feature::Language].total;
     let a = b.all[&Feature::Language].total;

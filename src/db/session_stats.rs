@@ -28,11 +28,9 @@ const STATS_TICK: std::time::Duration = std::time::Duration::from_secs(300);
 /// Wait this long after startup before the first pass: the settler and the
 /// engine come first.
 const STATS_START_DELAY: std::time::Duration = std::time::Duration::from_secs(45);
-/// Sittings computed per pass per user. A pass holds the user's history in
-/// memory once, so a larger batch is cheaper per sitting; this bounds how
-/// long one user's backfill holds the CPU before others get a turn.
-const STATS_BATCH: i64 = 600;
-/// Rows written per transaction.
+/// Sittings computed, then written in one transaction, before the next are
+/// started. A pass reads the user's history once however many are due (#195);
+/// this bounds the results it holds, and how soon it stops when asked to.
 const WRITE_CHUNK: usize = 100;
 pub const BASELINE_DAYS_PREF: &str = "session_baseline_days";
 pub const HEADLINES_PREF: &str = "session_headlines";
@@ -134,7 +132,6 @@ impl Database {
         &self,
         user_id: i64,
         settled_before: i64,
-        limit: i64,
     ) -> Result<Vec<Due>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
             "SELECT s.id, s.started_at, COALESCE(s.ended_at, s.started_at), COALESCE(s.updated_at, 0)
@@ -145,13 +142,11 @@ impl Database {
                 AND (st.session_id IS NULL
                      OR st.session_updated_at <> COALESCE(s.updated_at, 0)
                      OR st.stats_version < ?)
-              ORDER BY s.started_at, s.id
-              LIMIT ?"
+              ORDER BY s.started_at, s.id"
         ))
         .bind(user_id)
         .bind(settled_before)
         .bind(ss::STATS_VERSION)
-        .bind(limit)
         .fetch_all(&self.pool)
         .await
     }
@@ -560,21 +555,34 @@ impl Database {
         Ok(st)
     }
 
-    /// One pass for one user: compute up to [`STATS_BATCH`] due sittings.
-    /// Returns how many were computed and whether more are due.
+    /// One pass for one user: compute every due sitting. Returns how many were
+    /// computed and whether more are due.
+    #[cfg(test)]
     pub async fn compute_session_stats(
         &self,
         user_id: i64,
         everynoise: Option<&crate::everynoise::store::EveryNoiseStore>,
     ) -> Result<(usize, bool), sqlx::Error> {
+        let (_keep, never) = tokio::sync::watch::channel(false);
+        self.session_stats_pass(user_id, everynoise, &never).await
+    }
+
+    /// The pass itself. Stops early, with more still due, on `shutdown` or when
+    /// an import starts writing.
+    pub(super) async fn session_stats_pass(
+        &self,
+        user_id: i64,
+        everynoise: Option<&crate::everynoise::store::EveryNoiseStore>,
+        shutdown: &tokio::sync::watch::Receiver<bool>,
+    ) -> Result<(usize, bool), sqlx::Error> {
         let gap = self.session_gap(user_id).await?;
         let now = chrono::Utc::now().timestamp();
-        let due = self.stale_sessions(user_id, now - gap, STATS_BATCH + 1).await?;
+        // Read before the history: a sitting that changes after this keeps the
+        // `updated_at` read here, so it is due again next time.
+        let due = self.stale_sessions(user_id, now - gap).await?;
         if due.is_empty() {
             return Ok((0, false));
         }
-        let more = due.len() as i64 > STATS_BATCH;
-        let due: Vec<Due> = due.into_iter().take(STATS_BATCH as usize).collect();
         let tz = crate::analytics::parse_tz(
             &self
                 .get_preferences(user_id)
@@ -613,19 +621,32 @@ impl Database {
                 positions.span = w.max(h);
             }
         }
-        let computed = tokio::task::spawn_blocking(move || {
-            walk(&history, &due, tz, window, keep_joint, &positions, &loved, &split, past)
-        })
-        .await
-        .map_err(|e| sqlx::Error::Protocol(format!("session stats worker: {e}")))?;
-        let n = computed.len();
-        self.store_session_stats(user_id, &computed).await?;
-        Ok((n, more))
+        let total = due.len();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let walker = tokio::task::spawn_blocking(move || {
+            walk(&history, &due, tz, window, keep_joint, &positions, &loved, &split, past, |c| {
+                tx.blocking_send(c).is_ok()
+            })
+        });
+        let (mut seen, mut stored) = (0usize, 0usize);
+        while let Some((looked_at, computed)) = rx.recv().await {
+            self.store_session_stats(user_id, &computed).await?;
+            seen += looked_at;
+            stored += computed.len();
+            if seen < total && (*shutdown.borrow() || self.import_writing().await) {
+                // The walk ends at its next chunk, with nobody to take it.
+                return Ok((stored, true));
+            }
+        }
+        walker.await.map_err(|e| sqlx::Error::Protocol(format!("session stats worker: {e}")))?;
+        Ok((stored, false))
     }
 }
 
 /// Walk the user's history once, computing each due sitting against
-/// everything before it.
+/// everything before it. Results go to `emit` a [`WRITE_CHUNK`] at a time, with
+/// how many due sittings they came from (one merged away since has none);
+/// `false` back ends the walk.
 #[allow(clippy::too_many_arguments)]
 fn walk(
     h: &History,
@@ -637,7 +658,8 @@ fn walk(
     loved: &HashSet<String>,
     split: &HashMap<String, (String, i64, String, i64)>,
     mut past: Vec<PastVec>,
-) -> Vec<(Due, Computed)> {
+    mut emit: impl FnMut((usize, Vec<(Due, Computed)>)) -> bool,
+) {
     let mut by_session: HashMap<i64, Vec<usize>> = HashMap::new();
     let due_ids: HashSet<i64> = due.iter().map(|d| d.0).collect();
     for (i, l) in h.listens.iter().enumerate() {
@@ -648,40 +670,40 @@ fn walk(
     // What the baselines are built from: every listen, or (the default)
     // every listen but the Shared Spool ones (#164). The sitting itself is
     // always read whole.
-    let solo: Vec<Listen>;
-    let base_listens: &[Listen] = if keep_joint {
-        &h.listens
-    } else {
-        solo = h.listens.iter().filter(|l| !l.joint).cloned().collect();
-        &solo
-    };
-    let mut base = Baseline::new(tz, window_days);
-    let mut out = Vec::with_capacity(due.len());
-    for &d in due {
-        let (sid, started_at, ended_at, _) = d;
-        let Some(idx) = by_session.get(&sid) else { continue };
-        let listens: Vec<Listen> = idx.iter().map(|i| h.listens[*i].clone()).collect();
-        let t0 = listens.first().map(|l| l.ts).unwrap_or(started_at).min(started_at);
-        base.advance(base_listens, &h.skips, positions, t0);
-        let cut = past.partition_point(|p| p.started_at < started_at);
-        let ctx = SessionCtx {
-            listens: &listens,
-            skips: &h.skips,
-            started_at,
-            ended_at,
-            base: &base,
-            positions,
-            loved,
-            split,
-            past: &past[..cut],
-        };
-        let c = ss::compute(&ctx);
-        if c.stats.n >= 8 {
-            past.insert(cut, PastVec { started_at, session_id: sid, vec: c.feature_vec.clone() });
+    let mut base = Baseline::new(tz, window_days, keep_joint);
+    for chunk in due.chunks(WRITE_CHUNK) {
+        let mut out = Vec::with_capacity(chunk.len());
+        for &d in chunk {
+            let (sid, started_at, ended_at, _) = d;
+            let Some(idx) = by_session.get(&sid) else { continue };
+            let listens: Vec<Listen> = idx.iter().map(|i| h.listens[*i].clone()).collect();
+            let t0 = listens.first().map(|l| l.ts).unwrap_or(started_at).min(started_at);
+            base.advance(&h.listens, &h.skips, positions, t0);
+            let cut = past.partition_point(|p| p.started_at < started_at);
+            let ctx = SessionCtx {
+                listens: &listens,
+                skips: &h.skips,
+                started_at,
+                ended_at,
+                base: &base,
+                positions,
+                loved,
+                split,
+                past: &past[..cut],
+            };
+            let c = ss::compute(&ctx);
+            if c.stats.n >= 8 {
+                past.insert(
+                    cut,
+                    PastVec { started_at, session_id: sid, vec: c.feature_vec.clone() },
+                );
+            }
+            out.push((d, c));
         }
-        out.push((d, c));
+        if !emit((chunk.len(), out)) {
+            return;
+        }
     }
-    out
 }
 
 /// Recluster when the eligible sittings grew by a tenth, or a week passed.
@@ -967,6 +989,44 @@ fn decode_vec(s: &str) -> Option<Vec<f32>> {
     Some(b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
 }
 
+impl Database {
+    /// Everyone's due statistics, one user after another. Returns how many
+    /// sittings were computed.
+    pub(super) async fn session_stats_round(
+        &self,
+        everynoise: Option<&crate::everynoise::store::EveryNoiseStore>,
+        shutdown: &tokio::sync::watch::Receiver<bool>,
+    ) -> usize {
+        // Statistics can wait out an import (#177): they're derived, nothing is
+        // lost by computing them a few minutes later, and each pass writes per
+        // sitting while the import writes per listen.
+        if self.import_writing().await {
+            return 0;
+        }
+        let users = self.users_with_stale_session_stats().await.unwrap_or_else(|e| {
+            warn!("📐 Could not read the sittings due for statistics: {e}");
+            Vec::new()
+        });
+        let mut total = 0usize;
+        for uid in users {
+            if *shutdown.borrow() {
+                break;
+            }
+            match self.session_stats_pass(uid, everynoise, shutdown).await {
+                Ok((n, true)) => return total + n,
+                Ok((n, false)) => {
+                    total += n;
+                    if let Err(e) = self.recluster_sessions(uid, false).await {
+                        warn!("📐 Kinds of session for user {uid} failed: {e}");
+                    }
+                }
+                Err(e) => warn!("📐 Session statistics for user {uid} failed: {e}"),
+            }
+        }
+        total
+    }
+}
+
 /// Run the statistics worker until `shutdown` turns true.
 pub fn spawn_stats_worker(
     db: Arc<Database>,
@@ -980,41 +1040,7 @@ pub fn spawn_stats_worker(
         }
         info!("📐 Session statistics worker running");
         loop {
-            // Statistics can wait out an import (#177): they're derived,
-            // nothing is lost by computing them a few minutes later, and each
-            // pass writes per sitting while the import writes per listen.
-            if crate::engine::bulk::recent() {
-                tokio::select! {
-                    _ = tokio::time::sleep(STATS_TICK) => {}
-                    _ = shutdown.changed() => return,
-                }
-                continue;
-            }
-            let mut users = db.users_with_stale_session_stats().await.unwrap_or_else(|e| {
-                warn!("📐 Could not read the sittings due for statistics: {e}");
-                Vec::new()
-            });
-            let mut total = 0usize;
-            while !users.is_empty() {
-                let mut again = Vec::new();
-                for uid in users {
-                    if *shutdown.borrow() {
-                        return;
-                    }
-                    match db.compute_session_stats(uid, everynoise.as_ref()).await {
-                        Ok((n, more)) => {
-                            total += n;
-                            if more && n > 0 {
-                                again.push(uid);
-                            } else if let Err(e) = db.recluster_sessions(uid, false).await {
-                                warn!("📐 Kinds of session for user {uid} failed: {e}");
-                            }
-                        }
-                        Err(e) => warn!("📐 Session statistics for user {uid} failed: {e}"),
-                    }
-                }
-                users = again;
-            }
+            let total = db.session_stats_round(everynoise.as_ref(), &shutdown).await;
             if total > 0 {
                 debug!("📐 Computed statistics for {total} sittings");
             }
@@ -1050,7 +1076,8 @@ mod tests {
         let h = History { listens: vec![joint(1, 1, 1_000), joint(2, 2, 90_000)], skips: vec![] };
         let due: Vec<Due> = vec![(2, 90_000, 90_000, 0)];
         let first = |keep: bool| {
-            let out = walk(
+            let mut out = Vec::new();
+            walk(
                 &h,
                 &due,
                 chrono_tz::Tz::UTC,
@@ -1060,6 +1087,10 @@ mod tests {
                 &HashSet::new(),
                 &HashMap::new(),
                 Vec::new(),
+                |(_, c)| {
+                    out.extend(c);
+                    true
+                },
             );
             out[0].1.stats.spool.as_ref().unwrap().together.first_listens
         };
