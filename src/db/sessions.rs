@@ -29,8 +29,8 @@
 //!    new state. That compare-and-delete is the whole concurrency argument, on
 //!    both backends.
 //!
-//! Each transaction carries at most about [`SETTLE_BATCH`] moved listens, and
-//! the background loop leaves the lock free for [`SETTLE_PAUSE`] between them:
+//! Each transaction carries at most about [`SETTLE_BATCH`] moved listens, or
+//! as many stretches of history where none did, and the background loop leaves the lock free for [`SETTLE_PAUSE`] between them:
 //! the shape #87 settled on for `rebuild_sessions`, which this replaces.
 
 use super::*;
@@ -42,7 +42,8 @@ use crate::sittings::{self, Listen, Mark, Sitting};
 /// 1 — v0.138.0: derived sittings (#102).
 pub const GROUPING_VERSION: i64 = 1;
 
-/// About how many listens one settle transaction moves before committing.
+/// About how many listens one settle transaction moves before committing, and
+/// how many stretches it settles when few of them move.
 pub const SETTLE_BATCH: usize = 200;
 /// How long the background settler leaves the write lock free between
 /// transactions. SQLite's busy handler sleeps at most 100 ms between tries, so
@@ -383,7 +384,11 @@ impl Database {
             moving += plan.groups.iter().map(|g| g.moving.len()).sum::<usize>();
             let everything = plan.left == i64::MIN && plan.right == i64::MAX;
             plans.push(plan);
-            if moving >= budget || everything {
+            // A stretch costs its reads and writes even when nothing in it
+            // moves. Unless it counts too, a regroup that changes nothing is one
+            // transaction over every mark read: seconds of write lock on a large
+            // history, and a delete beside it answered "database is locked".
+            if moving.max(plans.len()) >= budget || everything {
                 break;
             }
         }

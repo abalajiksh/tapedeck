@@ -123,7 +123,9 @@ impl Database {
         .bind(user_id)
         .execute(&self.pool)
         .await?;
-        self.delete_artists_for_scrobbles(user_id, Some(id)).await?;
+        let mut conn = self.pool.acquire().await?;
+        Self::delete_artists_for_scrobbles(&mut conn, user_id, Some(id)).await?;
+        drop(conn);
         self.link_scrobble_artists(user_id, &source_id, &source_name, &play).await
     }
     /// Delete a single listen owned by the user. Returns false if not found.
@@ -132,24 +134,31 @@ impl Database {
     /// otherwise the delete fails outright. The note is about *this playing* of
     /// the track, so it has nothing to survive onto; notes about the record
     /// itself hang off an entity and are untouched.
+    ///
+    /// One transaction: a delete that fails part way must not have taken the
+    /// note and left the listen.
     pub async fn delete_scrobble(&self, user_id: i64, id: i64) -> Result<bool, sqlx::Error> {
-        self.delete_notes_for_scrobbles(user_id, Some(id)).await?;
-        self.delete_artists_for_scrobbles(user_id, Some(id)).await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
+        Self::delete_notes_for_scrobbles(&mut tx, user_id, Some(id)).await?;
+        Self::delete_artists_for_scrobbles(&mut tx, user_id, Some(id)).await?;
         let res = sqlx::query(&crate::sql!("DELETE FROM scrobbles WHERE id = ? AND user_id = ?"))
             .bind(id)
             .bind(user_id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         Ok(res.rows_affected() > 0)
     }
-    /// Delete ALL listens for the user. Returns the number removed.
+    /// Delete ALL listens for the user, or none. Returns the number removed.
     pub async fn clear_scrobbles(&self, user_id: i64) -> Result<u64, sqlx::Error> {
-        self.delete_notes_for_scrobbles(user_id, None).await?;
-        self.delete_artists_for_scrobbles(user_id, None).await?;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
+        Self::delete_notes_for_scrobbles(&mut tx, user_id, None).await?;
+        Self::delete_artists_for_scrobbles(&mut tx, user_id, None).await?;
         let res = sqlx::query(&crate::sql!("DELETE FROM scrobbles WHERE user_id = ?"))
             .bind(user_id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         Ok(res.rows_affected())
     }
     /// Clear the credit rows for one listen, or for every listen this user has.
@@ -159,7 +168,7 @@ impl Database {
     /// listen-attached notes already follow. The `delete_user_cascades_their_data`
     /// test caught this the moment the table was added, which is what it is for.
     async fn delete_artists_for_scrobbles(
-        &self,
+        conn: &mut <Db as sqlx::Database>::Connection,
         user_id: i64,
         id: Option<i64>,
     ) -> Result<(), sqlx::Error> {
@@ -171,7 +180,7 @@ impl Database {
                 ))
                 .bind(id)
                 .bind(user_id)
-                .execute(&self.pool)
+                .execute(&mut *conn)
                 .await?;
             }
             None => {
@@ -180,7 +189,7 @@ impl Database {
                          (SELECT id FROM scrobbles WHERE user_id = ?)"
                 ))
                 .bind(user_id)
-                .execute(&self.pool)
+                .execute(&mut *conn)
                 .await?;
             }
         }
@@ -189,7 +198,7 @@ impl Database {
     /// Clear listen-attached notes (and their revisions) for one listen, or for
     /// every listen this user has when `id` is None.
     async fn delete_notes_for_scrobbles(
-        &self,
+        conn: &mut <Db as sqlx::Database>::Connection,
         user_id: i64,
         id: Option<i64>,
     ) -> Result<(), sqlx::Error> {
@@ -200,7 +209,7 @@ impl Database {
                 ))
                 .bind(user_id)
                 .bind(id)
-                .fetch_all(&self.pool)
+                .fetch_all(&mut *conn)
                 .await?
             }
             None => {
@@ -208,18 +217,18 @@ impl Database {
                     "SELECT id FROM notes WHERE user_id = ? AND scrobble_id IS NOT NULL",
                 ))
                 .bind(user_id)
-                .fetch_all(&self.pool)
+                .fetch_all(&mut *conn)
                 .await?
             }
         };
         for (note_id,) in ids {
             sqlx::query(&crate::sql!("DELETE FROM note_revisions WHERE note_id = ?"))
                 .bind(note_id)
-                .execute(&self.pool)
+                .execute(&mut *conn)
                 .await?;
             sqlx::query(&crate::sql!("DELETE FROM notes WHERE id = ?"))
                 .bind(note_id)
-                .execute(&self.pool)
+                .execute(&mut *conn)
                 .await?;
         }
         Ok(())
