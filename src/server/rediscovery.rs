@@ -213,7 +213,7 @@ pub async fn rediscover(
     let oldest = |rows: &[crate::db::RediscoveryRow]| -> String {
         match rows.iter().filter_map(|r| r.last_played).min() {
             Some(ts) => {
-                let months = ((now() - ts) / 2_592_000).max(0);
+                let months = (now().saturating_sub(ts) / 2_592_000).max(0);
                 if months >= 12 {
                     format!(
                         "Last played {} year{} ago",

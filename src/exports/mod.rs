@@ -124,6 +124,7 @@ impl Heard {
             caa_id: None,
             caa_release_mbid: None,
             isrc: None,
+            heard: Default::default(),
         };
         let provenance = ImportProvenance {
             submission_client: Some(self.client.clone()),

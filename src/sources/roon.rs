@@ -515,6 +515,7 @@ impl RoonSource {
             caa_id: None,
             caa_release_mbid: None,
             isrc: None,
+            heard: Default::default(),
         };
         play.source_id = format!("{}-{}", Self::source_key(&play), zone.zone_id);
         play

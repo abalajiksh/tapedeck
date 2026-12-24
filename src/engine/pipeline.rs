@@ -910,7 +910,8 @@ impl ScrobbleEngine {
                     MediaBrowserSource::emby(cfg.url.clone(), key, account, egress)
                 } else {
                     MediaBrowserSource::jellyfin(cfg.url.clone(), key, account, egress)
-                };
+                }
+                .with_music_videos(cfg.option_bool("music_videos"));
                 mb.initialize().await?;
                 Ok(Box::new(mb))
             }
@@ -1607,6 +1608,11 @@ impl ScrobbleEngine {
         mb_client: &Arc<MusicBrainzClient>,
     ) -> bool {
         let mut play = track.play.clone();
+        play.heard = crate::models::Heard {
+            player: track.device.product.clone().or_else(|| Some(label.into())),
+            service: track.service.map(Into::into),
+            listened_ms: Some(track.heard_secs as i64 * 1000),
+        };
         match db.exists(user_id, &play.source_id, &play.source_name).await {
             Ok(true) => return true,
             Ok(false) => {}

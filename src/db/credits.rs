@@ -619,11 +619,11 @@ impl Database {
         for (id, name, artist, old_key) in entities {
             let filed: Vec<(String,)> = sqlx::query_as(&crate::sql!(
                 "SELECT MAX(COALESCE(album_filed_under, artist)) FROM scrobbles
-                  WHERE skipped = FALSE AND LOWER(TRIM(album)) = ? AND LOWER(TRIM(artist)) = ?
+                  WHERE skipped = FALSE AND LOWER(TRIM(album)) = LOWER(TRIM(?)) AND LOWER(TRIM(artist)) = LOWER(TRIM(?))
                   GROUP BY LOWER(TRIM(COALESCE(album_filed_under, artist)))"
             ))
-            .bind(name.trim().to_lowercase())
-            .bind(artist.trim().to_lowercase())
+            .bind(&name)
+            .bind(&artist)
             .fetch_all(&self.pool)
             .await?;
             let target = match filed.as_slice() {

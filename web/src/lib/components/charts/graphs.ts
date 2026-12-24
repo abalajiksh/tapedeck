@@ -43,6 +43,8 @@ export function fmtTs(ts: number): string {
 }
 
 export const nf = (n: number) => Math.round(n).toLocaleString();
+/** A share in whole percent, rounded down: 99.6% is not all of them. */
+export const share = (part: number, of: number) => `${of ? Math.floor((part / of) * 100) : 0}%`;
 export const pct = (x: number, digits = 0) => `${(x * 100).toFixed(digits)}%`;
 
 /** Trailing mean over `window` days. The first days average what exists so

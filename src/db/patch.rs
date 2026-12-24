@@ -2871,8 +2871,6 @@ impl Database {
         user_id: i64,
         artist: &str,
     ) -> Result<(Vec<ArtistDeck>, Vec<ChainTally>), sqlx::Error> {
-        let key = artist.trim().to_lowercase();
-
         let decks: Vec<ArtistDeck> = sqlx::query_as(&crate::sql!(
             "SELECT u.id AS user_id, u.username, u.display_name, u.avatar_url,
                     MAX(a.uri) AS actor_uri, COUNT(*) AS plays,
@@ -2886,13 +2884,13 @@ impl Database {
                JOIN users u ON u.id = s.user_id
                LEFT JOIN actors a ON a.user_id = u.id
               WHERE s.skipped = FALSE
-                AND LOWER(TRIM(s.artist)) = ?2
+                AND LOWER(TRIM(s.artist)) = LOWER(TRIM(?2))
                 AND s.user_id <> ?1
                 AND u.disabled = 0
               GROUP BY u.id ORDER BY plays DESC LIMIT 12",
         ))
         .bind(user_id)
-        .bind(&key)
+        .bind(artist)
         .fetch_all(&self.pool)
         .await?;
 
@@ -2902,11 +2900,11 @@ impl Database {
         let chains: Vec<(String, i64)> = sqlx::query_as(&crate::sql!(
             "SELECT c.name, COUNT(*) AS plays
                FROM scrobbles s JOIN signal_chains c ON c.id = s.chain_id
-              WHERE s.user_id = ? AND s.skipped = FALSE AND LOWER(TRIM(s.artist)) = ?
+              WHERE s.user_id = ? AND s.skipped = FALSE AND LOWER(TRIM(s.artist)) = LOWER(TRIM(?))
               GROUP BY c.id ORDER BY plays DESC LIMIT 6"
         ))
         .bind(user_id)
-        .bind(&key)
+        .bind(artist)
         .fetch_all(&self.pool)
         .await?;
 

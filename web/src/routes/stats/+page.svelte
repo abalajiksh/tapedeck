@@ -21,7 +21,8 @@
 	import StatsTrends from '#lib/components/stats/StatsTrends.svelte';
 	import StatsGenres from '#lib/components/stats/StatsGenres.svelte';
 	import StatsDrill from '#lib/components/stats/StatsDrill.svelte';
-	import type { StatsCompare, WindowTotals } from '#lib/api.js';
+	import type { StatsCompare, StatsRhythm, WindowTotals } from '#lib/api.js';
+	import { fmtDate, parseDay, share } from '#lib/components/charts/graphs.js';
 
 	const ranges: { v: StatsRange; label: string }[] = [
 		{ v: 'week', label: 'Week' },
@@ -119,6 +120,17 @@
 			.then((c) => { if (k === scopeKey) compare = c; })
 			.catch((e) => { if (k === scopeKey) compare = null; console.warn('compare', e); });
 	}
+	/** Streaks, busiest week and repeats (#205). Like `compare`, never blocking. */
+	let rhythm: StatsRhythm | null = null;
+	function loadRhythm(r: StatsRange) {
+		const k = scopeKey;
+		rhythm = null;
+		api.getStatsRhythm(r, src)
+			.then((x) => { if (k === scopeKey) rhythm = x; })
+			.catch((e) => console.warn('rhythm', e));
+	}
+	const day = (d: string) => fmtDate(parseDay(d));
+	const daysLong = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'day' : 'days'}`;
 	/** The change against the period before, from the comparison's own pair of
 	 *  counts (one definition, one moment), or null when there is none.
 	 *  Reactive, not a function declaration, for the reason `chartsHref` gives:
@@ -248,6 +260,7 @@
 		if (graphsFor !== scopeKey) loadGraphs(range);
 		loadComposition(range);
 		loadCompare(range);
+		loadRhythm(range);
 		try {
 			const got = await Promise.all([
 				api.getRangedStats(range, metric, src),
@@ -546,6 +559,37 @@
 			<div class="fid-sub">tracks, records and artists, all time →</div>
 		</a>
 	</div>
+
+	<!-- #205: how the listening is spread over days, and how much of it is
+	     going back to something. -->
+	{#if rhythm && rhythm.plays}
+		<div class="statgrid" aria-label="Streaks and repeats">
+			<div class="panel stat">
+				<div class="stat-k">Longest Streak</div>
+				<div class="h-display stat-v" style="font-size:26px;">{rhythm.longest_streak ? daysLong(rhythm.longest_streak.days) : '—'}</div>
+				<div class="fid-sub">
+					{#if rhythm.longest_streak}in a row with a listen, {day(rhythm.longest_streak.from)} to {day(rhythm.longest_streak.to)}{/if}
+				</div>
+			</div>
+			<div class="panel stat">
+				<div class="stat-k">Current Streak</div>
+				<div class="h-display stat-v" style="font-size:26px;">{rhythm.current_streak ? daysLong(rhythm.current_streak.days) : '—'}</div>
+				<div class="fid-sub">{rhythm.current_streak ? `since ${day(rhythm.current_streak.from)}, whatever the range` : 'no listen today or yesterday'}</div>
+			</div>
+			<div class="panel stat">
+				<div class="stat-k">Busiest Week</div>
+				<div class="h-display stat-v" style="font-size:26px;">{rhythm.busiest_week ? rhythm.busiest_week.plays.toLocaleString() : '—'}</div>
+				<div class="fid-sub">
+					{#if rhythm.busiest_week}plays, {day(rhythm.busiest_week.from)} to {day(rhythm.busiest_week.to)}{/if}
+				</div>
+			</div>
+			<div class="panel stat">
+				<div class="stat-k">Repeats</div>
+				<div class="h-display stat-v" style="font-size:26px;">{share(rhythm.repeats, rhythm.plays)}</div>
+				<div class="fid-sub">of plays were of a track you had heard before; {(rhythm.plays - rhythm.repeats).toLocaleString()} were a first</div>
+			</div>
+		</div>
+	{/if}
 
 	<!-- #173: four more headline figures. Peak hour and top genre come from
 	     what this page already read; the lengths from the comparison. -->

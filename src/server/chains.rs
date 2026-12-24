@@ -57,6 +57,7 @@ pub struct ChainList {
     // fact about listens, not about the chain, and one grouped query here is
     // one scan where a correlated subquery in `CHAIN_COLUMNS` would be one per
     // chain on every read of a chain anywhere.
+    #[schema(value_type = std::collections::BTreeMap<String, i64>)]
     pub last_used: std::collections::BTreeMap<i64, i64>,
     /// What is on now at each slot, for chains with slots: chain id →
     /// (step position → equipment id). See `GET /api/v1/chains/{id}/whats-on`.
@@ -927,6 +928,54 @@ async fn set_device_chain(
             Json(ErrorResponse { code: 500, error: e.to_string() }),
         )
             .into_response(),
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NameDeviceRequest {
+    /// What to call it, at most 100 characters. **Required: `null` or an empty
+    /// name goes back to what the player calls itself; absent is a 400.**
+    #[serde(default, deserialize_with = "deserialize_some")]
+    #[schema(value_type = Option<String>, required = true, max_length = 100)]
+    pub name: Option<Option<String>>,
+}
+
+// Its own route rather than a second field on the PATCH above: that one's
+// contract is that an absent `chain_id` is a 400, and clients rely on it.
+/// Name a machine.
+///
+/// Session-only. The name is yours and no listen changes it; what the player
+/// calls itself stays in `name`, and `machine_id` stays the key.
+#[utoipa::path(
+    put,
+    path = "/api/v1/devices/{id}/name",
+    tag = "Chains",
+    params(("id" = i64, Path, description = "The device.")),
+    request_body = NameDeviceRequest,
+    responses(
+        (status = 200, description = "Named. `status` is `ok`.", body = OkResponse),
+        (status = 400, description = "`name` absent or too long.", body = ErrorResponse),
+        (status = 401, response = Unauthorized),
+        (status = 404, response = NotFound),
+    )
+)]
+async fn name_device(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Path(id): Path<i64>,
+    JsonObject(body): JsonObject<NameDeviceRequest>,
+) -> impl IntoResponse {
+    let Some(name) = body.name else {
+        return bad("name is required — send a name, or an explicit null to clear it");
+    };
+    let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+    if name.as_deref().is_some_and(|n| n.chars().count() > 100) {
+        return bad("name is at most 100 characters");
+    }
+    match state.db.set_device_custom_name(user.user_id, id, name.as_deref()).await {
+        Ok(true) => OkResponse::new("ok").into_response(),
+        Ok(false) => not_found("Device not found"),
+        Err(e) => internal(e),
     }
 }
 
@@ -1880,6 +1929,7 @@ pub struct IdResponse {
     fold_chain,
     list_devices,
     set_device_chain,
+    name_device,
     create_equipment,
     list_equipment,
     update_equipment,
@@ -1959,7 +2009,8 @@ async fn file_spool(
 #[derive(Deserialize, ToSchema)]
 pub struct SaveRouteRequest {
     /// The steps in order, as the editor wired them. Slot `options` travel
-    /// on the steps; leaving them out keeps the ones a step had. At least one.
+    /// on the steps; leaving them out keeps the ones a step had. At least one
+    /// step has a name.
     #[schema(min_items = 1)]
     pub components: Vec<ChainComponent>,
     /// `keep`: plays already logged keep the route they had (from now on).
@@ -2699,6 +2750,7 @@ pub fn create_gear_router() -> Router<Arc<AppState>> {
         .route("/api/v1/rooms/:id", patch(update_room).delete(delete_room))
         .route("/api/v1/devices", get(list_devices))
         .route("/api/v1/devices/:id", patch(set_device_chain))
+        .route("/api/v1/devices/:id/name", axum::routing::put(name_device))
         .route("/api/v1/equipment", post(create_equipment).get(list_equipment))
         .route("/api/v1/equipment/:id", patch(update_equipment).delete(delete_equipment))
         .route("/api/v1/bindings", get(list_bindings).put(set_binding))

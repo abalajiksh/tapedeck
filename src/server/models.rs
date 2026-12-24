@@ -47,7 +47,9 @@ pub enum ListenType {
 #[schema(as = SubmitListen)]
 pub struct ListenPayload {
     /// Unix seconds, UTC, **start** of play. Required for `single` and
-    /// `import`, and ignored for `playing_now`, which is always now.
+    /// `import`, and ignored for `playing_now`, which is always now. A listen
+    /// dated before 1970 or after 9999 is rejected on its own.
+    #[schema(minimum = 0, maximum = 253402300799i64)]
     pub listened_at: Option<i64>,
     pub track_metadata: TrackMetadata,
 }
@@ -756,7 +758,11 @@ pub struct DryRunResponse {
 pub struct DryRunListen {
     /// Index into the submitted `payload`.
     pub index: usize,
+    /// The primary artist, after your preprocessing rules *(since v0.142)*,
+    /// as are `title` and `album`.
     pub artist: String,
+    /// Everyone who would be credited, primary first *(since v0.142)*.
+    pub artists: Vec<String>,
     pub title: String,
     pub album: Option<String>,
     pub timestamp: i64,
@@ -795,6 +801,9 @@ pub struct DryRunListen {
     /// to change.
     #[schema(value_type = String, pattern = "^(pending|imported)$")]
     pub status_if_stored: &'static str,
+    /// Whether a review rule would hold it back from being forwarded
+    /// *(since v0.142)*.
+    pub held: bool,
     pub skipped: bool,
     /// Whether dedup would have swallowed it, checked read-only against the
     /// real rules.

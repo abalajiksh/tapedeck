@@ -684,19 +684,30 @@ pub async fn backfill_recording_mbids(
     // only meet in Rust. Without it every batch would be spent re-asking the
     // tracks MusicBrainz has already said it does not have, and the ones it
     // could answer would never come up.
-    let rows = match db.tracks_needing_recording_mbid(batch * 4).await {
-        Ok(r) => r,
-        Err(_) => return 0,
-    };
-    if rows.is_empty() {
-        return 0;
+    //
+    // Page by page until the batch is full. One page of the newest was all it
+    // read once, so a hundred recent tracks MusicBrainz does not have kept
+    // every older one from ever being asked about.
+    let page = batch * 4;
+    let mut asked = None;
+    let mut rows = Vec::new();
+    let mut offset = 0;
+    while (rows.len() as i64) < batch {
+        let Ok(found) = db.tracks_needing_recording_mbid(page, offset).await else { return 0 };
+        let last = (found.len() as i64) < page;
+        if !found.is_empty() && asked.is_none() {
+            asked = Some(mb.negative_track_keys().await);
+        }
+        rows.extend(found.into_iter().filter(|(t, a, _)| {
+            let key = (t.trim().to_lowercase(), a.trim().to_lowercase());
+            !asked.as_ref().is_some_and(|s| s.contains(&key))
+        }));
+        if last {
+            break;
+        }
+        offset += page;
     }
-    let asked = mb.negative_track_keys().await;
-    let rows: Vec<_> = rows
-        .into_iter()
-        .filter(|(t, a, _)| !asked.contains(&(t.trim().to_lowercase(), a.trim().to_lowercase())))
-        .take(batch as usize)
-        .collect();
+    rows.truncate(batch as usize);
 
     let mut done = 0usize;
     let mut budget = mb_budget;

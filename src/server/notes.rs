@@ -1064,6 +1064,11 @@ async fn note_revisions(
     ReadAuth { user }: ReadAuth,
     Path(id): Path<i64>,
 ) -> impl IntoResponse {
+    match state.db.get_note(user.user_id, id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return err(StatusCode::NOT_FOUND, "No such note"),
+        Err(e) => return server_error(e),
+    }
     match state.db.note_revisions(user.user_id, id).await {
         Ok(rows) => {
             let out: Vec<_> = rows

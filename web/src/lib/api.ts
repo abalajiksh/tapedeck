@@ -709,6 +709,52 @@ export interface StatsCompare {
 	rising: ArtistTrend[];
 	falling: ArtistTrend[];
 }
+export type PreprocessingField = 'title' | 'artist' | 'album';
+export interface PreprocessingCondition { field: PreprocessingField | 'player' | 'service' | 'source'; matches: string }
+/** What a listen goes through before it is recorded (#207). */
+export interface PreprocessingRules {
+	edits: { field: PreprocessingField; search: string; replace: string; when: PreprocessingCondition[] }[];
+	artists: {
+		delimiters: string[]; delimiters_extra: string[]; ignore: string[];
+		from_artist: boolean; from_title: boolean; split_lists: boolean;
+	};
+	review: { name: string; when: PreprocessingCondition[]; heard_under: number | null }[];
+}
+export interface PreprocessedNames { title: string; artists: string[]; album?: string | null }
+export interface PreprocessingPreview {
+	listens: number;
+	affected: number;
+	changes: { before: PreprocessedNames; after: PreprocessedNames; plays: number; held: boolean }[];
+}
+export interface HeldListen {
+	scrobble_id: number; rule?: string | null; forwards: boolean;
+	title: string; artist: string; album?: string | null; timestamp: number;
+	listened_ms?: number | null; media_player?: string | null;
+}
+/** Days are `YYYY-MM-DD` in the user's timezone. */
+export interface Streak { days: number; from: string; to: string }
+export interface DayPlays { day: string; plays: number }
+/** Streaks, busiest day and week, and repeats (#205). */
+export interface StatsRhythm {
+	longest_streak?: Streak | null;
+	/** Over the whole history, whatever the range. */
+	current_streak?: Streak | null;
+	busiest_day?: DayPlays | null;
+	busiest_week?: { from: string; to: string; plays: number } | null;
+	plays: number;
+	/** Of `plays`, those of a track played before. */
+	repeats: number;
+}
+/** One album's or artist's plays by day; days without one are left out. */
+export interface Timeline {
+	days: DayPlays[];
+	plays: number;
+	repeats: number;
+	longest_gap?: { from: string; to: string; days: number } | null;
+	quiet_days?: number | null;
+	/** 0 for Sunday. */
+	week_start: number;
+}
 export interface GenreDetail { name: string; mentions: number; pct: number; artists: number }
 export interface StatsPeriodTrack {
 	title: string; artist: string; artist_credit?: string | null;
@@ -1830,7 +1876,10 @@ export interface Binding {
 export interface Device {
 	id: number;
 	machine_id: string;
+	/** What the player calls itself. */
 	name: string | null;
+	/** What you call it. */
+	custom_name?: string | null;
 	platform: string | null;
 	product: string | null;
 	device_type: string | null;
@@ -2038,7 +2087,7 @@ export interface UserSource {
 	libraries_block: string[];
 	devices_allow: string[];
 	devices_block: string[];
-	/** Plex: concerts with named chapters (a listen per song) and music videos count. */
+	/** Plex, Jellyfin, Emby: concerts with named chapters (a listen per song) and music videos count. */
 	music_videos: boolean;
 	/** Lyrion / Music Assistant player ids, or MPD partitions. */
 	players?: string[];
@@ -4049,6 +4098,25 @@ class TapedeckAPI {
 	async getStatsCompare(range: StatsRange, src?: SourceScope): Promise<StatsCompare> {
 		return this.get(`/api/v1/stats/compare?${scoped({ range }, src)}`);
 	}
+	async getPreprocessing(): Promise<{ rules: PreprocessingRules; builtin_delimiters: string[] }> {
+		return this.get('/api/v1/preprocessing');
+	}
+	async savePreprocessing(rules: PreprocessingRules): Promise<void> {
+		await this.put('/api/v1/preprocessing', rules);
+	}
+	/** What `rules` would have done to recent listens; changes nothing. */
+	async previewPreprocessing(rules: PreprocessingRules): Promise<PreprocessingPreview> {
+		return this.post('/api/v1/preprocessing/preview', rules);
+	}
+	async getHeldListens(): Promise<{ listens: HeldListen[]; total: number }> {
+		return this.get('/api/v1/preprocessing/held');
+	}
+	async releaseHeldListen(id: number, forward: boolean): Promise<void> {
+		await this.post(`/api/v1/preprocessing/held/${id}/release?forward=${forward}`, {});
+	}
+	async getStatsRhythm(range: StatsRange, src?: SourceScope): Promise<StatsRhythm> {
+		return this.get(`/api/v1/stats/rhythm?${scoped({ range }, src)}`);
+	}
 	/** Genres with their artist counts (#173). `pct` is of tag mentions, not listens. */
 	async getStatsGenres(range: StatsRange, src?: SourceScope): Promise<{ genres: GenreDetail[] }> {
 		return this.get(`/api/v1/stats/genres?${scoped({ range }, src)}`);
@@ -6029,6 +6097,9 @@ class TapedeckAPI {
 		if (q.limit) p.set('limit', String(q.limit));
 		return this.get(`/api/v1/artist-map?${p}`);
 	}
+	async getTimeline(kind: 'album' | 'artist', id: number): Promise<Timeline> {
+		return this.get(`/api/v1/${kind}s/${id}/timeline`);
+	}
 	async getArtistDossier(id: number): Promise<ArtistDossier> {
 		return this.get(`/api/v1/artists/${id}/dossier`);
 	}
@@ -6046,6 +6117,10 @@ class TapedeckAPI {
 	async getDevices(): Promise<{ devices: Device[] }> { return this.get('/api/v1/devices'); }
 	async setDeviceChain(id: number, chain_id: number | null): Promise<void> {
 		await this.patch(`/api/v1/devices/${id}`, { chain_id });
+	}
+	/** Name a machine; null goes back to what the player calls itself. */
+	async nameDevice(id: number, name: string | null): Promise<void> {
+		await this.put(`/api/v1/devices/${id}/name`, { name });
 	}
 	async getEquipment(): Promise<{ equipment: Equipment[] }> { return this.get('/api/v1/equipment'); }
 	async createEquipment(data: EquipmentInput): Promise<{ id: number }> {

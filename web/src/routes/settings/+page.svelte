@@ -29,6 +29,7 @@
 	import SourcesPanel from '#lib/components/SourcesPanel.svelte';
 	import ImportPanel from '#lib/components/ImportPanel.svelte';
 	import DeleteLast from '#lib/components/DeleteLast.svelte';
+	import ListenPreprocessing from '#lib/components/ListenPreprocessing.svelte';
 	import MatchFixes from '#lib/components/MatchFixes.svelte';
 	import ArtistAliases from '#lib/components/ArtistAliases.svelte';
 	import FixIds from '#lib/components/FixIds.svelte';
@@ -57,7 +58,7 @@
 		{ id: 'tokens', label: 'API Tokens', hint: 'Scrobble clients' },
 		{ id: 'ai', label: 'AI Connections', hint: 'Chatbots that can read your listening' },
 		{ id: 'data', label: 'Data', hint: 'Import, export, backup' },
-		{ id: 'sanitiser', label: 'Sanitiser', hint: 'Fix split albums, artists and credits' },
+		{ id: 'sanitiser', label: 'Sanitiser', hint: 'Rules for new listens, and fixes for old ones' },
 		{ id: 'maintenance', label: 'Maintenance', hint: 'Enrichment and health' },
 		{ id: 'genremap', label: 'Genre Map', hint: 'Every Noise at Once' },
 		{ id: 'ops', label: 'Operations', hint: 'Engine, services, logs', admin: true },
@@ -4054,6 +4055,7 @@
 				</div>
 			</div>
 			<ArtistAliases />
+			<ListenPreprocessing />
 			<MatchFixes />
 			{#if spotifyDupes?.copies || dupesMsg}
 				<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">

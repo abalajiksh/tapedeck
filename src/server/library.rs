@@ -29,7 +29,7 @@ use super::auth::{ReadAuth, WriteAuth};
 use super::models::ErrorResponse;
 use super::AppState;
 use crate::db::{AlbumAggregate, ChartRow, TrackAggregate};
-use crate::openapi::{BadRequest, Unauthorized};
+use crate::openapi::{BadRequest, Forbidden, Unauthorized};
 
 fn err(code: StatusCode, msg: impl Into<String>) -> axum::response::Response {
     (code, Json(ErrorResponse { code: code.as_u16(), error: msg.into() })).into_response()
@@ -749,6 +749,87 @@ pub async fn artist_detail(
         .into_response()
 }
 
+// ── GET /api/v1/{albums,artists}/:id/timeline ──
+
+async fn timeline(
+    state: &AppState,
+    user_id: i64,
+    rows: Result<Vec<(i64, String)>, sqlx::Error>,
+) -> axum::response::Response {
+    let rows = match rows {
+        Ok(r) => r,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    let tz = super::scrobbles::user_tz_for(state, user_id).await;
+    let today = chrono::Utc::now().with_timezone(&tz).date_naive();
+    let week_start = super::scrobbles::user_week_start(state, user_id).await;
+    Json(crate::rhythm::timeline(&rows, tz, week_start, today)).into_response()
+}
+
+/// An album's plays over time.
+///
+/// Scope: `read` *(since v0.142)*. One entry per day with a play, in your
+/// timezone, with how many were repeats and the longest wait between plays.
+#[utoipa::path(
+    get,
+    path = "/api/v1/albums/{id}/timeline",
+    tag = "Library",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(("id" = i64, Path, description = "The album's entity id, from `GET /api/v1/resolve`.")),
+    responses(
+        (status = 200, description = "OK.", body = crate::rhythm::Timeline),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+        (status = 404, description = "No such entity, or it is not an album.", body = ErrorResponse),
+    )
+)]
+pub async fn album_timeline(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    let entity = match state.db.get_entity(id).await {
+        Ok(Some(e)) if e.kind == "release" => e,
+        Ok(Some(_)) => return err(StatusCode::NOT_FOUND, "That entity is not an album"),
+        Ok(None) => return not_found("Album"),
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    let rows = state.db.album_plays(user.user_id, &entity.artist_name, &entity.name).await;
+    timeline(&state, user.user_id, rows).await
+}
+
+/// An artist's plays over time.
+///
+/// Scope: `read` *(since v0.142)*. One entry per day with a play, in your
+/// timezone, with how many were repeats and the longest wait between plays.
+#[utoipa::path(
+    get,
+    path = "/api/v1/artists/{id}/timeline",
+    tag = "Library",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(("id" = i64, Path, description = "The artist's entity id, from `GET /api/v1/resolve`.")),
+    responses(
+        (status = 200, description = "OK.", body = crate::rhythm::Timeline),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+        (status = 404, description = "No such entity, or it is not an artist.", body = ErrorResponse),
+    )
+)]
+pub async fn artist_timeline(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    let entity = match state.db.get_entity(id).await {
+        Ok(Some(e)) if e.kind == "artist" => e,
+        Ok(Some(_)) => return err(StatusCode::NOT_FOUND, "That entity is not an artist"),
+        Ok(None) => return not_found("Artist"),
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    let rows = state.db.artist_listens(user.user_id, &entity.name).await;
+    timeline(&state, user.user_id, rows).await
+}
+
 // ── GET /api/v1/artists/:id/dossier ──
 
 /// Your history with one artist.
@@ -1142,7 +1223,16 @@ pub struct AlbumTracklist {
 }
 
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(album_detail, album_tracklist, artist_detail, artist_dossier, charts, resolve))]
+#[openapi(paths(
+    album_detail,
+    album_tracklist,
+    album_timeline,
+    artist_detail,
+    artist_dossier,
+    artist_timeline,
+    charts,
+    resolve
+))]
 pub struct Api;
 
 pub fn create_library_router() -> Router<Arc<AppState>> {
@@ -1153,4 +1243,6 @@ pub fn create_library_router() -> Router<Arc<AppState>> {
         .route("/api/v1/albums/:id/tracklist", get(album_tracklist))
         .route("/api/v1/artists/:id", get(artist_detail))
         .route("/api/v1/artists/:id/dossier", get(artist_dossier))
+        .route("/api/v1/albums/:id/timeline", get(album_timeline))
+        .route("/api/v1/artists/:id/timeline", get(artist_timeline))
 }

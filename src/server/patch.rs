@@ -3424,7 +3424,7 @@ fn wants_html(headers: &HeaderMap) -> bool {
     path = "/users/{name}",
     tag = "Patch",
     security(),
-    params(("name" = String, Path)),
+    params(("name" = String, Path, max_length = 1000)),
     responses(
         (status = 200, description = "The actor document, or the SPA shell for a browser.", content((serde_json::Value = "application/activity+json"), (String = "text/html"))),
         (status = 404, description = "No such user, or they have not switched federation on. Identical answers — anything that told them apart would make this a membership oracle for a private, invite-only instance.", body = ErrorResponse),
@@ -3486,7 +3486,7 @@ async fn actor_document(
     path = "/users/{name}/outbox",
     tag = "Patch",
     security(),
-    params(("name" = String, Path)),
+    params(("name" = String, Path, max_length = 1000)),
     responses(
         (status = 200, description = "An OrderedCollection with `totalItems` and `orderedItems`.", content_type = "application/activity+json", body = serde_json::Value),
         (status = 404, description = "No such user, or not discoverable. Identical answers.", body = ErrorResponse),
@@ -3546,7 +3546,7 @@ async fn outbox(
     path = "/users/{name}/followers",
     tag = "Patch",
     security(),
-    params(("name" = String, Path)),
+    params(("name" = String, Path, max_length = 1000)),
     responses(
         (status = 200, description = "An OrderedCollection carrying `totalItems` and no items.", content_type = "application/activity+json", body = serde_json::Value),
         (status = 404, description = "No such user, or not discoverable. Identical answers.", body = ErrorResponse),
@@ -3568,7 +3568,7 @@ async fn followers(
     path = "/users/{name}/following",
     tag = "Patch",
     security(),
-    params(("name" = String, Path)),
+    params(("name" = String, Path, max_length = 1000)),
     responses(
         (status = 200, description = "An OrderedCollection carrying `totalItems` and no items.", content_type = "application/activity+json", body = serde_json::Value),
         (status = 404, description = "No such user, or not discoverable. Identical answers.", body = ErrorResponse),
@@ -3720,7 +3720,7 @@ async fn webfinger(
     path = "/users/{name}/inbox",
     tag = "Patch",
     security(),
-    params(("name" = String, Path)),
+    params(("name" = String, Path, max_length = 1000)),
     request_body(content = serde_json::Value, content_type = "application/activity+json"),
     responses(
         (status = 202, description = "Filed. Also the answer to a redelivery — senders retry, and reporting a duplicate as an error is what makes one retry harder."),

@@ -373,6 +373,9 @@ impl Database {
                 -- `equipment` is created after this table; `delete_equipment`
                 -- clears it. `migrate()` adds it.
                 equipment_id INTEGER,
+                -- What its owner calls it (#206). Apart from `name`, which is what
+                -- the player says and is rewritten by every listen.
+                custom_name TEXT,
                 first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
                 total_listens INTEGER DEFAULT 0,
                 UNIQUE(user_id, machine_id)
@@ -585,6 +588,9 @@ impl Database {
                 user_id INTEGER NOT NULL DEFAULT 1,
                 title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT,
                 artist_credit TEXT, artist_display TEXT, previous_artist_credit TEXT,
+                -- What was sent, where the owner's preprocessing rules changed it
+                -- (#207). The duplicate check reads these beside the columns.
+                sent_title TEXT, sent_artist TEXT, sent_album TEXT,
                 -- The record's artist by name, as the source or MusicBrainz's
                 -- release credit names it; NULL when nothing said.
                 album_artist TEXT,
@@ -2840,6 +2846,26 @@ impl Database {
                 created_at INTEGER NOT NULL,
                 CHECK (media_player <> '' OR music_service <> ''),
                 UNIQUE (user_id, media_player, music_service)
+            )",
+        )
+        .await?;
+        // #207: one JSON document each, `preprocess::Document`.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS preprocessing_rules (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                rules TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )",
+        )
+        .await?;
+        // Listens a rule holds back from being forwarded until someone looks.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS listen_reviews (
+                scrobble_id INTEGER PRIMARY KEY REFERENCES scrobbles(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                rule TEXT,
+                forwards BOOLEAN NOT NULL,
+                created_at INTEGER NOT NULL
             )",
         )
         .await?;

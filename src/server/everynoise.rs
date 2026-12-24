@@ -193,7 +193,12 @@ pub(super) fn looks_like_an_address(s: &str) -> bool {
     let s = s.trim();
     match s.split_once('@') {
         Some((user, host)) => {
-            !user.is_empty() && host.contains('.') && !host.starts_with('.') && !host.ends_with('.')
+            !user.is_empty()
+                && host.contains('.')
+                && !host.starts_with('.')
+                && !host.ends_with('.')
+                && !host.contains('@')
+                && !s.contains(|c: char| c.is_whitespace() || c.is_control() || c == '\u{feff}')
         }
         None => false,
     }
@@ -245,7 +250,9 @@ pub async fn status(State(state): State<Arc<AppState>>, user: AuthUser) -> impl 
 pub struct ContactBody {
     /// An email address, sent in the scraper's `User-Agent` so the site's
     /// owner can reach whoever is fetching. Empty clears it.
-    #[schema(pattern = "^\\s*$|^\\s*[^@\\s]+@[^.@\\s][^@\\s]*\\.[^@\\s]*[^.@\\s]\\s*$")]
+    #[schema(
+        pattern = "^\\s*$|^\\s*[^@\\s\\u0000-\\u001f\\u007f-\\u009f]+@[^.@\\s\\u0000-\\u001f\\u007f-\\u009f][^@\\s\\u0000-\\u001f\\u007f-\\u009f]*\\.[^@\\s\\u0000-\\u001f\\u007f-\\u009f]*[^.@\\s\\u0000-\\u001f\\u007f-\\u009f]\\s*$"
+    )]
     pub contact: String,
 }
 
@@ -1194,5 +1201,9 @@ mod tests {
         assert!(!looks_like_an_address("@example.com"));
         assert!(!looks_like_an_address("someone@localhost"));
         assert!(!looks_like_an_address("someone@.com"));
+        assert!(!looks_like_an_address("someone@example.com or so"));
+        assert!(!looks_like_an_address("someone@else@example.com"));
+        assert!(!looks_like_an_address("someone@exam\u{85}ple.com"));
+        assert!(!looks_like_an_address("some\u{3}one@example.com"));
     }
 }

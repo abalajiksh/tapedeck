@@ -88,6 +88,24 @@ impl Database {
         .fetch_all(&self.pool)
         .await
     }
+    /// Name a machine, or with `None` go back to what the player calls itself.
+    /// `false` when it is not one of this user's.
+    pub async fn set_device_custom_name(
+        &self,
+        user_id: i64,
+        device_id: i64,
+        name: Option<&str>,
+    ) -> Result<bool, sqlx::Error> {
+        let done = sqlx::query(&crate::sql!(
+            "UPDATE devices SET custom_name = ? WHERE id = ? AND user_id = ?"
+        ))
+        .bind(name)
+        .bind(device_id)
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
     pub async fn upsert_equipment(
         &self,
         user_id: i64,
@@ -135,19 +153,19 @@ impl Database {
         user_id: i64,
         needle: &str,
     ) -> Result<Option<(i64, String)>, sqlx::Error> {
-        let needle = needle.trim().to_lowercase();
+        let needle = needle.trim();
         if needle.is_empty() {
             return Ok(None);
         }
         sqlx::query_as(&crate::sql!(
             "SELECT id, name FROM equipment
-             WHERE user_id = ? AND (LOWER(TRIM(name)) = ? OR LOWER(TRIM(model)) = ?)
-             ORDER BY (LOWER(TRIM(name)) = ?) DESC, id ASC LIMIT 1"
+             WHERE user_id = ? AND (LOWER(TRIM(name)) = LOWER(TRIM(?)) OR LOWER(TRIM(model)) = LOWER(TRIM(?)))
+             ORDER BY (LOWER(TRIM(name)) = LOWER(TRIM(?))) DESC, id ASC LIMIT 1"
         ))
         .bind(user_id)
-        .bind(&needle)
-        .bind(&needle)
-        .bind(&needle)
+        .bind(needle)
+        .bind(needle)
+        .bind(needle)
         .fetch_optional(&self.pool)
         .await
     }
@@ -905,7 +923,7 @@ impl Database {
         // Who reports from each box: devices by their name (or product, or
         // machine id) and tokens by theirs.
         let mut reporters: Vec<(i64, String)> = sqlx::query_as(&crate::sql!(
-            "SELECT equipment_id, COALESCE(name, product, machine_id) FROM devices
+            "SELECT equipment_id, COALESCE(custom_name, name, product, machine_id) FROM devices
               WHERE user_id = ? AND equipment_id IS NOT NULL"
         ))
         .bind(user_id)

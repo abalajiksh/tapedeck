@@ -93,6 +93,12 @@ impl Database {
             ("scrobbles", "output_identifier", "TEXT"),
             ("scrobbles", "chain_source", "TEXT"),
             ("devices", "equipment_id", "BIGINT"),
+            // v0.142.0 (#206): what its owner calls a machine.
+            ("devices", "custom_name", "TEXT"),
+            // v0.142.0 (#207): what was sent, where a rule changed it.
+            ("scrobbles", "sent_title", "TEXT"),
+            ("scrobbles", "sent_artist", "TEXT"),
+            ("scrobbles", "sent_album", "TEXT"),
             ("tokens", "equipment_id", "BIGINT"),
             ("equipment", "aliases", "TEXT"),
             ("chain_variants", "auto", "BOOLEAN NOT NULL DEFAULT FALSE"),
@@ -1542,6 +1548,12 @@ impl Database {
             ("scrobbles", "output_identifier", "TEXT"),
             ("scrobbles", "chain_source", "TEXT"),
             ("devices", "equipment_id", "INTEGER"),
+            // v0.142.0 (#206): what its owner calls a machine.
+            ("devices", "custom_name", "TEXT"),
+            // v0.142.0 (#207): what was sent, where a rule changed it.
+            ("scrobbles", "sent_title", "TEXT"),
+            ("scrobbles", "sent_artist", "TEXT"),
+            ("scrobbles", "sent_album", "TEXT"),
             ("tokens", "equipment_id", "INTEGER"),
             ("equipment", "aliases", "TEXT"),
             ("chain_variants", "auto", "BOOLEAN NOT NULL DEFAULT FALSE"),

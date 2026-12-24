@@ -2895,7 +2895,7 @@ mod tests {
             n
         };
         let mbid = db
-            .tracks_needing_recording_mbid(10)
+            .tracks_needing_recording_mbid(10, 0)
             .await
             .unwrap_or_else(die("tracks_needing_recording_mbid"));
         assert_eq!(mbid.len(), 2, "tracks_needing_recording_mbid");
@@ -3676,5 +3676,30 @@ mod tests {
         let again = migrate(&from, &to, key, &Options::default()).await.unwrap_err();
         assert!(again.contains("already holds data"), "{again}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// #205's queries: a window function and `BIGINT` sums, typed as Rust
+    /// reads them.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn repeats_look_back_past_the_window() {
+        let url = fresh("repeats").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db.setup_admin("tester", None, "x").await.unwrap_or_else(die("setup_admin"));
+        crate::db::stats_detail::repeats_and_plays_case(&db, uid).await;
+    }
+
+    /// #207, held to the same case as SQLite.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn preprocessing_rules_on_every_way_in() {
+        let url = fresh("preprocess").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db.setup_admin("tester", None, "x").await.unwrap_or_else(die("setup_admin"));
+        crate::db::preprocess::rules_case(&db, uid).await;
     }
 }

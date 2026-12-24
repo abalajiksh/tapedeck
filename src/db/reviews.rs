@@ -233,11 +233,11 @@ impl Database {
             let r = sqlx::query(&crate::sql!(
                 "UPDATE scrobbles SET credit_source = 'album-miss'
                   WHERE user_id = ? AND credit_source = 'album-review'
-                    AND LOWER(TRIM(artist)) = ? AND LOWER(TRIM(album)) = ?"
+                    AND LOWER(TRIM(artist)) = LOWER(TRIM(?)) AND LOWER(TRIM(album)) = LOWER(TRIM(?))"
             ))
             .bind(user_id)
-            .bind(key(&review.artist))
-            .bind(review.album.as_deref().map(key).unwrap_or_default())
+            .bind(&review.artist)
+            .bind(review.album.as_deref().unwrap_or_default())
             .execute(&self.pool)
             .await?;
             return Ok(r.rows_affected());

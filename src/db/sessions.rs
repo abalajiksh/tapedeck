@@ -410,10 +410,16 @@ impl Database {
             return Ok(Plan { left: i64::MIN, right: i64::MAX, groups: Vec::new() });
         };
 
-        let (a, b) = (hour * 3600, hour * 3600 + 3600);
+        let (a, b) = hour_span(hour);
         let mut reach = FIRST_REACH_SECS.max(gap + sittings::DURATION_CAP_SECS + 3600);
         loop {
-            let (lo, hi) = (a - reach, b + reach);
+            // At its widest it reads everything: a listen stored with a time no
+            // calendar holds is then still inside it, and this loop ends.
+            let (lo, hi) = if reach == i64::MAX {
+                (i64::MIN, i64::MAX)
+            } else {
+                (a.saturating_sub(reach), b.saturating_add(reach))
+            };
             let covers_start = lo <= first_ts;
             let covers_end = hi >= last_ts;
             let rows = self.read_window(user_id, lo, hi).await?;
@@ -447,7 +453,7 @@ impl Database {
                     (covers_start && listens.first().is_none_or(|l| l.ts > a)).then_some(0)
                 });
             let Some(i_l) = left else {
-                reach *= 2;
+                reach = reach.saturating_mul(2);
                 continue;
             };
             // The first boundary after it. Everything from the left boundary on
@@ -457,7 +463,7 @@ impl Database {
                 Some(i) => i,
                 None if covers_end => n,
                 None => {
-                    reach *= 2;
+                    reach = reach.saturating_mul(2);
                     continue;
                 }
             };

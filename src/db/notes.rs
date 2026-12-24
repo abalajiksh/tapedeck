@@ -245,10 +245,10 @@ impl Database {
         }
         sqlx::query_as(&crate::sql!(
             "SELECT id, kind, name, artist_name, mbid, created_at FROM entities
-             WHERE kind = ? AND LOWER(TRIM(name)) = ? ORDER BY id LIMIT 1"
+             WHERE kind = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?)) ORDER BY id LIMIT 1"
         ))
         .bind(kind.trim().to_lowercase())
-        .bind(name.trim().to_lowercase())
+        .bind(name)
         .fetch_optional(&self.pool)
         .await
     }
@@ -273,7 +273,8 @@ impl Database {
         ctx_artist: Option<&str>,
         ctx_album: Option<&str>,
     ) -> Result<Option<(i64, String)>, sqlx::Error> {
-        let needle = target.trim().to_lowercase();
+        // Folded in the SQL, both sides: see `db::guards::both_sides_of_a_fold`.
+        let needle = target.trim();
         if needle.is_empty() {
             return Ok(None);
         }
@@ -282,11 +283,11 @@ impl Database {
         if let (Some(pos), Some(album)) = (position.filter(|_| kind == "recording"), ctx_album) {
             let row: Option<(String, String, Option<String>)> = sqlx::query_as(&crate::sql!(
                 "SELECT title, artist, mbid_recording FROM scrobbles
-                 WHERE user_id = ? AND LOWER(TRIM(album)) = ? AND track_number = ?
+                 WHERE user_id = ? AND LOWER(TRIM(album)) = LOWER(TRIM(?)) AND track_number = ?
                  ORDER BY id DESC LIMIT 1"
             ))
             .bind(user_id)
-            .bind(album.trim().to_lowercase())
+            .bind(album)
             .bind(pos)
             .fetch_optional(&self.pool)
             .await?;
@@ -307,24 +308,24 @@ impl Database {
         // Nothing annotated yet — fall back to what this user has listened to.
         let found: Option<(String, String, Option<String>)> = match kind {
             "artist" => sqlx::query_as(&crate::sql!("SELECT artist, '', mbid_artist FROM scrobbles
-                 WHERE user_id = ? AND LOWER(TRIM(artist)) = ? ORDER BY id DESC LIMIT 1")).bind(user_id).bind(&needle).fetch_optional(&self.pool).await?,
+                 WHERE user_id = ? AND LOWER(TRIM(artist)) = LOWER(TRIM(?)) ORDER BY id DESC LIMIT 1")).bind(user_id).bind(needle).fetch_optional(&self.pool).await?,
 
             // `ORDER BY (artist = ctx) DESC` prefers the record by the artist
             // this note is about when two of them share a title.
             "release" => sqlx::query_as(&crate::sql!("SELECT album, COALESCE(album_filed_under, artist), mbid_release FROM scrobbles
-                 WHERE user_id = ? AND LOWER(TRIM(album)) = ?
-                 ORDER BY (LOWER(TRIM(COALESCE(album_filed_under, artist))) = ?) DESC, (LOWER(TRIM(artist)) = ?) DESC, id DESC LIMIT 1"))
-            .bind(user_id).bind(&needle)
-            .bind(ctx_artist.unwrap_or_default().trim().to_lowercase())
-            .bind(ctx_artist.unwrap_or_default().trim().to_lowercase())
+                 WHERE user_id = ? AND LOWER(TRIM(album)) = LOWER(TRIM(?))
+                 ORDER BY (LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?))) DESC, (LOWER(TRIM(artist)) = LOWER(TRIM(?))) DESC, id DESC LIMIT 1"))
+            .bind(user_id).bind(needle)
+            .bind(ctx_artist.unwrap_or_default())
+            .bind(ctx_artist.unwrap_or_default())
             .fetch_optional(&self.pool).await?,
 
             _ => sqlx::query_as(&crate::sql!("SELECT title, artist, mbid_recording FROM scrobbles
-                 WHERE user_id = ? AND LOWER(TRIM(title)) = ?
-                 ORDER BY (LOWER(TRIM(album)) = ?) DESC, (LOWER(TRIM(artist)) = ?) DESC, id DESC LIMIT 1"))
-            .bind(user_id).bind(&needle)
-            .bind(ctx_album.unwrap_or_default().trim().to_lowercase())
-            .bind(ctx_artist.unwrap_or_default().trim().to_lowercase())
+                 WHERE user_id = ? AND LOWER(TRIM(title)) = LOWER(TRIM(?))
+                 ORDER BY (LOWER(TRIM(album)) = LOWER(TRIM(?))) DESC, (LOWER(TRIM(artist)) = LOWER(TRIM(?))) DESC, id DESC LIMIT 1"))
+            .bind(user_id).bind(needle)
+            .bind(ctx_album.unwrap_or_default())
+            .bind(ctx_artist.unwrap_or_default())
             .fetch_optional(&self.pool).await?,
         };
 
@@ -974,7 +975,7 @@ impl Database {
                     -- it once. With `idx_scrobbles_session` that one is a seek.
                     sv.chain_variant_id AS chain_variant_id,
                     v.name AS chain_variant_name,
-                    s.device_id, d.name AS device_name,
+                    s.device_id, COALESCE(d.custom_name, d.name) AS device_name,
                     s.token_id, t.name AS token_name, s.clients
                FROM sessions s
                LEFT JOIN signal_chains c ON c.id = s.chain_id
@@ -1025,7 +1026,7 @@ impl Database {
                     -- it once. With `idx_scrobbles_session` that one is a seek.
                     sv.chain_variant_id AS chain_variant_id,
                     v.name AS chain_variant_name,
-                    s.device_id, d.name AS device_name,
+                    s.device_id, COALESCE(d.custom_name, d.name) AS device_name,
                     s.token_id, t.name AS token_name, s.clients
                FROM sessions s
                LEFT JOIN signal_chains c ON c.id = s.chain_id
@@ -1318,12 +1319,12 @@ impl Database {
     ) -> Result<Option<(String, String)>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
             "SELECT title, artist FROM scrobbles
-             WHERE user_id = ? AND LOWER(TRIM(title)) = ? AND LOWER(TRIM(artist)) = ?
+             WHERE user_id = ? AND LOWER(TRIM(title)) = LOWER(TRIM(?)) AND LOWER(TRIM(artist)) = LOWER(TRIM(?))
              ORDER BY id DESC LIMIT 1"
         ))
         .bind(user_id)
-        .bind(title.trim().to_lowercase())
-        .bind(artist.trim().to_lowercase())
+        .bind(title)
+        .bind(artist)
         .fetch_optional(&self.pool)
         .await
     }
@@ -1352,13 +1353,13 @@ impl Database {
     ) -> Result<Option<String>, sqlx::Error> {
         let row: Option<(Option<String>,)> = sqlx::query_as(&crate::sql!(
             "SELECT album FROM scrobbles
-             WHERE user_id = ? AND LOWER(TRIM(title)) = ? AND LOWER(TRIM(artist)) = ?
+             WHERE user_id = ? AND LOWER(TRIM(title)) = LOWER(TRIM(?)) AND LOWER(TRIM(artist)) = LOWER(TRIM(?))
                AND album IS NOT NULL AND album <> ''
              ORDER BY id DESC LIMIT 1"
         ))
         .bind(user_id)
-        .bind(title.trim().to_lowercase())
-        .bind(artist.trim().to_lowercase())
+        .bind(title)
+        .bind(artist)
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.and_then(|(album,)| album))

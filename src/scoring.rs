@@ -38,6 +38,9 @@ pub const SCORING_VERSION: i64 = 1;
 /// concert's chapter or a music video. It is how `save_scrobble` knows to file
 /// it as `video` without every source's `Play` growing a field.
 pub const VIDEO_SOURCE_PREFIX: &str = "plex-video-";
+/// The same for the other two servers that play videos.
+pub const JELLYFIN_VIDEO_PREFIX: &str = "jellyfin-video-";
+pub const EMBY_VIDEO_PREFIX: &str = "emby-video-";
 
 /// The Hi-Res and DSD tie-break, in points: smaller than one mastering step,
 /// so it only ever separates two masters that measure the same. It is clamped
@@ -93,7 +96,10 @@ impl Medium {
     /// A Shelf listen's medium, from the label `play_side` files under
     /// `submission_client` ("Vinyl", "CD", "SACD", "Cassette").
     pub fn for_listen(source_name: &str, source_id: &str, submission_client: Option<&str>) -> Self {
-        if source_id.starts_with(VIDEO_SOURCE_PREFIX) {
+        if [VIDEO_SOURCE_PREFIX, JELLYFIN_VIDEO_PREFIX, EMBY_VIDEO_PREFIX]
+            .iter()
+            .any(|p| source_id.starts_with(p))
+        {
             return Medium::Video;
         }
         if source_name == crate::db::concerts::SOURCE {
@@ -473,5 +479,7 @@ mod tests {
         assert_eq!(Medium::for_listen("physical", "shelf-1", Some("SACD")), Medium::Sacd);
         assert_eq!(Medium::for_listen("plex", "plex-1-x", Some("Vinyl")), Medium::Digital);
         assert_eq!(Medium::for_listen("Plex", "plex-video-7:3-scrobble-1", None), Medium::Video);
+        assert_eq!(Medium::for_listen("jellyfin", "jellyfin-video-7:3-tv", None), Medium::Video);
+        assert_eq!(Medium::for_listen("emby", "emby-video-7-scrobble-1", None), Medium::Video);
     }
 }

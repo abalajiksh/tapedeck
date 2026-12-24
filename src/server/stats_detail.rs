@@ -19,6 +19,7 @@ use crate::db::stats_detail::{
     ArtistTrend, GenreDetail, NamedPlays, PeriodTrack, TrackLength, WindowTotals,
 };
 use crate::openapi::{BadRequest, Forbidden, Unauthorized};
+use crate::rhythm::{self, BusiestWeek, DayPlays, Streak};
 
 const RANGES: &str = "range must be today, d7, week, month, last30, year or all";
 
@@ -296,8 +297,80 @@ pub async fn stats_songs(
     }
 }
 
+#[derive(Serialize, ToSchema)]
+pub struct StatsRhythm {
+    /// The most days in a row with a listen, within the range.
+    pub longest_streak: Option<Streak>,
+    /// The run still going, over the whole history. A run that ended
+    /// yesterday still counts; absent when neither day has a listen.
+    pub current_streak: Option<Streak>,
+    pub busiest_day: Option<DayPlays>,
+    /// By your week start. A week the range cuts counts its part.
+    pub busiest_week: Option<BusiestWeek>,
+    pub plays: i64,
+    /// Of `plays`, those of a track you had played before, at any time.
+    pub repeats: i64,
+}
+
+/// Streaks, the busiest day and week, and repeats.
+///
+/// Scope: `read` *(since v0.142)*. Days and weeks are in your timezone.
+/// Skips are never counted.
+#[utoipa::path(
+    get,
+    path = "/api/v1/stats/rhythm",
+    tag = "Statistics",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(DetailRange, SourceScope),
+    responses(
+        (status = 200, description = "OK.", body = StatsRhythm),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+    )
+)]
+pub async fn stats_rhythm(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Query(q): Query<DetailRange>,
+    Query(scope): Query<SourceScope>,
+) -> Response {
+    let src = scope.source();
+    let after = match checked(q.range.as_deref()) {
+        Ok(a) => a,
+        Err(e) => return super::bad_input(e),
+    };
+    let uid = user.user_id;
+    let read =
+        tokio::try_join!(state.db.listen_stamps(uid, &src), state.db.repeats(uid, after, &src));
+    let (stamps, (plays, repeats)) = match read {
+        Ok(r) => r,
+        Err(e) => return super::read_failed("your statistics", &e).into_response(),
+    };
+    let tz = super::scrobbles::user_tz_for(&state, uid).await;
+    let week_start = super::scrobbles::user_week_start(&state, uid).await;
+    let today = chrono::Utc::now().with_timezone(&tz).date_naive();
+    let all = rhythm::by_day(stamps.iter().copied(), tz);
+    let days = match after {
+        Some(a) => rhythm::by_day(stamps.iter().copied().filter(|&t| t >= a), tz),
+        None => all.clone(),
+    };
+    Json(StatsRhythm {
+        longest_streak: rhythm::longest_streak(&days),
+        current_streak: rhythm::current_streak(&all, today),
+        busiest_day: days
+            .iter()
+            .max_by_key(|&(d, n)| (*n, *d))
+            .map(|(&day, &plays)| DayPlays { day, plays }),
+        busiest_week: rhythm::busiest_week(&days, week_start),
+        plays,
+        repeats,
+    })
+    .into_response()
+}
+
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(stats_compare, stats_genres, stats_genre_artists, stats_songs))]
+#[openapi(paths(stats_compare, stats_genres, stats_genre_artists, stats_songs, stats_rhythm))]
 pub struct Api;
 
 pub fn create_stats_detail_router() -> Router<Arc<AppState>> {
@@ -306,4 +379,5 @@ pub fn create_stats_detail_router() -> Router<Arc<AppState>> {
         .route("/api/v1/stats/genres", get(stats_genres))
         .route("/api/v1/stats/genre-artists", get(stats_genre_artists))
         .route("/api/v1/stats/songs", get(stats_songs))
+        .route("/api/v1/stats/rhythm", get(stats_rhythm))
 }

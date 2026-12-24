@@ -1229,6 +1229,7 @@ pub struct Database {
     secrets: Arc<SecretBox>,
     /// The session settler's nudge and lock (`db::sessions`).
     settle: sessions::SettleState,
+    rules: preprocess::RulesCache,
     /// The URL the pool was opened with. Read only by the Postgres backup,
     /// which hands it to `pg_dump` through libpq's environment, never argv.
     #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
@@ -1269,6 +1270,17 @@ pub struct TimeEdit {
 /// How long after a listen a second report of it is still assumed to be the
 /// same play rather than a repeat. See `fuzzy_exists`.
 const DUPLICATE_WINDOW_SECS: i64 = 60;
+
+/// The last second of the year 9999.
+pub const LATEST_LISTEN: i64 = 253_402_300_799;
+
+/// Whether a listen can be dated `ts`: from 1970 to the year 9999. Generous on
+/// purpose, as a player's clock can be years out and its listen is still one.
+/// What it keeps out is a number no calendar holds, which overflowed every sum
+/// done on it (Schemathesis, v0.142.0).
+pub fn is_listen_time(ts: i64) -> bool {
+    (0..=LATEST_LISTEN).contains(&ts)
+}
 
 /// The `source_id` prefix of a listen read off Plex's play history.
 ///
@@ -1563,7 +1575,7 @@ pub fn credited_artists(play: &Play) -> Vec<(String, Option<String>)> {
 /// real names ("Simon & Garfunkel", "Earth, Wind & Fire"), and Navidrome leaves
 /// them alone for the same reason. Those credits are fixed only when the source
 /// sends a list.
-const CREDIT_SEPARATORS: [&str; 12] = [
+pub(crate) const CREDIT_SEPARATORS: [&str; 12] = [
     " (feat. ",
     " (ft. ",
     " (featuring ",
@@ -1598,6 +1610,11 @@ pub(crate) fn split_credit(s: &str) -> Vec<String> {
     }
     parts.push(&s[start..]);
 
+    credit_names(parts)
+}
+
+/// The pieces of a cut credit as names: trimmed, blanks and repeats dropped.
+pub(crate) fn credit_names(parts: Vec<&str>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for p in parts {
         let mut p = p.trim();
@@ -1629,21 +1646,41 @@ pub(crate) fn split_credit(s: &str) -> Vec<String> {
 /// * **No list**: the string is cut on [`CREDIT_SEPARATORS`].
 /// * **"Various Artists" is never touched** — compilations group on it.
 pub fn normalise_credit(play: &mut Play) -> Option<String> {
+    normalise_credit_by(play, &split_credit, false, Vec::new())
+}
+
+/// [`normalise_credit`] by a listener's own rules: `split` cuts a string into
+/// names, `split_lists` also cuts the names of a list, and `guests` are
+/// credited after everyone else.
+pub(crate) fn normalise_credit_by(
+    play: &mut Play,
+    split: &dyn Fn(&str) -> Vec<String>,
+    split_lists: bool,
+    guests: Vec<String>,
+) -> Option<String> {
     let display = play.artist.trim().to_string();
     if is_various_artists(&display) {
         return None;
     }
-    let listed: Vec<String> =
-        play.artists.iter().flatten().map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).fold(
-            Vec::new(),
-            |mut acc, n| {
-                if !acc.iter().any(|a| Database::artist_key(a) == Database::artist_key(&n)) {
-                    acc.push(n);
-                }
-                acc
-            },
-        );
-    let mut names = if listed.len() > 1 { listed } else { split_credit(&display) };
+    let once = |mut acc: Vec<String>, n: String| {
+        if !acc.iter().any(|a| Database::artist_key(a) == Database::artist_key(&n)) {
+            acc.push(n);
+        }
+        acc
+    };
+    let listed: Vec<String> = play
+        .artists
+        .iter()
+        .flatten()
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .fold(Vec::new(), once);
+    let mut names = match listed.len() {
+        0 | 1 => split(&display),
+        _ if split_lists => listed.iter().flat_map(|n| split(n)).fold(Vec::new(), once),
+        _ => listed,
+    };
+    names = names.into_iter().chain(guests).fold(Vec::new(), once);
     if names.len() < 2 {
         return None;
     }
@@ -1869,7 +1906,13 @@ impl Database {
     pub async fn new(database_url: &str, secrets: Arc<SecretBox>) -> Result<Self, sqlx::Error> {
         check_database_url(database_url)?;
         let pool = Self::connect(database_url).await?;
-        let db = Self { pool, secrets, settle: Default::default(), url: database_url.to_string() };
+        let db = Self {
+            pool,
+            secrets,
+            settle: Default::default(),
+            rules: Default::default(),
+            url: database_url.to_string(),
+        };
         // The current shape, then walking an existing database up to it, then
         // the indexes over whatever those two produced. `indexes()` is last
         // because it names columns `migrate()` may only just have added — see
@@ -3921,7 +3964,11 @@ pub struct DeviceRow {
     pub user_id: i64,
     /// `tapedeck_device.machine_id` — the key.
     pub machine_id: String,
+    /// What the player calls itself. Every listen can change it.
     pub name: Option<String>,
+    /// What you call it, shown instead of `name` where set.
+    #[sqlx(default)]
+    pub custom_name: Option<String>,
     pub platform: Option<String>,
     pub product: Option<String>,
     pub device_type: Option<String>,
@@ -4085,6 +4132,7 @@ mod migrate;
 pub(crate) mod migrations;
 mod notes;
 mod patch;
+pub mod preprocess;
 mod session_stats;
 pub use session_stats::{
     spawn_stats_worker, HygieneRow, BASELINE_DAYS_PREF, BASELINE_JOINT_PREF, HEADLINES_PREF,

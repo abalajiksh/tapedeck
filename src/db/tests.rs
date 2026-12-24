@@ -5322,7 +5322,7 @@ async fn the_mbid_queue_asks_once_per_track_and_includes_imports() {
     .await
     .unwrap();
 
-    let queue = db.tracks_needing_recording_mbid(50).await.unwrap();
+    let queue = db.tracks_needing_recording_mbid(50, 0).await.unwrap();
     assert_eq!(queue.len(), 1, "five plays of one track are one question: {queue:?}");
     assert_eq!(queue[0].0, "Xtal");
     assert_eq!(
@@ -5343,7 +5343,7 @@ async fn the_mbid_queue_asks_once_per_track_and_includes_imports() {
 
     let (total, resolved) = db.recording_mbid_coverage(uid).await.unwrap();
     assert_eq!((total, resolved), (6, 6));
-    assert!(db.tracks_needing_recording_mbid(50).await.unwrap().is_empty());
+    assert!(db.tracks_needing_recording_mbid(50, 0).await.unwrap().is_empty());
 }
 
 /// The resolution cache, and the one rule that makes it worth having.
@@ -15707,6 +15707,35 @@ async fn a_portrait_miss_waits_and_lets_the_next_artist_through() {
     assert!(later.contains(&"Often".to_string()), "{later:?}");
 }
 
+/// A listen stored with a time no calendar holds must not stop the settler:
+/// its window doubled past what an `i64` holds (Schemathesis, v0.142.0).
+#[tokio::test]
+async fn a_listen_dated_outside_the_calendar_still_settles() {
+    for odd in [i64::MIN, i64::MAX, -663_108_346_734_047_616] {
+        let db = testdb().await;
+        let uid = db.create_user("wes", None, "x", "user").await.unwrap();
+        for ts in [1_760_000_000, 1_760_000_300, odd as u64, 1_760_900_000] {
+            listen(&db, uid, None, &format!("t{ts}"), "A", ts).await;
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(20), db.settle_sessions_now(uid))
+            .await
+            .expect("settled for ever")
+            .unwrap();
+        assert_eq!(db.unsettled_session_hours(uid).await.unwrap(), 0, "{odd}");
+    }
+}
+
+/// Moving a listen never takes it out of the calendar.
+#[tokio::test]
+async fn a_listen_is_not_moved_before_1970() {
+    let db = testdb().await;
+    let uid = db.create_user("wes", None, "x", "user").await.unwrap();
+    listen(&db, uid, None, "t", "A", 100).await;
+    let id: i64 = sqlx::query_scalar("SELECT id FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(db.shift_listen_times(uid, &[id], -101).await.unwrap().moved, 0);
+    assert_eq!(db.shift_listen_times(uid, &[id], -100).await.unwrap().moved, 1);
+}
+
 /// A sitting that crosses an hour line settles, and stays settled: the two
 /// hours' marks used to re-mark each other for ever, because the sitting lies
 /// wholly inside one stretch while neither hour does. Found by settling the
@@ -17660,4 +17689,97 @@ async fn a_concert_keeps_its_listens_through_edits_and_deletes() {
 #[tokio::test]
 async fn a_members_script_scores_their_history() {
     super::scripts::check(testdb().await).await;
+}
+
+/// Names with a capital outside ASCII are found, whichever case they are asked
+/// for in the way they are stored (#195). SQLite's `LOWER` leaves "Á" alone and
+/// Rust's `to_lowercase` does not, so a query folding one side with each found
+/// nothing, wrote to nothing, and said nothing.
+/// #206: a person's name for a machine outlives what the player calls itself,
+/// and only its owner can set it.
+#[tokio::test]
+async fn a_machine_keeps_the_name_its_owner_gave_it() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let id = db.upsert_device(uid, "m-1", Some("Chrome"), Some("Web"), None).await.unwrap();
+    assert!(db.set_device_custom_name(uid, id, Some("Kitchen laptop")).await.unwrap());
+    assert!(!db.set_device_custom_name(uid + 1, id, Some("Theirs")).await.unwrap());
+    db.upsert_device(uid, "m-1", Some("Firefox"), Some("Web"), None).await.unwrap();
+    let d = &db.get_devices(uid).await.unwrap()[0];
+    assert_eq!(d.custom_name.as_deref(), Some("Kitchen laptop"));
+    assert_eq!(d.name.as_deref(), Some("Firefox"));
+    assert!(db.set_device_custom_name(uid, id, None).await.unwrap());
+    assert_eq!(db.get_devices(uid).await.unwrap()[0].custom_name, None);
+}
+
+#[tokio::test]
+async fn a_name_with_an_accented_capital_is_found_like_any_other() {
+    let db = testdb().await;
+    let me = db.setup_admin("tester", None, "x").await.unwrap();
+    let (artist, album, title) = ("Édith Ólafs", "Ágætis Lög", "Öll Birtan");
+    for ts in [1_000u64, 2_000] {
+        let mut p = play(title, artist, ts);
+        p.album = Some(album.into());
+        db.save_scrobble(
+            me,
+            &p,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            ListenDisposition { imported: true, skipped: false, skip_unknown: false, short: false },
+        )
+        .await
+        .unwrap();
+    }
+
+    assert_eq!(db.album_summary(me, artist, album).await.unwrap().map(|a| a.plays), Some(2));
+    assert_eq!(db.album_tracks(me, artist, album).await.unwrap().len(), 1);
+    assert_eq!(db.track_by_name(me, title, artist).await.unwrap().unwrap().0, title);
+    assert_eq!(db.already_heard(me, "album", artist, Some(album)).await.unwrap(), 2);
+    assert_eq!(db.set_track_language(artist, title, "is", "script").await.unwrap(), 2);
+
+    // The Crate's own unique index folds as SQL does, so a second tip that
+    // missed the first was an error rather than an update.
+    let tip = NewRecommendation {
+        kind: "album".into(),
+        artist: artist.into(),
+        name: Some(album.into()),
+        mbid: None,
+        reason: None,
+        because: Some("you play the rest of theirs".into()),
+    };
+    let (first, new) = db.add_recommendation(me, &tip, "manual", None).await.unwrap();
+    assert!(new);
+    assert_eq!(db.add_recommendation(me, &tip, "manual", None).await.unwrap(), (first, false));
+
+    // And the write that never landed: one lookup settles both listens, and
+    // the track leaves the queue.
+    assert_eq!(db.tracks_needing_recording_mbid(10, 0).await.unwrap().len(), 1);
+    assert!(db.tracks_needing_recording_mbid(10, 1).await.unwrap().is_empty());
+    let mut found = play(title, artist, 0);
+    found.mbid_recording = Some("rec".into());
+    assert_eq!(db.set_recording_mbid_for_track(title, artist, &found).await.unwrap(), 2);
+    assert!(db.tracks_needing_recording_mbid(10, 0).await.unwrap().is_empty());
+}
+
+/// #205: repeats look back past the window, skips count nowhere, and an
+/// album's or artist's plays fold case.
+#[tokio::test]
+async fn repeats_look_back_past_the_window() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    super::stats_detail::repeats_and_plays_case(&db, uid).await;
+}
+
+/// #207: rules change what is recorded and forwarded, keep what was sent, and
+/// neither lose nor double a listen.
+#[tokio::test]
+async fn preprocessing_rules_on_every_way_in() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    super::preprocess::rules_case(&db, uid).await;
 }

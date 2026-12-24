@@ -12,6 +12,7 @@
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
 	import { lovedKeys, isLovedNamed, toggleLoveByName, toggleEntityLove, loadLoves } from '#lib/loves.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
+	import EntityTimeline from '#lib/components/EntityTimeline.svelte';
 	import StatStrip from '#lib/components/StatStrip.svelte';
 	import BioCard from '#lib/components/BioCard.svelte';
 	import AlbumCard from '#lib/components/AlbumCard.svelte';
@@ -484,6 +485,8 @@
 	<StatStrip stats={album.stats} />
 
 	<BioCard bio={album.bio} heading="About this release" />
+
+	<EntityTimeline kind="album" id={album.id} />
 
 	<div class="panel route">
 		<div style="min-width:0;flex:1;">

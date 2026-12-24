@@ -40,6 +40,7 @@ mod pictures;
 mod playlist_lab;
 pub mod playlists;
 mod preferences;
+mod preprocess;
 pub mod public_np;
 pub mod rack;
 pub mod radar;
@@ -244,6 +245,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         deck::Api::openapi(),
         delete_last::Api::openapi(),
         feedback::Api::openapi(),
+        preprocess::Api::openapi(),
         stats_detail::Api::openapi(),
         ab::Api::openapi(),
         matching::Api::openapi(),
@@ -307,6 +309,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(deck::create_deck_router())
         .merge(delete_last::create_delete_last_router())
         .merge(feedback::create_feedback_router())
+        .merge(preprocess::create_preprocess_router())
         .merge(stats_detail::create_stats_detail_router())
         .merge(ab::create_ab_router())
         .merge(matching::create_matching_router())

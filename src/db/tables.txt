@@ -493,6 +493,11 @@ main playlist_tracks
   position int
   title text
 
+main preprocessing_rules
+  rules text
+  updated_at int
+  user_id int
+
 main pushed_playlists
   name_key text
   pushed_at int
@@ -707,6 +712,7 @@ main device_bindings
   user_id int
 
 main devices
+  custom_name text
   default_chain_id int
   device_type text
   equipment_id int
@@ -955,6 +961,9 @@ main scrobbles
   refused_sinks text
   release_year int
   sample_rate int
+  sent_album text
+  sent_artist text
+  sent_title text
   session_id int
   skipped bool
   source_id text
@@ -983,6 +992,13 @@ main concert_songs
   scrobble_id int
   tape int
   title text
+
+main listen_reviews
+  created_at int
+  forwards bool
+  rule text
+  scrobble_id int
+  user_id int
 
 main mbid_edits
   after text

@@ -16,7 +16,7 @@
 	import { showDay } from '#lib/concerts.js';
 	import StatStrip from '#lib/components/StatStrip.svelte';
 	import BioCard from '#lib/components/BioCard.svelte';
-	import BarChart from '#lib/components/BarChart.svelte';
+	import EntityTimeline from '#lib/components/EntityTimeline.svelte';
 	import ArtistDossier from '#lib/components/ArtistDossier.svelte';
 	import ArtistOtherNames from '#lib/components/ArtistOtherNames.svelte';
 	import AlbumCard from '#lib/components/AlbumCard.svelte';
@@ -360,10 +360,8 @@
 
 	<ArtistNeighbours id={artist.id} name={artist.name} />
 
-	{#if artist.trend.length > 1}
-		<h3 class="h-display" style="font-size:20px;margin:0 0 12px;">Plays by year</h3>
-		<div style="margin-bottom:14px;"><BarChart bars={artist.trend} /></div>
-	{/if}
+	<!-- "Plays by year" was a chart of its own; Year is a choice on this one. -->
+	<EntityTimeline kind="artist" id={artist.id} />
 
 	{#if dossier && dossier.plays >= 3}
 		<ArtistDossier d={dossier} name={artist.name} />

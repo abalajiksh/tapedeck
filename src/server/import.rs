@@ -248,6 +248,7 @@ fn play(
         caa_id: None,
         caa_release_mbid: None,
         isrc: None,
+        heard: Default::default(),
     }
 }
 
@@ -397,11 +398,14 @@ pub(super) async fn read_upload(multipart: &mut Multipart) -> Result<Upload, Str
                 }
                 up.include = Some(ids);
             }
-            _ => {
+            // A file under another name is still a file (`curl -F log=@…`); a
+            // text field nobody knows is not one.
+            part if part == "file" || field.file_name().is_some() => {
                 let name = field.file_name().unwrap_or("").to_string();
                 let bytes = field.bytes().await.map_err(|e| format!("Unreadable upload: {e}"))?;
-                up.files.push((name, bytes.to_vec()));
+                up.files.push((name, Vec::from(bytes)));
             }
+            _ => {}
         }
     }
     if up.files.is_empty() {
@@ -423,12 +427,13 @@ async fn run_upload(
     if let Some(found) = found {
         return super::exports::run(reg, id, db, mb, uid, found, upload.include.as_deref()).await;
     }
-    let [(name, bytes)] = upload.files.as_slice() else {
+    let Upload { files, timezone, .. } = upload;
+    let Ok([(name, bytes)]) = <[_; 1]>::try_from(files) else {
         return Err("Several files at once only work for an Apple Music or Google Takeout \
                     export. Import these one at a time."
             .into());
     };
-    run_file(reg, id, db, uid, bytes, name, upload.timezone.as_deref()).await
+    run_file(reg, id, db, uid, bytes, &name, timezone.as_deref()).await
 }
 
 /// Import a file.
@@ -874,10 +879,11 @@ async fn run_file(
     id: &str,
     db: &Database,
     uid: i64,
-    bytes: &[u8],
+    upload: impl AsRef<[u8]>,
     name: &str,
     device_tz: Option<&str>,
 ) -> Result<(), String> {
+    let bytes = upload.as_ref();
     // Sniff the archive by its magic bytes rather than the filename: people
     // rename downloads, and a mislabelled `.json` that is really a zip should
     // still import rather than fail on the first byte.
@@ -907,11 +913,15 @@ async fn run_file(
     } else {
         parse_listens(&text)?
     };
+    // Read: the file itself has no more to say, and can be large.
+    drop(text);
+    drop(upload);
     update(reg, id, |j| j.total = Some(listens.len()));
     let mut claimed = HashSet::new();
     let (mut skips, mut held) = (0usize, 0usize);
-    for listen in &listens {
-        let outcome = import_one(db, uid, listen, &mut claimed).await?;
+    // Each is let go once it is stored.
+    for listen in listens {
+        let outcome = import_one(db, uid, &listen, &mut claimed).await?;
         match outcome {
             ImportOutcome::Inserted if listen.skipped => skips += 1,
             ImportOutcome::Duplicate => held += 1,
@@ -1131,8 +1141,8 @@ async fn run_listenbrainz_archive(
 
     let (mut skips, mut held) = (0usize, 0usize);
     let mut claimed = HashSet::new();
-    for listen in &listens {
-        let outcome = import_one(db, uid, listen, &mut claimed).await?;
+    for listen in listens {
+        let outcome = import_one(db, uid, &listen, &mut claimed).await?;
         match outcome {
             ImportOutcome::Inserted if listen.skipped => skips += 1,
             ImportOutcome::Duplicate => held += 1,
@@ -1255,6 +1265,7 @@ pub(super) async fn import_log(
             caa_id: None,
             caa_release_mbid: None,
             isrc: None,
+            heard: Default::default(),
         };
         let outcome =
             db.import_listen_flagged(uid, &p, e.skipped).await.map_err(|e| e.to_string())?;
@@ -1297,17 +1308,13 @@ pub(super) async fn import_log(
 /// detected by the whole-document parse failing, so a file that is valid JSON is
 /// never re-read line by line.
 fn parse_listens(text: &str) -> Result<Vec<ImportedListen>, String> {
-    if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(text) {
+    if let Ok(doc) = serde_json::from_str::<Document>(text) {
+        let mut v = match doc {
+            Document::Listens(l) => return Ok(l),
+            Document::Other(v) => v,
+        };
         // Whole numbers a JavaScript exporter wrote as floats (#119).
         crate::json_num::normalise_whole_numbers(&mut v);
-        if let Some(arr) = v
-            .as_array()
-            .cloned()
-            .or_else(|| v["listens"].as_array().cloned())
-            .or_else(|| v["scrobbles"].as_array().cloned())
-        {
-            return Ok(arr.iter().filter_map(listen_to_play).collect());
-        }
         // A month with exactly one listen in it is a single JSON object, which
         // parses whole and would otherwise be rejected for not being an array.
         if let Some(p) = listen_to_play(&v) {
@@ -1334,6 +1341,95 @@ fn parse_listens(text: &str) -> Result<Vec<ImportedListen>, String> {
         return Err("Not valid JSON, and no listens found reading it line by line".into());
     }
     Ok(out)
+}
+
+/// A history as one JSON document, read a listen at a time: the tree of a whole
+/// file takes some ten times the file, and an import of 35,000 listens used to
+/// hold two of them (#195).
+enum Document {
+    /// A top-level array, or the array under `listens` or, failing that,
+    /// `scrobbles`.
+    Listens(Vec<ImportedListen>),
+    Other(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for Document {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        serde::de::DeserializeSeed::deserialize(DocumentPart { top: true }, d)
+    }
+}
+
+/// `top` is the document itself; otherwise a value under one of its keys.
+struct DocumentPart {
+    top: bool,
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for DocumentPart {
+    type Value = Document;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Document, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for DocumentPart {
+    type Value = Document;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("JSON")
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Document, A::Error> {
+        let mut out = Vec::new();
+        while let Some(mut v) = seq.next_element::<serde_json::Value>()? {
+            crate::json_num::normalise_whole_numbers(&mut v);
+            out.extend(listen_to_play(&v));
+        }
+        Ok(Document::Listens(out))
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Document, A::Error> {
+        let mut rest = serde_json::Map::new();
+        let (mut listens, mut scrobbles) = (None, None);
+        while let Some(key) = map.next_key::<String>()? {
+            let list = match key.as_str() {
+                "listens" if self.top => &mut listens,
+                "scrobbles" if self.top => &mut scrobbles,
+                _ => {
+                    rest.insert(key, map.next_value()?);
+                    continue;
+                }
+            };
+            match map.next_value_seed(DocumentPart { top: false })? {
+                Document::Listens(l) => *list = Some(l),
+                Document::Other(v) => {
+                    rest.insert(key, v);
+                }
+            }
+        }
+        Ok(match listens.or(scrobbles) {
+            Some(l) => Document::Listens(l),
+            None => Document::Other(rest.into()),
+        })
+    }
+
+    fn visit_unit<E>(self) -> Result<Document, E> {
+        Ok(Document::Other(serde_json::Value::Null))
+    }
+    fn visit_bool<E>(self, v: bool) -> Result<Document, E> {
+        Ok(Document::Other(v.into()))
+    }
+    fn visit_i64<E>(self, v: i64) -> Result<Document, E> {
+        Ok(Document::Other(v.into()))
+    }
+    fn visit_u64<E>(self, v: u64) -> Result<Document, E> {
+        Ok(Document::Other(v.into()))
+    }
+    fn visit_f64<E>(self, v: f64) -> Result<Document, E> {
+        Ok(Document::Other(v.into()))
+    }
+    fn visit_str<E>(self, v: &str) -> Result<Document, E> {
+        Ok(Document::Other(v.into()))
+    }
 }
 
 /// One listen read out of a ListenBrainz-shaped document, with what the insert
@@ -1395,6 +1491,9 @@ pub(super) fn count(j: &mut ImportJob, outcome: ImportOutcome, skipped: bool) {
 /// a time.
 pub(super) fn listen_to_play(l: &serde_json::Value) -> Option<ImportedListen> {
     let ts = l["listened_at"].as_i64().or_else(|| l["timestamp"].as_i64())?;
+    if !crate::db::is_listen_time(ts) {
+        return None;
+    }
     let tm = if l["track_metadata"].is_object() { &l["track_metadata"] } else { l };
     let title = tm["track_name"].as_str().or(tm["title"].as_str())?.to_string();
     let artist = tm["artist_name"].as_str().or(tm["artist"].as_str())?.to_string();
@@ -2034,6 +2133,28 @@ pub fn create_import_router() -> Router<Arc<AppState>> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn only_a_file_is_taken_as_one() {
+        use axum::extract::FromRequest;
+        let read = |part: &str| {
+            let body =
+                format!("--b\r\nContent-Disposition: form-data; {part}\r\n\r\n[]\r\n--b--\r\n");
+            async move {
+                let req = axum::http::Request::post("/")
+                    .header("content-type", "multipart/form-data; boundary=b")
+                    .body(axum::body::Body::from(body))
+                    .unwrap();
+                let mut parts = Multipart::from_request(req, &()).await.unwrap();
+                read_upload(&mut parts).await.map(|u| u.files.len())
+            }
+        };
+        assert_eq!(read("name=\"file\"").await, Ok(1));
+        assert_eq!(read("name=\"file\"; filename=\"a.json\"").await, Ok(1));
+        assert_eq!(read("name=\"log\"; filename=\".scrobbler.log\"").await, Ok(1));
+        assert!(read("name=\"note\"").await.unwrap_err().contains("No file"));
+        assert!(read("name=\"\"").await.is_err());
+    }
+
     /// Running jobs stay however old; a finished one stays an hour after it
     /// finished (not after it started), so a page polling a long import can
     /// still read how it ended; then it goes (#78).
@@ -2118,6 +2239,37 @@ mod tests {
         assert_eq!(parse_listens(jsonl).unwrap().len(), 2);
         // But a file with nothing readable in it is an error, not silence.
         assert!(parse_listens("not json\nstill not json\n").is_err());
+    }
+
+    /// Every shape one JSON document comes in, read without holding the whole
+    /// tree (#195).
+    #[test]
+    fn one_document_is_read_whatever_holds_the_list() {
+        let one = |ts: i64, t: &str| {
+            format!(
+                r#"{{"listened_at":{ts}.0,"track_metadata":{{"artist_name":"A","track_name":"{t}"}}}}"#
+            )
+        };
+        let (a, b) = (one(1_700_000_000, "X"), one(1_700_000_300, "Y"));
+        let titles = |text: &str| {
+            let l = parse_listens(text).unwrap();
+            l.iter().map(|l| (l.play.timestamp, l.play.title.clone())).collect::<Vec<_>>()
+        };
+        let both = vec![(1_700_000_000, "X".to_string()), (1_700_000_300, "Y".to_string())];
+        assert_eq!(titles(&format!("[{a},{b}]")), both);
+        assert_eq!(titles(&format!(r#"{{"count":2,"listens":[{a},{b}],"user":null}}"#)), both);
+        assert_eq!(titles(&format!(r#"{{"scrobbles":[{a},{b}],"total":2.0}}"#)), both);
+        assert_eq!(titles(&format!(r#"{{"scrobbles":[{a}],"listens":[{a},{b}]}}"#)), both);
+        assert_eq!(titles(&format!(r#"{{"listens":null,"scrobbles":[{a},{b}]}}"#)), both);
+        assert_eq!(titles(&a), both[..1], "a month with one listen in it");
+        // Entries that are not listens cost themselves only.
+        assert_eq!(titles(&format!(r#"[3,"x",null,true,[1],{a},{{}},{b}]"#)), both);
+        assert_eq!(titles("[]"), []);
+        for not in ["{}", "3", "\"x\"", "null", "true", "-1.5", r#"{"listens":{}}"#] {
+            assert!(parse_listens(not).is_err(), "{not}");
+        }
+        // Cut off part way: still read line by line, as before.
+        assert_eq!(titles(&format!("[\n{a}\n{b}\n")), both);
     }
 
     /// The export's `mbid_mapping` is the reason this import is cheap — every

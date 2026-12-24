@@ -2803,6 +2803,25 @@ async fn live_lyrics(
     (StatusCode::OK, Json(body)).into_response()
 }
 
+// `playing` is what tells the two answers apart, so the spec pins its value:
+// as a plain boolean, a playing answer matched the idle one as well.
+fn only(playing: bool, about: &str) -> utoipa::openapi::schema::Object {
+    use utoipa::openapi::schema::{ObjectBuilder, Type};
+    ObjectBuilder::new()
+        .schema_type(Type::Boolean)
+        .enum_values(Some([playing]))
+        .description(Some(about))
+        .build()
+}
+
+fn only_false() -> utoipa::openapi::schema::Object {
+    only(false, "Always `false`.")
+}
+
+fn only_true() -> utoipa::openapi::schema::Object {
+    only(true, "Always `true`.")
+}
+
 /// The words for whatever is on the deck, or that nothing is.
 #[derive(Serialize, ToSchema)]
 #[serde(untagged)]
@@ -2813,11 +2832,13 @@ pub enum LiveLyrics {
     /// Nothing is playing — a state, not a failure.
     Idle {
         /// Always `false`.
+        #[schema(schema_with = only_false)]
         playing: bool,
     },
     /// The lyric document for what is playing, plus the playhead.
     Playing {
         /// Always `true`.
+        #[schema(schema_with = only_true)]
         playing: bool,
         /// Seconds into the track.
         position: u64,
