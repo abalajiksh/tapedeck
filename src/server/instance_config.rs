@@ -253,6 +253,7 @@ fn to_change(f: &'static Field, v: &serde_json::Value) -> Result<Change, String>
             let range = match f.key {
                 "server.port" => 1..=65535,
                 "server.trusted-proxy-hops" => 1..=10,
+                "server.malloc-arenas" => 0..=1024,
                 "musicbrainz.rate-limit" => 1..=1000,
                 _ => i64::MIN..=i64::MAX,
             };

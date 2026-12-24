@@ -125,6 +125,13 @@ pub static FIELDS: &[Field] = &[
     f("server.trusted-proxy-hops", Some("server.trusted_proxy_hops"),
       &["TAPEDECK_TRUSTED_PROXY_HOPS"], Int, "1", Restart, true,
       "Server", "Proxies in front", "How many reverse proxies sit in front of Tapedeck."),
+    // glibc's own variable, which it reads by itself: under any other name the
+    // two could disagree.
+    f("server.malloc-arenas", None, &["MALLOC_ARENA_MAX"], Int, "2", Restart, true,
+      "Server", "Memory pools",
+      "How many separate pools (malloc arenas) memory is handed out from. Each keeps what was \
+       freed in it, so fewer use less memory; more can be faster on a large machine. 0 leaves it \
+       to the system. Only where the system's C library is glibc, so not in the container image."),
     // ── Storage ──
     f("database.url", Some("database.scrobble_db_url"), &["DATABASE_URL"], SecretUrl,
       "sqlite:scrobbles.db?mode=rwc", Restart, false, "Storage", "Database",

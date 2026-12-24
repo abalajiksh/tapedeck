@@ -5,6 +5,7 @@
 //! it rebuilds the source every tick.
 
 use super::*;
+use crate::logging::OrWarn;
 
 impl Database {
     /// Every enabled source across all users — what the engine reconciles its
@@ -449,10 +450,16 @@ impl Database {
         .await?;
         Ok(())
     }
-    /// On startup, any import still marked `running` died with the previous
-    /// process — mark it interrupted so history is accurate and nothing lingers.
+
+    /// Whether an import is writing now, by either of its signals (`engine::bulk`):
+    /// background work that can wait stays out of its way (#177).
+    pub async fn import_writing(&self) -> bool {
+        crate::engine::bulk::recent()
+            || self.import_running().await.or_warn("import_writing").unwrap_or(false)
+    }
+
     /// Whether any import job is running now, for anyone (#177).
-    pub async fn import_running(&self) -> Result<bool, sqlx::Error> {
+    async fn import_running(&self) -> Result<bool, sqlx::Error> {
         let row: Option<(i64,)> = sqlx::query_as(&crate::sql!(
             "SELECT 1 FROM import_jobs WHERE state = 'running' LIMIT 1"
         ))
@@ -460,6 +467,8 @@ impl Database {
         .await?;
         Ok(row.is_some())
     }
+    /// On startup, any import still marked `running` died with the previous
+    /// process — mark it interrupted so history is accurate and nothing lingers.
     pub async fn mark_running_imports_interrupted(&self) -> Result<u64, sqlx::Error> {
         let res = sqlx::query(&crate::sql!("UPDATE import_jobs SET state = 'interrupted', status = 'interrupted by shutdown' WHERE state = 'running'")).execute(&self.pool).await?;
         Ok(res.rows_affected())

@@ -17053,6 +17053,35 @@ async fn session_stats_are_computed_once_settled_and_follow_their_sitting() {
     assert_eq!(rows.0, 1, "the merged-away sitting's statistics went with it");
 }
 
+/// #195: statistics wait while a file import runs, and a pass that is asked to
+/// stop leaves the rest due; the next one picks them up.
+#[tokio::test]
+async fn session_stats_wait_out_a_file_import_and_resume_after_a_stop() {
+    let db = testdb().await;
+    let uid = db.create_user("hana", None, "x", "user").await.unwrap();
+    // 150 sittings of one listen, more than one chunk of results.
+    for d in 0..150u64 {
+        let p = play(&format!("t{d}"), "Artist", 1_000_000 + d * 86_400);
+        let live = ListenDisposition::LIVE;
+        db.save_scrobble(uid, &p, None, None, None, None, None, None, None, live).await.unwrap();
+    }
+    db.settle_sessions_now(uid).await.unwrap();
+    let (stop, stopping) = tokio::sync::watch::channel(false);
+
+    let job = db.create_import_job(uid, "file").await.unwrap();
+    assert_eq!(db.session_stats_round(None, &stopping).await, 0, "an import is writing");
+    // One already under way gives up after the results it has.
+    assert_eq!(db.session_stats_pass(uid, None, &stopping).await.unwrap(), (100, true));
+    db.finish_import_job(job, "done", 0, 0, "").await.unwrap();
+
+    assert_eq!(db.session_stats_round(None, &stopping).await, 50, "the rest");
+    assert!(db.users_with_stale_session_stats().await.unwrap().is_empty());
+
+    db.mark_session_stats_stale(uid).await.unwrap();
+    stop.send(true).unwrap();
+    assert_eq!(db.session_stats_pass(uid, None, &stopping).await.unwrap(), (100, true));
+}
+
 /// Item 22: three habits (morning, afternoon, late night, each with its own
 /// artists) come out as three kinds of session, the overview reads them
 /// back, and it is scoped to its owner.
