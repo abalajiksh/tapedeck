@@ -231,6 +231,13 @@ fn play(title: &str, artist: &str, ts: u64) -> Play {
     Play::new(title.into(), artist.into(), ts, format!("src-{ts}"), "test".into())
 }
 
+/// Save one live listen with nothing around it.
+async fn save_live(db: &Database, uid: i64, p: &Play) {
+    db.save_scrobble(uid, p, None, None, None, None, None, None, None, ListenDisposition::LIVE)
+        .await
+        .unwrap();
+}
+
 /// The genre trajectory's periods: the year (or month) a listen falls in at
 /// the listener's offset. A listen at 23:30 UTC on New Year's Eve is 2025 an
 /// hour east of Greenwich and 2024 at it. `pg_live` holds Postgres, which has
@@ -3293,6 +3300,38 @@ async fn a_rebuild_is_written_in_batches_that_are_each_a_whole_history() {
     let one = db.list_sessions(uid, 1000, 0).await.unwrap();
     assert_eq!(one.len(), 1);
     assert_eq!(one[0].track_count as u64, sittings * 2);
+}
+
+/// A regroup that moves nothing is still written in batches. Only moved listens
+/// counted once, so every mark read went into one transaction, and a delete
+/// waiting behind it on a large history gave up with "database is locked".
+#[tokio::test]
+async fn a_rebuild_that_moves_nothing_is_written_in_batches_too() {
+    let db = testdb().await;
+    let uid = db.create_user("hana", None, "x", "user").await.unwrap();
+    // Thirty sittings of one listen, 100 minutes apart.
+    let mut hours = Vec::new();
+    for n in 0..30u64 {
+        let ts = 1_000_000 + n * 6_000;
+        hours.push(ts as i64);
+        save_live(&db, uid, &play(&format!("t{n}"), "A", ts)).await;
+    }
+    db.settle_sessions_now(uid).await.unwrap();
+    let before = db.list_sessions(uid, 100, 0).await.unwrap();
+    assert_eq!(before.len(), 30);
+
+    db.mark_session_hours(uid, &hours).await.unwrap();
+    let waiting = db.unsettled_session_hours(uid).await.unwrap();
+    assert_eq!(waiting, 30);
+    let pass = db.settle_sessions(uid, 10, None).await.unwrap();
+    assert_eq!((pass.moved, pass.hours, pass.more), (0, 10, true), "one pass is one batch");
+
+    // The rest follows, and the sittings are the ones they were.
+    let rest = db.settle_sessions_now(uid).await.unwrap();
+    assert_eq!((rest.moved, rest.hours, rest.more), (0, 20, false));
+    let after = db.list_sessions(uid, 100, 0).await.unwrap();
+    let ids = |v: &[SessionRow]| v.iter().map(|s| s.id).collect::<Vec<_>>();
+    assert_eq!(ids(&after), ids(&before));
 }
 
 /// A history imported into a new install is planned as the size it is, on
@@ -8824,6 +8863,48 @@ async fn a_record_and_one_playing_of_it_hold_separate_notes() {
     assert!(db.delete_scrobble(uid, listen.id).await.unwrap());
     assert_eq!(db.list_notes(uid).await.unwrap().len(), 1);
     assert!(db.note_for_entity(uid, e).await.unwrap().is_some());
+}
+
+/// A delete that fails part way leaves everything: the note and the credits go
+/// first, and they went for good while the listen stayed.
+#[tokio::test]
+async fn a_delete_that_fails_keeps_the_listen_its_note_and_its_artists() {
+    let db = testdb().await;
+    let uid = db.create_user("kit", None, "x", "user").await.unwrap();
+    save_live(&db, uid, &play("Xtal", "Aphex Twin", 1000)).await;
+    let id: i64 = sqlx::query_scalar("SELECT id FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+    // Twice: the second version puts the first among the note's revisions.
+    for body in ["heard this on the train", "heard this on the night train"] {
+        db.upsert_note(uid, &NoteTarget::Listen(id), body, "private").await.unwrap();
+    }
+    let kept = || async {
+        sqlx::query_as::<_, (i64, i64, i64, i64)>(
+            "SELECT (SELECT COUNT(*) FROM scrobbles), (SELECT COUNT(*) FROM notes),
+                    (SELECT COUNT(*) FROM note_revisions), (SELECT COUNT(*) FROM scrobble_artists)",
+        )
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+    };
+    let before = kept().await;
+    assert_eq!((before.0, before.1, before.3), (1, 1, 1));
+    assert!(before.2 >= 1);
+
+    sqlx::query(
+        "CREATE TRIGGER refuse BEFORE DELETE ON scrobbles
+         BEGIN SELECT RAISE(ABORT, 'database is locked'); END",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert!(db.delete_scrobble(uid, id).await.is_err());
+    assert_eq!(kept().await, before, "deleting one listen");
+    assert!(db.clear_scrobbles(uid).await.is_err());
+    assert_eq!(kept().await, before, "deleting them all");
+
+    sqlx::query("DROP TRIGGER refuse").execute(&db.pool).await.unwrap();
+    assert!(db.delete_scrobble(uid, id).await.unwrap());
+    assert_eq!(kept().await, (0, 0, 0, 0));
 }
 
 #[tokio::test]
