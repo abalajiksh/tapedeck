@@ -481,7 +481,12 @@ async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl 
     }) {
         // `Some` only for a session that began at a provider and is to end
         // there too.
-        let id_token = state.db.delete_web_session(&session_token).await.ok().flatten();
+        let id_token = state
+            .db
+            .delete_web_session(&session_token)
+            .await
+            .or_warn("Could not end a session on sign-out")
+            .flatten();
         if let (Some(t), Some(c)) = (id_token, super::sso::settings(&state).oidc) {
             let back = format!("{}/login", super::mcp::public_origin(&state, &headers));
             redirect = c.logout_url(Some(&t), &back).await;
