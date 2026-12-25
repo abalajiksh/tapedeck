@@ -36,17 +36,17 @@
 		{ ext: 'json', label: 'JSON' }
 	];
 
-	let feeds: FeedSettings | null = null;
-	let loading = true;
-	let saving = false;
-	let error = '';
-	let format = 'atom';
-	let copied = '';
+	let feeds = $state<FeedSettings | null>(null);
+	let loading = $state(true);
+	let saving = $state(false);
+	let error = $state('');
+	let format = $state('atom');
+	let copied = $state('');
 	/** The private address, shown until this page is left. */
-	let secret = '';
+	let secret = $state('');
 
-	$: on = feeds?.streams.filter((s) => s.published).map((s) => s.name) ?? [];
-	$: page = feeds?.public_url.replace(/\/feeds\/$/, '') ?? '';
+	let on = $derived(feeds?.streams.filter((s) => s.published).map((s) => s.name) ?? []);
+	let page = $derived(feeds?.public_url.replace(/\/feeds\/$/, '') ?? '');
 
 	onMount(async () => {
 		try {
@@ -130,7 +130,7 @@
 				</span>
 				<input type="checkbox" checked={s.published} disabled={saving}
 					aria-label={`Publish ${COPY[s.name]?.label ?? s.name}`}
-					on:change={(e) => toggle(s.name, e.currentTarget.checked)}>
+					onchange={(e) => toggle(s.name, e.currentTarget.checked)}>
 			</label>
 		{/each}
 
@@ -147,7 +147,7 @@
 					<div class="address">
 						<span class="sub">{name === 'journal' ? 'All of them' : COPY[name]?.label}</span>
 						<code>{url}</code>
-						<button class="btn btn-secondary" on:click={() => copy(url)}>{copied === url ? '✓ Copied' : 'Copy'}</button>
+						<button class="btn btn-secondary" onclick={() => copy(url)}>{copied === url ? '✓ Copied' : 'Copy'}</button>
 					</div>
 				{/each}
 				<p class="quiet">
@@ -165,7 +165,7 @@
 			{#if secret}
 				<div class="address">
 					<code>{secret}journal.{format}</code>
-					<button class="btn btn-secondary" on:click={() => copy(`${secret}journal.${format}`)}>
+					<button class="btn btn-secondary" onclick={() => copy(`${secret}journal.${format}`)}>
 						{copied === `${secret}journal.${format}` ? '✓ Copied' : 'Copy'}
 					</button>
 				</div>
@@ -177,14 +177,14 @@
 					<span class="sub">Only in the private address. Off, it holds your public notes, the shelf and your concerts.</span>
 				</span>
 				<input type="checkbox" checked={feeds.include_private} disabled={saving}
-					on:change={(e) => save(on, e.currentTarget.checked)}>
+					onchange={(e) => save(on, e.currentTarget.checked)}>
 			</label>
 			<div class="acts">
-				<button class="btn btn-secondary" on:click={make} disabled={saving}>
+				<button class="btn btn-secondary" onclick={make} disabled={saving}>
 					{feeds.private_since ? 'Make a new address' : 'Make a private address'}
 				</button>
 				{#if feeds.private_since}
-					<button class="btn btn-ghost" on:click={remove} disabled={saving}>Remove it</button>
+					<button class="btn btn-ghost" onclick={remove} disabled={saving}>Remove it</button>
 					<span class="quiet">Made {new Date(feeds.private_since * 1000).toLocaleDateString()}</span>
 				{/if}
 			</div>

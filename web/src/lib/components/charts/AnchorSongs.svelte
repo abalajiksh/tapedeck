@@ -10,13 +10,17 @@
 	import { nf } from './graphs';
 	import { openArtist } from '#lib/entities.js';
 
-	export let anchors: { name: string; plays: number; title: string; title_plays: number; share: number; tracks: number }[] = [];
-	export let minPlays = 20;
+	interface Props {
+		anchors?: { name: string; plays: number; title: string; title_plays: number; share: number; tracks: number }[];
+		minPlays?: number;
+	}
+
+	let { anchors = [], minPlays = 20 }: Props = $props();
 
 	/** Six sit beside the long tail without towering over it. */
 	const SHOWN = 6;
-	let all = false;
-	$: shown = all ? anchors : anchors.slice(0, SHOWN);
+	let all = $state(false);
+	let shown = $derived(all ? anchors : anchors.slice(0, SHOWN));
 </script>
 
 {#if anchors.length}
@@ -24,7 +28,7 @@
 		{#each shown as a}
 			<li>
 				<div class="top">
-					<button class="nm" on:click={() => openArtist(a.name)}>{a.name}</button>
+					<button class="nm" onclick={() => openArtist(a.name)}>{a.name}</button>
 					<span class="pc">{Math.round(a.share * 100)}%</span>
 				</div>
 				<div class="song">“{a.title}”</div>
@@ -36,7 +40,7 @@
 		{/each}
 	</ol>
 	{#if anchors.length > SHOWN}
-		<button class="more" on:click={() => (all = !all)}>
+		<button class="more" onclick={() => (all = !all)}>
 			{all ? 'Show fewer' : `Show all ${anchors.length}`}
 		</button>
 	{/if}

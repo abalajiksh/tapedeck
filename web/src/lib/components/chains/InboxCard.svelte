@@ -1,76 +1,86 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	// One question from the Signal Chains inbox, and its answer.
 	//
 	// Tapedeck asks only when a play would otherwise land in no chain, once
 	// each, and the answer covers future plays too. Nothing is assigned or
 	// grouped without a press here: a name match is a suggestion, ticked by
 	// default and untickable.
-	import { createEventDispatcher } from 'svelte';
 	import { api, type Equipment, type InboxQuestion, type SignalChain } from '#lib/api.js';
 	import { formatHours } from '#lib/utils.js';
 	import { isGone } from '#lib/gear.js';
 
-	export let q: InboxQuestion;
-	export let chains: SignalChain[] = [];
-	export let equipment: Equipment[] = [];
-	/** "2 of 5", when shown as the page's one card. */
-	export let position = '';
+	interface Props {
+		q: InboxQuestion;
+		chains?: SignalChain[];
+		equipment?: Equipment[];
+		/** "2 of 5", when shown as the page's one card. */
+		position?: string;
+		ondone?: (value: string) => void;
+	}
 
-	const dispatch = createEventDispatcher<{ done: string }>();
-	let busy = false;
-	let error = '';
+	let {
+		q,
+		chains = [],
+		equipment = [],
+		position = '',
+		ondone
+	}: Props = $props();
+
+	let busy = $state(false);
+	let error = $state('');
 
 	const SOURCE_TYPES = new Set(['phone', 'computer', 'dap', 'source', 'transport', 'turntable', 'radio', 'receiver']);
 	// Gear that has left (#165) is never the answer to "which box is this?".
-	$: boxes = equipment.filter((e) => SOURCE_TYPES.has(e.equipment_type) && !isGone(e));
+	let boxes = $derived(equipment.filter((e) => SOURCE_TYPES.has(e.equipment_type) && !isGone(e)));
 
 	// same_box
-	let ticked = new Set<string>((q.reporters ?? []).map((r) => `${r.kind}:${r.id}`));
+	let ticked = $state(new Set<string>(untrack(() => q.reporters ?? []).map((r) => `${r.kind}:${r.id}`)));
 	function tick(k: string) {
 		ticked.has(k) ? ticked.delete(k) : ticked.add(k);
-		ticked = ticked;
+		ticked = new Set(ticked);
 	}
 	// which_box
-	let boxId: number | null = null;
-	let alias = q.kind === 'which_box' ? (q.reporters?.[0]?.name ?? '') : '';
+	let boxId = $state<number | null>(null);
+	let alias = $state(untrack(() => (q.kind === 'which_box' ? (q.reporters?.[0]?.name ?? '') : '')));
 	// where
-	let chainId: number | null = null;
-	let backfill = true;
+	let chainId = $state<number | null>(null);
+	let backfill = $state(true);
 
 	const when = (ts?: number) =>
 		ts
 			? new Date(ts * 1000).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 			: '';
-	$: from = q.output
+	let from = $derived(q.output
 		? `“${q.output}”${q.device ? ` on ${q.device.name}` : q.token ? ` from ${q.token.name}` : ''}`
 		: q.device
 			? `“${q.device.name}”`
 			: q.token
 				? `the token “${q.token.name}”`
-				: `“${q.source_name}”`;
+				: `“${q.source_name}”`);
 	// `ingest:<client>` is how the ingest API files a listen, not a name
 	// anyone chose; the token that sent it is the useful thing to say.
-	$: via = q.source_name?.startsWith('ingest')
+	let via = $derived(q.source_name?.startsWith('ingest')
 		? q.token
 			? `, sent with the token “${q.token.name}”`
 			: ''
 		: q.source_name
 			? `, through ${q.source_name}`
-			: '';
-	$: ruleNote = {
+			: '');
+	let ruleNote = $derived({
 		device_output: `Future plays out of ${q.output ? `“${q.output}”` : 'that output'} on this box go there too.`,
 		output: `Future plays out of ${q.output ? `“${q.output}”` : 'that output'} go there too, from anything that reports it.`,
 		token: `Future plays sent with this token go there too.`,
 		device: `Future plays from this player go there too, unless something more specific says otherwise.`,
 		none: `Nothing in these plays says where they came from, so future ones can’t find a chain on their own. Only these can be filed.`
-	}[q.rule ?? 'none'];
-	$: sortedChains = [...chains].sort((a, b) => b.total_hours - a.total_hours || a.name.localeCompare(b.name));
+	}[q.rule ?? 'none']);
+	let sortedChains = $derived([...chains].sort((a, b) => b.total_hours - a.total_hours || a.name.localeCompare(b.name)));
 
 	async function run(fn: () => Promise<string>) {
 		busy = true;
 		error = '';
 		try {
-			dispatch('done', await fn());
+			ondone?.(await fn());
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'That did not save';
 		} finally {
@@ -109,7 +119,7 @@
 			const out = await api.mergeChain(m.chain_id, m.other_chain_id);
 			return `${m.other_gear} is an option on ${m.chain_name} now${out.listens ? `, with ${out.listens} ${out.listens === 1 ? 'play' : 'plays'}` : ''}.`;
 		});
-	let spoolChain = '';
+	let spoolChain = $state('');
 	const saveSpool = () =>
 		run(async () => {
 			const out = await api.fileSpool(spoolChain ? Number(spoolChain) : null);
@@ -152,7 +162,7 @@
 		<div class="ticks">
 			{#each q.reporters ?? [] as r (`${r.kind}:${r.id}`)}
 				<button class="chip" class:on={ticked.has(`${r.kind}:${r.id}`)} aria-pressed={ticked.has(`${r.kind}:${r.id}`)}
-					on:click={() => tick(`${r.kind}:${r.id}`)}>
+					onclick={() => tick(`${r.kind}:${r.id}`)}>
 					<span class="box">{ticked.has(`${r.kind}:${r.id}`) ? '✓' : ''}</span>
 					<span class="ct"><b>{r.name}</b><small>{r.sub}</small></span>
 				</button>
@@ -160,8 +170,8 @@
 		</div>
 		<div class="acts">
 			<span class="muted grow">{ticked.size} of {(q.reporters ?? []).length} ticked.</span>
-			<button class="btn btn-secondary" disabled={busy} on:click={notNow}>Not now</button>
-			<button class="btn btn-primary" disabled={busy || !ticked.size} on:click={saveBox}>Make them one {q.equipment_name}</button>
+			<button class="btn btn-secondary" disabled={busy} onclick={notNow}>Not now</button>
+			<button class="btn btn-primary" disabled={busy || !ticked.size} onclick={saveBox}>Make them one {q.equipment_name}</button>
 		</div>
 	{:else if q.kind === 'which_box'}
 		{@const r = q.reporters?.[0]}
@@ -172,7 +182,7 @@
 		</p>
 		<div class="opts">
 			{#each boxes as b (b.id)}
-				<button class="opt" class:on={boxId === b.id} aria-pressed={boxId === b.id} on:click={() => (boxId = b.id)}>
+				<button class="opt" class:on={boxId === b.id} aria-pressed={boxId === b.id} onclick={() => (boxId = b.id)}>
 					<span class="radio"></span>
 					<span class="ct"><b>{b.name}</b><small>{[b.brand, b.model].filter(Boolean).join(' ') || b.equipment_type}</small></span>
 				</button>
@@ -184,8 +194,8 @@
 		</label>
 		<div class="acts">
 			<span class="grow"></span>
-			<button class="btn btn-secondary" disabled={busy} on:click={notNow}>Not one of mine</button>
-			<button class="btn btn-primary" disabled={busy || boxId == null} on:click={saveWhich}>Save</button>
+			<button class="btn btn-secondary" disabled={busy} onclick={notNow}>Not one of mine</button>
+			<button class="btn btn-primary" disabled={busy || boxId == null} onclick={saveWhich}>Save</button>
 		</div>
 	{:else if q.kind === 'merge' && q.merge}
 		{@const m = q.merge}
@@ -198,8 +208,8 @@
 		</p>
 		<div class="acts">
 			<span class="grow"></span>
-			<button class="btn btn-secondary" disabled={busy} on:click={notNow}>Keep them apart</button>
-			<button class="btn btn-primary" disabled={busy} on:click={saveMerge}>Make it an option</button>
+			<button class="btn btn-secondary" disabled={busy} onclick={notNow}>Keep them apart</button>
+			<button class="btn btn-primary" disabled={busy} onclick={saveMerge}>Make it an option</button>
 		</div>
 	{:else if q.kind === 'spool' && q.spool}
 		<h3>{q.spool.plays} {q.spool.plays === 1 ? 'play' : 'plays'} from Shared Spools landed nowhere</h3>
@@ -218,8 +228,8 @@
 				</select>
 			</label>
 			<span class="grow"></span>
-			<button class="btn btn-secondary" disabled={busy} on:click={notNow}>Leave them unfiled</button>
-			<button class="btn btn-primary" disabled={busy} on:click={saveSpool}>File them</button>
+			<button class="btn btn-secondary" disabled={busy} onclick={notNow}>Leave them unfiled</button>
+			<button class="btn btn-primary" disabled={busy} onclick={saveSpool}>File them</button>
 		</div>
 	{:else if q.kind === 'moods'}
 		{@const n = (q.setups ?? []).length}
@@ -238,8 +248,8 @@
 		</div>
 		<div class="acts">
 			<span class="grow"></span>
-			<button class="btn btn-secondary" disabled={busy} on:click={notNow}>Not now</button>
-			<button class="btn btn-primary" disabled={busy} on:click={saveMoods}>Make them session titles</button>
+			<button class="btn btn-secondary" disabled={busy} onclick={notNow}>Not now</button>
+			<button class="btn btn-primary" disabled={busy} onclick={saveMoods}>Make them session titles</button>
 		</div>
 	{:else}
 		<h3>{q.plays} {q.plays === 1 ? 'play' : 'plays'} from {from} landed nowhere. Where were you?</h3>
@@ -249,7 +259,7 @@
 		</p>
 		<div class="opts">
 			{#each sortedChains as c (c.id)}
-				<button class="opt" class:on={chainId === c.id} aria-pressed={chainId === c.id} on:click={() => (chainId = c.id)}>
+				<button class="opt" class:on={chainId === c.id} aria-pressed={chainId === c.id} onclick={() => (chainId = c.id)}>
 					<span class="radio"></span>
 					<span class="ct">
 						<b>{c.name}</b>
@@ -261,12 +271,12 @@
 			{/each}
 		</div>
 		<div class="acts">
-			<button class="check" class:on={backfill} aria-pressed={backfill} on:click={() => (backfill = !backfill)}>
+			<button class="check" class:on={backfill} aria-pressed={backfill} onclick={() => (backfill = !backfill)}>
 				<span class="box">{backfill ? '✓' : ''}</span>Also file the {q.plays} {q.plays === 1 ? 'play' : 'plays'} counted here
 			</button>
 			<span class="grow"></span>
-			<button class="btn btn-secondary" disabled={busy} on:click={notNow}>Leave them unfiled</button>
-			<button class="btn btn-primary" disabled={busy || chainId == null || (q.rule === 'none' && !backfill)} on:click={saveWhere}>Save</button>
+			<button class="btn btn-secondary" disabled={busy} onclick={notNow}>Leave them unfiled</button>
+			<button class="btn btn-primary" disabled={busy || chainId == null || (q.rule === 'none' && !backfill)} onclick={saveWhere}>Save</button>
 		</div>
 	{/if}
 	{#if error}<p class="err">{error}</p>{/if}

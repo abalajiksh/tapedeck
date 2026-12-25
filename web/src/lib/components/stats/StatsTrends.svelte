@@ -5,10 +5,14 @@
 	import type { ArtistTrend } from '#lib/api.js';
 	import { openArtist } from '#lib/entities.js';
 
-	export let rising: ArtistTrend[] = [];
-	export let falling: ArtistTrend[] = [];
-	/** "the 7 days before" and so on. */
-	export let before = 'the period before';
+	interface Props {
+		rising?: ArtistTrend[];
+		falling?: ArtistTrend[];
+		/** "the 7 days before" and so on. */
+		before?: string;
+	}
+
+	let { rising = [], falling = [], before = 'the period before' }: Props = $props();
 
 	const change = (t: ArtistTrend) =>
 		t.change_pct == null ? 'new' : `${t.change_pct > 0 ? '+' : ''}${t.change_pct}%`;
@@ -21,7 +25,7 @@
 			{#if part.rows.length}
 				<div class="cols"><span>Artist</span><span>Before</span><span>Now</span><span></span></div>
 				{#each part.rows as t (t.name)}
-					<button class="row" on:click={() => openArtist(t.name)} title={`Open ${t.name}`}>
+					<button class="row" onclick={() => openArtist(t.name)} title={`Open ${t.name}`}>
 						<span class="n">{t.name}</span>
 						<span class="v dim">{t.previous.toLocaleString()}</span>
 						<span class="v">{t.current.toLocaleString()}</span>

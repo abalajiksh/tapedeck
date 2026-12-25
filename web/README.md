@@ -44,8 +44,11 @@ The version shown in the UI (`__UI_VERSION__`) is read from `../Cargo.toml`.
 
 - **A pure SPA.** `ssr = false` and `prerender = false`, and that stays so. Routes
   that work signed out are listed in `isPublic` in `src/routes/+layout.svelte`.
-- **Svelte 4 idiom**: `export let`, `on:click`, `$:`, `<slot />`. No runes,
-  even though the compiler is Svelte 5.
+- **Svelte 5 runes**: `$props()`, `$state`, `$derived`, `onclick`, snippets, and
+  callback props instead of dispatched events. `vite.config.ts` refuses the
+  older syntax. An `$effect` tracks whatever the functions it calls read, so
+  calls that load something are wrapped in `untrack` with their dependencies
+  named. Use `$state.raw` for objects compared by identity or given to a library.
 - **SvelteKit 3 imports.** The config lives in `sveltekit({…})` in
   `vite.config.ts`, and there is no `svelte.config.js`. Import from `$lib` as
   `#lib/…` with an explicit extension (`#lib/api.js`). Take `$page` from

@@ -3,12 +3,16 @@
 	import { openAlbum } from '#lib/entities.js';
 	import CoverArt from './CoverArt.svelte';
 
-	export let album: AlbumAggregate;
-	/** Needed to resolve the album — the same title exists under many artists. */
-	export let artist: string;
+	interface Props {
+		album: AlbumAggregate;
+		/** Needed to resolve the album — the same title exists under many artists. */
+		artist: string;
+	}
+
+	let { album, artist }: Props = $props();
 </script>
 
-<button class="card" on:click={() => openAlbum(album.artist ?? artist, album.name)}>
+<button class="card" onclick={() => openAlbum(album.artist ?? artist, album.name)}>
 	<div class="art">
 		<CoverArt
 			url={album.artwork_url}

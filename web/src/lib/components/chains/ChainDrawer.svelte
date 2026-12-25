@@ -1,4 +1,4 @@
-<script lang="ts" context="module">
+<script lang="ts" module>
 	/** A rule for how plays find a chain, moved to another chain (or to none)
 	 *  from the drawer. The page carries it out. */
 	export interface RuleChange {
@@ -26,7 +26,6 @@
 	//
 	// It owns no state that outlives it: every action goes back to the page,
 	// which holds the dialogs and the data, and `changed` asks it to reload.
-	import { createEventDispatcher } from 'svelte';
 	import type { Binding, ChainVariant, Device, DeviceBinding, Equipment, Room, SignalChain, WhatsOn } from '#lib/api.js';
 	import ChainIcon from '#lib/components/ChainIcon.svelte';
 	import { formatHours } from '#lib/utils.js';
@@ -35,71 +34,105 @@
 	import { lastUsedPhrase, machineName, variantLabel } from './format';
 	import WhatsOnPicker from './WhatsOnPicker.svelte';
 
-	export let chain: SignalChain;
-	export let variants: ChainVariant[] = [];
-	export let equipment: Equipment[] = [];
-	export let devices: Device[] = [];
-	export let bindings: Binding[] = [];
-	export let deviceBindings: DeviceBinding[] = [];
-	/** Every chain, for moving a rule to another one. */
-	export let chains: SignalChain[] = [];
-	export let lastUsed: number | null = null;
-	export let sharing = false;
-	/** Another chain differs from this one at one box, so it can merge in. */
-	export let canMerge = false;
-	export let rooms: Room[] = [];
-	/** A rooms change is in flight. */
-	export let movingRooms = false;
-	/** This chain's slots, from `GET /chains/{id}/whats-on`; null while loading. */
-	export let whatsOn: WhatsOn | null = null;
-	/** What the last change said, shown under the route. */
-	export let notice = '';
-	/** The built-in At a friend's chain's id, once it exists. */
-	export let friendChainId: number | null = null;
-	/** A chain Shared Spool plays land on instead, named the old way. */
-	export let spoolChainId: number | null = null;
-
-	const dispatch = createEventDispatcher<{
-		close: void;
-		share: boolean;
-		removeVariant: ChainVariant;
-		merge: void;
-		delete: void;
-		duplicate: void;
-		edit: void;
-		rename: void;
-		rooms: number[];
-		rule: RuleChange;
-		spoolChain: number | null;
-		changed: string;
-	}>();
-
-	$: inRooms = rooms.filter((r) => r.chain_ids.includes(chain.id)).map((r) => r.id);
-	function toggleRoom(id: number) {
-		dispatch('rooms', inRooms.includes(id) ? inRooms.filter((x) => x !== id) : [...inRooms, id]);
+	interface Props {
+		chain: SignalChain;
+		variants?: ChainVariant[];
+		equipment?: Equipment[];
+		devices?: Device[];
+		bindings?: Binding[];
+		deviceBindings?: DeviceBinding[];
+		/** Every chain, for moving a rule to another one. */
+		chains?: SignalChain[];
+		lastUsed?: number | null;
+		sharing?: boolean;
+		/** Another chain differs from this one at one box, so it can merge in. */
+		canMerge?: boolean;
+		rooms?: Room[];
+		/** A rooms change is in flight. */
+		movingRooms?: boolean;
+		/** This chain's slots, from `GET /chains/{id}/whats-on`; null while loading. */
+		whatsOn?: WhatsOn | null;
+		/** What the last change said, shown under the route. */
+		notice?: string;
+		/** The built-in At a friend's chain's id, once it exists. */
+		friendChainId?: number | null;
+		/** A chain Shared Spool plays land on instead, named the old way. */
+		spoolChainId?: number | null;
+		onclose?: () => void;
+		onshare?: (value: boolean) => void;
+		onremoveVariant?: (detail: ChainVariant) => void;
+		onmerge?: () => void;
+		ondelete?: () => void;
+		onduplicate?: () => void;
+		onedit?: () => void;
+		onrename?: () => void;
+		onrooms?: (value: number[]) => void;
+		onrule?: (detail: RuleChange) => void;
+		onspoolChain?: (value: number | null) => void;
+		onchanged?: (value: string) => void;
 	}
 
-	$: steps = chain.components ?? [];
-	$: isFriend = chain.id === friendChainId;
-	$: spoolElsewhere = spoolChainId != null && spoolChainId !== friendChainId ? (chains.find((c) => c.id === spoolChainId) ?? null) : null;
-	$: mine = variants.filter((v) => v.chain_id === chain.id);
+	let {
+		chain,
+		variants = [],
+		equipment = [],
+		devices = [],
+		bindings = [],
+		deviceBindings = [],
+		chains = [],
+		lastUsed = null,
+		sharing = false,
+		canMerge = false,
+		rooms = [],
+		movingRooms = false,
+		whatsOn = null,
+		notice = '',
+		friendChainId = null,
+		spoolChainId = null,
+		onclose,
+		onshare,
+		onremoveVariant,
+		onmerge,
+		ondelete,
+		onduplicate,
+		onedit,
+		onrename,
+		onrooms,
+		onrule,
+		onspoolChain,
+		onchanged
+	}: Props = $props();
+
+
+	let inRooms = $derived(rooms.filter((r) => r.chain_ids.includes(chain.id)).map((r) => r.id));
+	function toggleRoom(id: number) {
+		onrooms?.(inRooms.includes(id) ? inRooms.filter((x) => x !== id) : [...inRooms, id]);
+	}
+
+	let steps = $derived(chain.components ?? []);
+	let isFriend = $derived(chain.id === friendChainId);
+	let spoolElsewhere = $derived(spoolChainId != null && spoolChainId !== friendChainId ? (chains.find((c) => c.id === spoolChainId) ?? null) : null);
+	let mine = $derived(variants.filter((v) => v.chain_id === chain.id));
 	// Named setups slots could not take in (they add or remove a box). Those
 	// that change no gear are offered as session titles in the inbox.
-	$: older = mine.filter(
+	let older = $derived(mine.filter(
 		(v) => !v.auto && (v.overrides ?? []).some((o) => o.equipment_id !== steps[o.position]?.equipment_id)
-	);
-	$: slotAt = (i: number) => whatsOn?.slots.find((s) => s.position === i) ?? null;
-	$: onName = (i: number) => {
+	));
+	const slotAt = (i: number) => whatsOn?.slots.find((s) => s.position === i) ?? null;
+	const onName = (i: number) => {
 		const sl = slotAt(i);
 		return sl ? (sl.options.find((o) => o.equipment_id === sl.on)?.name ?? steps[i]?.name) : steps[i]?.name;
 	};
-	let openPos: number | null = null;
+	let openPos = $state<number | null>(null);
 	// A different chain closes whatever picker was open.
-	$: chain.id, (openPos = null);
+	$effect.pre(() => {
+		void chain.id;
+		openPos = null;
+	});
 
 	/** Hours of a piece of gear through this chain, from the same breakdown
 	 *  the gear tiles use, so the two cannot disagree. */
-	$: hoursOf = (id: number) =>
+	const hoursOf = (id: number) =>
 		(equipment.find((e) => e.id === id)?.sources ?? [])
 			.filter((s) => s.chain_id === chain.id)
 			.reduce((a, s) => a + s.hours, 0);
@@ -121,7 +154,7 @@
 				: 'Comes here';
 	// Most specific first, the order the ladder tries them: an output of a box,
 	// an output by name, then a machine's fallback.
-	$: routing = [
+	let routing = $derived([
 		...deviceBindings
 			.filter((b) => b.chain_id === chain.id)
 			.map((b) => ({
@@ -149,29 +182,29 @@
 				says: 'Comes here when nothing more specific says where',
 				rule: { kind: 'device', id: d.id, identifier: '', equipmentId: null, label: machineName(d) } as const
 			}))
-	];
+	]);
 	function move(r: (typeof routing)[number], value: string) {
-		dispatch('rule', { ...r.rule, chainId: value === '' ? null : Number(value) });
+		onrule?.({ ...r.rule, chainId: value === '' ? null : Number(value) });
 	}
 
 	// Hours per piece of gear on *this* chain, from the same breakdown the
 	// equipment table uses, so the two cannot disagree.
-	$: gearHours = equipment
+	let gearHours = $derived(equipment
 		.map((e) => ({
 			name: e.name,
 			hours: (e.sources ?? []).filter((s) => s.chain_id === chain.id).reduce((a, s) => a + s.hours, 0)
 		}))
 		.filter((g) => g.hours > 0)
-		.sort((a, b) => b.hours - a.hours);
+		.sort((a, b) => b.hours - a.hours));
 
 	function onKey(e: KeyboardEvent) {
-		if (e.key === 'Escape') dispatch('close');
+		if (e.key === 'Escape') onclose?.();
 	}
 </script>
 
-<svelte:window on:keydown={onKey} />
+<svelte:window onkeydown={onKey} />
 
-<div class="back" on:click={() => dispatch('close')} on:keydown={() => {}} role="presentation"></div>
+<div class="back" onclick={() => onclose?.()} onkeydown={() => {}} role="presentation"></div>
 <aside class="drawer" aria-label="{chain.name}">
 	<header class="dhead">
 		<span class="dicon" aria-hidden="true"><ChainIcon name={chain.icon} size={22} title="" /></span>
@@ -183,7 +216,7 @@
 			{#if chain.description}<p class="ddesc">{chain.description}</p>{/if}
 			<span class="tag {CONTEXT_TAG[chain.listening_context] ?? 'tag-neutral'} dctx">{chain.listening_context}</span>
 		</div>
-		<button class="btn btn-secondary dclose" aria-label="Close" on:click={() => dispatch('close')}>
+		<button class="btn btn-secondary dclose" aria-label="Close" onclick={() => onclose?.()}>
 			<svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
 		</button>
 	</header>
@@ -204,7 +237,7 @@
 			<label class="spool">
 				<span>Spool plays land</span>
 				<select class="input" value={spoolElsewhere ? String(spoolElsewhere.id) : ''}
-					on:change={(e) => dispatch('spoolChain', e.currentTarget.value ? Number(e.currentTarget.value) : null)}>
+					onchange={(e) => onspoolChain?.(e.currentTarget.value ? Number(e.currentTarget.value) : null)}>
 					<option value="">here, at a friend’s</option>
 					{#each chains.filter((c) => c.id !== chain.id) as c (c.id)}<option value={String(c.id)}>on {c.name} instead</option>{/each}
 				</select>
@@ -223,7 +256,7 @@
 					</div>
 					<div class="sbox">
 						{#if s.equipment_id != null}
-							<button class="sbody" aria-expanded={openPos === i} on:click={() => (openPos = openPos === i ? null : i)}
+							<button class="sbody" aria-expanded={openPos === i} onclick={() => (openPos = openPos === i ? null : i)}
 								title={sl ? 'Change what’s on' : 'Gear you swap in here'}>
 								<span class="srole">{s.slot_name ?? COLUMNS[columnOf(s.type)]}{sl ? ' · what’s on now' : ''}</span>
 								<span class="sname">
@@ -237,7 +270,7 @@
 							{#if openPos === i}
 								<WhatsOnPicker {chain} position={i} slot={sl} {equipment} {hoursOf}
 									lastPlayEnd={whatsOn?.last_play_end ?? null}
-									on:changed={(e) => dispatch('changed', e.detail)} />
+									onchanged={(detail) => onchanged?.(detail)} />
 							{/if}
 						{:else}
 							<div class="sbody static">
@@ -253,7 +286,7 @@
 			{/each}
 			{#if notice}<p class="notice">✓ {notice}</p>{/if}
 			{#if canMerge}
-				<div class="vacts"><button class="vadd" on:click={() => dispatch('merge')}>⤵ Merge a chain in as an option</button></div>
+				<div class="vacts"><button class="vadd" onclick={() => onmerge?.()}>⤵ Merge a chain in as an option</button></div>
 			{/if}
 		</section>
 
@@ -264,7 +297,7 @@
 			<div class="rchips" role="group" aria-label="Rooms {chain.name} is in">
 				{#each rooms as r (r.id)}
 					<button class="rchip" class:on={inRooms.includes(r.id)} aria-pressed={inRooms.includes(r.id)}
-						disabled={movingRooms} on:click={() => toggleRoom(r.id)}>
+						disabled={movingRooms} onclick={() => toggleRoom(r.id)}>
 						<RoomIcon name={roomGlyph(r)} size={13} title="" />{r.name}
 					</button>
 				{/each}
@@ -294,7 +327,7 @@
 						<span class="vend">
 							<span class="vhrs">{formatHours(v.total_hours)}</span>
 							<button class="ibtn danger" title="Remove (its plays stay on this chain, as wired)" aria-label="Remove {v.name}"
-								on:click={() => dispatch('removeVariant', v)}>✕</button>
+								onclick={() => onremoveVariant?.(v)}>✕</button>
 						</span>
 					</div>
 				{/each}
@@ -309,7 +342,7 @@
 					<span class="tag tag-neutral rtag" title={r.kind}>{r.label}</span>
 					<span class="rsays">{r.says}</span>
 					<select class="input rmove" value="" aria-label="Move {r.label} to another chain"
-						on:change={(e) => { const v = e.currentTarget.value; e.currentTarget.value = ''; if (v) move(r, v === 'none' ? '' : v); }}>
+						onchange={(e) => { const v = e.currentTarget.value; e.currentTarget.value = ''; if (v) move(r, v === 'none' ? '' : v); }}>
 						<option value="">Move…</option>
 						{#each chains.filter((c) => c.id !== chain.id) as c (c.id)}<option value={c.id}>to {c.name}</option>{/each}
 						<option value="none">{r.rule.kind === 'device' ? 'Stop: no fallback' : 'Forget it (asked again next play)'}</option>
@@ -350,24 +383,24 @@
 			</div>
 			<div class="seg" role="group" aria-label="Who sees plays through {chain.name}">
 				<button class="seg-btn" class:on={!chain.shared} aria-pressed={!chain.shared} disabled={sharing}
-					on:click={() => chain.shared && dispatch('share', false)}>Only me</button>
+					onclick={() => chain.shared && onshare?.(false)}>Only me</button>
 				<button class="seg-btn" class:on={chain.shared} aria-pressed={chain.shared} disabled={sharing}
-					on:click={() => !chain.shared && dispatch('share', true)}>Friends too</button>
+					onclick={() => !chain.shared && onshare?.(true)}>Friends too</button>
 			</div>
 		</section>
 	</div>
 
 	<footer class="dfoot">
-		<button class="btn btn-ghost del" on:click={() => dispatch('delete')}>Delete chain</button>
+		<button class="btn btn-ghost del" onclick={() => ondelete?.()}>Delete chain</button>
 		<span style="flex:1"></span>
 		{#if isFriend}
-			<button class="btn btn-secondary" on:click={() => dispatch('rename')}>Rename</button>
+			<button class="btn btn-secondary" onclick={() => onrename?.()}>Rename</button>
 		{:else}
 			<!-- Same tracks on this chain and another (#166). -->
 			<a class="btn btn-secondary" href="/chains/compare?a=chain:{chain.id}">Compare</a>
-			<button class="btn btn-secondary" on:click={() => dispatch('duplicate')}>Duplicate</button>
-			<button class="btn btn-secondary" on:click={() => dispatch('rename')}>Rename</button>
-			<button class="btn btn-primary" on:click={() => dispatch('edit')}>Edit the route</button>
+			<button class="btn btn-secondary" onclick={() => onduplicate?.()}>Duplicate</button>
+			<button class="btn btn-secondary" onclick={() => onrename?.()}>Rename</button>
+			<button class="btn btn-primary" onclick={() => onedit?.()}>Edit the route</button>
 		{/if}
 	</footer>
 </aside>

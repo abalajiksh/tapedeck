@@ -10,14 +10,18 @@
 	import { openArtist } from '#lib/entities.js';
 	import { nf } from './bits';
 
-	export let crush: { name: string; plays: number; since: number };
-	export let unit: 'week' | 'month' | 'year';
-	export let compact = false;
+	interface Props {
+		crush: { name: string; plays: number; since: number };
+		unit: 'week' | 'month' | 'year';
+		compact?: boolean;
+	}
 
-	$: since = new Date(crush.since * 1000).toLocaleDateString(undefined, {
+	let { crush, unit, compact = false }: Props = $props();
+
+	let since = $derived(new Date(crush.since * 1000).toLocaleDateString(undefined, {
 		day: 'numeric',
 		month: 'short'
-	});
+	}));
 </script>
 
 <div class="crush" class:compact>
@@ -26,7 +30,7 @@
 	</div>
 	<div class="body">
 		<div class="k">Artist crush of the {unit}</div>
-		<button class="name h-display" on:click={() => openArtist(crush.name)}>{crush.name}</button>
+		<button class="name h-display" onclick={() => openArtist(crush.name)}>{crush.name}</button>
 		<p class="blurb">
 			{nf(crush.plays)} plays since first hearing them on {since} — your most-played
 			new artist this {unit}.

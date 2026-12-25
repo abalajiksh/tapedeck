@@ -15,25 +15,29 @@
 	 * call with nothing written. The picker having nobody else in it is the
 	 * courtesy, not the guard.
 	 */
-	import { createEventDispatcher } from 'svelte';
 	import { api, type PatchPeer, type SpoolMember } from '#lib/api.js';
 
-	/** The sitting. `members` is only ever read to leave people out of the
+	interface Props {
+		/** The sitting. `members` is only ever read to leave people out of the
 	 *  picker, so the banner's `SpoolView` and the page's `SpoolDetail` both
 	 *  serve — they carry the same roster. */
-	export let uuid: string;
-	export let members: SpoolMember[] = [];
+		uuid: string;
+		members?: SpoolMember[];
+		onadded?: (detail: { added: number }) => void;
+		onclose?: () => void;
+	}
 
-	const dispatch = createEventDispatcher<{ added: { added: number }; close: void }>();
+	let { uuid, members = [], onadded, onclose }: Props = $props();
 
-	let candidates: PatchPeer[] = [];
-	let picked: Record<string, boolean> = {};
-	let arrivedNow = false;
-	let busy = false;
-	let error = '';
-	let loading = true;
 
-	$: chosen = Object.keys(picked).filter((u) => picked[u]);
+	let candidates = $state<PatchPeer[]>([]);
+	let picked = $state<Record<string, boolean>>({});
+	let arrivedNow = $state(false);
+	let busy = $state(false);
+	let error = $state('');
+	let loading = $state(true);
+
+	let chosen = $derived(Object.keys(picked).filter((u) => picked[u]));
 
 	async function load() {
 		loading = true;
@@ -66,7 +70,7 @@
 				with: chosen,
 				present_from: arrivedNow ? Math.floor(Date.now() / 1000) : null
 			});
-			dispatch('added', r);
+			onadded?.(r);
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not add them';
 		} finally {
@@ -75,15 +79,15 @@
 	}
 </script>
 
-<div class="dialog-backdrop" role="presentation" on:click={() => dispatch('close')} on:keydown={() => {}}>
+<div class="dialog-backdrop" role="presentation" onclick={() => onclose?.()} onkeydown={() => {}}>
 	<div
 		class="dialog"
 		role="dialog"
 		aria-modal="true"
 		tabindex="-1"
 		aria-label="Add somebody to this sitting"
-		on:click|stopPropagation
-		on:keydown|stopPropagation
+		onclick={(e) => e.stopPropagation()}
+		onkeydown={(e) => e.stopPropagation()}
 	>
 		<div class="dialog-title">Add somebody</div>
 		<div class="dialog-body">
@@ -116,10 +120,10 @@
 				inside its own border.
 			-->
 			<div class="seg">
-				<button class="seg-btn" class:on={!arrivedNow} on:click={() => (arrivedNow = false)}>
+				<button class="seg-btn" class:on={!arrivedNow} onclick={() => (arrivedNow = false)}>
 					Here all along
 				</button>
-				<button class="seg-btn" class:on={arrivedNow} on:click={() => (arrivedNow = true)}>
+				<button class="seg-btn" class:on={arrivedNow} onclick={() => (arrivedNow = true)}>
 					Just arrived
 				</button>
 			</div>
@@ -133,8 +137,8 @@
 		{/if}
 
 		<div class="dialog-actions">
-			<button class="btn btn-secondary" on:click={() => dispatch('close')}>Close</button>
-			<button class="btn btn-primary" disabled={busy || !chosen.length} on:click={save}>
+			<button class="btn btn-secondary" onclick={() => onclose?.()}>Close</button>
+			<button class="btn btn-primary" disabled={busy || !chosen.length} onclick={save}>
 				{chosen.length ? `Add ${chosen.length}` : 'Add'}
 			</button>
 		</div>

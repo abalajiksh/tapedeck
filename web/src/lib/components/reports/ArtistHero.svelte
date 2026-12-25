@@ -16,21 +16,30 @@
 	import { openArtist } from '#lib/entities.js';
 	import { nf } from './bits';
 
-	export let artist: {
+	interface Props {
+		artist: {
 		name: string;
 		plays: number;
 		hours: number;
 		landscape_url?: string | null;
 	};
-	export let label = 'Top artist';
-	export let ratio = '16/11';
-	export let initialSize = 150;
+		label?: string;
+		ratio?: string;
+		initialSize?: number;
+	}
 
-	$: initial = (artist.name || '?').trim().charAt(0).toUpperCase();
+	let {
+		artist,
+		label = 'Top artist',
+		ratio = '16/11',
+		initialSize = 150
+	}: Props = $props();
+
+	let initial = $derived((artist.name || '?').trim().charAt(0).toUpperCase());
 </script>
 
 <button class="hero" class:photo={!!artist.landscape_url} style="aspect-ratio:{ratio};"
-	on:click={() => openArtist(artist.name)}>
+	onclick={() => openArtist(artist.name)}>
 	{#if artist.landscape_url}
 		<img class="shot" src={artist.landscape_url} alt="" loading="lazy" referrerpolicy="no-referrer" />
 		<!-- The name and the plays sit on top of it, so the bottom of the image

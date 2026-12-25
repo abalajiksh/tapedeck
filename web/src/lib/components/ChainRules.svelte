@@ -7,32 +7,36 @@
 	import type { FormatPreset, HistoryFacets, ListeningProfile, ListenRule, SignalChain } from '#lib/api.js';
 	import { ApiError } from '#lib/errors.js';
 
-	export let chains: SignalChain[] = [];
+	interface Props {
+		chains?: SignalChain[];
+	}
 
-	let rules: ListenRule[] = [];
-	let presets: FormatPreset[] = [];
-	let profiles: ListeningProfile[] = [];
-	let facets: HistoryFacets | null = null;
-	let player = '';
-	let service = '';
-	let chainId = '';
-	let preset = '';
-	let busy = false;
-	let err = '';
+	let { chains = [] }: Props = $props();
+
+	let rules = $state<ListenRule[]>([]);
+	let presets = $state<FormatPreset[]>([]);
+	let profiles = $state<ListeningProfile[]>([]);
+	let facets = $state<HistoryFacets | null>(null);
+	let player = $state('');
+	let service = $state('');
+	let chainId = $state('');
+	let preset = $state('');
+	let busy = $state(false);
+	let err = $state('');
 	/** The rule whose format is about to be declared for past listens. */
-	let ask: { id: number; listens: number } | null = null;
-	let said: { id: number; text: string } | null = null;
+	let ask = $state<{ id: number; listens: number } | null>(null);
+	let said = $state<{ id: number; text: string } | null>(null);
 
-	let profileName = '';
-	let profilePreset = '';
-	let codec = '';
-	let bitrate: number | null = null;
-	let depth: number | null = null;
-	let khz: number | null = null;
+	let profileName = $state('');
+	let profilePreset = $state('');
+	let codec = $state('');
+	let bitrate = $state<number | null>(null);
+	let depth = $state<number | null>(null);
+	let khz = $state<number | null>(null);
 
-	$: builtin = presets.filter((p) => !p.own);
-	$: own = presets.filter((p) => p.own);
-	$: named = (id: string) => presets.find((p) => p.id === id)?.name ?? id;
+	let builtin = $derived(presets.filter((p) => !p.own));
+	let own = $derived(presets.filter((p) => p.own));
+	const named = (id: string) => presets.find((p) => p.id === id)?.name ?? id;
 	const listens = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'listen' : 'listens'}`;
 
 	async function load() {
@@ -109,20 +113,20 @@
 					<span>→ {[r.chain_name, r.preset && named(r.preset)].filter(Boolean).join(' · ')}</span>
 					<span class="acts">
 						{#if r.preset}
-							<button class="btn btn-ghost sm" disabled={busy} on:click={() => count(r)}>Use on past listens…</button>
-							<button class="btn btn-ghost sm" disabled={busy} on:click={() => format(r, 'clear')}>Take back</button>
+							<button class="btn btn-ghost sm" disabled={busy} onclick={() => count(r)}>Use on past listens…</button>
+							<button class="btn btn-ghost sm" disabled={busy} onclick={() => format(r, 'clear')}>Take back</button>
 						{/if}
-						<button class="btn btn-ghost sm" disabled={busy} on:click={() => act(() => api.deleteListenRule(r.id), 'Could not remove it')}>Remove</button>
+						<button class="btn btn-ghost sm" disabled={busy} onclick={() => act(() => api.deleteListenRule(r.id), 'Could not remove it')}>Remove</button>
 					</span>
 					{#if ask?.id === r.id}
 						<p class="ask">
 							{#if ask.listens}
 								{listens(ask.listens)} with no format would be declared {named(r.preset ?? '')}.
-								<button class="btn btn-primary sm" disabled={busy} on:click={() => format(r, 'apply')}>Declare them</button>
+								<button class="btn btn-primary sm" disabled={busy} onclick={() => format(r, 'apply')}>Declare them</button>
 							{:else}
 								Every listen this rule matches already has a format.
 							{/if}
-							<button class="btn btn-ghost sm" on:click={() => (ask = null)}>{ask.listens ? 'Cancel' : 'OK'}</button>
+							<button class="btn btn-ghost sm" onclick={() => (ask = null)}>{ask.listens ? 'Cancel' : 'OK'}</button>
 						</p>
 					{:else if said?.id === r.id}
 						<p class="ask" role="status">{said.text}</p>
@@ -131,7 +135,7 @@
 			{/each}
 		</ul>
 	{/if}
-	<form class="add" aria-label="Add a rule" on:submit|preventDefault={add}>
+	<form class="add" aria-label="Add a rule" onsubmit={(e) => { e.preventDefault(); add(); }}>
 		<input class="input" bind:value={player} list="rule-players" maxlength="200" placeholder="Any player" aria-label="Player" />
 		<datalist id="rule-players">
 			{#each facets?.media_player ?? [] as f}<option value={f.value}>{f.listens} listens</option>{/each}
@@ -165,16 +169,16 @@
 					{#if p.active_since !== null}<span class="tag tag-accent-2">On</span>{/if}
 					<span class="acts">
 						<button class="btn btn-ghost sm" disabled={busy}
-							on:click={() => act(() => api.switchListeningProfile(p.active_since === null ? p.id : null), 'Could not switch it')}>
+							onclick={() => act(() => api.switchListeningProfile(p.active_since === null ? p.id : null), 'Could not switch it')}>
 							{p.active_since === null ? 'Switch on' : 'Switch off'}
 						</button>
-						<button class="btn btn-ghost sm" disabled={busy} on:click={() => act(() => api.deleteListeningProfile(p.id), 'Could not remove it')}>Remove</button>
+						<button class="btn btn-ghost sm" disabled={busy} onclick={() => act(() => api.deleteListeningProfile(p.id), 'Could not remove it')}>Remove</button>
 					</span>
 				</li>
 			{/each}
 		</ul>
 	{/if}
-	<form class="add" aria-label="Add a listening profile" on:submit|preventDefault={addProfile}>
+	<form class="add" aria-label="Add a listening profile" onsubmit={(e) => { e.preventDefault(); addProfile(); }}>
 		<input class="input" bind:value={profileName} maxlength="100" placeholder="Tidal in the kitchen" aria-label="Profile name" />
 		<select class="input" bind:value={profilePreset} aria-label="Profile format">
 			<option value="">Format…</option>
@@ -190,12 +194,12 @@
 			{#each own as p (p.id)}
 				<li>
 					<strong>{p.name}</strong>
-					<span class="acts"><button class="btn btn-ghost sm" disabled={busy} on:click={() => act(() => api.deleteFormatPreset(p.id), 'Could not remove it')}>Remove</button></span>
+					<span class="acts"><button class="btn btn-ghost sm" disabled={busy} onclick={() => act(() => api.deleteFormatPreset(p.id), 'Could not remove it')}>Remove</button></span>
 				</li>
 			{/each}
 		</ul>
 	{/if}
-	<form class="add" aria-label="Add a format" on:submit|preventDefault={addPreset}>
+	<form class="add" aria-label="Add a format" onsubmit={(e) => { e.preventDefault(); addPreset(); }}>
 		<input class="input" bind:value={codec} maxlength="32" placeholder="Codec, such as opus" aria-label="Codec" />
 		<input class="input num" type="number" min="8" max="50000" bind:value={bitrate} placeholder="kbps" aria-label="Bitrate in kbps" />
 		<input class="input num" type="number" min="1" max="64" bind:value={depth} placeholder="bits" aria-label="Bit depth" />

@@ -1,7 +1,6 @@
 <script lang="ts">
 	// Every player that has sent a listen (#206): what to call it, the id it
 	// reports as, and the chain its plays fall back to.
-	import { createEventDispatcher } from 'svelte';
 	import { api } from '#lib/api.js';
 	import type { Device, SignalChain } from '#lib/api.js';
 	import { ApiError } from '#lib/errors.js';
@@ -9,16 +8,20 @@
 	import { timeAgo } from '#lib/utils.js';
 	import { machineName } from './format';
 
-	export let devices: Device[] = [];
-	export let chains: SignalChain[] = [];
+	interface Props {
+		devices?: Device[];
+		chains?: SignalChain[];
+		onchange?: () => void;
+	}
 
-	const dispatch = createEventDispatcher<{ change: void }>();
+	let { devices = [], chains = [], onchange }: Props = $props();
 
-	let editing: number | null = null;
-	let draft = '';
-	let busy = false;
-	let err = '';
-	let copied: number | null = null;
+
+	let editing = $state<number | null>(null);
+	let draft = $state('');
+	let busy = $state(false);
+	let err = $state('');
+	let copied = $state<number | null>(null);
 
 	const reports = (d: Device) =>
 		[d.custom_name ? d.name : null, d.product, d.platform].filter((x, i, a) => x && a.indexOf(x) === i && x !== machineName(d)).join(' · ');
@@ -32,7 +35,7 @@
 		try {
 			await api.nameDevice(d.id, draft.trim() || null);
 			editing = null;
-			dispatch('change');
+			onchange?.();
 		} catch (e) {
 			err = e instanceof ApiError && e.reason ? e.reason : 'Could not save the name';
 		}
@@ -60,11 +63,11 @@
 				<li>
 					<div class="who">
 						{#if editing === d.id}
-							<form on:submit|preventDefault={() => save(d)} aria-label="Name this machine">
+							<form onsubmit={(e) => { e.preventDefault(); save(d); }} aria-label="Name this machine">
 								<input class="input" bind:value={draft} use:focus maxlength="100" placeholder={d.name ?? d.product ?? d.machine_id}
-									aria-label="Machine name" on:keydown={(e) => { if (e.key === 'Escape') editing = null; }} />
+									aria-label="Machine name" onkeydown={(e) => { if (e.key === 'Escape') editing = null; }} />
 								<button class="btn btn-primary sm" disabled={busy}>Save</button>
-								<button type="button" class="btn btn-ghost sm" on:click={() => (editing = null)}>Cancel</button>
+								<button type="button" class="btn btn-ghost sm" onclick={() => (editing = null)}>Cancel</button>
 							</form>
 						{:else}
 							<strong>{machineName(d) === d.machine_id ? 'Unnamed player' : machineName(d)}</strong>
@@ -77,9 +80,9 @@
 						</span>
 					</div>
 					<span class="acts">
-						<button class="btn btn-ghost sm" on:click={() => copy(d)}>{copied === d.id ? 'Copied' : 'Copy id'}</button>
+						<button class="btn btn-ghost sm" onclick={() => copy(d)}>{copied === d.id ? 'Copied' : 'Copy id'}</button>
 						{#if editing !== d.id}
-							<button class="btn btn-ghost sm" aria-label="Rename {machineName(d)}" on:click={() => edit(d)}>{d.custom_name ? 'Rename' : 'Name it'}</button>
+							<button class="btn btn-ghost sm" aria-label="Rename {machineName(d)}" onclick={() => edit(d)}>{d.custom_name ? 'Rename' : 'Name it'}</button>
 						{/if}
 					</span>
 				</li>

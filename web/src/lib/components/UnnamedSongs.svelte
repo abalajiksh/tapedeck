@@ -3,24 +3,25 @@
 	listens until somebody is named, so this is the only place they show.
 -->
 <script lang="ts">
-	import { createEventDispatcher, onMount } from 'svelte';
+	import { onMount } from 'svelte';
 	import { api, type UnnamedSong } from '#lib/api.js';
 	import { ApiError } from '#lib/errors.js';
 	import { formatDate } from '#lib/utils.js';
 
-	const dispatch = createEventDispatcher<{ named: void }>();
+	let { onnamed }: { onnamed?: () => void } = $props();
+
 	const say = (e: unknown) => (e instanceof ApiError && e.reason ? e.reason : String(e));
 	const PAGE = 20;
 
-	let songs: UnnamedSong[] = [];
-	let shown = PAGE;
-	let typed: Record<number, string> = {};
-	let msg: Record<number, string> = {};
-	let busy: Record<number, boolean> = {};
+	let songs = $state<UnnamedSong[]>([]);
+	let shown = $state(PAGE);
+	let typed = $state<Record<number, string>>({});
+	let msg = $state<Record<number, string>>({});
+	let busy = $state<Record<number, boolean>>({});
 	/** Named or left out here: kept on screen, saying what happened. */
-	let settled: Record<number, boolean> = {};
-	let asking = false;
-	let askMsg = '';
+	let settled = $state<Record<number, boolean>>({});
+	let asking = $state(false);
+	let askMsg = $state('');
 
 	export async function load() {
 		try { songs = (await api.unnamedSongs()).songs; msg = {}; settled = {}; } catch { /* optional */ }
@@ -50,7 +51,7 @@
 	}
 	const name = (s: UnnamedSong, artist: string) => act(s, async () => {
 		const r = await api.nameUnnamedSong(s.id, artist);
-		dispatch('named');
+		onnamed?.();
 		return `By ${artist}: ${listens(r.added)} added${r.already_held ? `, ${r.already_held} already here` : ''}.`;
 	});
 	const leaveOut = (s: UnnamedSong) => act(s, async () => {
@@ -75,11 +76,11 @@
 			askMsg = say(e);
 		}
 		asking = false;
-		if (named) dispatch('named');
+		if (named) onnamed?.();
 		if (asked) await load();
 	}
 
-	$: unasked = songs.filter((s) => !s.asked && !settled[s.id]).length;
+	let unasked = $derived(songs.filter((s) => !s.asked && !settled[s.id]).length);
 </script>
 
 {#if songs.length}
@@ -92,7 +93,7 @@
 		{#if unasked || askMsg}
 			<div class="bar">
 				{#if unasked}
-					<button class="btn btn-secondary" disabled={asking} on:click={askAll}>
+					<button class="btn btn-secondary" disabled={asking} onclick={askAll}>
 						Look up {unasked} on MusicBrainz
 					</button>
 				{/if}
@@ -109,21 +110,21 @@
 				{#if !settled[s.id]}
 					<div class="picks">
 						{#each s.candidates as c (c.mbid)}
-							<button class="btn btn-secondary" disabled={busy[s.id]} on:click={() => name(s, c.artist)}
+							<button class="btn btn-secondary" disabled={busy[s.id]} onclick={() => name(s, c.artist)}
 								title={[c.album && `on ${c.album}`, ...c.why].filter(Boolean).join(' · ')}>{c.artist.replaceAll('; ', ', ')}</button>
 						{/each}
 					</div>
-					<form class="picks" on:submit|preventDefault={() => name(s, (typed[s.id] ?? '').trim())}>
+					<form class="picks" onsubmit={(e) => { e.preventDefault(); name(s, (typed[s.id] ?? '').trim()); }}>
 						<input class="input" aria-label={`Artist of ${s.title}`} placeholder={s.candidates.length ? 'Someone else' : 'Artist'} maxlength="500"
 							bind:value={typed[s.id]}>
 						<button class="btn btn-secondary" disabled={busy[s.id] || !(typed[s.id] ?? '').trim()}>Save</button>
-						<button type="button" class="btn btn-ghost" disabled={busy[s.id]} on:click={() => leaveOut(s)}>Leave out</button>
+						<button type="button" class="btn btn-ghost" disabled={busy[s.id]} onclick={() => leaveOut(s)}>Leave out</button>
 					</form>
 				{/if}
 			</div>
 		{/each}
 		{#if songs.length > shown}
-			<button class="btn btn-ghost" on:click={() => (shown += PAGE)}>Show more ({songs.length - shown} left)</button>
+			<button class="btn btn-ghost" onclick={() => (shown += PAGE)}>Show more ({songs.length - shown} left)</button>
 		{/if}
 	</section>
 {/if}

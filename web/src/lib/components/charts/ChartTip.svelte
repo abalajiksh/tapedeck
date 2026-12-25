@@ -1,23 +1,35 @@
 <script lang="ts">
-	/**
+
+	interface Props {
+		/**
 	 * The hover card every Statistics graph shares.
 	 *
 	 * Positioned in the chart wrapper's own pixels; flips to the left of the
 	 * pointer in the right-hand part of the chart so it never runs off the
 	 * panel. `pointer-events: none` so it can't steal the hover it's showing.
 	 */
-	export let x = 0;
-	export let y = 0;
-	/** The wrapper's width, to decide which side to open on. */
-	export let width = 0;
-	export let show = false;
+		x?: number;
+		y?: number;
+		/** The wrapper's width, to decide which side to open on. */
+		width?: number;
+		show?: boolean;
+		children?: import('svelte').Snippet;
+	}
 
-	$: flip = width > 0 && x > width * 0.6;
+	let {
+		x = 0,
+		y = 0,
+		width = 0,
+		show = false,
+		children
+	}: Props = $props();
+
+	let flip = $derived(width > 0 && x > width * 0.6);
 </script>
 
 {#if show}
 	<div class="tip" style="top:{Math.max(0, y)}px;{flip ? `right:${width - x + 12}px` : `left:${x + 12}px`};">
-		<slot />
+		{@render children?.()}
 	</div>
 {/if}
 

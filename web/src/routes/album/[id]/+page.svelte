@@ -1,10 +1,10 @@
 <script lang="ts">
 	import ScriptBadge from '#lib/components/ScriptBadge.svelte';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { page } from '#lib/page.js';
 	import { api } from '#lib/api.js';
 	import DubDialog from '#lib/components/DubDialog.svelte';
-	let dubOpen = false;
+	let dubOpen = $state(false);
 	import type { AlbumView, AlbumTracklist, TracklistTrack } from '#lib/api.js';
 	import { formatDuration, qualityLabel, tierTagClass } from '#lib/utils.js';
 	import { openArtist } from '#lib/entities.js';
@@ -18,26 +18,26 @@
 	import AlbumCard from '#lib/components/AlbumCard.svelte';
 	import { ApiError, showError, errorText } from '#lib/errors.js';
 
-	let album: AlbumView | null = null;
-	let loading = true;
-	let error = '';
-	let loveBusy = false;
+	let album = $state<AlbumView | null>(null);
+	let loading = $state(true);
+	let error = $state('');
+	let loveBusy = $state(false);
 	/** Marked "not for me" (#171): kept, and nothing else. */
-	let notForMe = false;
-	let nfmBusy = false;
-	let nfmFor: number | null = null;
+	let notForMe = $state(false);
+	let nfmBusy = $state(false);
+	let nfmFor = $state<number | null>(null);
 
 	// Same override the artist page offers for a portrait. An album otherwise
 	// wears whatever artwork the newest listen of it carries — right most of the
 	// time, and unfixable when it's the compilation's cover or the wrong edition.
-	let editingCover = false;
-	let coverUrl = '';
-	let coverMsg = '';
+	let editingCover = $state(false);
+	let coverUrl = $state('');
+	let coverMsg = $state('');
 
 	/** Upload rather than paste — the same override, reached from a file on
 	 *  this device. Replaces the derived cover exactly as a URL does, so Reset
 	 *  still means "back to whatever the listens carry". */
-	let coverBusy = false;
+	let coverBusy = $state(false);
 	async function uploadCover(e: Event) {
 		const input = e.target as HTMLInputElement;
 		const file = input.files?.[0];
@@ -75,30 +75,12 @@
 		}
 	}
 
-	$: id = Number($page.params.id);
-
-	// The tracklist bars are relative to the album's own most-played track, not
-	// to anything global — the shape of *this* record is what's being shown.
-	$: topPlays = album?.tracks.reduce((m, t) => Math.max(m, t.plays), 0) ?? 0;
-
 	// Two ways to read a tracklist: what you play most, and the record's own
 	// running order. The server sorts by plays; sequence is a client-side
 	// re-sort. Tracks with no track number sink to the end rather than
 	// pretending to be track zero.
-	let sort: 'plays' | 'sequence' = 'plays';
-	$: tracks = (() => {
-		const list = [...(album?.tracks ?? [])];
-		if (sort === 'plays') return list;
-		return list.sort((a, b) => {
-			const an = a.track_number ?? Number.MAX_SAFE_INTEGER;
-			const bn = b.track_number ?? Number.MAX_SAFE_INTEGER;
-			return an === bn ? a.title.localeCompare(b.title) : an - bn;
-		});
-	})();
+	let sort = $state<'plays' | 'sequence'>('plays');
 
-	// The album's own runtime, summed over its distinct tracks — `listening_seconds`
-	// from the API is how long *you* have spent on it, which the Hours stat says.
-	$: runtime = album ? formatRuntime(album.tracks.reduce((n, t) => n + (t.duration ?? 0), 0)) : '';
 	function formatRuntime(seconds: number): string {
 		if (!seconds) return '';
 		const m = Math.round(seconds / 60);
@@ -112,10 +94,10 @@
 	// picture of the object — so it is opt-in, costs a rate-limited call to
 	// MusicBrainz, and is never stored: writing these into `scrobbles` would be
 	// inventing listens that never happened.
-	let full: AlbumTracklist | null = null;
-	let fullLoading = false;
-	let fullError = '';
-	let showFull = false;
+	let full = $state<AlbumTracklist | null>(null);
+	let fullLoading = $state(false);
+	let fullError = $state('');
+	let showFull = $state(false);
 
 	async function loadTracklist() {
 		if (!album || fullLoading) return;
@@ -214,28 +196,12 @@
 		return rows;
 	}
 
-	$: fullRows = full && showFull ? mergeTracklist(full.tracks, album?.tracks ?? []) : [];
-	$: unplayedCount = fullRows.filter((r) => !r.plays).length;
-	/** Sides only mean something on a record pressed with them — a CD comes back
-	 *  as one side and labelling every row "A" would be noise. Judged by the
-	 *  format too: the lookup splits anything that is not a disc into sides by
-	 *  playing time, which is right for an LP and invents A–F on a three-part
-	 *  digital release. */
-	$: sidedFormat = /vinyl|\blp\b|cassette|shellac|"/i.test(full?.format ?? '');
-	$: showSides = sidedFormat && new Set(fullRows.map((r) => r.side).filter(Boolean)).size > 1;
-
 	// ── Discs ──
 	// A box set or a three-part soundtrack is one long list otherwise; the
 	// lookup already knows which medium each track is on. Tabs only when there
 	// is more than one, and "All" keeps the running order with a heading per
 	// disc. The tab is page state, not URL state: it resets with the record.
-	let discTab: number | 'all' = 1;
-	$: discs = [...new Set(fullRows.map((r) => r.disc).filter((d): d is number => d != null))].sort((a, b) => a - b);
-	$: multiDisc = discs.length > 1;
-	$: if (multiDisc && discTab !== 'all' && !discs.includes(discTab)) discTab = discs[0];
-	$: shownRows = !multiDisc || discTab === 'all' ? fullRows : fullRows.filter((r) => r.disc === discTab);
-	$: shownUnplayed = shownRows.filter((r) => !r.plays).length;
-	$: unlistedPlayed = fullRows.filter((r) => r.disc == null).length;
+	let discTab = $state<number | 'all'>(1);
 	function discCount(d: number): number {
 		return fullRows.filter((r) => r.disc === d).length;
 	}
@@ -258,10 +224,9 @@
 		{ k: 'classical', label: 'Classical' },
 		{ k: 'scores', label: 'Scores & Ambient' }
 	];
-	let routing: Routing = 'auto';
-	let routingBusy = false;
-	let routingNote = '';
-	$: routeKey = album ? `${album.title.trim().toLowerCase()}\u001f${album.artist.trim().toLowerCase()}` : '';
+	let routing = $state<Routing>('auto');
+	let routingBusy = $state(false);
+	let routingNote = $state('');
 
 	async function loadRouting(key: string) {
 		routingNote = '';
@@ -276,11 +241,7 @@
 			routing = 'auto';
 		}
 	}
-	let routedFor = '';
-	$: if (routeKey && routeKey !== routedFor) {
-		routedFor = routeKey;
-		void loadRouting(routeKey);
-	}
+	let routedFor = $state('');
 
 	async function setRouting(r: Routing) {
 		if (!album || r === routing) return;
@@ -307,10 +268,6 @@
 		routingBusy = false;
 	}
 
-	// The love state lives in the shared store so a heart toggled here matches
-	// the one on the history rows without either refetching.
-	$: loved = album ? isLovedNamed($lovedKeys, 'album', album.artist, album.title) : false;
-
 	async function toggleLove() {
 		if (!album || loveBusy) return;
 		loveBusy = true;
@@ -321,9 +278,6 @@
 		loveBusy = false;
 	}
 
-	// Read once per album; the list is short, and a failure just leaves the
-	// button unlit rather than blocking the page.
-	$: if (album && album.id !== nfmFor) readMark(album.id);
 	async function readMark(entityId: number) {
 		nfmFor = entityId;
 		notForMe = false;
@@ -371,15 +325,66 @@
 
 	// Re-fetch when navigating album → "more from artist" → album without an
 	// unmount in between.
-	let lastId: number | null = null;
-	$: if (id && id !== lastId) {
-		lastId = id;
-		load();
-	}
+	let lastId = $state<number | null>(null);
 
 	onMount(() => {
 		// Populate the loved set if this page was the entry point.
 		import('#lib/loves.js').then((m) => m.loadLoves());
+	});
+	let id = $derived(Number($page.params.id));
+	// The tracklist bars are relative to the album's own most-played track, not
+	// to anything global — the shape of *this* record is what's being shown.
+	let topPlays = $derived(album?.tracks.reduce((m, t) => Math.max(m, t.plays), 0) ?? 0);
+	let tracks = $derived.by(() => {
+		const list = [...(album?.tracks ?? [])];
+		if (sort === 'plays') return list;
+		return list.sort((a, b) => {
+			const an = a.track_number ?? Number.MAX_SAFE_INTEGER;
+			const bn = b.track_number ?? Number.MAX_SAFE_INTEGER;
+			return an === bn ? a.title.localeCompare(b.title) : an - bn;
+		});
+	});
+	// The album's own runtime, summed over its distinct tracks — `listening_seconds`
+	// from the API is how long *you* have spent on it, which the Hours stat says.
+	let runtime = $derived(album ? formatRuntime(album.tracks.reduce((n, t) => n + (t.duration ?? 0), 0)) : '');
+	let fullRows = $derived(full && showFull ? mergeTracklist(full.tracks, album?.tracks ?? []) : []);
+	let unplayedCount = $derived(fullRows.filter((r) => !r.plays).length);
+	/** Sides only mean something on a record pressed with them — a CD comes back
+	 *  as one side and labelling every row "A" would be noise. Judged by the
+	 *  format too: the lookup splits anything that is not a disc into sides by
+	 *  playing time, which is right for an LP and invents A–F on a three-part
+	 *  digital release. */
+	let sidedFormat = $derived(/vinyl|\blp\b|cassette|shellac|"/i.test(full?.format ?? ''));
+	let showSides = $derived(sidedFormat && new Set(fullRows.map((r) => r.side).filter(Boolean)).size > 1);
+	let discs = $derived([...new Set(fullRows.map((r) => r.disc).filter((d): d is number => d != null))].sort((a, b) => a - b));
+	let multiDisc = $derived(discs.length > 1);
+	$effect.pre(() => {
+		if (multiDisc && discTab !== 'all' && !discs.includes(discTab)) discTab = discs[0];
+	});
+	let shownRows = $derived(!multiDisc || discTab === 'all' ? fullRows : fullRows.filter((r) => r.disc === discTab));
+	let shownUnplayed = $derived(shownRows.filter((r) => !r.plays).length);
+	let unlistedPlayed = $derived(fullRows.filter((r) => r.disc == null).length);
+	let routeKey = $derived(album ? `${album.title.trim().toLowerCase()}\u001f${album.artist.trim().toLowerCase()}` : '');
+	$effect.pre(() => {
+		if (routeKey && routeKey !== routedFor) {
+			routedFor = routeKey;
+			untrack(() => void loadRouting(routeKey));
+		}
+	});
+	// The love state lives in the shared store so a heart toggled here matches
+	// the one on the history rows without either refetching.
+	let loved = $derived(album ? isLovedNamed($lovedKeys, 'album', album.artist, album.title) : false);
+	// Read once per album; the list is short, and a failure just leaves the
+	// button unlit rather than blocking the page.
+	$effect.pre(() => {
+		const shown = album?.id;
+		if (shown != null && shown !== nfmFor) untrack(() => readMark(shown));
+	});
+	$effect.pre(() => {
+		if (id && id !== lastId) {
+			lastId = id;
+			untrack(() => load());
+		}
 	});
 </script>
 
@@ -394,7 +399,7 @@
 		<a class="btn btn-secondary" href="/history" style="text-decoration:none;">Back to history</a>
 	</div>
 {:else if album}
-	<button class="back" on:click={() => history.back()}>
+	<button class="back" onclick={() => history.back()}>
 		<svg viewBox="0 0 24 24" width="16" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Back
 	</button>
 
@@ -410,7 +415,7 @@
 			/>
 			<!-- Quiet until you go looking for it — a correction, not a call to
 			     action. Same treatment as the artist portrait's. -->
-			<button class="pic-edit" on:click={() => (editingCover = !editingCover)}>
+			<button class="pic-edit" onclick={() => (editingCover = !editingCover)}>
 				{album.cover_override ? 'Change cover' : 'Set the cover'}
 			</button>
 		</div>
@@ -425,12 +430,12 @@
 			<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
 				{#if runtime}<span class="tag tag-neutral">{runtime}</span>{/if}
 				{#if album.custom}<ScriptBadge {...album.custom} full />{/if}
-				<button class="love" class:on={loved} on:click={toggleLove} disabled={loveBusy}
+				<button class="love" class:on={loved} onclick={toggleLove} disabled={loveBusy}
 					aria-pressed={loved} aria-label={loved ? 'Remove love' : 'Love this album'}>
 					<svg viewBox="0 0 24 24" width="16" fill={loved ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>
 					{loved ? 'Loved' : 'Love'}
 				</button>
-				<button class="love nfm" class:on={notForMe} on:click={toggleNotForMe} disabled={nfmBusy}
+				<button class="love nfm" class:on={notForMe} onclick={toggleNotForMe} disabled={nfmBusy}
 					aria-pressed={notForMe}
 					title={notForMe ? 'Not for you — kept, and nothing else' : 'Not for me'}
 					aria-label={notForMe ? 'Take back “not for me”' : 'Not for me'}>
@@ -442,7 +447,7 @@
 				<!-- Passing a record to somebody. The endpoint has existed since
 				     v0.80.0 with nothing calling it, so dubs could be received and
 				     never sent. -->
-				<button class="btn btn-secondary" style="font-size:12.5px;" on:click={() => (dubOpen = true)}>
+				<button class="btn btn-secondary" style="font-size:12.5px;" onclick={() => (dubOpen = true)}>
 					Dub to a deck
 				</button>
 			</div>
@@ -454,16 +459,16 @@
 			<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
 				<input class="input" style="flex:1;min-width:240px;" bind:value={coverUrl}
 					placeholder="https://… or /api/v1/art/<listen id>">
-				<button class="btn btn-primary" on:click={() => saveCover(coverUrl)}>Save</button>
+				<button class="btn btn-primary" onclick={() => saveCover(coverUrl)}>Save</button>
 				<label class="btn btn-secondary" style="cursor:pointer;">
 					{coverBusy ? 'Uploading…' : 'Upload…'}
 					<input type="file" accept="image/*" hidden disabled={coverBusy}
-						on:change={uploadCover} />
+						onchange={uploadCover} />
 				</label>
 				{#if album.cover_override}
-					<button class="btn btn-secondary" on:click={() => saveCover('')}>Reset</button>
+					<button class="btn btn-secondary" onclick={() => saveCover('')}>Reset</button>
 				{/if}
-				<button class="btn btn-secondary" on:click={() => (editingCover = false)}>Cancel</button>
+				<button class="btn btn-secondary" onclick={() => (editingCover = false)}>Cancel</button>
 			</div>
 			<p style="font-size:12.5px;color:var(--td-muted);margin:10px 0 0;">
 				Paste any image URL, or <strong>Upload…</strong> a file from this device
@@ -498,7 +503,7 @@
 		</div>
 		<div class="route-seg">
 			{#each ROUTES as o}
-				<button class="seg-btn" class:on={routing === o.k} disabled={routingBusy} on:click={() => setRouting(o.k)}>{o.label}</button>
+				<button class="seg-btn" class:on={routing === o.k} disabled={routingBusy} onclick={() => setRouting(o.k)}>{o.label}</button>
 			{/each}
 		</div>
 	</div>
@@ -508,14 +513,14 @@
 		<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
 			{#if !showFull && album.tracks.length}
 				<div style="display:inline-flex;background:var(--td-sidebar);border-radius:999px;padding:3px;gap:2px;">
-					<button class="seg-btn" class:on={sort === 'plays'} on:click={() => (sort = 'plays')}>By plays</button>
-					<button class="seg-btn" class:on={sort === 'sequence'} on:click={() => (sort = 'sequence')}>Track order</button>
+					<button class="seg-btn" class:on={sort === 'plays'} onclick={() => (sort = 'plays')}>By plays</button>
+					<button class="seg-btn" class:on={sort === 'sequence'} onclick={() => (sort = 'sequence')}>Track order</button>
 				</div>
 			{/if}
 			<!-- Opt-in, because it is a call to somebody else's rate-limited
 			     server. Once pulled it is held for the life of the page, so the
 			     button becomes a plain toggle. -->
-			<button class="btn btn-secondary" style="font-size:12.5px;" on:click={loadTracklist} disabled={fullLoading}>
+			<button class="btn btn-secondary" style="font-size:12.5px;" onclick={loadTracklist} disabled={fullLoading}>
 				{#if fullLoading}Looking it up…
 				{:else if !full}Whole record
 				{:else if showFull}Only what I've played
@@ -537,11 +542,11 @@
 		{#if multiDisc}
 			<div class="discs" role="tablist" aria-label="Discs">
 				{#each discs as d}
-					<button class="disc-tab" class:on={discTab === d} role="tab" aria-selected={discTab === d} on:click={() => (discTab = d)}>
+					<button class="disc-tab" class:on={discTab === d} role="tab" aria-selected={discTab === d} onclick={() => (discTab = d)}>
 						Disc {d}<span class="disc-n">{discCount(d)}</span>
 					</button>
 				{/each}
-				<button class="disc-tab" class:on={discTab === 'all'} role="tab" aria-selected={discTab === 'all'} on:click={() => (discTab = 'all')}>
+				<button class="disc-tab" class:on={discTab === 'all'} role="tab" aria-selected={discTab === 'all'} onclick={() => (discTab = 'all')}>
 					All<span class="disc-n">{fullRows.length}</span>
 				</button>
 			</div>
@@ -569,7 +574,7 @@
 						<div class="bar"><div class="fill" style="width:{topPlays ? (r.plays / topPlays) * 100 : 0}%"></div></div>
 					</div>
 					<button class="t-love" class:on={isLoved}
-						on:click={() => toggleLoveByName('track', r.artist, r.title)}
+						onclick={() => toggleLoveByName('track', r.artist, r.title)}
 						aria-pressed={isLoved} aria-label={isLoved ? 'Remove love' : 'Love this track'}
 						title={isLoved ? 'Loved — click to remove' : 'Love this track'}>
 						<svg viewBox="0 0 24 24" width="15" fill={isLoved ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>
@@ -595,7 +600,7 @@
 						<div class="bar"><div class="fill" style="width:{topPlays ? (t.plays / topPlays) * 100 : 0}%"></div></div>
 					</div>
 					<button class="t-love" class:on={isLoved}
-						on:click={() => album && toggleLoveByName('track', album.artist, t.title)}
+						onclick={() => album && toggleLoveByName('track', album.artist, t.title)}
 						aria-pressed={isLoved} aria-label={isLoved ? 'Remove love' : 'Love this track'}
 						title={isLoved ? 'Loved — click to remove' : 'Love this track'}>
 						<svg viewBox="0 0 24 24" width="15" fill={isLoved ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>
@@ -616,7 +621,7 @@
 	{#if album.more.length}
 		<div class="sec-head" style="margin-top:30px;">
 			<h3 class="h-display" style="font-size:20px;margin:0;">More from {album.artist}</h3>
-			<button class="linkish" on:click={() => album && openArtist(album.artist)}>Artist page →</button>
+			<button class="linkish" onclick={() => album && openArtist(album.artist)}>Artist page →</button>
 		</div>
 		<div class="grid">
 			{#each album.more as m}

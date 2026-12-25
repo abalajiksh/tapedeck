@@ -4,18 +4,26 @@
 	 * tab is built from, styled once. `chips` draws outlined chips (what to
 	 * rank), the default draws the pill group (how and when).
 	 */
-	import { createEventDispatcher } from 'svelte';
+	interface Props {
+		options?: { k: string; label: string; disabled?: boolean; hint?: string }[];
+		value: string;
+		chips?: boolean;
+		small?: boolean;
+		onchange?: (value: string) => void;
+	}
 
-	export let options: { k: string; label: string; disabled?: boolean; hint?: string }[] = [];
-	export let value: string;
-	export let chips = false;
-	export let small = false;
+	let {
+		options = [],
+		value = $bindable(),
+		chips = false,
+		small = false,
+		onchange
+	}: Props = $props();
 
-	const dispatch = createEventDispatcher<{ change: string }>();
 	function pick(k: string) {
 		if (k === value) return;
 		value = k;
-		dispatch('change', k);
+		onchange?.(k);
 	}
 </script>
 
@@ -23,14 +31,14 @@
 	<div class="chips" role="group">
 		{#each options as o}
 			<button class="chip" class:on={value === o.k} class:small disabled={o.disabled} title={o.hint ?? ''}
-				on:click={() => pick(o.k)}>{o.label}</button>
+				onclick={() => pick(o.k)}>{o.label}</button>
 		{/each}
 	</div>
 {:else}
 	<div class="seg" role="group">
 		{#each options as o}
 			<button class="seg-btn" class:on={value === o.k} disabled={o.disabled} title={o.hint ?? ''}
-				on:click={() => pick(o.k)}>{o.label}</button>
+				onclick={() => pick(o.k)}>{o.label}</button>
 		{/each}
 	</div>
 {/if}

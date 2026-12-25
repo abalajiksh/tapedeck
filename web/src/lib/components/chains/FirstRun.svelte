@@ -8,10 +8,14 @@
 	import { groupOf } from './gear';
 	import { machineName } from './format';
 
-	export let equipment: Equipment[] = [];
-	export let devices: Device[] = [];
-	/** Plays from Shared Spools are kept At a friend's already. */
-	export let hasFriendChain = false;
+	interface Props {
+		equipment?: Equipment[];
+		devices?: Device[];
+		/** Plays from Shared Spools are kept At a friend's already. */
+		hasFriendChain?: boolean;
+	}
+
+	let { equipment = [], devices = [], hasFriendChain = false }: Props = $props();
 
 	const STARTS = [
 		{ key: 'desk', icon: 'desk', title: 'At a desk', sub: 'A computer into speakers or headphones', shape: 'Computer → DAC? → Speakers' },
@@ -21,9 +25,9 @@
 	];
 
 	// A box you own that something already reports as.
-	$: heard = equipment.find((e) => groupOf(e.equipment_type) === 'from' && (e.reporters?.length ?? 0) > 0) ?? null;
+	let heard = $derived(equipment.find((e) => groupOf(e.equipment_type) === 'from' && (e.reporters?.length ?? 0) > 0) ?? null);
 	// Otherwise a machine that has sent plays, not tied to a box yet.
-	$: machine = heard ? null : (devices.find((d) => d.total_listens > 0) ?? null);
+	let machine = $derived(heard ? null : (devices.find((d) => d.total_listens > 0) ?? null));
 </script>
 
 <section class="first" aria-label="Start with a signal chain">

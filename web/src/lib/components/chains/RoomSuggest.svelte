@@ -9,19 +9,23 @@
 	// the rest are grouped by the gear they share past the source (a DAC, an
 	// amp, a pair of speakers), because two chains through the same speakers
 	// are in the same room.
-	import { createEventDispatcher, onMount } from 'svelte';
+	import { onMount } from 'svelte';
 	import { api, type Equipment, type Room, type SignalChain } from '#lib/api.js';
 	import { columnOf, stepKey } from './layout';
 
-	export let chains: SignalChain[] = [];
-	export let equipment: Equipment[] = [];
-	export let rooms: Room[] = [];
+	interface Props {
+		chains?: SignalChain[];
+		equipment?: Equipment[];
+		rooms?: Room[];
+		ondone?: () => void;
+	}
 
-	const dispatch = createEventDispatcher<{ done: void }>();
+	let { chains = [], equipment = [], rooms = [], ondone }: Props = $props();
+
 	const KEY = 'td-rooms-suggestion';
-	let dismissed = true;
-	let busy = false;
-	let error = '';
+	let dismissed = $state(true);
+	let busy = $state(false);
+	let error = $state('');
 	onMount(() => {
 		dismissed = localStorage.getItem(KEY) === 'dismissed';
 	});
@@ -74,17 +78,17 @@
 		return groups;
 	}
 
-	$: show = !dismissed && chains.length >= 2 && rooms.every((r) => r.chain_ids.length === 0);
-	let groups: Group[] = [];
-	let proposedFor = '';
-	$: {
+	let show = $derived(!dismissed && chains.length >= 2 && rooms.every((r) => r.chain_ids.length === 0));
+	let groups = $state<Group[]>([]);
+	let proposedFor = $state('');
+	$effect.pre(() => {
 		const sig = chains.map((c) => c.id).join(',');
 		if (show && sig !== proposedFor) {
 			proposedFor = sig;
 			groups = propose(chains, equipment);
 		}
-	}
-	$: ready = groups.some((g) => g.name.trim());
+	});
+	let ready = $derived(groups.some((g) => g.name.trim()));
 
 	function notNow() {
 		localStorage.setItem(KEY, 'dismissed');
@@ -112,7 +116,7 @@
 			}
 			localStorage.setItem(KEY, 'dismissed');
 			dismissed = true;
-			dispatch('done');
+			ondone?.();
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not make those rooms';
 		} finally {
@@ -148,10 +152,10 @@
 		</div>
 		{#if error}<p class="aerr">{error}</p>{/if}
 		<div class="aacts">
-			<button class="btn btn-primary" disabled={!ready || busy} on:click={accept}>
+			<button class="btn btn-primary" disabled={!ready || busy} onclick={accept}>
 				{busy ? 'Making rooms…' : 'Make these rooms'}
 			</button>
-			<button class="btn btn-secondary" disabled={busy} on:click={notNow}>Not now</button>
+			<button class="btn btn-secondary" disabled={busy} onclick={notNow}>Not now</button>
 			<a class="btn btn-ghost" href="/chains/rooms">Set them up myself</a>
 		</div>
 	</section>

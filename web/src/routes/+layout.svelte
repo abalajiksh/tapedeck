@@ -1,7 +1,7 @@
 <script lang="ts">
 	import '../fonts.css';
 	import '../app.css';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { page } from '#lib/page.js';
 	import { api } from '#lib/api.js';
 	import { deck, watchNowPlaying } from '#lib/nowplaying.js';
@@ -11,13 +11,18 @@
 	import TapedeckLogo from '#lib/components/TapedeckLogo.svelte';
 	import SectionTabs from '#lib/components/SectionTabs.svelte';
 	import ErrorDialog from '#lib/components/ErrorDialog.svelte';
+	interface Props {
+		children?: import('svelte').Snippet;
+	}
 
-	let state: 'loading' | 'public' | 'authenticated' | 'error' = 'loading';
-	let errorMsg = '';
-	let navOpen = false;
-	let isMobile = false;
-	let isAdmin = false;
-	let serverVersion = '';
+	let { children }: Props = $props();
+
+	let phase = $state<'loading' | 'public' | 'authenticated' | 'error'>('loading');
+	let errorMsg = $state('');
+	let navOpen = $state(false);
+	let isMobile = $state(false);
+	let isAdmin = $state(false);
+	let serverVersion = $state('');
 
 	// Check path immediately (before onMount) so public pages don't flash a spinner
 	const path = typeof window !== 'undefined' ? window.location.pathname : '/';
@@ -25,7 +30,7 @@
 	// gates itself. Letting the gate hard-redirect would throw away the query
 	// string the whole authorization request lives in.
 	const isPublic = path === '/login' || path === '/setup' || path === '/authorize' || path.startsWith('/u/');
-	if (isPublic) state = 'public';
+	if (isPublic) phase = 'public';
 
 	// Pages that share one sidebar entry. Each keeps its own URL; the group
 	// shows a tab strip (SectionTabs) above the page to move between them.
@@ -33,8 +38,8 @@
 	// A season's tab comes out while it is on — Christmas from 1 September to
 	// 6 January, Halloween in October, Easter in Holy Week — and lives in
 	// B-Sides the rest of the year. The server decides "on", in your timezone.
-	let seasonal: { href: string; label: string }[] = [];
-	$: GROUPS = [
+	let seasonal = $state<{ href: string; label: string }[]>([]);
+	let GROUPS = $derived([
 		{
 			id: 'insights',
 			label: 'Insights',
@@ -61,7 +66,7 @@
 				{ href: '/artist-map', label: 'Artist Map' }
 			]
 		}
-	];
+	]);
 
 	type NavItem = { href: string; label: string; icon: string; badge?: string; group?: string };
 	const nav: NavItem[] = [
@@ -96,13 +101,13 @@
 	// open in that group, rather than always to its first one.
 	// Reactive rather than a plain function: the template only re-runs a call
 	// when something it can see changes, and `lastTab` is hidden inside one.
-	let lastTab: Record<string, string> = {};
-	$: groupHref = (item: NavItem): string => (item.group && lastTab[item.group]) || item.href;
+	let lastTab = $state<Record<string, string>>({});
+	const groupHref = (item: NavItem): string => (item.group && lastTab[item.group]) || item.href;
 
 	// What is waiting on you in Patch. One request, refreshed when the tab comes
 	// back and when you navigate — a poll would be a request per interval on
 	// every page for a number that changes when somebody else does something.
-	let patchWaiting = 0;
+	let patchWaiting = $state(0);
 	async function refreshPatchBadge() {
 		try {
 			patchWaiting = (await api.getPatchInboxCount()).waiting;
@@ -111,16 +116,20 @@
 		}
 	}
 
-	$: current = $page.url.pathname;
-	$: activeGroup = GROUPS.find((g) => tabFor(current, g)) ?? null;
-	$: activeTab = activeGroup ? tabFor(current, activeGroup) : null;
-	$: if (activeGroup && activeTab) lastTab = { ...lastTab, [activeGroup.id]: activeTab };
+	let current = $derived($page.url.pathname);
+	let activeGroup = $derived(GROUPS.find((g) => tabFor(current, g)) ?? null);
+	let activeTab = $derived(activeGroup ? tabFor(current, activeGroup) : null);
+	$effect.pre(() => {
+		if (activeGroup && activeTab) lastTab[activeGroup.id] = activeTab;
+	});
 	// Re-read on navigation and on focus. Settling something in the inbox is the
 	// moment the badge is most obviously stale, and leaving the Patch page is
 	// what follows it — so the two triggers between them cover it without a
-	// timer running on every screen. Guarded on `state` so it does not fire
+	// timer running on every screen. Guarded on `phase` so it does not fire
 	// before the session is known.
-	$: if (state === 'authenticated' && current) void refreshPatchBadge();
+	$effect.pre(() => {
+		if (phase === 'authenticated' && current) untrack(() => void refreshPatchBadge());
+	});
 	function isActive(item: NavItem | string) {
 		const it = typeof item === 'string' ? { href: item } as NavItem : item;
 		if (it.group) return activeGroup?.id === it.group;
@@ -148,7 +157,7 @@
 		// reference-counts so this and the dashboard share one request.
 		const stopDeck = watchNowPlaying();
 		const onFocus = () => {
-			if (!document.hidden && state === 'authenticated') void refreshPatchBadge();
+			if (!document.hidden && phase === 'authenticated') void refreshPatchBadge();
 		};
 		document.addEventListener('visibilitychange', onFocus);
 		window.addEventListener('focus', onFocus);
@@ -167,7 +176,7 @@
 					return (window.location.href = `/login${next}`);
 				}
 				isAdmin = !!data.is_admin;
-				state = 'authenticated';
+				phase = 'authenticated';
 
 				try {
 					serverVersion = (await api.health()).version;
@@ -190,7 +199,7 @@
 					}
 				} catch { /* non-fatal */ }
 			} catch (err) {
-				state = 'error';
+				phase = 'error';
 				errorMsg = err instanceof Error ? err.message : String(err);
 			}
 		})();
@@ -206,13 +215,13 @@
 	});
 </script>
 
-{#if state === 'public'}
-	<slot />
-{:else if state === 'loading'}
+{#if phase === 'public'}
+	{@render children?.()}
+{:else if phase === 'loading'}
 	<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;">
 		<div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div>
 	</div>
-{:else if state === 'error'}
+{:else if phase === 'error'}
 	<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;">
 		<div class="panel" style="max-width:28rem;padding:24px;text-align:center;">
 			<p style="color:var(--td-accent-hi);font-size:14px;margin:0 0 8px;">Auth error</p>
@@ -245,7 +254,7 @@
 					<div style="font-size:11px;color:var(--td-muted-2);margin-top:3px;">listening journal</div>
 				</div>
 				{#if isMobile}
-					<button on:click={() => (navOpen = false)} aria-label="Close menu" style="border:none;background:transparent;cursor:pointer;color:var(--td-nav-fg);padding:4px;display:flex;">
+					<button onclick={() => (navOpen = false)} aria-label="Close menu" style="border:none;background:transparent;cursor:pointer;color:var(--td-nav-fg);padding:4px;display:flex;">
 						<svg viewBox="0 0 24 24" width="22" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
 					</button>
 				{/if}
@@ -258,7 +267,7 @@
 				{#each nav as item}
 					<a
 						href={groupHref(item)}
-						on:click={() => (navOpen = false)}
+						onclick={() => (navOpen = false)}
 						class="navlink"
 						class:active={isActive(item)}
 					>
@@ -284,7 +293,7 @@
 					</a>
 				{/each}
 				{#if isAdmin}
-					<a href="/users" on:click={() => (navOpen = false)} class="navlink" class:active={isActive('/users')}>
+					<a href="/users" onclick={() => (navOpen = false)} class="navlink" class:active={isActive('/users')}>
 						<svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Users
 					</a>
 				{/if}
@@ -293,7 +302,7 @@
 			{#if $deck.playing && $deck.track}
 				<a
 					href="/"
-					on:click={() => (navOpen = false)}
+					onclick={() => (navOpen = false)}
 					style="flex:none;margin:8px 12px 14px;padding:12px 14px;border-radius:18px;background:var(--td-panel);color:#f4e7cf;text-decoration:none;display:block;"
 				>
 					<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
@@ -319,7 +328,7 @@
 					     it is a signal rather than a decoration. -->
 					v{serverVersion || __UI_VERSION__}{#if serverVersion && serverVersion !== __UI_VERSION__}{` · ui v${__UI_VERSION__}`}{/if}
 				</span>
-				<button on:click={toggleTheme} aria-label="Toggle dark mode" class="theme-toggle">
+				<button onclick={toggleTheme} aria-label="Toggle dark mode" class="theme-toggle">
 					{#if $theme === 'dark' || (typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark')}
 						<svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
 					{:else}
@@ -330,14 +339,14 @@
 		</aside>
 
 		{#if isMobile && navOpen}
-			<div on:click={() => (navOpen = false)} on:keydown={() => {}} role="presentation" style="position:fixed;inset:0;z-index:50;background:rgba(30,27,22,.4);"></div>
+			<div onclick={() => (navOpen = false)} onkeydown={() => {}} role="presentation" style="position:fixed;inset:0;z-index:50;background:rgba(30,27,22,.4);"></div>
 		{/if}
 
 		<!-- MAIN -->
 		<main style="flex:1;min-width:0;overflow-x:hidden;">
 			{#if isMobile}
 				<div style="position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--td-topbar);backdrop-filter:blur(8px);border-bottom:1px solid var(--td-border);">
-					<button on:click={() => (navOpen = true)} aria-label="Open menu" style="border:none;background:var(--td-sidebar);cursor:pointer;color:var(--td-text);width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;">
+					<button onclick={() => (navOpen = true)} aria-label="Open menu" style="border:none;background:var(--td-sidebar);cursor:pointer;color:var(--td-text);width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;">
 						<svg viewBox="0 0 24 24" width="22" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
 					</button>
 					<span style="display:flex;color:var(--td-text);"><TapedeckLogo width={40} /></span>
@@ -348,7 +357,7 @@
 				{#if activeGroup && activeTab}
 					<SectionTabs label={activeGroup.label} tabs={activeGroup.tabs} active={activeTab} />
 				{/if}
-				<slot />
+				{@render children?.()}
 			</div>
 		</main>
 	</div>

@@ -3,36 +3,48 @@
 	import { variantLabel } from '#lib/components/chains/format.js';
 	import { formatDuration, timeAgo } from '#lib/utils.js';
 	import ScrobbleRow from './ScrobbleRow.svelte';
-	import { createEventDispatcher } from 'svelte';
-
-	export let session: Session;
-	/** Decks this person is patched with, loaded once by the page. Empty means
+	interface Props {
+		session: Session;
+		/** Decks this person is patched with, loaded once by the page. Empty means
 	 *  there is nobody to hand a sitting to, and the button does not render. */
-	export let peers: { username: string; display_name: string | null }[] = [];
-	export let chains: SignalChain[] = [];
-	/** Variants of those chains, so a sitting can say *which* setup it was —
+		peers?: { username: string; display_name: string | null }[];
+		chains?: SignalChain[];
+		/** Variants of those chains, so a sitting can say *which* setup it was —
 	 *  the same chain with the other IEMs in, or the other cartridge fitted. */
-	export let variants: ChainVariant[] = [];
-	/** Selection is for merging — several sittings folded into one. */
-	export let selectable = false;
-	export let selected = false;
+		variants?: ChainVariant[];
+		/** Selection is for merging — several sittings folded into one. */
+		selectable?: boolean;
+		selected?: boolean;
+		ontoggle?: (detail: Session) => void;
+		onchanged?: () => void;
+	}
 
-	const dispatch = createEventDispatcher<{ toggle: Session; changed: void }>();
+	let {
+		session = $bindable(),
+		peers = [],
+		chains = [],
+		variants = [],
+		selectable = false,
+		selected = false,
+		ontoggle,
+		onchanged
+	}: Props = $props();
 
-	let open = false;
-	let scrobbles: Scrobble[] = [];
-	let loadingRows = false;
-	let busy = false;
+
+	let open = $state(false);
+	let scrobbles = $state<Scrobble[]>([]);
+	let loadingRows = $state(false);
+	let busy = $state(false);
 	/** The split control only appears once you're looking inside. */
-	let splitting = false;
-	let handing = false;
-	let handTo = '';
-	let handNote = '';
+	let splitting = $state(false);
+	let handing = $state(false);
+	let handTo = $state('');
+	let handNote = $state('');
 	// No default. The two do different things to somebody else's history, and
 	// a pre-selected radio is a decision made for the user by whoever wrote
 	// the markup — which is exactly the guess the endpoint refuses to make.
-	let handKind: 'spool' | 'recommendation' | '' = '';
-	let handResult = '';
+	let handKind = $state<'spool' | 'recommendation' | ''>('');
+	let handResult = $state('');
 
 	/**
 	 * Hand this sitting to somebody patched with you.
@@ -92,9 +104,9 @@
 	// things you want to say about one are what it *was* and what happened. The
 	// name is not a liner note: a liner note is about a record and lives on an
 	// entity, while this is about the sitting.
-	let editing = false;
-	let draftTitle = '';
-	let draftNotes = '';
+	let editing = $state(false);
+	let draftTitle = $state('');
+	let draftNotes = $state('');
 
 	function startEdit() {
 		draftTitle = session.title ?? '';
@@ -113,13 +125,13 @@
 			});
 			session = r.session;
 			editing = false;
-			dispatch('changed');
+			onchanged?.();
 		} catch (e) { alert('Failed to save: ' + e); }
 		busy = false;
 	}
 
 	/** Variants belong to one chain, so the picker only offers this one's. */
-	$: ownVariants = variants.filter((v) => v.chain_id === session.chain_id);
+	let ownVariants = $derived(variants.filter((v) => v.chain_id === session.chain_id));
 
 	async function setVariant(value: string) {
 		busy = true;
@@ -133,7 +145,7 @@
 			session = r.session;
 			scrobbles = [];
 			if (open) scrobbles = (await api.getSession(session.id)).scrobbles;
-			dispatch('changed');
+			onchanged?.();
 		} catch (e) { alert('Failed to set what was on: ' + e); }
 		busy = false;
 	}
@@ -148,7 +160,7 @@
 			if (open) {
 				scrobbles = (await api.getSession(session.id)).scrobbles;
 			}
-			dispatch('changed');
+			onchanged?.();
 		} catch (e) { alert('Failed to set chain: ' + e); }
 		busy = false;
 	}
@@ -158,34 +170,34 @@
 		try {
 			await api.splitSession(session.id, s.id);
 			splitting = false;
-			dispatch('changed');
+			onchanged?.();
 		} catch (e) { alert('Split failed: ' + String(e).replace(/^API \d+: /, '')); }
 		busy = false;
 	}
 
-	$: span = (() => {
+	let span = $derived.by(() => {
 		const start = new Date(session.started_at * 1000);
 		const end = session.ended_at ? new Date(session.ended_at * 1000) : null;
 		const t = (d: Date) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 		const day = start.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 		return end ? `${day} · ${t(start)}–${t(end)}` : `${day} · ${t(start)}`;
-	})();
+	});
 
 	// The listening span, not the sum of track lengths — a session is a stretch
 	// of time, and gaps inside it are part of what happened.
-	$: elapsed = session.ended_at ? session.ended_at - session.started_at : session.total_duration;
-	$: own = session.custom_score ?? null;
-	$: quality = own !== null ? Math.round(own) : session.avg_quality_score ? Math.round(session.avg_quality_score) : null;
+	let elapsed = $derived(session.ended_at ? session.ended_at - session.started_at : session.total_duration);
+	let own = $derived(session.custom_score ?? null);
+	let quality = $derived(own !== null ? Math.round(own) : session.avg_quality_score ? Math.round(session.avg_quality_score) : null);
 </script>
 
 <div class="card" class:selected>
 	<div class="head">
 		{#if selectable}
-			<input type="checkbox" checked={selected} on:change={() => dispatch('toggle', session)}
+			<input type="checkbox" checked={selected} onchange={() => ontoggle?.(session)}
 				aria-label="Select session for merging"
 				style="width:18px;height:18px;flex:none;accent-color:var(--td-accent);cursor:pointer;">
 		{/if}
-		<button class="summary" on:click={toggleOpen} aria-expanded={open}>
+		<button class="summary" onclick={toggleOpen} aria-expanded={open}>
 			<svg class="chev" class:open viewBox="0 0 24 24" width="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
 			<span style="flex:1;min-width:0;">
 				<span class="title">{session.title ?? span}</span>
@@ -210,7 +222,7 @@
 			<div class="actions">
 				<select class="input" style="width:auto;min-width:170px;font-size:12.5px;"
 					value={session.chain_id ?? ''} disabled={busy}
-					on:change={(e) => setChain(e.currentTarget.value)} aria-label="Signal chain for this session">
+					onchange={(e) => setChain(e.currentTarget.value)} aria-label="Signal chain for this session">
 					<option value="">— no chain —</option>
 					{#each chains as c}<option value={c.id}>{c.name}</option>{/each}
 				</select>
@@ -221,7 +233,7 @@
 					     the hours land on the gear that was actually fitted. -->
 					<select class="input" style="width:auto;min-width:150px;font-size:12.5px;"
 						value={session.chain_variant_id ?? ''} disabled={busy}
-						on:change={(e) => setVariant(e.currentTarget.value)}
+						onchange={(e) => setVariant(e.currentTarget.value)}
 						aria-label="What was on at that chain's slots">
 						<option value="">— as wired —</option>
 						{#each ownVariants as v}<option value={v.id}>{variantLabel(v, [])}</option>{/each}
@@ -232,11 +244,11 @@
 				</span>
 				<span style="flex:1;"></span>
 				<a class="btn btn-ghost" style="font-size:12.5px;text-decoration:none;" href={`/session/${session.id}`}>Open session</a>
-				<button class="btn btn-ghost" style="font-size:12.5px;" on:click={startEdit}>
+				<button class="btn btn-ghost" style="font-size:12.5px;" onclick={startEdit}>
 					{session.title || session.notes ? 'Edit note' : 'Name it…'}
 				</button>
 				{#if scrobbles.length > 1}
-					<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => (splitting = !splitting)}>
+					<button class="btn btn-ghost" style="font-size:12.5px;" onclick={() => (splitting = !splitting)}>
 						{splitting ? 'Cancel split' : 'Split…'}
 					</button>
 				{/if}
@@ -247,7 +259,7 @@
 					anyway, so offering the button would be offering a 403.
 				-->
 				{#if session.uuid && peers.length}
-					<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => (handing = !handing)}>
+					<button class="btn btn-ghost" style="font-size:12.5px;" onclick={() => (handing = !handing)}>
 						{handing ? 'Cancel' : 'Hand over…'}
 					</button>
 				{/if}
@@ -266,7 +278,7 @@
 							class="kindopt"
 							class:on={handKind === 'spool'}
 							aria-pressed={handKind === 'spool'}
-							on:click={() => (handKind = 'spool')}
+							onclick={() => (handKind = 'spool')}
 						>
 							<span class="kindname">They were listening with me</span>
 							<span class="kindsub">
@@ -279,7 +291,7 @@
 							class="kindopt"
 							class:on={handKind === 'recommendation'}
 							aria-pressed={handKind === 'recommendation'}
-							on:click={() => (handKind = 'recommendation')}
+							onclick={() => (handKind = 'recommendation')}
 						>
 							<span class="kindname">Just showing them</span>
 							<span class="kindsub">
@@ -316,11 +328,11 @@
 						<div class="handresult">{handResult}</div>
 					{/if}
 					<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:11px;">
-						<button class="btn btn-secondary" style="font-size:12.5px;" on:click={() => (handing = false)}>
+						<button class="btn btn-secondary" style="font-size:12.5px;" onclick={() => (handing = false)}>
 							Cancel
 						</button>
 						<button class="btn btn-primary" style="font-size:12.5px;"
-							disabled={busy || !handTo || !handKind} on:click={handOver}>
+							disabled={busy || !handTo || !handKind} onclick={handOver}>
 							{busy ? 'Sending…' : handKind === 'recommendation' ? 'Show them' : 'Send it over'}
 						</button>
 					</div>
@@ -345,10 +357,10 @@
 						</p>
 					</div>
 					<div style="display:flex;gap:8px;">
-						<button class="btn btn-primary" style="font-size:12.5px;" on:click={saveMeta} disabled={busy}>
+						<button class="btn btn-primary" style="font-size:12.5px;" onclick={saveMeta} disabled={busy}>
 							{busy ? 'Saving…' : 'Save'}
 						</button>
-						<button class="btn btn-secondary" style="font-size:12.5px;" on:click={() => (editing = false)}>
+						<button class="btn btn-secondary" style="font-size:12.5px;" onclick={() => (editing = false)}>
 							Cancel
 						</button>
 					</div>
@@ -368,7 +380,7 @@
 					<div class="row-wrap">
 						<ScrobbleRow scrobble={s} />
 						{#if splitting && i > 0}
-							<button class="split-here" on:click={() => splitAt(s)} disabled={busy}>
+							<button class="split-here" onclick={() => splitAt(s)} disabled={busy}>
 								Split here
 							</button>
 						{/if}

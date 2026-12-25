@@ -13,29 +13,29 @@
 	import UnnamedSongs from './UnnamedSongs.svelte';
 
 	type Src = 'listenbrainz' | 'lastfm' | 'file';
-	let src: Src = 'listenbrainz';
+	let src = $state<Src>('listenbrainz');
 
-	let lbUser = '', lbToken = '', fmUser = '';
+	let lbUser = $state(''), lbToken = $state(''), fmUser = $state('');
 	/** What will be uploaded: the chosen files, big archives cut down. */
-	let files: File[] = [];
-	let chosen = '';
+	let files = $state<File[]>([]);
+	let chosen = $state('');
 
 	// An Apple or Takeout export is shown before it is imported: it holds more
 	// than music, and some of what it holds is a guess.
-	let preview: ExportPreview | null = null;
-	let include: Record<string, boolean> = {};
-	let reading = false;
+	let preview = $state<ExportPreview | null>(null);
+	let include = $state<Record<string, boolean>>({});
+	let reading = $state(false);
 	/** Which choice of files is being read, so a slower earlier one is dropped. */
 	let round = 0;
-	let unnamed: UnnamedSongs;
+	let unnamed = $state<UnnamedSongs>();
 
 	// Rockbox writes `.scrobbler.log` with a `#TZ` header. When it says UNKNOWN
 	// the timestamps came off a device clock with no idea what zone it was in, so
 	// we have to ask — guessing shifts a whole player's history permanently.
-	let logNeedsTz = false;
-	let deviceTz = typeof Intl !== 'undefined'
+	let logNeedsTz = $state(false);
+	let deviceTz = $state(typeof Intl !== 'undefined'
 		? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-		: 'UTC';
+		: 'UTC');
 	const zones: string[] = (() => {
 		try { return (Intl as any).supportedValuesOf?.('timeZone') ?? []; }
 		catch { return []; }
@@ -47,10 +47,10 @@
 	// a hand-entered listen gets the same validation, dedup and chain resolution
 	// as a real one. Parsed and shown back before anything is sent — the whole
 	// point of typing one out is that you meant something specific by it.
-	let manualJson = '';
-	let manualBusy = false;
-	let manualMsg = '';
-	let manualErr = '';
+	let manualJson = $state('');
+	let manualBusy = $state(false);
+	let manualMsg = $state('');
+	let manualErr = $state('');
 
 	type ParsedListen = { title: string; artist: string; album?: string; at?: number };
 
@@ -80,14 +80,14 @@
 
 	// Reactive so the preview tracks what is typed; an invalid draft is a normal
 	// mid-typing state, not an error to shout about.
-	$: manualParsed = (() => {
+	let manualParsed = $derived.by(() => {
 		if (!manualJson.trim()) return { ok: true as const, listens: [] as ParsedListen[] };
 		try {
 			return { ok: true as const, listens: extractListens(manualJson).map(describe) };
 		} catch (e) {
 			return { ok: false as const, error: (e as Error).message };
 		}
-	})();
+	});
 
 	async function submitManual() {
 		if (!manualParsed.ok || !manualParsed.listens.length) return;
@@ -141,17 +141,17 @@
 		const tzLine = head.split('\n').find((l) => l.trim().startsWith('#TZ/'));
 		return !tzLine || !tzLine.trim().slice(4).trim().toUpperCase().startsWith('UTC');
 	}
-	$: ticked = (preview?.groups ?? []).filter((g) => include[g.id]);
-	$: tickedPlays = ticked.reduce((n, g) => n + g.plays, 0);
+	let ticked = $derived((preview?.groups ?? []).filter((g) => include[g.id]));
+	let tickedPlays = $derived(ticked.reduce((n, g) => n + g.plays, 0));
 	const summary = (g: ExportGroup) => [
 		many(g.plays, 'listen') + (g.skips ? `, ${many(g.skips, 'skip')}` : ''),
 		g.first && g.last && `${formatDate(g.first)} to ${formatDate(g.last)}`,
 		g.already_held && `${g.already_held.toLocaleString()} already here`
 	].filter(Boolean).join(' · ');
 	const many = (n: number, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`;
-	let job: ImportJob | null = null;
-	let history: ImportRecord[] = [];
-	let error = '';
+	let job = $state<ImportJob | null>(null);
+	let history = $state<ImportRecord[]>([]);
+	let error = $state('');
 	// A running import found after the panel was left must not start a poll
 	// nobody stops (#74).
 	const life = lifetime();
@@ -163,11 +163,11 @@
 		{ v: 'file', title: 'Upload Export', sub: 'Spotify, Apple Music, YouTube, ListenBrainz, CSV' }
 	];
 
-	$: running = job?.state === 'running';
-	$: done = job?.state === 'done';
+	let running = $derived(job?.state === 'running');
+	let done = $derived(job?.state === 'done');
 	/** What the summary says past its first part, which the heading already is. */
-	$: more = done ? (job?.status ?? '').split(' · ').slice(1).join(' · ') : '';
-	$: pct = job && job.total ? Math.min(100, Math.round((job.fetched / job.total) * 100)) : null;
+	let more = $derived(done ? (job?.status ?? '').split(' · ').slice(1).join(' · ') : '');
+	let pct = $derived(job && job.total ? Math.min(100, Math.round((job.fetched / job.total) * 100)) : null);
 
 	function startPolling(jobId: string) {
 		stopPolling();
@@ -237,7 +237,7 @@
 	</p>
 	<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:20px;">
 		{#each tabs as tab}
-			<button class="src-tab" class:on={src === tab.v} on:click={() => (src = tab.v)}>
+			<button class="src-tab" class:on={src === tab.v} onclick={() => (src = tab.v)}>
 				<div style="font-weight:700;font-size:15px;">{tab.title}</div>
 				<div style="font-size:12.5px;opacity:.75;">{tab.sub}</div>
 			</button>
@@ -251,14 +251,14 @@
 			<div style="display:flex;flex-direction:column;gap:14px;max-width:440px;">
 				<div class="field"><label for="lu">ListenBrainz username</label><input id="lu" class="input" bind:value={lbUser} placeholder="your-lb-name"></div>
 				<div class="field"><label for="lt">User token <span style="opacity:.6">(optional)</span></label><input id="lt" class="input" type="password" bind:value={lbToken} placeholder="listenbrainz.org → Settings"></div>
-				<button class="btn btn-primary" style="align-self:flex-start;" on:click={start} disabled={running}>Start import</button>
+				<button class="btn btn-primary" style="align-self:flex-start;" onclick={start} disabled={running}>Start import</button>
 			</div>
 		{:else if src === 'lastfm'}
 			<h4 style="font-size:15px;font-weight:700;margin:0 0 4px;">Pull from Last.fm</h4>
 			<p style="font-size:13px;color:var(--td-muted);margin:0 0 18px;">Last.fm exposes public scrobbles by username — no token required. Private profiles must upload an export instead.</p>
 			<div style="display:flex;flex-direction:column;gap:14px;max-width:440px;">
 				<div class="field"><label for="fu">Last.fm username</label><input id="fu" class="input" bind:value={fmUser} placeholder="your-fm-name"></div>
-				<button class="btn btn-primary" style="align-self:flex-start;" on:click={start} disabled={running}>Start import</button>
+				<button class="btn btn-primary" style="align-self:flex-start;" onclick={start} disabled={running}>Start import</button>
 			</div>
 		{:else}
 			<h4 style="font-size:15px;font-weight:700;margin:0 0 4px;">Upload an export</h4>
@@ -296,7 +296,7 @@
 				<span style="font-size:14px;color:var(--td-nav-fg);font-weight:600;overflow-wrap:anywhere;text-align:center;">{chosen || 'Choose a file'}</span>
 				<span style="font-size:12px;color:var(--td-muted-2);">.zip, .json, .jsonl, .csv, .html or .log</span>
 				<input type="file" class="sr-only" aria-label="Files to import" multiple accept=".zip,.json,.jsonl,.csv,.html,.log,.txt"
-					on:change={(e) => inspectFiles([...(e.currentTarget.files ?? [])])}>
+					onchange={(e) => inspectFiles([...(e.currentTarget.files ?? [])])}>
 			</label>
 			{#if reading}<p class="note" role="status">Reading {chosen}…</p>{/if}
 
@@ -340,7 +340,7 @@
 					</p>
 				</div>
 			{/if}
-			<button class="btn btn-primary" style="margin-top:16px;" on:click={start}
+			<button class="btn btn-primary" style="margin-top:16px;" onclick={start}
 				disabled={running || reading || (!!preview && !ticked.length)}>
 				{preview ? `Import ${many(tickedPlays, 'listen')}` : files.length > 1 ? 'Import files' : 'Import file'}
 			</button>
@@ -386,7 +386,7 @@
 				</div>
 			</div>
 			<div style="display:flex;gap:8px;">
-				<button class="btn btn-secondary" on:click={reset}>Import more</button>
+				<button class="btn btn-secondary" onclick={reset}>Import more</button>
 				<a class="btn btn-primary" href="/history" style="text-decoration:none;">View history</a>
 			</div>
 		</div>
@@ -399,7 +399,7 @@
 				<div style="font-weight:600;margin-bottom:4px;">The import from {job.source} stopped</div>
 				<div>{job.status}</div>
 			</div>
-			<button class="btn btn-secondary" on:click={reset}>Try again</button>
+			<button class="btn btn-secondary" onclick={reset}>Try again</button>
 		</div>
 	{/if}
 </div>
@@ -456,7 +456,7 @@
 	<div style="display:flex;align-items:center;gap:12px;margin-top:16px;flex-wrap:wrap;">
 		<button
 			class="btn btn-primary"
-			on:click={submitManual}
+			onclick={submitManual}
 			disabled={manualBusy || !manualParsed.ok || !manualParsed.listens?.length}
 		>{manualBusy ? 'Adding…' : 'Add listen'}</button>
 		{#if manualMsg}<span style="font-size:13px;color:var(--td-good-fg);">{manualMsg}</span>{/if}

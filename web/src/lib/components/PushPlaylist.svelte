@@ -3,7 +3,8 @@
 	import { api, type PlaylistTarget, type PlaylistPushTrack, type PlaylistPushResult } from '#lib/api.js';
 	import { playlistTargets, suggestPlaylistName } from '#lib/playlists.js';
 
-	/**
+	interface Props {
+		/**
 	 * Send a generated list of tracks to a media server as a playlist.
 	 *
 	 * Deliberately generic: Rediscovery's collections use it today and the
@@ -18,28 +19,35 @@
 	 * so and names the three, because a library is not the same set as a
 	 * listening history and the gap is normal rather than an error.
 	 */
+		tracks?: PlaylistPushTrack[];
+		/** What the list is called, used to seed the playlist name. */
+		title?: string;
+		/** The collection's accent, so the button belongs to the card it sits on. */
+		accent?: string;
+		/** Smaller button, for a card footer rather than a page header. */
+		compact?: boolean;
+	}
 
-	export let tracks: PlaylistPushTrack[] = [];
-	/** What the list is called, used to seed the playlist name. */
-	export let title = 'Playlist';
-	/** The collection's accent, so the button belongs to the card it sits on. */
-	export let accent = '';
-	/** Smaller button, for a card footer rather than a page header. */
-	export let compact = false;
+	let {
+		tracks = [],
+		title = 'Playlist',
+		accent = '',
+		compact = false
+	}: Props = $props();
 
-	let targets: PlaylistTarget[] = [];
-	let open = false;
-	let chosen: number | null = null;
-	let name = '';
-	let pushing = false;
-	let result: PlaylistPushResult | null = null;
-	let error = '';
+	let targets = $state<PlaylistTarget[]>([]);
+	let open = $state(false);
+	let chosen = $state<number | null>(null);
+	let name = $state('');
+	let pushing = $state(false);
+	let result = $state<PlaylistPushResult | null>(null);
+	let error = $state('');
 	/** Which misses have been settled by hand this session, keyed
 	 *  `artist\u0000title`. Local rather than re-fetched: the push result is a
 	 *  report of what happened, and re-running it to see one row change would
 	 *  cost the far end another thirty searches. */
-	let pinned = new Set<string>();
-	let pinning = '';
+	let pinned = $state(new Set<string>());
+	let pinning = $state('');
 	const missKey = (m: { artist: string; title: string }) => `${m.artist}\u0000${m.title}`;
 
 	/**
@@ -107,7 +115,7 @@
 		style={compact
 			? `font-size:13px;padding:8px 15px;${accent ? `color:${accent};` : ''}`
 			: accent ? `color:${accent};` : ''}
-		on:click={start}
+		onclick={start}
 	>
 		<!-- A tray with an arrow going out: this sends the list somewhere else,
 		     rather than playing it here. Drawn in currentColor like every other
@@ -123,8 +131,8 @@
 {/if}
 
 {#if open}
-	<div class="dialog-backdrop" on:click={close} on:keydown={() => {}} role="presentation">
-		<div class="dialog" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+	<div class="dialog-backdrop" onclick={close} onkeydown={() => {}} role="presentation">
+		<div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 			{#if result}
 				<div class="dialog-title">
 					{result.matched === result.requested ? 'Sent' : 'Sent, partly'}
@@ -196,7 +204,7 @@
 												{#each m.offered as c}
 													<button class="cand" disabled={!!pinning}
 														title="Use this for {m.title} from now on"
-														on:click={() => pin(m, c)}>
+														onclick={() => pin(m, c)}>
 														{pinning === missKey(m) + c.id ? '…' : c.label}
 													</button>
 												{/each}
@@ -209,7 +217,7 @@
 					{/if}
 				</div>
 				<div class="dialog-actions">
-					<button class="btn btn-primary" on:click={close}>Done</button>
+					<button class="btn btn-primary" onclick={close}>Done</button>
 				</div>
 			{:else}
 				<div class="dialog-title">Send to a server</div>
@@ -232,7 +240,7 @@
 								<button
 									class="target"
 									class:on={chosen === t.source_id}
-									on:click={() => (chosen = t.source_id)}
+									onclick={() => (chosen = t.source_id)}
 								>
 									<span class="t-name">{t.label}</span>
 									<span class="t-proto">
@@ -248,11 +256,11 @@
 					{/if}
 				</div>
 				<div class="dialog-actions">
-					<button class="btn btn-secondary" on:click={close}>Cancel</button>
+					<button class="btn btn-secondary" onclick={close}>Cancel</button>
 					<button
 						class="btn btn-primary"
 						disabled={pushing || chosen === null || !name.trim()}
-						on:click={send}
+						onclick={send}
 					>
 						{pushing ? 'Sending…' : 'Send'}
 					</button>

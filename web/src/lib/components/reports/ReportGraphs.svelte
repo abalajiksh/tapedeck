@@ -20,11 +20,15 @@
 	import SessionsCard from '#lib/components/sessions/SessionsCard.svelte';
 	import ThroneChart from '#lib/components/charts/ThroneChart.svelte';
 
-	export let unit: 'week' | 'month' | 'year';
-	export let periodKey: string;
+	interface Props {
+		unit: 'week' | 'month' | 'year';
+		periodKey: string;
+	}
 
-	let data: ReportGraphs | null = null;
-	let failed = false;
+	let { unit, periodKey }: Props = $props();
+
+	let data = $state<ReportGraphs | null>(null);
+	let failed = $state(false);
 
 	onMount(async () => {
 		try {
@@ -34,7 +38,7 @@
 			console.warn('report graphs', e);
 		}
 	});
-	$: g = data?.graphs;
+	let g = $derived(data?.graphs);
 </script>
 
 {#if failed}
@@ -56,10 +60,10 @@
 				<div class="tile">
 					<h3 class="h-display th">Obsession waves</h3>
 					<WavesChart start={g.start_day} waves={g.waves}>
-						<svelte:fragment slot="caption">
+						{#snippet caption()}
 							Listens a day, averaged over the previous seven, for the {g.waves.length} artists you played
-							most this year. Click a name to open them.
-						</svelte:fragment>
+								most this year. Click a name to open them.
+						{/snippet}
 					</WavesChart>
 				</div>
 			{/if}

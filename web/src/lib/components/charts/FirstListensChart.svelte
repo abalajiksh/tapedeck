@@ -13,29 +13,33 @@
 	import { fmtTs, nf } from './graphs';
 	import { openArtist } from '#lib/entities.js';
 
-	export let artists: { name: string; plays: number; first: number; last: number; loyalty: number }[] = [];
+	interface Props {
+		artists?: { name: string; plays: number; first: number; last: number; loyalty: number }[];
+	}
+
+	let { artists = [] }: Props = $props();
 
 	const ROW = 28;
 	const LABEL = 170;
 	const RIGHT = 16;
 	const AXIS = 24;
 
-	let width = 0;
-	$: plotW = Math.max(40, width - LABEL - RIGHT);
-	$: now = Date.now();
-	$: x = scaleUtc()
+	let width = $state(0);
+	let plotW = $derived(Math.max(40, width - LABEL - RIGHT));
+	let now = $derived(Date.now());
+	let x = $derived(scaleUtc()
 		.domain([new Date(Math.min(...artists.map((a) => a.first)) * 1000), new Date(now)])
-		.range([0, plotW]);
-	$: r = scaleSqrt().domain([0, Math.max(1, ...artists.map((a) => a.plays))]).range([3, 13]);
-	$: ticks = x.ticks(Math.max(2, Math.floor(plotW / 110)));
-	$: spanYears = (now / 1000 - Math.min(...artists.map((a) => a.first))) / (365.25 * 86400);
-	$: tickFmt = (d: Date) =>
+		.range([0, plotW]));
+	let r = $derived(scaleSqrt().domain([0, Math.max(1, ...artists.map((a) => a.plays))]).range([3, 13]));
+	let ticks = $derived(x.ticks(Math.max(2, Math.floor(plotW / 110))));
+	let spanYears = $derived((now / 1000 - Math.min(...artists.map((a) => a.first))) / (365.25 * 86400));
+	const tickFmt = (d: Date) =>
 		d.toLocaleDateString(undefined, spanYears > 3 ? { year: 'numeric' } : { month: 'short', year: '2-digit' });
-	$: h = artists.length * ROW + AXIS;
+	let h = $derived(artists.length * ROW + AXIS);
 
-	let hover: number | null = null;
-	let tipY = 0;
-	let tipX = 0;
+	let hover = $state<number | null>(null);
+	let tipY = $state(0);
+	let tipX = $state(0);
 	const trunc = (s: string, n = 22) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 </script>
 
@@ -51,12 +55,12 @@
 				{@const x0 = LABEL + x(new Date(a.first * 1000))}
 				{@const x1 = LABEL + x(new Date(a.last * 1000))}
 				<g class="row" class:on={hover === i} role="button" tabindex="0"
-					on:click={() => openArtist(a.name)}
-					on:keydown={(e) => e.key === 'Enter' && openArtist(a.name)}
-					on:pointerenter={() => { hover = i; tipY = cy + 10; tipX = x0; }}
-					on:pointerleave={() => (hover = null)}
-					on:focus={() => { hover = i; tipY = cy + 10; tipX = x0; }}
-					on:blur={() => (hover = null)}>
+					onclick={() => openArtist(a.name)}
+					onkeydown={(e) => e.key === 'Enter' && openArtist(a.name)}
+					onpointerenter={() => { hover = i; tipY = cy + 10; tipX = x0; }}
+					onpointerleave={() => (hover = null)}
+					onfocus={() => { hover = i; tipY = cy + 10; tipX = x0; }}
+					onblur={() => (hover = null)}>
 					<rect x="0" y={i * ROW} {width} height={ROW} class="hit" />
 					<text x={LABEL - 12} y={cy} dy="0.32em" text-anchor="end" class="name">{trunc(a.name)}</text>
 					<line x1={x0} x2={Math.max(x0, x1)} y1={cy} y2={cy} class="span" />

@@ -1,24 +1,26 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	// Genres with how many artists each covers, and the artists behind one
 	// (#173). Shares are of tag mentions, not listens: a track carries several
 	// tags. A genre's artists are read when it is opened, for the same range.
 	import { api, type GenreDetail, type SourceScope, type StatsRange } from '#lib/api.js';
 	import { openArtist } from '#lib/entities.js';
 
-	export let range: StatsRange;
-	export let src: SourceScope = {};
+	interface Props {
+		range: StatsRange;
+		src?: SourceScope;
+	}
 
-	let genres: GenreDetail[] = [];
-	let loadedFor = '';
-	$: want = JSON.stringify([range, src]);
-	let failed = false;
-	let open: string | null = null;
-	let artists: { name: string; plays: number }[] = [];
-	let artistsBusy = false;
-	let showAll = false;
+	let { range, src = {} }: Props = $props();
+
+	let genres = $state<GenreDetail[]>([]);
+	let loadedFor = $state('');
+	let failed = $state(false);
+	let open = $state<string | null>(null);
+	let artists = $state<{ name: string; plays: number }[]>([]);
+	let artistsBusy = $state(false);
+	let showAll = $state(false);
 	const COLLAPSED = 12;
-
-	$: if (want !== loadedFor) load(want);
 
 	async function load(r: string) {
 		loadedFor = r;
@@ -50,14 +52,18 @@
 		artistsBusy = false;
 	}
 
-	$: shown = showAll ? genres : genres.slice(0, COLLAPSED);
 	const artistsWord = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'artist' : 'artists'}`;
+	let want = $derived(JSON.stringify([range, src]));
+	$effect.pre(() => {
+		if (want !== loadedFor) untrack(() => load(want));
+	});
+	let shown = $derived(showAll ? genres : genres.slice(0, COLLAPSED));
 </script>
 
 {#if genres.length}
 	<div class="panel box">
 		{#each shown as g (g.name)}
-			<button class="g" class:on={open === g.name} on:click={() => toggle(g.name)} aria-expanded={open === g.name}>
+			<button class="g" class:on={open === g.name} onclick={() => toggle(g.name)} aria-expanded={open === g.name}>
 				<div class="line">
 					<span class="name">{g.name}</span>
 					<span class="meta">{artistsWord(g.artists)} · {g.pct}%</span>
@@ -70,7 +76,7 @@
 						<span class="dim">Reading…</span>
 					{:else if artists.length}
 						{#each artists as a (a.name)}
-							<button class="chip" on:click={() => openArtist(a.name)} title={`Open ${a.name}`}>
+							<button class="chip" onclick={() => openArtist(a.name)} title={`Open ${a.name}`}>
 								{a.name} <span class="dim">{a.plays.toLocaleString()}</span>
 							</button>
 						{/each}
@@ -81,7 +87,7 @@
 			{/if}
 		{/each}
 		{#if genres.length > COLLAPSED}
-			<button class="more" on:click={() => (showAll = !showAll)}>
+			<button class="more" onclick={() => (showAll = !showAll)}>
 				{showAll ? 'Show fewer' : `Show all ${genres.length}`}
 			</button>
 		{/if}

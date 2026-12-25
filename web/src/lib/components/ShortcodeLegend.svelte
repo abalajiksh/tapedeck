@@ -1,5 +1,8 @@
 <script lang="ts">
-	/**
+	import { untrack } from 'svelte';
+
+	interface Props {
+		/**
 	 * What you can write in a liner note.
 	 *
 	 * Its own component because the answer was previously one line of small grey
@@ -13,11 +16,14 @@
 	 * have to scroll past it every time. Not a modal or a tooltip — you need it
 	 * *while* typing, which is exactly when a hover target is in the way.
 	 */
-	export let open = false;
-	/** Persist the open/closed choice under this key. */
-	export let remember = 'td-legend-open';
+		open?: boolean;
+		/** Persist the open/closed choice under this key. */
+		remember?: string;
+	}
 
-	const KEY = remember;
+	let { open = $bindable(false), remember = 'td-legend-open' }: Props = $props();
+
+	const KEY = untrack(() => remember);
 
 	// Read once at construction rather than in onMount: this renders inside an
 	// editor that is already on screen, and a legend that pops open a frame
@@ -53,7 +59,7 @@
 </script>
 
 <div class="legend" class:open>
-	<button class="head" on:click={toggle} aria-expanded={open}>
+	<button class="head" onclick={toggle} aria-expanded={open}>
 		<svg class="chev" width="12" height="12" viewBox="0 0 12 12" fill="none"
 			stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
 			aria-hidden="true">

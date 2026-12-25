@@ -13,38 +13,52 @@
 	 * artist against your favourites, with that artist drawn heavier.
 	 */
 	import { LayerCake, Svg } from 'layercake';
+	import type { CakeFrame } from './graphs.js';
 	import { scaleLinear } from 'd3-scale';
 	import { area, line, curveMonotoneX } from 'd3-shape';
 	import ChartTip from './ChartTip.svelte';
 	import { SERIES, dayAt, dayTicks, fmtDate, nf, pointerX, rolling, valueTicks } from './graphs';
 	import { openArtist } from '#lib/entities.js';
 
-	export let start: string;
-	export let waves: { name: string; plays: number; daily: number[] }[] = [];
-	export let height = 260;
-	/** Days per point: 1 for daily series, 7 for weekly ones. */
-	export let stepDays = 1;
-	/** Points in the trailing mean. Left out, a long daily series gets a
+	interface Props {
+		start: string;
+		waves?: { name: string; plays: number; daily: number[] }[];
+		height?: number;
+		/** Days per point: 1 for daily series, 7 for weekly ones. */
+		stepDays?: number;
+		/** Points in the trailing mean. Left out, a long daily series gets a
 	 *  week and anything else none. */
-	export let smoothWindow: number | null = null;
-	/** A series drawn heavier than the rest — the artist a page is about. */
-	export let emphasise: number | null = null;
+		smoothWindow?: number | null;
+		/** A series drawn heavier than the rest — the artist a page is about. */
+		emphasise?: number | null;
+		caption?: import('svelte').Snippet;
+	}
+
+	let {
+		start,
+		waves = [],
+		height = 260,
+		stepDays = 1,
+		smoothWindow = null,
+		emphasise = null,
+		caption
+	}: Props = $props();
 
 	const pad = { top: 10, right: 8, bottom: 24, left: 36 };
 
-	$: n = waves[0]?.daily.length ?? 0;
-	$: smoothing = smoothWindow ?? (n > 60 ? 7 : 1);
-	$: smooth = waves.map((w, s) => ({ ...w, color: SERIES[s], values: rolling(w.daily, smoothing) }));
-	$: max = Math.max(1, ...smooth.flatMap((w) => w.values));
-	$: drawOrder = smooth.map((_, i) => i).sort((a, b) => (a === emphasise ? 1 : b === emphasise ? -1 : 0));
-	$: ticks = dayTicks(start, (n - 1) * stepDays + 1).map((t) => ({ ...t, i: t.i / stepDays }));
-	$: yTicks = valueTicks(max);
+	let n = $derived(waves[0]?.daily.length ?? 0);
+	let smoothing = $derived(smoothWindow ?? (n > 60 ? 7 : 1));
+	let smooth = $derived(waves.map((w, s) => ({ ...w, color: SERIES[s], values: rolling(w.daily, smoothing) })));
+	let max = $derived(Math.max(1, ...smooth.flatMap((w) => w.values)));
+	let drawOrder = $derived(smooth.map((_, i) => i).sort((a, b) => (a === emphasise ? 1 : b === emphasise ? -1 : 0)));
+	let ticks = $derived(dayTicks(start, (n - 1) * stepDays + 1).map((t) => ({ ...t, i: t.i / stepDays })));
+	let yTicks = $derived(valueTicks(max));
 
 	/** One artist picked out from the legend; the others fade. */
-	let focus: number | null = null;
-	let hover: number | null = null;
-	let tipX = 0;
-	let wrapWidth = 0;
+	let focus = $state<number | null>(null);
+	let hover = $state<number | null>(null);
+	let tipX = $state(0);
+	let wrapWidth = $state(0);
 
 	function move(e: PointerEvent, invert: (px: number) => number) {
 		const x = pointerX(e);
@@ -60,9 +74,9 @@
 	<div class="legend">
 		{#each smooth as w, s}
 			<button class="item" class:dim={focus !== null && focus !== s}
-				on:mouseenter={() => (focus = s)} on:mouseleave={() => (focus = null)}
-				on:focus={() => (focus = s)} on:blur={() => (focus = null)}
-				on:click={() => openArtist(w.name)} title="Open {w.name}">
+				onmouseenter={() => (focus = s)} onmouseleave={() => (focus = null)}
+				onfocus={() => (focus = s)} onblur={() => (focus = null)}
+				onclick={() => openArtist(w.name)} title="Open {w.name}">
 				<span class="dot" style="background:{w.color};"></span>{w.name}
 				<span class="n">{nf(w.plays)}</span>
 			</button>
@@ -70,37 +84,38 @@
 	</div>
 	<div class="wrap" style="height:{height}px;" bind:clientWidth={wrapWidth}>
 		<LayerCake padding={pad} xScale={scaleLinear()} yScale={scaleLinear()}
-			xDomain={[0, Math.max(1, n - 1)]} yDomain={[0, max]} data={[]}
-			let:xScale let:yScale let:width let:height={h}>
-			{@const ln = line<number>().x((_, i) => xScale(i)).y((v) => yScale(v)).curve(curveMonotoneX)}
-			{@const ar = area<number>().x((_, i) => xScale(i)).y0(h).y1((v) => yScale(v)).curve(curveMonotoneX)}
-			<Svg>
-				{#each yTicks as t}
-					<line x1="0" x2={width} y1={yScale(t)} y2={yScale(t)} class="grid" />
-					<text x="-6" y={yScale(t)} dy="0.32em" text-anchor="end" class="tick">{nf(t)}</text>
-				{/each}
-				<!-- The emphasised series is drawn last, so it sits on top. -->
-				{#each drawOrder as s}
-					{@const w = smooth[s]}
-					{@const faded = focus !== null && focus !== s}
-					<path d={ar(w.values)} fill={w.color} opacity={faded ? 0.03 : 0.14} />
-					<path d={ln(w.values)} fill="none" stroke={w.color} stroke-width={emphasise === s ? 3 : 2}
-						stroke-linejoin="round" opacity={faded ? 0.18 : 1} />
-				{/each}
-				{#each ticks as t}
-					<text x={xScale(t.i)} y={h + 16} text-anchor="middle" class="tick">{t.label}</text>
-				{/each}
-				{#if hover !== null}
-					<line x1={xScale(hover)} x2={xScale(hover)} y1="0" y2={h} class="cross" />
-					{#each smooth as w}
-						<circle cx={xScale(hover)} cy={yScale(w.values[hover])} r="4" fill={w.color}
-							stroke="var(--td-surface)" stroke-width="2" />
+			xDomain={[0, Math.max(1, n - 1)]} yDomain={[0, max]} data={[]}>
+			{#snippet children({ xScale, yScale, width, height: h }: CakeFrame)}
+				{@const ln = line<number>().x((_, i) => xScale(i)).y((v) => yScale(v)).curve(curveMonotoneX)}
+				{@const ar = area<number>().x((_, i) => xScale(i)).y0(h).y1((v) => yScale(v)).curve(curveMonotoneX)}
+				<Svg>
+					{#each yTicks as t}
+						<line x1="0" x2={width} y1={yScale(t)} y2={yScale(t)} class="grid" />
+						<text x="-6" y={yScale(t)} dy="0.32em" text-anchor="end" class="tick">{nf(t)}</text>
 					{/each}
-				{/if}
-				<rect x="0" y="0" width={Math.max(width, 0)} height={h} fill="transparent" role="presentation"
-					on:pointermove={(e) => move(e, xScale.invert)} on:pointerleave={() => (hover = null)} />
-			</Svg>
-		</LayerCake>
+					<!-- The emphasised series is drawn last, so it sits on top. -->
+					{#each drawOrder as s}
+						{@const w = smooth[s]}
+						{@const faded = focus !== null && focus !== s}
+						<path d={ar(w.values)} fill={w.color} opacity={faded ? 0.03 : 0.14} />
+						<path d={ln(w.values)} fill="none" stroke={w.color} stroke-width={emphasise === s ? 3 : 2}
+							stroke-linejoin="round" opacity={faded ? 0.18 : 1} />
+					{/each}
+					{#each ticks as t}
+						<text x={xScale(t.i)} y={h + 16} text-anchor="middle" class="tick">{t.label}</text>
+					{/each}
+					{#if hover !== null}
+						<line x1={xScale(hover)} x2={xScale(hover)} y1="0" y2={h} class="cross" />
+						{#each smooth as w}
+							<circle cx={xScale(hover)} cy={yScale(w.values[hover])} r="4" fill={w.color}
+								stroke="var(--td-surface)" stroke-width="2" />
+						{/each}
+					{/if}
+					<rect x="0" y="0" width={Math.max(width, 0)} height={h} fill="transparent" role="presentation"
+						onpointermove={(e) => move(e, xScale.invert)} onpointerleave={() => (hover = null)} />
+				</Svg>
+			{/snippet}
+				</LayerCake>
 		<ChartTip x={tipX} y={8} width={wrapWidth} show={hover !== null}>
 			{#if hover !== null}
 				{@const h = hover}
@@ -114,10 +129,10 @@
 		</ChartTip>
 	</div>
 	<p class="caption">
-		<slot name="caption">
+		{#if caption}{@render caption()}{:else}
 			Listens a day{smoothing > 1 ? ', averaged over the previous seven days' : ''}, for the
 			{waves.length} artists you played most in this range. Click a name to open them.
-		</slot>
+		{/if}
 	</p>
 {/if}
 

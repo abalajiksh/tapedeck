@@ -10,11 +10,17 @@
     --td-logo-tape   reels and tape   (default #E9A23B)
     --td-logo-label  label stripe     (default #C8553D)
 -->
-<script>
-  /** Rendered width in px; height follows the 64:40 cassette. */
-  export let width = 48;
-  /** Accessible name. Leave empty when a visible "Tapedeck" sits beside it. */
-  export let title = '';
+<script lang="ts">
+  
+  
+  interface Props {
+    /** Rendered width in px; height follows the 64:40 cassette. */
+    width?: number;
+    /** Accessible name. Leave empty when a visible "Tapedeck" sits beside it. */
+    title?: string;
+  }
+
+  let { width = 48, title = '' }: Props = $props();
 </script>
 
 <svg

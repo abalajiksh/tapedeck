@@ -12,11 +12,15 @@
 	import { SERIES, nf } from './graphs';
 	import { openArtist } from '#lib/entities.js';
 
-	export let parts: { start: string; label: string; artist?: string; plays: number; listens: number }[] = [];
-	/** What one part is: a month's parts are weeks, a year's are months. */
-	export let per: 'week' | 'month' = 'month';
+	interface Props {
+		parts?: { start: string; label: string; artist?: string; plays: number; listens: number }[];
+		/** What one part is: a month's parts are weeks, a year's are months. */
+		per?: 'week' | 'month';
+	}
 
-	$: colours = (() => {
+	let { parts = [], per = 'month' }: Props = $props();
+
+	let colours = $derived.by(() => {
 		const wins = new Map<string, number>();
 		for (const p of parts) if (p.artist) wins.set(p.artist, (wins.get(p.artist) ?? 0) + 1);
 		const repeat = [...wins.entries()]
@@ -24,7 +28,7 @@
 			.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
 			.slice(0, SERIES.length);
 		return new Map(repeat.map(([name], i) => [name, SERIES[i]]));
-	})();
+	});
 	const share = (p: { plays: number; listens: number }) => (p.listens ? p.plays / p.listens : 0);
 </script>
 
@@ -34,7 +38,7 @@
 			<div class="row">
 				<span class="when">{p.label}</span>
 				{#if p.artist}
-					<button class="bar" on:click={() => p.artist && openArtist(p.artist)}
+					<button class="bar" onclick={() => p.artist && openArtist(p.artist)}
 						title="{p.artist}: {nf(p.plays)} of {nf(p.listens)} listens">
 						<span class="fill" style="width:{Math.max(1, share(p) * 100)}%;background:{colours.get(p.artist) ?? 'var(--td-muted-3)'};"></span>
 						<span class="who">

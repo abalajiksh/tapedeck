@@ -3,16 +3,16 @@
 	import { api } from '#lib/api.js';
 	import TapedeckLogo from '#lib/components/TapedeckLogo.svelte';
 
-	let username = 'admin';
-	let displayName = '';
-	let password = '';
-	let confirmPassword = '';
-	let error = '';
-	let loading = false;
+	let username = $state('admin');
+	let displayName = $state('');
+	let password = $state('');
+	let confirmPassword = $state('');
+	let error = $state('');
+	let loading = $state(false);
 
-	let setupComplete = false;
-	let generatedToken = '';
-	let tokenCopied = false;
+	let setupComplete = $state(false);
+	let generatedToken = $state('');
+	let tokenCopied = $state(false);
 
 	onMount(async () => {
 		try {
@@ -66,7 +66,7 @@
 						<div style="font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:#e0a06a;margin-bottom:8px;">Your API token — copy it now, it won't be shown again</div>
 						<div style="display:flex;gap:8px;align-items:center;">
 							<code style="flex:1;background:var(--td-panel2);color:#a9c48a;border-radius:10px;padding:10px 12px;font-size:13px;word-break:break-all;">{generatedToken}</code>
-							<button class="btn btn-primary" on:click={copyToken}>{tokenCopied ? '✓ Copied' : 'Copy'}</button>
+							<button class="btn btn-primary" onclick={copyToken}>{tokenCopied ? '✓ Copied' : 'Copy'}</button>
 						</div>
 					</div>
 					<a class="btn btn-primary btn-block" href="/" style="text-decoration:none;">Go to Dashboard →</a>
@@ -82,7 +82,7 @@
 					<div class="field"><label for="d">Display name <span style="opacity:.6">(optional)</span></label><input id="d" class="input" bind:value={displayName} placeholder="Ashwin"></div>
 					<div class="field"><label for="p">Password</label><input id="p" class="input" type="password" bind:value={password} autocomplete="new-password" placeholder="At least 8 characters"></div>
 					<div class="field"><label for="c">Confirm password</label><input id="c" class="input" type="password" bind:value={confirmPassword} autocomplete="new-password" placeholder="••••••••"></div>
-					<button class="btn btn-primary btn-block" on:click={handleSetup} disabled={loading || !username || !password || !confirmPassword}>
+					<button class="btn btn-primary btn-block" onclick={handleSetup} disabled={loading || !username || !password || !confirmPassword}>
 						{loading ? 'Creating account…' : 'Create admin account'}
 					</button>
 					<p style="text-align:center;margin:2px 0 0;font-size:13px;color:var(--td-muted);">Already set up? <a href="/login">Sign in</a></p>

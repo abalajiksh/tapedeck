@@ -10,7 +10,7 @@
 		'application/rss+xml': 'RSS',
 		'application/feed+json': 'JSON'
 	};
-	let feeds: Feed[] | null = null;
+	let feeds = $state<Feed[] | null>(null);
 
 	onMount(() => {
 		const by = new Map<string, Feed>();

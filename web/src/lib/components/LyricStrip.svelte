@@ -17,30 +17,36 @@
 	 * **pin** opens the reader on it, where a pin is written. Neither ever puts
 	 * the words themselves anywhere — a reference is an index.
 	 */
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { api, romanOriginal } from '#lib/api.js';
 	import type { LyricDoc, LyricLine } from '#lib/api.js';
 	import { lyricView } from '#lib/lyricview.js';
 	import RomanLine from '#lib/components/RomanLine.svelte';
 
-	/** The reader's script choice, shared: Latin letters when chosen and the
-	 *  line has them; "both" draws the romanization with the original small
-	 *  above it, which is what fits a strip. */
-	$: view = doc?.romanization ? $lyricView : 'original';
 	const showRoman = (l: LyricLine, v: string) => v !== 'original' && !!l.roman;
 
-	export let artist: string;
-	export let title: string;
-	export let album: string | null = null;
-	/** Seconds into the track, ticked by the shared deck store. */
-	export let position = 0;
-	/** False when that number is the server's arithmetic rather than a playhead.
+	interface Props {
+		artist: string;
+		title: string;
+		album?: string | null;
+		/** Seconds into the track, ticked by the shared deck store. */
+		position?: number;
+		/** False when that number is the server's arithmetic rather than a playhead.
 	 *  An estimate must not drive a highlight that looks measured, so the strip
 	 *  stays closed on the first line rather than following a guess. */
-	export let positionKnown = true;
+		positionKnown?: boolean;
+	}
 
-	let doc: LyricDoc | null = null;
-	let open = false;
+	let {
+		artist,
+		title,
+		album = null,
+		position = 0,
+		positionKnown = true
+	}: Props = $props();
+
+	let doc = $state<LyricDoc | null>(null);
+	let open = $state(false);
 	/** The track the loaded lyric belongs to, so a track change re-fetches
 	 *  exactly once rather than on every tick of the position. */
 	let loadedFor = '';
@@ -60,30 +66,6 @@
 			doc = null;
 		}
 	}
-
-	// Named in the statement, not read through a call — a reactive block re-runs
-	// on the variables it references and does not trace them through a function.
-	$: void artist, title, load(artist, title);
-
-	$: lines = doc?.lines ?? [];
-	/** Everything the strip needs to exist: real words, timed, and a playhead
-	 *  worth believing. Untimed lyrics have a reader but no line to be *on*. */
-	$: usable = !!doc && !doc.instrumental && (doc.timed ?? false) && positionKnown && lines.length > 0;
-
-	/** The last line whose cue has passed. */
-	$: current = (() => {
-		if (!usable) return null;
-		let found: (typeof lines)[number] | null = null;
-		for (const l of lines) if (l.at != null && l.at <= position + 0.25) found = l;
-		return found;
-	})();
-
-	/** Two either side, which is the design's well. */
-	$: window_ = (() => {
-		if (!current) return [];
-		const i = lines.findIndex((l) => l.n === current!.n);
-		return lines.slice(Math.max(0, i - 2), i + 3);
-	})();
 
 	function toggle() {
 		open = !open;
@@ -138,12 +120,39 @@
 			// A browser that refuses storage still gets a deck.
 		}
 	});
+	/** The reader's script choice, shared: Latin letters when chosen and the
+	 *  line has them; "both" draws the romanization with the original small
+	 *  above it, which is what fits a strip. */
+	let view = $derived(doc?.romanization ? $lyricView : 'original');
+	// Named in the statement, not read through a call — a reactive block re-runs
+	// on the variables it references and does not trace them through a function.
+	$effect.pre(() => {
+		void [artist, title];
+		untrack(() => load(artist, title));
+	});
+	let lines = $derived(doc?.lines ?? []);
+	/** Everything the strip needs to exist: real words, timed, and a playhead
+	 *  worth believing. Untimed lyrics have a reader but no line to be *on*. */
+	let usable = $derived(!!doc && !doc.instrumental && (doc.timed ?? false) && positionKnown && lines.length > 0);
+	/** The last line whose cue has passed. */
+	let current = $derived.by(() => {
+		if (!usable) return null;
+		let found: (typeof lines)[number] | null = null;
+		for (const l of lines) if (l.at != null && l.at <= position + 0.25) found = l;
+		return found;
+	});
+	/** Two either side, which is the design's well. */
+	let window_ = $derived.by(() => {
+		if (!current) return [];
+		const i = lines.findIndex((l) => l.n === current!.n);
+		return lines.slice(Math.max(0, i - 2), i + 3);
+	});
 </script>
 
 <!-- Nothing at all when there is nothing to say. -->
 {#if usable && current}
 	{#if !open}
-		<button class="strip" on:click={toggle}>
+		<button class="strip" onclick={toggle}>
 			<span class="chev">▾</span>
 			<span class="lbl">Lyrics</span>
 			<span class="one">
@@ -154,7 +163,7 @@
 	{:else}
 		<div class="well">
 			<div class="wtop">
-				<button class="chevbtn" on:click={toggle} title="Collapse lyrics" aria-label="Collapse lyrics">
+				<button class="chevbtn" onclick={toggle} title="Collapse lyrics" aria-label="Collapse lyrics">
 					<span class="chev up">▾</span><span class="lbl">Hide</span>
 				</button>
 				<span class="badge">Timed{doc?.source ? ` · ${doc.source}` : ''}</span>

@@ -5,21 +5,25 @@
 	import type { SessionsOverview } from '#lib/api.js';
 	import { dur, modeFill, MODES } from './fmt.js';
 
-	export let scatter: NonNullable<SessionsOverview['scatter']>;
+	interface Props {
+		scatter: NonNullable<SessionsOverview['scatter']>;
+	}
+
+	let { scatter }: Props = $props();
 	const W = 600, H = 300, P = 28;
-	$: xs = scatter.points.map((p) => p.x);
-	$: ys = scatter.points.map((p) => Math.log(Math.max(1, p.y)));
-	$: x0 = Math.min(...xs);
-	$: x1 = Math.max(...xs, x0 + 0.1);
-	$: y0 = Math.min(...ys);
-	$: y1 = Math.max(...ys, y0 + 0.1);
-	$: maxWall = Math.max(1, ...scatter.points.map((p) => p.wall_s));
-	$: X = (v: number) => P + ((v - x0) / (x1 - x0)) * (W - 2 * P);
-	$: Y = (v: number) => H - P - ((Math.log(Math.max(1, v)) - y0) / (y1 - y0)) * (H - 2 * P);
-	$: mx = X(scatter.x_mid);
-	$: my = Y(scatter.y_mid);
+	let xs = $derived(scatter.points.map((p) => p.x));
+	let ys = $derived(scatter.points.map((p) => Math.log(Math.max(1, p.y))));
+	let x0 = $derived(Math.min(...xs));
+	let x1 = $derived(Math.max(...xs, x0 + 0.1));
+	let y0 = $derived(Math.min(...ys));
+	let y1 = $derived(Math.max(...ys, y0 + 0.1));
+	let maxWall = $derived(Math.max(1, ...scatter.points.map((p) => p.wall_s)));
+	const X = (v: number) => P + ((v - x0) / (x1 - x0)) * (W - 2 * P);
+	const Y = (v: number) => H - P - ((Math.log(Math.max(1, v)) - y0) / (y1 - y0)) * (H - 2 * P);
+	let mx = $derived(X(scatter.x_mid));
+	let my = $derived(Y(scatter.y_mid));
 	// Latest last, so it draws on top.
-	$: ordered = [...scatter.points].sort((a, b) => Number(a.latest) - Number(b.latest));
+	let ordered = $derived([...scatter.points].sort((a, b) => Number(a.latest) - Number(b.latest)));
 </script>
 
 <svg viewBox="0 0 {W} {H}" role="img" aria-label="Sittings by familiarity and breadth">
@@ -32,8 +36,8 @@
 	{#each ordered as p (p.session_id)}
 		<circle cx={X(p.x)} cy={Y(p.y)} r={3 + 7 * Math.sqrt(p.wall_s / maxWall)}
 			fill={modeFill(p.mode)} class:latest={p.latest} role="link" tabindex="0"
-			on:click={() => goto(`/session/${p.session_id}`)}
-			on:keydown={(e) => e.key === 'Enter' && goto(`/session/${p.session_id}`)}>
+			onclick={() => goto(`/session/${p.session_id}`)}
+			onkeydown={(e) => e.key === 'Enter' && goto(`/session/${p.session_id}`)}>
 			<title>{p.latest ? 'Latest · ' : ''}{p.quadrant} · {dur(p.wall_s)} · {p.y.toFixed(1)} artists · median {Math.round(10 ** p.x - 1)} earlier plays</title>
 		</circle>
 	{/each}

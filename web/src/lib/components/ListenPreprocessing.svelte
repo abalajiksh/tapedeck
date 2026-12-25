@@ -15,30 +15,32 @@
 		...FIELDS, { k: 'player', label: 'Player' }, { k: 'service', label: 'Service' }, { k: 'source', label: 'Source' }
 	] as const;
 
-	let rules: PreprocessingRules | null = null;
-	let builtin: string[] = [];
+	let rules = $state<PreprocessingRules | null>(null);
+	let builtin = $state<string[]>([]);
 	/** Lists are typed one to a line. */
-	let extra = '';
-	let only = '';
-	let ignore = '';
-	let saved = '';
-	let held: HeldListen[] = [];
-	let heldTotal = 0;
-	let preview: PreprocessingPreview | null = null;
-	let busy = false;
-	let msg = '';
-	let err = '';
+	let extra = $state('');
+	let only = $state('');
+	let ignore = $state('');
+	let saved = $state('');
+	let held = $state<HeldListen[]>([]);
+	let heldTotal = $state(0);
+	let preview = $state<PreprocessingPreview | null>(null);
+	let busy = $state(false);
+	let msg = $state('');
+	let err = $state('');
 
 	/** Not trimmed: the spaces around " & " are part of the delimiter. */
 	const lines = (s: string) => s.split('\n').filter((l) => l.trim());
-	$: doc = rules && {
+	let doc = $derived(rules && {
 		...rules,
 		artists: { ...rules.artists, delimiters: lines(only), delimiters_extra: lines(extra), ignore: lines(ignore).map((l) => l.trim()) }
-	};
-	$: changed = !!doc && JSON.stringify(doc) !== saved;
+	});
+	let changed = $derived(!!doc && JSON.stringify(doc) !== saved);
 	// A preview is of the rules as they were when it ran.
-	let previewed = '';
-	$: if (preview && doc && JSON.stringify(doc) !== previewed) preview = null;
+	let previewed = $state('');
+	$effect.pre(() => {
+		if (preview && doc && JSON.stringify(doc) !== previewed) preview = null;
+	});
 
 	onMount(load);
 	async function load() {
@@ -89,10 +91,12 @@
 		confirming = null;
 		await loadHeld();
 	});
-	let confirming: number | null = null;
+	let confirming = $state<number | null>(null);
 	/** The listens being corrected, by id. */
-	let drafts: Record<number, { title: string; artist: string; album: string }> = {};
-	const edit = (l: HeldListen) => (drafts[l.scrobble_id] = { title: l.title, artist: l.artist, album: l.album ?? '' });
+	let drafts = $state<Record<number, { title: string; artist: string; album: string }>>({});
+	function edit(l: HeldListen) {
+		drafts[l.scrobble_id] = { title: l.title, artist: l.artist, album: l.album ?? '' };
+	}
 
 	function addEdit() {
 		rules!.edits = [...rules!.edits, { field: 'title', search: '', replace: '', when: [] }];
@@ -134,13 +138,13 @@
 					</div>
 					<span class="acts">
 						{#if confirming === l.scrobble_id}
-							<button class="btn btn-secondary sm" disabled={busy} on:click={() => remove(l)}>Delete it for good</button>
-							<button class="btn btn-ghost sm" on:click={() => (confirming = null)}>Cancel</button>
+							<button class="btn btn-secondary sm" disabled={busy} onclick={() => remove(l)}>Delete it for good</button>
+							<button class="btn btn-ghost sm" onclick={() => (confirming = null)}>Cancel</button>
 						{:else}
-							{#if !drafts[l.scrobble_id]}<button class="btn btn-ghost sm" on:click={() => edit(l)}>Edit</button>{/if}
-							{#if l.forwards}<button class="btn btn-primary sm" disabled={busy} on:click={() => release(l, true)}>Forward</button>{/if}
-							<button class="btn btn-secondary sm" disabled={busy} on:click={() => release(l, false)}>{l.forwards ? 'Keep here only' : 'Keep'}</button>
-							<button class="btn btn-ghost sm" on:click={() => (confirming = l.scrobble_id)}>Delete</button>
+							{#if !drafts[l.scrobble_id]}<button class="btn btn-ghost sm" onclick={() => edit(l)}>Edit</button>{/if}
+							{#if l.forwards}<button class="btn btn-primary sm" disabled={busy} onclick={() => release(l, true)}>Forward</button>{/if}
+							<button class="btn btn-secondary sm" disabled={busy} onclick={() => release(l, false)}>{l.forwards ? 'Keep here only' : 'Keep'}</button>
+							<button class="btn btn-ghost sm" onclick={() => (confirming = l.scrobble_id)}>Delete</button>
 						{/if}
 					</span>
 				</li>
@@ -166,7 +170,7 @@
 				</select>
 				<input class="input grow" bind:value={e.search} placeholder="Find" aria-label="Find" />
 				<input class="input grow" bind:value={e.replace} placeholder="Replace with nothing" aria-label="Replace with" />
-				<button class="btn btn-ghost sm" aria-label="Remove edit {i + 1}" on:click={() => (rules!.edits = without(rules!.edits, i))}>Remove</button>
+				<button class="btn btn-ghost sm" aria-label="Remove edit {i + 1}" onclick={() => (rules!.edits = without(rules!.edits, i))}>Remove</button>
 				{#each e.when as c, j}
 					<div class="when">
 						<span>only if</span>
@@ -175,13 +179,13 @@
 						</select>
 						<span>has</span>
 						<input class="input grow" bind:value={c.matches} aria-label="Condition text" />
-						<button class="btn btn-ghost sm" aria-label="Remove condition" on:click={() => (e.when = without(e.when, j))}>Remove</button>
+						<button class="btn btn-ghost sm" aria-label="Remove condition" onclick={() => (e.when = without(e.when, j))}>Remove</button>
 					</div>
 				{/each}
-				<button class="btn btn-ghost sm" on:click={() => (e.when = [...e.when, { field: 'artist', matches: '' }])}>+ Condition</button>
+				<button class="btn btn-ghost sm" onclick={() => (e.when = [...e.when, { field: 'artist', matches: '' }])}>+ Condition</button>
 			</div>
 		{/each}
-		<button class="btn btn-secondary sm" on:click={addEdit}>+ Edit</button>
+		<button class="btn btn-secondary sm" onclick={addEdit}>+ Edit</button>
 
 		<h4>Splitting artists</h4>
 		<label class="check"><input type="checkbox" bind:checked={rules.artists.from_artist} /> Split a joined artist into everyone it credits</label>
@@ -207,7 +211,7 @@
 		{#each rules.review as r, i}
 			<div class="rule" role="group" aria-label="Review rule {i + 1}">
 				<input class="input grow" bind:value={r.name} placeholder="Name (optional)" aria-label="Rule name" maxlength="100" />
-				<button class="btn btn-ghost sm" aria-label="Remove review rule {i + 1}" on:click={() => (rules!.review = without(rules!.review, i))}>Remove</button>
+				<button class="btn btn-ghost sm" aria-label="Remove review rule {i + 1}" onclick={() => (rules!.review = without(rules!.review, i))}>Remove</button>
 				{#each r.when as c, j}
 					<div class="when">
 						<span>{j ? 'and' : 'if'}</span>
@@ -216,21 +220,21 @@
 						</select>
 						<span>has</span>
 						<input class="input grow" bind:value={c.matches} aria-label="Condition text" />
-						<button class="btn btn-ghost sm" aria-label="Remove condition" on:click={() => (r.when = without(r.when, j))}>Remove</button>
+						<button class="btn btn-ghost sm" aria-label="Remove condition" onclick={() => (r.when = without(r.when, j))}>Remove</button>
 					</div>
 				{/each}
 				<div class="when">
 					<label>{r.when.length ? 'and' : 'if'} heard for less than
 						<input class="input secs" type="number" min="1" bind:value={r.heard_under} aria-label="Seconds" placeholder="any" /> seconds</label>
 				</div>
-				<button class="btn btn-ghost sm" on:click={() => (r.when = [...r.when, { field: 'artist', matches: '' }])}>+ Condition</button>
+				<button class="btn btn-ghost sm" onclick={() => (r.when = [...r.when, { field: 'artist', matches: '' }])}>+ Condition</button>
 			</div>
 		{/each}
-		<button class="btn btn-secondary sm" on:click={addReview}>+ Review rule</button>
+		<button class="btn btn-secondary sm" onclick={addReview}>+ Review rule</button>
 
 		<div class="bar">
-			<button class="btn btn-secondary" disabled={busy} on:click={tryIt}>Try on my history</button>
-			<button class="btn btn-primary" disabled={busy || !changed} on:click={save}>Save rules</button>
+			<button class="btn btn-secondary" disabled={busy} onclick={tryIt}>Try on my history</button>
+			<button class="btn btn-primary" disabled={busy || !changed} onclick={save}>Save rules</button>
 			{#if msg && !changed}<span class="ok" role="status">✓ {msg}</span>{/if}
 		</div>
 		{#if err}<p role="alert" class="err">{err}</p>{/if}

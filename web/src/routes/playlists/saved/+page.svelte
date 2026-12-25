@@ -16,14 +16,14 @@
 	import { formatDateTime } from '#lib/utils.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
 
-	let playlists: SavedPlaylist[] = [];
-	let targets: PlaylistTarget[] = [];
-	let openId: number | null = null;
-	let tracks: PlaylistTrackView[] = [];
-	let loading = true;
-	let tracksLoading = false;
-	let busy = false;
-	let result = '';
+	let playlists = $state<SavedPlaylist[]>([]);
+	let targets = $state<PlaylistTarget[]>([]);
+	let openId = $state<number | null>(null);
+	let tracks = $state<PlaylistTrackView[]>([]);
+	let loading = $state(true);
+	let tracksLoading = $state(false);
+	let busy = $state(false);
+	let result = $state('');
 
 	onMount(async () => {
 		await load();
@@ -126,7 +126,7 @@
 		{#each playlists as p (p.id)}
 			<div class="panel card" class:on={openId === p.id}>
 				<div class="cardhead">
-					<button class="cardmain" on:click={() => open(p)} aria-label="Open {p.name}">
+					<button class="cardmain" onclick={() => open(p)} aria-label="Open {p.name}">
 						<div class="title">
 							<span class="h-display name">{p.name}</span>
 							{#if p.origin !== 'user'}
@@ -144,14 +144,14 @@
 					<div class="cardactions">
 						{#if openId === p.id && targets.length}
 							{#each targets as t}
-								<button class="btn btn-primary send" disabled={busy} on:click={() => push(p, t.source_id)}>
+								<button class="btn btn-primary send" disabled={busy} onclick={() => push(p, t.source_id)}>
 									Send to {t.label}
 								</button>
 							{/each}
 						{/if}
 						<!-- Played this list through two chains? Lay them side by side (#166). -->
 						<a class="btn btn-ghost" href="/chains/compare?playlist={p.id}" title="The tracks of this playlist, compared on two chains">Compare chains</a>
-						<button class="del" on:click={() => remove(p)}>Delete</button>
+						<button class="del" onclick={() => remove(p)}>Delete</button>
 					</div>
 				</div>
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { syncUrl } from '#lib/url.js';
 	import { slide } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
@@ -34,30 +34,30 @@
 	 *  of two sides each, so the grouping heading cannot reuse `unit` — that
 	 *  would title a group of sides A and B "Side 1". */
 	const carrier = (k: string) => (k === 'cassette' ? 'Tape' : 'Record');
-	let filter: Filter = 'all';
+	let filter = $state<Filter>('all');
 	/** Free-text filter over the shelf. Client-side, like `/loved`: a shelf is
 	 *  hundreds of rows at most and they are already in hand, so a query
 	 *  parameter per keystroke would be a round trip to narrow a list the page
 	 *  is holding. */
-	let query = '';
+	let query = $state('');
 
-	let shelf: PhysicalRelease[] = [];
-	let loading = true;
-	let error = '';
+	let shelf = $state<PhysicalRelease[]>([]);
+	let loading = $state(true);
+	let error = $state('');
 
 	// ── Adding something ──
-	let adding = false;
-	let lookupKind: Kind = 'vinyl';
-	let barcode = '', catno = '', qArtist = '', qRelease = '';
-	let searching = false;
-	let candidates: ReleaseCandidate[] = [];
-	let searchNotes: string[] = [];
-	let discogsEnabled = false;
-	let searched = false;
+	let adding = $state(false);
+	let lookupKind = $state<Kind>('vinyl');
+	let barcode = $state(''), catno = $state(''), qArtist = $state(''), qRelease = $state('');
+	let searching = $state(false);
+	let candidates = $state<ReleaseCandidate[]>([]);
+	let searchNotes = $state<string[]>([]);
+	let discogsEnabled = $state(false);
+	let searched = $state(false);
 	/** When you bought it, filled in while adding — the one moment you reliably
 	 *  know, since the alternative is remembering to come back and say. */
-	let buyDate = '';
-	let addedNote = '';
+	let buyDate = $state('');
+	let addedNote = $state('');
 
 	// ── Playing a side ──
 	//
@@ -73,9 +73,9 @@
 	// false of everything else: the record is on the platter whichever device
 	// you are holding, so a phone could not see it, a second tab disagreed with
 	// the first, and a crash lost the side along with everything already played.
-	let open: PhysicalRelease | null = null;
-	let openTracks: PhysicalTrack[] = [];
-	let playing = false;
+	let open = $state<PhysicalRelease | null>(null);
+	let openTracks = $state<PhysicalTrack[]>([]);
+	let playing = $state(false);
 	/**
 	 * The side to turn the record over to, and *which* record.
 	 *
@@ -85,8 +85,8 @@
 	 * and `openRelease` then cleared it on the way in. Carrying the release lets
 	 * it render beside the deck, where the person actually is.
 	 */
-	let flip: { release: PhysicalRelease; side: string } | null = null;
-	let playMsg = '';
+	let flip = $state<{ release: PhysicalRelease; side: string } | null>(null);
+	let playMsg = $state('');
 
 	// ── What it was played on ──
 	//
@@ -96,11 +96,11 @@
 	// pre-filled from the pressing's own default and the answer is written back,
 	// because a record lives with one turntable — asking every time would be
 	// asking the same question forever.
-	let chains: SignalChain[] = [];
-	let gear: Equipment[] = [];
-	let playChain: number | null = null;
-	let playGear: number | null = null;
-	let purchased = '';
+	let chains = $state<SignalChain[]>([]);
+	let gear = $state<Equipment[]>([]);
+	let playChain = $state<number | null>(null);
+	let playGear = $state<number | null>(null);
+	let purchased = $state('');
 	/** How it came to be yours. Deliberately **not** condition grading (M/NM/VG+)
 	 *  — that describes the object's wear rather than where it came from, and it
 	 *  is the field people abandon filling in. Blank is a real state and the
@@ -111,38 +111,35 @@
 		{ k: 'gift', label: 'A gift' },
 		{ k: 'inherited', label: 'Inherited' }
 	];
-	let acquiredAs = '';
-	let acquiredFrom = '';
+	let acquiredAs = $state('');
+	let acquiredFrom = $state('');
 	/** Where it lives, which edition, and on which label — free text, each
 	 *  clearable. The first is what makes a big shelf findable: search reads it. */
-	let livesIn = '';
-	let edition = '';
+	let livesIn = $state('');
+	let edition = $state('');
 	/** A cassette's C-number, and the ones people actually buy. A length off
 	 *  this list (set through the API) is kept and offered too. */
-	let tapeMinutes: number | null = null;
+	let tapeMinutes = $state<number | null>(null);
 	const COMMON_TAPES = [46, 54, 60, 64, 74, 90, 100, 110, 120];
-	$: TAPE_LENGTHS = tapeMinutes != null && !COMMON_TAPES.includes(tapeMinutes)
-		? [...COMMON_TAPES, tapeMinutes].sort((a, b) => a - b)
-		: COMMON_TAPES;
-	let labelName = '';
-	let country = '';
-	let savingMeta = false;
+	let labelName = $state('');
+	let country = $state('');
+	let savingMeta = $state(false);
 
 	// ── What each side has been through ──
 	//
 	// A record has a side you reach for and a side you rarely turn over, and
 	// the release's own total cannot tell you which is which. Derived on the
 	// server from the sides played, so it can never drift from them.
-	let sideStats: Record<string, SidePlays> = {};
+	let sideStats = $state<Record<string, SidePlays>>({});
 	let sideStatsFor: number | null = null;
 
 	// ── The rest of the sleeve ──
-	let images: PhysicalImage[] = [];
+	let images = $state<PhysicalImage[]>([]);
 	let imagesFor: number | null = null;
-	let imagesBusy = false;
-	let imageNote = '';
-	let uploadKind = 'booklet';
-	let lightbox = -1;
+	let imagesBusy = $state(false);
+	let imageNote = $state('');
+	let uploadKind = $state('booklet');
+	let lightbox = $state(-1);
 
 	/** Kinds in the order you would meet them holding the object: the cover,
 	 *  round the back, then what is inside. Anything the archive invents that
@@ -163,16 +160,6 @@
 		const i = KIND_ORDER.indexOf(k);
 		return i < 0 ? KIND_ORDER.length : i;
 	};
-
-	/** The gallery, grouped and in shelf order. The archive's own ordering is
-	 *  kept *within* a group — it puts a booklet in page order, and no rule
-	 *  invented here beats an editor who had the thing in their hands. */
-	$: gallery = [...new Set(images.map((i) => i.kind))]
-		.sort((a, b) => kindRank(a) - kindRank(b) || a.localeCompare(b))
-		.map((k) => ({ kind: k, items: images.filter((i) => i.kind === k) }));
-	/** Flattened in the same order, so the lightbox's arrows walk the page the
-	 *  way it reads rather than the order rows happen to come back in. */
-	$: flat = gallery.flatMap((g) => g.items);
 
 	/**
 	 * A side in progress.
@@ -202,12 +189,12 @@
 		startSecs?: number;
 		outcomes: Outcome[];
 	};
-	let spinning: Spinning | null = null;
-	let nowSec = Math.floor(Date.now() / 1000);
+	let spinning = $state<Spinning | null>(null);
+	let nowSec = $state(Math.floor(Date.now() / 1000));
 	/** The record that's on, as the *server* describes it — so the deck can be
 	 *  drawn before the shelf list has loaded, and on a device that has never
 	 *  seen this record. */
-	let spinMeta: Spin | null = null;
+	let spinMeta = $state<Spin | null>(null);
 
 	/**
 	 * Read the deck from the server.
@@ -396,8 +383,8 @@
 	// ── Winding: fast-forward and rewind as quick sweeps ──
 	// The counter runs through every second it passes, and the reels spin
 	// fast (still with reduced motion, the counter moves; the reels do not).
-	let wind: { from: number; to: number; t0: number; dur: number } | null = null;
-	let windPos = 0;
+	let wind = $state.raw<{ from: number; to: number; t0: number; dur: number } | null>(null);
+	let windPos = $state(0);
 	let windRaf = 0;
 	function windTape(from: number, to: number) {
 		if (typeof window === 'undefined' || Math.abs(to - from) < 2) return;
@@ -478,7 +465,7 @@
 	let fromPosition = 1;
 	/** The track it ends at, when you dropped the needle on one song rather than
 	 *  putting a side on. `null` means "to the end", which is the usual case. */
-	let toPosition: number | null = null;
+	let toPosition = $state<number | null>(null);
 
 	/** Tracks on a side, in order. */
 	/**
@@ -607,12 +594,6 @@
 			]
 		});
 	}
-	// `nowSec` is named in the statement itself, not merely read inside the
-	// function: a Svelte reactive block depends on what it *syntactically*
-	// references, so tracking it through a call never happens. Written the
-	// obvious way first, this fired once per side and stamped only track one —
-	// which looks exactly like the bug it was meant to fix.
-	$: if (nowSec && spinning && !paused) noteCurrentTrack();
 
 	// ── Running times a lookup never supplied ──
 	//
@@ -621,11 +602,11 @@
 	// filled in three minutes a track and presented the sum as a length. It is
 	// visible now, and fixable.
 	/** Typed into the panel when no lookup can find the pressing. */
-	let mbidDraft = '';
-	let mbidBusy = false;
+	let mbidDraft = $state('');
+	let mbidBusy = $state(false);
 
-	let durPreview: DurationPreview | null = null;
-	let durBusy = false;
+	let durPreview = $state<DurationPreview | null>(null);
+	let durBusy = $state(false);
 
 	// ── Running times, typed in ──
 	//
@@ -635,10 +616,10 @@
 	// consequence is not cosmetic: the deck shows no length for the side, and
 	// `scrobbles.duration` stays null so those listens add nothing to the chain
 	// and gear hours the shelf exists to track.
-	let editingTimes = false;
-	let timeEdits: Record<string, string> = {};
-	let timeBusy = false;
-	let timeErr = '';
+	let editingTimes = $state(false);
+	let timeEdits = $state<Record<string, string>>({});
+	let timeBusy = $state(false);
+	let timeErr = $state('');
 
 	function startTimeEdit() {
 		timeErr = '';
@@ -710,11 +691,7 @@
 			timeBusy = false;
 		}
 	}
-	let durNote = '';
-
-	/** Tracks on the open record with no running time. */
-	$: missingDurations = openTracks.filter((t) => t.duration_secs == null).length;
-	$: mbidDraft = open?.mbid_release ?? '';
+	let durNote = $state('');
 
 	async function saveMbid() {
 		if (!open) return;
@@ -788,91 +765,10 @@
 			.reduce((n, d) => n + (d.proposed ?? d.current ?? 0), 0);
 	}
 
-	/**
-	 *  Each side's running time, or `null` where the pressing does not know it.
-	 *
-	 *  Two bugs in one line, both of which `{formatDuration(sideSecs(side))}`
-	 *  had. It was **stale**: a template expression re-runs when the variables
-	 *  it *names* change, and `sideSecs` reads `openTracks` inside its own body,
-	 *  so filling the running times in updated every track row and left the
-	 *  heading reading the old total until a reload. The same trap that made
-	 *  `noteCurrentTrack` fire once per side. And it was **untrue**: `sideSecs`
-	 *  substitutes three minutes a track, so a side nobody has durations for
-	 *  announced a length anyway — which is exactly what put `18:00` on the deck.
-	 *
-	 *  Naming `openTracks` here is what makes it reactive; returning `null`
-	 *  rather than a sum is what stops it inventing one.
-	 */
-	$: sideTotals = new Map<string, number | null>(
-		[...new Set(openTracks.map((t) => t.side))].map((sd) => {
-			const on = openTracks.filter((t) => t.side === sd);
-			return [
-				sd,
-				on.every((t) => t.duration_secs != null)
-					? on.reduce((n, t) => n + (t.duration_secs ?? 0), 0)
-					: null
-			];
-		})
-	);
-
-	/** Elapsed and remaining for the side currently on. */
-	// Wall clock minus time spent stopped. A paused record is not playing.
-	$: spinElapsed = spinning
-		? Math.max(0, (spinning.pausedAt ?? nowSec) - spinning.startedAt - spinning.pausedTotal) +
-			(spinning.startSecs ?? 0)
-		: 0;
-	$: paused = !!spinning?.pausedAt;
-	$: nowTrack = spinning && spinHere ? sideTracks(spinning.side)[currentIndex(spinning)] : null;
-	$: skippedSoFar = spinning?.outcomes.filter((o) => o.skipped).length ?? 0;
-	/**
-	 *  The tracks this play covers, as an *end mark within the side*.
-	 *
-	 *  `spinElapsed` counts from the start of the side rather than from the
-	 *  needle drop — `startSecs` carries the tracks before it — so the deck's
-	 *  total has to be measured the same way: everything up to and including
-	 *  the last track that will be recorded. A one-song play therefore ends
-	 *  where that song ends, not where the side does.
-	 */
-	$: spinCovered = spinning
-		? sideTracks(spinning.side, spinRelease).filter(
-				(t) => toPosition == null || t.position <= toPosition
-			)
-		: [];
-	$: spinTotal = spinCovered.reduce((n, t) => n + (t.duration_secs ?? 180), 0);
-	$: spinLeft = Math.max(0, spinTotal - spinElapsed);
-	$: spinPct = spinTotal ? Math.min(100, (spinElapsed / spinTotal) * 100) : 0;
-	/**
-	 *  Whether the side's running time is a fact or a placeholder.
-	 *
-	 *  `sideSecs` falls back to three minutes a track, which is fine for
-	 *  *spacing* timestamps and is not a length. Fallen came off Discogs with
-	 *  `duration_secs: null` on every track, so its six-track side A totalled
-	 *  6 × 180 = exactly 18:00 — and the deck then announced the side finished,
-	 *  stopped the platter and lifted the arm while Tourniquet was still
-	 *  playing. Four assertions, all resting on a number nobody measured.
-	 *
-	 *  One unknown track is enough to make the total unknown: the sum is only
-	 *  as good as its worst term.
-	 */
-	$: spinLengthKnown =
-		spinCovered.length > 0 && spinCovered.every((t) => t.duration_secs != null);
-	/** The side is over *and we can say so*. The deck never observes the end of
-	 *  a record — only the person does, which is what Record it is for — so
-	 *  without a real running time this stays false and nothing is claimed. */
-	$: spinOver = spinLengthKnown && spinLeft === 0;
-	/** Where the tape is right now: the clock, or a wind in progress. */
-	$: tapePos = wind ? windPos : spinElapsed;
-	/** One side of the tape on the deck, for the reels. */
-	$: deckTapeLen = spinning && spinRelease?.kind === 'cassette'
-		? tapeLen(spinRelease, spinning.side)
-		: spinTotal;
-	$: tapeFrac = deckTapeLen > 0 ? Math.min(1, Math.max(0, tapePos / deckTapeLen)) : 0;
 	/** A pack's radius from how much tape it holds: area, not radius, is
 	 *  proportional to length, so half the tape is not half the width. */
 	const HUB = 10, FULL = 21;
 	const pack = (f: number) => Math.sqrt(HUB * HUB + f * (FULL * FULL - HUB * HUB));
-	$: packL = pack(1 - tapeFrac);
-	$: packR = pack(tapeFrac);
 	/** Seconds a turn: 2.4 s at a middling pack while playing, a blur while
 	 *  winding. Stepped, because every change restarts the CSS animation's
 	 *  phase and a reel that hitches once a second reads as broken. */
@@ -880,99 +776,11 @@
 		const base = wind ? 0.28 : 2.4;
 		return Math.round(((base * r) / 15.5) * 10) / 10 || 0.1;
 	}
-	/** Is the side that's on the one belonging to the record being shown? */
-	$: spinHere = !!(spinning && open && spinning.releaseId === open.id);
-	/** The record that's on, whichever one it is. */
-	$: spinRelease = spinning ? shelf.find((r) => r.id === spinning?.releaseId) ?? null : null;
-	/** What the hero deck draws. Falls back to the server's own description of
-	 *  the spin, so the deck is right even before the shelf list has arrived —
-	 *  which is the first paint after a reload, and every paint on a device that
-	 *  has never opened this record. */
-	$: deckRelease = spinRelease ??
-		(spinMeta
-			? { kind: spinMeta.kind, title: spinMeta.title, artist: spinMeta.artist }
-			: null);
-	/** Something is on, but you're looking at a different record. The hero deck
-	 *  at the top of the page covers the "where did it go" case now, so this is
-	 *  only used to explain why *this* record's Start buttons are disabled. */
-	$: spinElsewhere = !!(spinning && !spinHere);
-
-	/** The track the clock is inside, whichever record is on — unlike
-	 *  `nowTrack`, which is scoped to the one being *looked at*. The deck has to
-	 *  keep reporting while you browse the rest of the shelf, so the push reads
-	 *  this one. */
-	$: spinTrack = spinning ? sideTracks(spinning.side, spinRelease)[currentIndex(spinning)] ?? null : null;
-	/** The theatre, for whatever is on the platter.
-	 *
-	 *  **Live, so it names nothing.** It used to address the reader at the track
-	 *  playing when the link was clicked, which meant the words stopped at the
-	 *  end of that track while the side played on. A bare `/lyrics` follows the
-	 *  deck instead — and the shelf pushes an exact playhead, so it follows the
-	 *  side track by track without anything here having to say so.
-	 *
-	 *  Still gated on there being a track: the link is about something being on,
-	 *  and offering it to an empty deck is offering an empty reader. */
-	$: spinLyricsHref = spinTrack && deckRelease ? '/lyrics' : null;
-
-	/** Seconds into the current track, not into the side. */
-	$: trackElapsed = (() => {
-		if (!spinning || !spinTrack) return 0;
-		const list = sideTracks(spinning.side, spinRelease);
-		const before = list
-			.slice(0, currentIndex(spinning))
-			.reduce((n, t) => n + (t.duration_secs ?? 180), 0);
-		return Math.max(0, spinElapsed - before);
-	})();
 
 	// One push per *change*, plus the heartbeat below. Keyed on what the server
 	// actually cares about, so a second of elapsed time does not become a
 	// request — the registry extrapolates position between reports.
-	let lastPush = '';
-	$: {
-		const key = spinning && spinTrack
-			? `${spinning.releaseId}|${spinning.side}|${spinTrack.position}|${paused}`
-			: '';
-		if (key !== lastPush) {
-			lastPush = key;
-			if (key) void pushDeck();
-		}
-	}
-
-	$: sides = [...new Set(openTracks.map((t) => t.side))].sort();
-
-	/** Which disc each side belongs to, where the pressing recorded it. */
-	/**
-	 *  "Yours for 3 days — bought 22 Aug 2026", built as one string.
-	 *
-	 *  Assembled here rather than out of `{#if}` fragments in the markup: Svelte
-	 *  trims the whitespace at the end of a text node before a block closes, so
-	 *  the version that read `… — {/if}bought` rendered "—bought". Cheap to miss
-	 *  and only visible on the page.
-	 *
-	 *  The "yours for" half is dropped whole when there is no duration to state
-	 *  — a purchase date in the future, which is a typo — rather than printing
-	 *  the preposition with nothing after it. The date itself still shows, so
-	 *  the mistake stays visible.
-	 */
-	$: ownedLine = (() => {
-		if (!open) return '';
-		// How it came to be yours reads as part of the sentence rather than as a
-		// badge: "bought used from Oxfam, 22 Aug 2026" is the story, and a
-		// coloured pill saying USED is not.
-		const how = ACQUIRED_AS.find((a) => a.k === open?.acquired_as)?.label.toLowerCase();
-		const where = open.acquired_from?.trim();
-		if (!open.purchased_at) {
-			// No date is not no story: a gift from someone is worth saying on its
-			// own, and inventing a date to hang it on would be worse.
-			if (!how && !where) return '';
-			const opener = how ? how[0].toUpperCase() + how.slice(1) : 'Acquired';
-			return [opener, where && `from ${where}`].filter(Boolean).join(' ');
-		}
-		const held = ownedFor(open.purchased_at);
-		const when = formatDateTime(open.purchased_at).split(',')[0];
-		const bought = [how ?? 'bought', where && `from ${where}`].filter(Boolean).join(' ');
-		return held ? `Yours for ${held} — ${bought}, ${when}` : `${bought}, ${when}`;
-	})();
+	let lastPush = $state('');
 
 	/**
 	 *  Which record a lettered side is on, when nobody recorded it.
@@ -995,43 +803,6 @@
 		return Math.floor((s.charCodeAt(0) - 65) / 2) + 1;
 	}
 
-	/**
-	 *  A recorded disc wins over the derived one. MusicBrainz knows the real
-	 *  media structure, and a set whose sides do not run two-to-a-record — a
-	 *  bonus 7", an etched side — is exactly the case the letter rule gets
-	 *  wrong and the provider gets right.
-	 */
-	$: discOfSide = new Map<string, number | null>(
-		sides.map((sd) => [sd, openTracks.find((t) => t.side === sd)?.disc ?? discFromSide(sd)])
-	);
-
-	/**
-	 *  Whether to head the sides with which record they are on.
-	 *
-	 *  Two refusals, and both are the honest answer rather than tidiness. A
-	 *  partially-known set would have the heading assert something for some
-	 *  sides and not others — so it groups only when *every* side knows, whether
-	 *  that is because the provider said so or because the side is a letter. And
-	 *  a single record needs no heading: "Record 1" over one LP is a label with
-	 *  nothing to distinguish it from.
-	 */
-	$: groupByDisc =
-		!!open &&
-		// A disc's "side" *is* its disc number, so a heading here would repeat
-		// the card underneath it word for word.
-		!isDisc(open.kind) &&
-		sides.length > 0 &&
-		sides.every((sd) => discOfSide.get(sd) != null) &&
-		new Set(sides.map((sd) => discOfSide.get(sd))).size > 1;
-	/** Sides that carry plays but are not on the tracklist any more.
-	 *
-	 *  Re-filing a release rewrites its sides — a vinyl's A/B becomes a CD's 1 —
-	 *  while the plays keep the label they were recorded under. Hiding those
-	 *  would leave the sides adding up to less than the record's own total with
-	 *  nothing to say why, which is the paired-counts trap in a new place. */
-	$: strandedSides = Object.values(sideStats)
-		.filter((x) => !sides.some((sd) => sd.toUpperCase() === x.side.toUpperCase()))
-		.sort((a, b) => a.side.localeCompare(b.side));
 	/** Matched over artist, title, catalogue number and barcode — the four
 	 *  things you would have in your hand looking for a record. Accent-folded
 	 *  so "Coeur" finds "Cœur", the same fold `normalise_artist` makes on the
@@ -1040,17 +811,6 @@
 		v.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
 			.replace(/œ/g, 'oe').replace(/æ/g, 'ae').replace(/ß/g, 'ss')
 			.toLowerCase();
-	$: q = fold(query.trim());
-	$: shown = shelf
-		.filter((r) => filter === 'all' || r.kind === filter)
-		.filter(
-			(r) =>
-				!q ||
-				fold(
-					`${r.artist} ${r.title} ${r.catalog_number ?? ''} ${r.barcode ?? ''} ` +
-						`${r.label ?? ''} ${r.edition ?? ''} ${r.location ?? ''}`
-				).includes(q)
-		);
 
 	async function load() {
 		loading = true;
@@ -1107,10 +867,6 @@
 	 *  transport wears in its own way and calling its total "stylus hours" would
 	 *  be describing a part it doesn't have. */
 	const WEAR_METER: Record<string, string> = { cartridge: 'Stylus hours' };
-	$: wearItems = gear
-		// A sold cartridge's stylus is someone else's to watch (#165).
-		.filter((g) => WEAR_TYPES.includes(g.equipment_type) && g.total_hours > 0 && !isGone(g))
-		.sort((a, b) => b.total_hours - a.total_hours);
 
 	async function loadGear() {
 		// Neither is fatal: a shelf with no chains configured still plays sides,
@@ -1171,7 +927,7 @@
 		}
 	}
 
-	let panelEl: HTMLElement | null = null;
+	let panelEl = $state<HTMLElement | null>(null);
 
 	// ── Where the detail slots in ──
 	// The panel spans a whole grid row and is inserted after the last card of the
@@ -1186,9 +942,9 @@
 		typeof window !== 'undefined' &&
 		window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-	let gridEl: HTMLElement | null = null;
-	let cols = 1;
-	let gridObserver: ResizeObserver | null = null;
+	let gridEl = $state<HTMLElement | null>(null);
+	let cols = $state(1);
+	let gridObserver = $state<ResizeObserver | null>(null);
 
 	function measureCols() {
 		if (!gridEl) return;
@@ -1200,21 +956,6 @@
 		// and is merely early in any other.
 		cols = Math.max(1, n);
 	}
-
-	// The grid element only exists once there is something to show, and a filter
-	// that empties the shelf destroys it — so this re-attaches rather than
-	// measuring once at mount.
-	$: if (gridEl && !gridObserver && typeof ResizeObserver !== 'undefined') {
-		gridObserver = new ResizeObserver(measureCols);
-		gridObserver.observe(gridEl);
-		measureCols();
-	}
-
-	$: openIndex = open ? shown.findIndex((r) => r.id === open?.id) : -1;
-	/** Index of the card the panel follows — the end of the open card's row, or
-	 *  the last card when that row is short. */
-	$: slotAfter =
-		openIndex < 0 ? -1 : Math.min(shown.length - 1, (Math.floor(openIndex / cols) + 1) * cols - 1);
 
 	async function openRelease(r: PhysicalRelease) {
 		open = r;
@@ -1408,7 +1149,7 @@
 	 * medium. The tracklist is refetched rather than patched locally, since the
 	 * server is the one that did the splitting.
 	 */
-	let changingKind = false;
+	let changingKind = $state(false);
 	async function changeKind(kind: Kind) {
 		if (!open || open.kind === kind) return;
 		changingKind = true;
@@ -1561,11 +1302,11 @@
 	// and ends on the Patch page, and polling for it from here would be a
 	// request every few seconds to learn something that changes twice an
 	// evening. Refreshed on focus with the rest of the deck state.
-	let sitting: SpoolView | null = null;
+	let sitting = $state<SpoolView | null>(null);
 	/** Whether starting one is even possible: with nobody patched there is
 	 *  nobody a sitting could contain, and offering it would be offering a
 	 *  dialog with an empty guest list. */
-	let canSpool = false;
+	let canSpool = $state(false);
 
 	async function loadSitting() {
 		try {
@@ -1607,6 +1348,261 @@
 			gridObserver?.disconnect();
 		};
 	});
+	let TAPE_LENGTHS = $derived(tapeMinutes != null && !COMMON_TAPES.includes(tapeMinutes)
+		? [...COMMON_TAPES, tapeMinutes].sort((a, b) => a - b)
+		: COMMON_TAPES);
+	/** The gallery, grouped and in shelf order. The archive's own ordering is
+	 *  kept *within* a group — it puts a booklet in page order, and no rule
+	 *  invented here beats an editor who had the thing in their hands. */
+	let gallery = $derived([...new Set(images.map((i) => i.kind))]
+		.sort((a, b) => kindRank(a) - kindRank(b) || a.localeCompare(b))
+		.map((k) => ({ kind: k, items: images.filter((i) => i.kind === k) })));
+	/** Flattened in the same order, so the lightbox's arrows walk the page the
+	 *  way it reads rather than the order rows happen to come back in. */
+	let flat = $derived(gallery.flatMap((g) => g.items));
+	let paused = $derived(!!spinning?.pausedAt);
+	// `nowSec` is named in the statement itself, not merely read inside the
+	// function: a Svelte reactive block depends on what it *syntactically*
+	// references, so tracking it through a call never happens. Written the
+	// obvious way first, this fired once per side and stamped only track one —
+	// which looks exactly like the bug it was meant to fix.
+	$effect.pre(() => {
+		if (nowSec && spinning && !paused) untrack(() => noteCurrentTrack());
+	});
+	/** Tracks on the open record with no running time. */
+	let missingDurations = $derived(openTracks.filter((t) => t.duration_secs == null).length);
+	$effect.pre(() => {
+		mbidDraft = open?.mbid_release ?? '';
+	});
+	/**
+	 *  Each side's running time, or `null` where the pressing does not know it.
+	 *
+	 *  Two bugs in one line, both of which `{formatDuration(sideSecs(side))}`
+	 *  had. It was **stale**: a template expression re-runs when the variables
+	 *  it *names* change, and `sideSecs` reads `openTracks` inside its own body,
+	 *  so filling the running times in updated every track row and left the
+	 *  heading reading the old total until a reload. The same trap that made
+	 *  `noteCurrentTrack` fire once per side. And it was **untrue**: `sideSecs`
+	 *  substitutes three minutes a track, so a side nobody has durations for
+	 *  announced a length anyway — which is exactly what put `18:00` on the deck.
+	 *
+	 *  Naming `openTracks` here is what makes it reactive; returning `null`
+	 *  rather than a sum is what stops it inventing one.
+	 */
+	let sideTotals = $derived(new Map<string, number | null>(
+		[...new Set(openTracks.map((t) => t.side))].map((sd) => {
+			const on = openTracks.filter((t) => t.side === sd);
+			return [
+				sd,
+				on.every((t) => t.duration_secs != null)
+					? on.reduce((n, t) => n + (t.duration_secs ?? 0), 0)
+					: null
+			];
+		})
+	));
+	/** Elapsed and remaining for the side currently on. */
+	// Wall clock minus time spent stopped. A paused record is not playing.
+	let spinElapsed = $derived(spinning
+		? Math.max(0, (spinning.pausedAt ?? nowSec) - spinning.startedAt - spinning.pausedTotal) +
+			(spinning.startSecs ?? 0)
+		: 0);
+	/** Is the side that's on the one belonging to the record being shown? */
+	let spinHere = $derived(!!(spinning && open && spinning.releaseId === open.id));
+	let nowTrack = $derived(spinning && spinHere ? sideTracks(spinning.side)[currentIndex(spinning)] : null);
+	let skippedSoFar = $derived(spinning?.outcomes.filter((o) => o.skipped).length ?? 0);
+	/** The record that's on, whichever one it is. */
+	let spinRelease = $derived(spinning ? shelf.find((r) => r.id === spinning?.releaseId) ?? null : null);
+	/**
+	 *  The tracks this play covers, as an *end mark within the side*.
+	 *
+	 *  `spinElapsed` counts from the start of the side rather than from the
+	 *  needle drop — `startSecs` carries the tracks before it — so the deck's
+	 *  total has to be measured the same way: everything up to and including
+	 *  the last track that will be recorded. A one-song play therefore ends
+	 *  where that song ends, not where the side does.
+	 */
+	let spinCovered = $derived(spinning
+		? sideTracks(spinning.side, spinRelease).filter(
+				(t) => toPosition == null || t.position <= toPosition
+			)
+		: []);
+	let spinTotal = $derived(spinCovered.reduce((n, t) => n + (t.duration_secs ?? 180), 0));
+	let spinLeft = $derived(Math.max(0, spinTotal - spinElapsed));
+	let spinPct = $derived(spinTotal ? Math.min(100, (spinElapsed / spinTotal) * 100) : 0);
+	/**
+	 *  Whether the side's running time is a fact or a placeholder.
+	 *
+	 *  `sideSecs` falls back to three minutes a track, which is fine for
+	 *  *spacing* timestamps and is not a length. Fallen came off Discogs with
+	 *  `duration_secs: null` on every track, so its six-track side A totalled
+	 *  6 × 180 = exactly 18:00 — and the deck then announced the side finished,
+	 *  stopped the platter and lifted the arm while Tourniquet was still
+	 *  playing. Four assertions, all resting on a number nobody measured.
+	 *
+	 *  One unknown track is enough to make the total unknown: the sum is only
+	 *  as good as its worst term.
+	 */
+	let spinLengthKnown =
+		$derived(spinCovered.length > 0 && spinCovered.every((t) => t.duration_secs != null));
+	/** The side is over *and we can say so*. The deck never observes the end of
+	 *  a record — only the person does, which is what Record it is for — so
+	 *  without a real running time this stays false and nothing is claimed. */
+	let spinOver = $derived(spinLengthKnown && spinLeft === 0);
+	/** Where the tape is right now: the clock, or a wind in progress. */
+	let tapePos = $derived(wind ? windPos : spinElapsed);
+	/** One side of the tape on the deck, for the reels. */
+	let deckTapeLen = $derived(spinning && spinRelease?.kind === 'cassette'
+		? tapeLen(spinRelease, spinning.side)
+		: spinTotal);
+	let tapeFrac = $derived(deckTapeLen > 0 ? Math.min(1, Math.max(0, tapePos / deckTapeLen)) : 0);
+	let packL = $derived(pack(1 - tapeFrac));
+	let packR = $derived(pack(tapeFrac));
+	/** What the hero deck draws. Falls back to the server's own description of
+	 *  the spin, so the deck is right even before the shelf list has arrived —
+	 *  which is the first paint after a reload, and every paint on a device that
+	 *  has never opened this record. */
+	let deckRelease = $derived(spinRelease ??
+		(spinMeta
+			? { kind: spinMeta.kind, title: spinMeta.title, artist: spinMeta.artist }
+			: null));
+	/** Something is on, but you're looking at a different record. The hero deck
+	 *  at the top of the page covers the "where did it go" case now, so this is
+	 *  only used to explain why *this* record's Start buttons are disabled. */
+	let spinElsewhere = $derived(!!(spinning && !spinHere));
+	/** The track the clock is inside, whichever record is on — unlike
+	 *  `nowTrack`, which is scoped to the one being *looked at*. The deck has to
+	 *  keep reporting while you browse the rest of the shelf, so the push reads
+	 *  this one. */
+	let spinTrack = $derived(spinning ? sideTracks(spinning.side, spinRelease)[currentIndex(spinning)] ?? null : null);
+	/** The theatre, for whatever is on the platter.
+	 *
+	 *  **Live, so it names nothing.** It used to address the reader at the track
+	 *  playing when the link was clicked, which meant the words stopped at the
+	 *  end of that track while the side played on. A bare `/lyrics` follows the
+	 *  deck instead — and the shelf pushes an exact playhead, so it follows the
+	 *  side track by track without anything here having to say so.
+	 *
+	 *  Still gated on there being a track: the link is about something being on,
+	 *  and offering it to an empty deck is offering an empty reader. */
+	let spinLyricsHref = $derived(spinTrack && deckRelease ? '/lyrics' : null);
+	/** Seconds into the current track, not into the side. */
+	let trackElapsed = $derived.by(() => {
+		if (!spinning || !spinTrack) return 0;
+		const list = sideTracks(spinning.side, spinRelease);
+		const before = list
+			.slice(0, currentIndex(spinning))
+			.reduce((n, t) => n + (t.duration_secs ?? 180), 0);
+		return Math.max(0, spinElapsed - before);
+	});
+	$effect.pre(() => {
+		const key = spinning && spinTrack
+			? `${spinning.releaseId}|${spinning.side}|${spinTrack.position}|${paused}`
+			: '';
+		if (key !== lastPush) {
+			lastPush = key;
+			if (key) untrack(() => void pushDeck());
+		}
+	});
+	let sides = $derived([...new Set(openTracks.map((t) => t.side))].sort());
+	/** Which disc each side belongs to, where the pressing recorded it. */
+	/**
+	 *  "Yours for 3 days — bought 22 Aug 2026", built as one string.
+	 *
+	 *  Assembled here rather than out of `{#if}` fragments in the markup: Svelte
+	 *  trims the whitespace at the end of a text node before a block closes, so
+	 *  the version that read `… — {/if}bought` rendered "—bought". Cheap to miss
+	 *  and only visible on the page.
+	 *
+	 *  The "yours for" half is dropped whole when there is no duration to state
+	 *  — a purchase date in the future, which is a typo — rather than printing
+	 *  the preposition with nothing after it. The date itself still shows, so
+	 *  the mistake stays visible.
+	 */
+	let ownedLine = $derived.by(() => {
+		if (!open) return '';
+		// How it came to be yours reads as part of the sentence rather than as a
+		// badge: "bought used from Oxfam, 22 Aug 2026" is the story, and a
+		// coloured pill saying USED is not.
+		const how = ACQUIRED_AS.find((a) => a.k === open?.acquired_as)?.label.toLowerCase();
+		const where = open.acquired_from?.trim();
+		if (!open.purchased_at) {
+			// No date is not no story: a gift from someone is worth saying on its
+			// own, and inventing a date to hang it on would be worse.
+			if (!how && !where) return '';
+			const opener = how ? how[0].toUpperCase() + how.slice(1) : 'Acquired';
+			return [opener, where && `from ${where}`].filter(Boolean).join(' ');
+		}
+		const held = ownedFor(open.purchased_at);
+		const when = formatDateTime(open.purchased_at).split(',')[0];
+		const bought = [how ?? 'bought', where && `from ${where}`].filter(Boolean).join(' ');
+		return held ? `Yours for ${held} — ${bought}, ${when}` : `${bought}, ${when}`;
+	});
+	/**
+	 *  A recorded disc wins over the derived one. MusicBrainz knows the real
+	 *  media structure, and a set whose sides do not run two-to-a-record — a
+	 *  bonus 7", an etched side — is exactly the case the letter rule gets
+	 *  wrong and the provider gets right.
+	 */
+	let discOfSide = $derived(new Map<string, number | null>(
+		sides.map((sd) => [sd, openTracks.find((t) => t.side === sd)?.disc ?? discFromSide(sd)])
+	));
+	/**
+	 *  Whether to head the sides with which record they are on.
+	 *
+	 *  Two refusals, and both are the honest answer rather than tidiness. A
+	 *  partially-known set would have the heading assert something for some
+	 *  sides and not others — so it groups only when *every* side knows, whether
+	 *  that is because the provider said so or because the side is a letter. And
+	 *  a single record needs no heading: "Record 1" over one LP is a label with
+	 *  nothing to distinguish it from.
+	 */
+	let groupByDisc =
+		$derived(!!open &&
+		// A disc's "side" *is* its disc number, so a heading here would repeat
+		// the card underneath it word for word.
+		!isDisc(open.kind) &&
+		sides.length > 0 &&
+		sides.every((sd) => discOfSide.get(sd) != null) &&
+		new Set(sides.map((sd) => discOfSide.get(sd))).size > 1);
+	/** Sides that carry plays but are not on the tracklist any more.
+	 *
+	 *  Re-filing a release rewrites its sides — a vinyl's A/B becomes a CD's 1 —
+	 *  while the plays keep the label they were recorded under. Hiding those
+	 *  would leave the sides adding up to less than the record's own total with
+	 *  nothing to say why, which is the paired-counts trap in a new place. */
+	let strandedSides = $derived(Object.values(sideStats)
+		.filter((x) => !sides.some((sd) => sd.toUpperCase() === x.side.toUpperCase()))
+		.sort((a, b) => a.side.localeCompare(b.side)));
+	let q = $derived(fold(query.trim()));
+	let shown = $derived(shelf
+		.filter((r) => filter === 'all' || r.kind === filter)
+		.filter(
+			(r) =>
+				!q ||
+				fold(
+					`${r.artist} ${r.title} ${r.catalog_number ?? ''} ${r.barcode ?? ''} ` +
+						`${r.label ?? ''} ${r.edition ?? ''} ${r.location ?? ''}`
+				).includes(q)
+		));
+	let wearItems = $derived(gear
+		// A sold cartridge's stylus is someone else's to watch (#165).
+		.filter((g) => WEAR_TYPES.includes(g.equipment_type) && g.total_hours > 0 && !isGone(g))
+		.sort((a, b) => b.total_hours - a.total_hours));
+	// The grid element only exists once there is something to show, and a filter
+	// that empties the shelf destroys it — so this re-attaches rather than
+	// measuring once at mount.
+	$effect.pre(() => {
+		if (gridEl && !gridObserver && typeof ResizeObserver !== 'undefined') {
+			gridObserver = new ResizeObserver(measureCols);
+			gridObserver.observe(gridEl);
+			untrack(() => measureCols());
+		}
+	});
+	let openIndex = $derived(open ? shown.findIndex((r) => r.id === open?.id) : -1);
+	/** Index of the card the panel follows — the end of the open card's row, or
+	 *  the last card when that row is short. */
+	let slotAfter =
+		$derived(openIndex < 0 ? -1 : Math.min(shown.length - 1, (Math.floor(openIndex / cols) + 1) * cols - 1));
 </script>
 
 <svelte:head><title>The Shelf — Tapedeck</title></svelte:head>
@@ -1632,7 +1628,7 @@
 			title="Print QR labels that open a record here, ready to play">
 			Labels
 		</a>
-		<button class="btn btn-primary" on:click={() => (adding = !adding)}>
+		<button class="btn btn-primary" onclick={() => (adding = !adding)}>
 			{adding ? 'Cancel' : 'Add to the shelf'}
 		</button>
 	</div>
@@ -1642,7 +1638,7 @@
 	<div class="panel" style="border-radius:22px;padding:24px;margin:18px 0;">
 		<div style="display:flex;gap:8px;margin-bottom:16px;">
 			{#each ['vinyl', 'cassette', 'cd', 'sacd'] as k}
-				<button class="chip" class:on={lookupKind === k} on:click={() => (lookupKind = k as Kind)}>
+				<button class="chip" class:on={lookupKind === k} onclick={() => (lookupKind = k as Kind)}>
 					{KIND_LABEL[k]}
 				</button>
 			{/each}
@@ -1652,22 +1648,22 @@
 			<div class="field">
 				<label for="f-bar">Barcode</label>
 				<input id="f-bar" class="input" bind:value={barcode} placeholder="724358213614"
-					on:keydown={(e) => e.key === 'Enter' && search()}>
+					onkeydown={(e) => e.key === 'Enter' && search()}>
 			</div>
 			<div class="field">
 				<label for="f-cat">Catalogue number</label>
 				<input id="f-cat" class="input" bind:value={catno} placeholder="SHVL 804"
-					on:keydown={(e) => e.key === 'Enter' && search()}>
+					onkeydown={(e) => e.key === 'Enter' && search()}>
 			</div>
 			<div class="field">
 				<label for="f-art">Artist</label>
 				<input id="f-art" class="input" bind:value={qArtist} placeholder="Pink Floyd"
-					on:keydown={(e) => e.key === 'Enter' && search()}>
+					onkeydown={(e) => e.key === 'Enter' && search()}>
 			</div>
 			<div class="field">
 				<label for="f-rel">Release</label>
 				<input id="f-rel" class="input" bind:value={qRelease} placeholder="The Wall"
-					on:keydown={(e) => e.key === 'Enter' && search()}>
+					onkeydown={(e) => e.key === 'Enter' && search()}>
 			</div>
 			<div class="field">
 				<label for="f-buy">Bought on</label>
@@ -1676,7 +1672,7 @@
 		</div>
 
 		<div style="display:flex;align-items:center;gap:12px;margin-top:14px;flex-wrap:wrap;">
-			<button class="btn btn-primary" on:click={search} disabled={searching}>
+			<button class="btn btn-primary" onclick={search} disabled={searching}>
 				{searching ? 'Looking…' : 'Look it up'}
 			</button>
 			<span style="font-size:12.5px;color:var(--td-muted);">
@@ -1713,7 +1709,7 @@
 								· <span style="text-transform:capitalize;">{c.source}</span>
 							</div>
 						</div>
-						<button class="btn btn-secondary" on:click={() => shelve(c)}>Add</button>
+						<button class="btn btn-secondary" onclick={() => shelve(c)}>Add</button>
 					</div>
 				{/each}
 			</div>
@@ -1866,7 +1862,7 @@
 			     format would be arbitrary, and each has the same
 			     consequence for what gets recorded. -->
 			<button class="ctl" title={paused ? 'Resume' : 'Pause'}
-				aria-label={paused ? 'Resume' : 'Pause'} on:click={togglePause}>
+				aria-label={paused ? 'Resume' : 'Pause'} onclick={togglePause}>
 				{#if paused}
 					<svg viewBox="0 0 24 24" width="18" fill="currentColor"><path d="M7 5l12 7-12 7z"/></svg>
 				{:else}
@@ -1874,11 +1870,11 @@
 				{/if}
 			</button>
 			<button class="ctl" title="Skip this track" aria-label="Skip this track"
-				on:click={skipTrack} disabled={paused}>
+				onclick={skipTrack} disabled={paused}>
 				<svg viewBox="0 0 24 24" width="18" fill="currentColor"><path d="M5 5l10 7-10 7z"/><rect x="16" y="5" width="3" height="14" rx="1"/></svg>
 			</button>
 			<button class="btn btn-primary" disabled={playing}
-				on:click={() => spinning && play(spinning.side, spinning.startedAt, spinning.releaseId)}>
+				onclick={() => spinning && play(spinning.side, spinning.startedAt, spinning.releaseId)}>
 				{playing ? '…' : spinOver ? 'Record it' : 'Stop & record'}
 			</button>
 			{#if spinLyricsHref}
@@ -1888,7 +1884,7 @@
 			{/if}
 			<!-- Nothing is recorded, but a tape stays where it was stopped. -->
 			<button class="btn btn-secondary"
-				on:click={() => { if (spinning) parkHere(spinning, spinElapsed); saveSpinning(null); }}>Cancel</button>
+				onclick={() => { if (spinning) parkHere(spinning, spinElapsed); saveSpinning(null); }}>Cancel</button>
 		</div>
 	</div>
 {/if}
@@ -1969,7 +1965,7 @@
 		</div>
 		<div style="display:flex;gap:6px;margin-left:auto;flex-wrap:wrap;">
 			<button class="btn btn-primary" disabled={playing || !!spinning}
-				on:click={() => startSide(f.side, rf?.position, false, f.release, rf?.secs)}>
+				onclick={() => startSide(f.side, rf?.position, false, f.release, rf?.secs)}>
 				{rf
 					? `Carry on ${unit(f.release.kind).toLowerCase()} ${f.side} from ${formatDuration(rf.secs)}`
 					: `Start ${unit(f.release.kind).toLowerCase()} ${f.side}`}
@@ -1977,12 +1973,12 @@
 			<button class="btn btn-secondary"
 				title="Record it now, working the start time back from the running time"
 				disabled={playing || !!spinning}
-				on:click={() => play(f.side, undefined, f.release.id)}>
+				onclick={() => play(f.side, undefined, f.release.id)}>
 				Already played
 			</button>
 			<!-- Dismissing is the honest way for a reminder to end: you did not
 			     turn it over, and it should not sit there implying you did. -->
-			<button class="btn btn-secondary" on:click={() => (flip = null)}>Not now</button>
+			<button class="btn btn-secondary" onclick={() => (flip = null)}>Not now</button>
 		</div>
 	</div>
 {/if}
@@ -2080,7 +2076,7 @@
 
 <div style="display:flex;gap:8px;margin:18px 0;flex-wrap:wrap;align-items:center;">
 	{#each ['all', 'vinyl', 'cassette', 'cd', 'sacd'] as f}
-		<button class="chip" class:on={filter === f} on:click={() => (filter = f as Filter)}>
+		<button class="chip" class:on={filter === f} onclick={() => (filter = f as Filter)}>
 			{f === 'all' ? 'Everything' : f === 'cassette' ? 'Cassettes' : KIND_LABEL[f]}
 		</button>
 	{/each}
@@ -2089,7 +2085,7 @@
 		<input class="input" bind:value={query} placeholder="Find a record…"
 			aria-label="Search the shelf" style="padding-right:30px;" />
 		{#if query}
-			<button class="clearq" on:click={() => (query = '')} aria-label="Clear search">×</button>
+			<button class="clearq" onclick={() => (query = '')} aria-label="Clear search">×</button>
 		{/if}
 	</div>
 </div>
@@ -2104,14 +2100,13 @@
 	<p style="color:#b2622d;font-size:14px;">{error}</p>
 {/if}
 
-
 <!-- The lightbox. A booklet is the one thing here worth looking at full size,
      and nineteen pages need arrows rather than nineteen round trips. -->
 {#if lightbox >= 0 && flat[lightbox]}
-	<div class="lb" role="presentation" on:click={() => (lightbox = -1)}>
+	<div class="lb" role="presentation" onclick={() => (lightbox = -1)}>
 		<img src={flat[lightbox].src} alt={flat[lightbox].caption ?? kindLabel(flat[lightbox].kind)}
-			on:click|stopPropagation role="presentation">
-		<div class="lb-bar" role="presentation" on:click|stopPropagation>
+			onclick={(e) => e.stopPropagation()} role="presentation">
+		<div class="lb-bar" role="presentation" onclick={(e) => e.stopPropagation()}>
 			<span style="flex:1;min-width:0;">
 				<strong>{kindLabel(flat[lightbox].kind)}</strong>
 				{#if flat[lightbox].caption}<span style="color:var(--td-muted);"> · {flat[lightbox].caption}</span>{/if}
@@ -2122,18 +2117,18 @@
 			</span>
 			<select class="input" style="width:auto;padding:5px 8px;font-size:12.5px;"
 				value={flat[lightbox].kind}
-				on:change={(e) => refile(flat[lightbox], (e.currentTarget as HTMLSelectElement).value)}>
+				onchange={(e) => refile(flat[lightbox], (e.currentTarget as HTMLSelectElement).value)}>
 				{#each KIND_ORDER as k}<option value={k}>{kindLabel(k)}</option>{/each}
 			</select>
-			<button class="btn btn-secondary" on:click={() => (lightbox = (lightbox - 1 + flat.length) % flat.length)}>←</button>
-			<button class="btn btn-secondary" on:click={() => (lightbox = (lightbox + 1) % flat.length)}>→</button>
-			<button class="btn btn-danger" on:click={() => removeImage(flat[lightbox])}>Remove</button>
-			<button class="btn btn-secondary" on:click={() => (lightbox = -1)}>Close</button>
+			<button class="btn btn-secondary" onclick={() => (lightbox = (lightbox - 1 + flat.length) % flat.length)}>←</button>
+			<button class="btn btn-secondary" onclick={() => (lightbox = (lightbox + 1) % flat.length)}>→</button>
+			<button class="btn btn-danger" onclick={() => removeImage(flat[lightbox])}>Remove</button>
+			<button class="btn btn-secondary" onclick={() => (lightbox = -1)}>Close</button>
 		</div>
 	</div>
 {/if}
 
-<svelte:window on:keydown={lightboxKeys} />
+<svelte:window onkeydown={lightboxKeys} />
 {#if loading}
 	<p style="color:var(--td-muted);font-size:14px;">Reading the shelf…</p>
 {:else if !shown.length}
@@ -2143,7 +2138,7 @@
 			<p style="margin:0;color:var(--td-muted);font-size:13.5px;">
 				{shelf.length} on the shelf altogether.
 				<button class="btn btn-ghost" style="font-size:13px;padding:2px 8px;"
-					on:click={() => { query = ''; filter = 'all'; }}>Clear the filters</button>
+					onclick={() => { query = ''; filter = 'all'; }}>Clear the filters</button>
 			</p>
 		{:else}
 			<p style="margin:0 0 6px;font-size:15px;">Nothing on the shelf yet.</p>
@@ -2166,7 +2161,7 @@
 	     disagree with the first. -->
 	<div class="shelf-grid" bind:this={gridEl}>
 		{#each shown as r, i (r.id)}
-			<button class="card" on:click={() => openRelease(r)} class:open={open?.id === r.id}>
+			<button class="card" onclick={() => openRelease(r)} class:open={open?.id === r.id}>
 				<!-- The pressing's own front scan first: `artwork_url` is only what
 				     the barcode lookup returned, and it is empty for most of a
 				     shelf, while the Cover Art Archive pull at add time has been
@@ -2233,10 +2228,10 @@
 						     coin toss the first time you meet it. `Remove` is destructive
 						     and now looks it; `Close` stays neutral because it is the safe
 						     one and should read as the default. -->
-						<button class="btn btn-secondary" on:click={() => (open = null)}>Close</button>
+						<button class="btn btn-secondary" onclick={() => (open = null)}>Close</button>
 						<a class="btn btn-secondary" href={`/shelf/labels?ids=${open.id}`}
 							title="A QR label for the sleeve that opens this record here">Label</a>
-						<button class="btn btn-danger" on:click={() => open && remove(open)}>Remove</button>
+						<button class="btn btn-danger" onclick={() => open && remove(open)}>Remove</button>
 					</div>
 				</div>
 
@@ -2249,7 +2244,7 @@
 					</span>
 					{#each ['vinyl', 'cassette', 'cd', 'sacd'] as k}
 						<button class="chip" class:on={open.kind === k} disabled={changingKind}
-							on:click={() => changeKind(k as Kind)}>{KIND_LABEL[k]}</button>
+							onclick={() => changeKind(k as Kind)}>{KIND_LABEL[k]}</button>
 					{/each}
 					{#if changingKind}<span style="font-size:12.5px;color:var(--td-muted);">Moving…</span>{/if}
 					<span style="flex:1;"></span>
@@ -2267,7 +2262,6 @@
 					</p>
 				{:else}
 
-
 					{#if playMsg}
 						<p style="font-size:13px;color:var(--td-good-fg);margin:14px 0 0;">{playMsg}</p>
 					{/if}
@@ -2282,25 +2276,25 @@
 								<ChainIcon name={chains.find((c) => c.id === playChain)?.icon} size={14} />
 								Played through
 							</label>
-							<select id="k-chain" class="input" bind:value={playChain} on:change={saveMeta}>
+							<select id="k-chain" class="input" bind:value={playChain} onchange={saveMeta}>
 								<option value={null}>— no chain —</option>
 								{#each chains as c}<option value={c.id}>{c.name}</option>{/each}
 							</select>
 						</div>
 						<div class="field" style="flex:1;min-width:190px;">
 							<label for="k-gear" title="Noted against the play and exported; hours come from the chain">On (noted only)</label>
-							<select id="k-gear" class="input" bind:value={playGear} on:change={saveMeta}>
+							<select id="k-gear" class="input" bind:value={playGear} onchange={saveMeta}>
 								<option value={null}>— no deck —</option>
 								{#each gear.filter((g) => !isGone(g) || g.id === playGear) as g}<option value={g.id}>{g.name}{g.brand ? ` — ${g.brand}` : ''}</option>{/each}
 							</select>
 						</div>
 						<div class="field" style="flex:0 0 160px;">
 							<label for="k-buy">Bought on</label>
-							<input id="k-buy" class="input" type="date" bind:value={purchased} on:change={saveMeta}>
+							<input id="k-buy" class="input" type="date" bind:value={purchased} onchange={saveMeta}>
 						</div>
 						<div class="field" style="flex:0 0 150px;">
 							<label for="k-how">How you got it</label>
-							<select id="k-how" class="input" bind:value={acquiredAs} on:change={saveMeta}>
+							<select id="k-how" class="input" bind:value={acquiredAs} onchange={saveMeta}>
 								<!-- Blank is the default and stays the default: a shelf
 								     catalogued before this existed must not be claimed as
 								     bought new. -->
@@ -2315,29 +2309,29 @@
 								class="input"
 								placeholder="a shop, a fair, a person"
 								bind:value={acquiredFrom}
-								on:change={saveMeta}
+								onchange={saveMeta}
 							>
 						</div>
 						<div class="field" style="flex:1;min-width:180px;">
 							<label for="k-loc">Where it lives</label>
 							<input id="k-loc" class="input" placeholder="a room, a shelf, a box"
-								bind:value={livesIn} on:change={saveMeta}>
+								bind:value={livesIn} onchange={saveMeta}>
 						</div>
 						<div class="field" style="flex:1;min-width:150px;">
 							<label for="k-ed">Edition</label>
 							<input id="k-ed" class="input" placeholder="colour, weight, reissue"
-								bind:value={edition} on:change={saveMeta}>
+								bind:value={edition} onchange={saveMeta}>
 						</div>
 						<div class="field" style="flex:1;min-width:150px;">
 							<label for="k-label">Label</label>
-							<input id="k-label" class="input" bind:value={labelName} on:change={saveMeta}>
+							<input id="k-label" class="input" bind:value={labelName} onchange={saveMeta}>
 						</div>
 						{#if open.kind === 'cassette'}
 							<!-- One strip of tape carries both sides, so its length is
 							     what mirrors a stopped position onto the other side. -->
 							<div class="field" style="flex:0 0 130px;">
 								<label for="k-tape">Tape length</label>
-								<select id="k-tape" class="input" bind:value={tapeMinutes} on:change={saveMeta}>
+								<select id="k-tape" class="input" bind:value={tapeMinutes} onchange={saveMeta}>
 									<option value={null}>Not known</option>
 									{#each TAPE_LENGTHS as m}
 										<option value={m}>C{m}</option>
@@ -2347,7 +2341,7 @@
 						{/if}
 						<div class="field" style="flex:0 0 130px;">
 							<label for="k-country">Country</label>
-							<input id="k-country" class="input" bind:value={country} on:change={saveMeta}>
+							<input id="k-country" class="input" bind:value={country} onchange={saveMeta}>
 						</div>
 						<div style="font-size:12px;color:var(--td-muted-2);flex:1;min-width:180px;align-self:center;">
 							{#if savingMeta}
@@ -2391,7 +2385,7 @@
 								</div>
 							</div>
 							<div style="display:flex;gap:8px;flex-wrap:wrap;">
-								<button class="btn btn-secondary" on:click={fetchDurations} disabled={durBusy}>
+								<button class="btn btn-secondary" onclick={fetchDurations} disabled={durBusy}>
 									{durBusy ? 'Looking…' : 'Find running times'}
 								</button>
 								<!-- The remainder, and until now there was none: a pressing no
@@ -2399,7 +2393,7 @@
 								     length and its listens never reach the hours on the gear.
 								     `PUT /physical/:id/tracks` has existed since the shelf was
 								     built and nothing called it. -->
-								<button class="btn btn-secondary" on:click={startTimeEdit}>
+								<button class="btn btn-secondary" onclick={startTimeEdit}>
 									Type them in
 								</button>
 							</div>
@@ -2436,10 +2430,10 @@
 								<p style="font-size:12.5px;color:var(--td-bad-fg);margin:10px 0 0;">{timeErr}</p>
 							{/if}
 							<div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;">
-								<button class="btn btn-primary" on:click={saveTimeEdit} disabled={timeBusy}>
+								<button class="btn btn-primary" onclick={saveTimeEdit} disabled={timeBusy}>
 									{timeBusy ? 'Saving…' : 'Save running times'}
 								</button>
-								<button class="btn btn-secondary" on:click={() => (editingTimes = false)}>
+								<button class="btn btn-secondary" onclick={() => (editingTimes = false)}>
 									Cancel
 								</button>
 							</div>
@@ -2460,7 +2454,7 @@
 							<input id="mbid-{open.id}" class="input" bind:value={mbidDraft}
 								placeholder="7cd9e846-1616-4585-a164-2e24afc368ae"
 								disabled={mbidBusy} />
-							<button class="btn btn-secondary" on:click={saveMbid}
+							<button class="btn btn-secondary" onclick={saveMbid}
 								disabled={mbidBusy || mbidDraft.trim() === (open.mbid_release ?? '')}>
 								{mbidBusy ? 'Saving…' : 'Save & look up'}
 							</button>
@@ -2506,10 +2500,10 @@
 								</div>
 							{/each}
 							<div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;">
-								<button class="btn btn-primary" on:click={applyDurations} disabled={durBusy}>
+								<button class="btn btn-primary" onclick={applyDurations} disabled={durBusy}>
 									{durBusy ? '…' : 'Apply'}
 								</button>
-								<button class="btn btn-secondary" on:click={() => (durPreview = null)}>
+								<button class="btn btn-secondary" onclick={() => (durPreview = null)}>
 									Not this pressing
 								</button>
 							</div>
@@ -2566,7 +2560,7 @@
 											<span class="trkrow">
 												<button class="trk" disabled={playing || !!spinning}
 													title="Start {unit(open.kind).toLowerCase()} {side} from here and play on"
-													on:click={() => startSide(side, t.position)}>
+													onclick={() => startSide(side, t.position)}>
 													<span>{t.title}</span>
 													{#if t.duration_secs}
 														<span style="color:var(--td-muted-2);">· {formatDuration(t.duration_secs)}</span>
@@ -2581,7 +2575,7 @@
 												     that played and `track_count` marks it partial. -->
 												<button class="trkone" disabled={playing || !!spinning}
 													title="Play only {t.title}"
-													on:click={() => startSide(side, t.position, true)}>just this</button>
+													onclick={() => startSide(side, t.position, true)}>just this</button>
 											</span>
 										</li>
 									{/each}
@@ -2596,12 +2590,12 @@
 										     second, not to start again. -->
 										<button class="btn btn-primary" style="flex:1;min-width:150px;"
 											disabled={playing || !!spinning}
-											on:click={() => rs && startSide(side, rs.position, false, open, rs.secs)}>
+											onclick={() => rs && startSide(side, rs.position, false, open, rs.secs)}>
 											Carry on from {formatDuration(rs?.secs ?? 0)} · track {rs?.position}
 										</button>
 										<button class="btn btn-secondary" disabled={playing || !!spinning}
 											title="Rewind to the start of side {side}, which winds the other side to its end"
-											on:click={() => startSide(side)}>
+											onclick={() => startSide(side)}>
 											Start over
 										</button>
 									{:else if woundOut(open, side)}
@@ -2610,17 +2604,17 @@
 										<button class="btn btn-primary" style="flex:1;min-width:150px;"
 											disabled={playing || !!spinning}
 											title="The tape is at the end of side {side}"
-											on:click={() => startSide(side)}>
+											onclick={() => startSide(side)}>
 											Rewind and start {unit(open.kind).toLowerCase()} {side}
 										</button>
 									{:else}
 										<button class="btn btn-primary" style="flex:1;min-width:150px;"
-											disabled={playing || !!spinning} on:click={() => startSide(side)}>
+											disabled={playing || !!spinning} onclick={() => startSide(side)}>
 											Start {unit(open.kind).toLowerCase()} {side}
 										</button>
 									{/if}
 									<button class="btn btn-secondary" title="Record it now, working the start time back from the running time"
-										disabled={playing || !!spinning} on:click={() => play(side)}>
+										disabled={playing || !!spinning} onclick={() => play(side)}>
 										Already played
 									</button>
 								</div>
@@ -2668,10 +2662,10 @@
 							</select>
 							<label class="btn btn-secondary" style="cursor:pointer;margin:0;">
 								{imagesBusy ? 'Working…' : 'Upload scans'}
-								<input type="file" accept="image/*" multiple on:change={uploadScans}
+								<input type="file" accept="image/*" multiple onchange={uploadScans}
 									disabled={imagesBusy} style="display:none;">
 							</label>
-							<button class="btn btn-secondary" on:click={fetchArt} disabled={imagesBusy}>
+							<button class="btn btn-secondary" onclick={fetchArt} disabled={imagesBusy}>
 								{imagesBusy ? '…' : 'Fetch from the archive'}
 							</button>
 						</div>
@@ -2691,7 +2685,7 @@
 							</div>
 							<div class="thumbs">
 								{#each group.items as img}
-									<button class="thumb" on:click={() => (lightbox = flat.indexOf(img))}
+									<button class="thumb" onclick={() => (lightbox = flat.indexOf(img))}
 										title={img.caption ?? kindLabel(img.kind)}>
 										<img src={img.thumb} alt={img.caption ?? kindLabel(img.kind)} loading="lazy" referrerpolicy="no-referrer">
 										{#if img.provider === 'upload'}
@@ -2712,7 +2706,6 @@
 		{/each}
 	</div>
 {/if}
-
 
 <style>
 	.shelf-grid {

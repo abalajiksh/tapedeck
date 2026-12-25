@@ -16,22 +16,34 @@
 	import type { ReportPeriod } from '#lib/api.js';
 	import { nf, delta, ordinal } from './bits';
 
-	export let p: ReportPeriod;
-	export let unit: 'week' | 'month';
-	export let onShare: (() => void) | null = null;
+	interface Props {
+		p: ReportPeriod;
+		unit: 'week' | 'month';
+		onShare?: (() => void) | null;
+		blurb?: import('svelte').Snippet;
+		chart?: import('svelte').Snippet;
+	}
 
-	$: big = unit === 'week' ? 60 : 72;
-	$: swatch = unit === 'week' ? 48 : 54;
-	$: title = unit === 'week' ? 23 : 26;
+	let {
+		p,
+		unit,
+		onShare = null,
+		blurb,
+		chart
+	}: Props = $props();
 
-	$: d = delta(p.plays, p.prev?.plays);
+	let big = $derived(unit === 'week' ? 60 : 72);
+	let swatch = $derived(unit === 'week' ? 48 : 54);
+	let title = $derived(unit === 'week' ? 23 : 26);
 
-	$: rankText =
-		p.rank === 1
+	let d = $derived(delta(p.plays, p.prev?.plays));
+
+	let rankText =
+		$derived(p.rank === 1
 			? `Your busiest ${unit} on record`
 			: p.rank > 0
 				? `Your ${ordinal(p.rank)} busiest ${unit} of ${p.rank_of}`
-				: '';
+				: '');
 </script>
 
 <header class="head">
@@ -39,10 +51,10 @@
 		title={p.colour ? `This ${unit} sounded like ${p.colour}` : 'Colour fills in as listens are enriched'}></div>
 	<div style="flex:1;min-width:220px;">
 		<div class="h-display" style="font-size:{title}px;line-height:1.1;">{p.label}</div>
-		<slot name="blurb" />
+		{@render blurb?.()}
 	</div>
 	{#if onShare}
-		<button class="btn btn-secondary share" on:click={onShare}>
+		<button class="btn btn-secondary share" onclick={onShare}>
 			<svg viewBox="0 0 24 24" width="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>Share
 		</button>
 	{/if}
@@ -66,7 +78,7 @@
 		{/if}
 	</div>
 	<div style="flex:1;min-width:300px;">
-		<slot name="chart" />
+		{@render chart?.()}
 	</div>
 </div>
 

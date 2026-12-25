@@ -16,8 +16,19 @@
 	import CrushBand from './CrushBand.svelte';
 	import { nf, delta, deltaText, barPct } from './bits';
 
-	export let p: ReportPeriod;
-	export let onShare: (() => void) | null = null;
+	interface Props {
+		p: ReportPeriod;
+		onShare?: (() => void) | null;
+		blurb?: import('svelte').Snippet;
+		footer?: import('svelte').Snippet;
+	}
+
+	let {
+		p,
+		onShare = null,
+		blurb,
+		footer
+	}: Props = $props();
 
 	/** One line each, because a radar with unexplained axes is decoration. */
 	const AXIS_COPY: Record<string, string> = {
@@ -28,32 +39,36 @@
 		Runs: 'how much was three or more in a row from one record'
 	};
 
-	$: counts = [
+	let counts = $derived([
 		{ n: p.artists, unit: 'artists', before: p.prev?.artists },
 		{ n: p.albums, unit: 'albums', before: p.prev?.albums },
 		{ n: p.tracks, unit: 'tracks', before: p.prev?.tracks }
-	];
+	]);
 
-	$: peak = (() => {
+	let peak = $derived.by(() => {
 		if (!p.clock?.length) return null;
 		const h = p.clock.indexOf(Math.max(...p.clock));
 		return `${String(h).padStart(2, '0')}:00`;
-	})();
+	});
+
+	const blurb_render = $derived(blurb);
 </script>
 
 <article class="panel card">
 	<ChapterHead {p} unit="month" {onShare}>
-		<p slot="blurb" class="blurb"><slot name="blurb" /></p>
-		<svelte:fragment slot="chart">
+		{#snippet blurb()}
+			<p  class="blurb">{@render blurb_render?.()}</p>
+		{/snippet}
+		{#snippet chart()}
 			<div class="chart-k">Scrobbles by week</div>
-			<PeriodBars
-				values={p.sub}
-				labels={p.sub_labels}
-				previous={p.prev?.sub ?? null}
-				currentLabel={p.label}
-				previousLabel={p.prev?.label ?? 'Previous'}
-			/>
-		</svelte:fragment>
+				<PeriodBars
+					values={p.sub}
+					labels={p.sub_labels}
+					previous={p.prev?.sub ?? null}
+					currentLabel={p.label}
+					previousLabel={p.prev?.label ?? 'Previous'}
+				/>
+		{/snippet}
 	</ChapterHead>
 
 	{#if p.milestones.length}
@@ -293,7 +308,7 @@
 		</div>
 	{/if}
 
-	<slot name="footer" />
+	{@render footer?.()}
 </article>
 
 <style>

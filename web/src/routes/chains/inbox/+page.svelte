@@ -6,13 +6,13 @@
 	import { api, type Equipment, type InboxQuestion, type SignalChain } from '#lib/api.js';
 	import InboxCard from '#lib/components/chains/InboxCard.svelte';
 
-	let questions: InboxQuestion[] = [];
-	let chains: SignalChain[] = [];
-	let equipment: Equipment[] = [];
-	let windowDays = 30;
-	let loading = true;
-	let error = '';
-	let done: string[] = [];
+	let questions = $state<InboxQuestion[]>([]);
+	let chains = $state<SignalChain[]>([]);
+	let equipment = $state<Equipment[]>([]);
+	let windowDays = $state(30);
+	let loading = $state(true);
+	let error = $state('');
+	let done = $state<string[]>([]);
 
 	async function load() {
 		try {
@@ -32,9 +32,9 @@
 		done = [text, ...done].slice(0, 5);
 		await load();
 	}
-	$: headline = !questions.length
+	let headline = $derived(!questions.length
 		? 'All caught up'
-		: `${questions.length} ${questions.length === 1 ? 'thing' : 'things'} to answer`;
+		: `${questions.length} ${questions.length === 1 ? 'thing' : 'things'} to answer`);
 </script>
 
 <svelte:head><title>Inbox · Signal Chains — Tapedeck</title></svelte:head>
@@ -60,7 +60,7 @@
 {:else}
 	<div class="list">
 		{#each questions as q (q.key)}
-			<InboxCard {q} {chains} {equipment} on:done={(e) => answered(e.detail)} />
+			<InboxCard {q} {chains} {equipment} ondone={(detail) => answered(detail)} />
 		{/each}
 	</div>
 {/if}

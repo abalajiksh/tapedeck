@@ -3,22 +3,22 @@
 	import { api } from '#lib/api.js';
 	import type { GenreMap, GenreTrajectory, GenreNeighbours } from '#lib/api.js';
 
-	let data: GenreMap | null = null;
-	let traj: GenreTrajectory | null = null;
-	let nbrs: GenreNeighbours | null = null;
-	let showPath = true;
+	let data = $state<GenreMap | null>(null);
+	let traj = $state<GenreTrajectory | null>(null);
+	let nbrs = $state<GenreNeighbours | null>(null);
+	let showPath = $state(true);
 	/** The lit points crowd the trajectory — they are the densest thing on the
 	 *  plot and the path runs straight through the middle of them. Hiding them
 	 *  leaves the faint backdrop, which is still the shape of the whole map, so
 	 *  the path keeps its context without competing with it. */
-	let showMine = true;
-	let loading = true;
-	let error = '';
+	let showMine = $state(true);
+	let loading = $state(true);
+	let error = $state('');
 	/** The map is 15× taller than wide, so the overview compresses the vertical
 	 *  axis. Off shows true proportions, which is faithful but only readable by
 	 *  scrolling. */
-	let trueScale = false;
-	let hovered: { name: string; plays?: number } | null = null;
+	let trueScale = $state(false);
+	let hovered = $state<{ name: string; plays?: number } | null>(null);
 
 	onMount(async () => {
 		try {
@@ -55,8 +55,18 @@
 	 *  only a handful of useful framings and a stage is something you can click
 	 *  back out of. */
 	const ZOOM_STAGES = 4;
-	let zoom = 0;
+	let zoom = $state(0);
 
+	const radius = (plays: number, max: number, unit: number) =>
+		unit * (2 + 9 * Math.sqrt(plays / Math.max(max, 1)));
+
+	// A year whose listens are only partly enriched is drawn faintly: the
+	// backfill runs newest-first, so a trajectory is the view most distorted by
+	// a half-done pass — it would look like the listening only started recently.
+	const coverage = (y: { listens: number; enriched: number }) =>
+		y.listens > 0 ? y.enriched / y.listens : 0;
+
+	let years = $derived(traj?.years ?? []);
 	// The region of the map currently in view, in map coordinates.
 	//
 	// Zooming interpolates from the whole map toward the *trajectory's* own
@@ -66,7 +76,7 @@
 	// aspect came out worse than the full map. A trajectory is a path of
 	// play-weighted *centroids*, and centroids cluster; its box is small and
 	// far better proportioned. The earlier argument simply does not apply to it.
-	$: focus = (() => {
+	let focus = $derived.by(() => {
 		if (!data) return null;
 		const W = data.map.width, H = data.map.height;
 		if (years.length < 2) return null;
@@ -83,9 +93,8 @@
 			cx: (x0 + x1) / 2,
 			cy: (y0 + y1) / 2
 		};
-	})();
-
-	$: region = (() => {
+	});
+	let region = $derived.by(() => {
 		if (!data) return { x: 0, y: 0, w: 1, h: 1 };
 		const W = data.map.width, H = data.map.height;
 		const full = { w: W, h: H, cx: W / 2, cy: H / 2 };
@@ -101,52 +110,38 @@
 			x: Math.min(Math.max(cx - w / 2, 0), Math.max(W - w, 0)),
 			y: Math.min(Math.max(cy - h / 2, 0), Math.max(H - h, 0))
 		};
-	})();
-
+	});
 	// The compression is *derived*, not a constant: whatever region is in view
 	// is squeezed exactly enough to fill the panel. At zoom 0 that reproduces
 	// the old fixed ~20×; zoom in and the region is squarer, so it needs less,
 	// and the distortion falls away on its own. "True proportions" is then the
 	// limit of this rather than a separate mode you jump to.
-	$: yScale = trueScale ? 1 : region.w / (region.h * PANEL_ASPECT);
-	$: viewH = trueScale ? (data?.map.height ?? 0) : region.h * yScale;
-	$: viewBox = trueScale
+	let yScale = $derived(trueScale ? 1 : region.w / (region.h * PANEL_ASPECT));
+	let viewH = $derived(trueScale ? (data?.map.height ?? 0) : region.h * yScale);
+	let viewBox = $derived(trueScale
 		? `0 0 ${data?.map.width ?? 0} ${viewH}`
-		: `${region.x} ${region.y * yScale} ${region.w} ${viewH}`;
+		: `${region.x} ${region.y * yScale} ${region.w} ${viewH}`);
 	/** How much taller-than-wide the view still is, for the caption. */
-	$: squash = region.h > 0 && yScale > 0 ? Math.round(1 / yScale) : 1;
-
+	let squash = $derived(region.h > 0 && yScale > 0 ? Math.round(1 / yScale) : 1);
 	// Every point is drawn: 6,291 circles is nothing for an SVG, and at this
 	// compression the backdrop *is* the picture — the shape of the whole space.
-	$: backdrop = data?.map.points ?? [];
-
+	let backdrop = $derived(data?.map.points ?? []);
 	// Radius by play count, on a square root so one dominant genre doesn't
 	// swallow the plot — area reads as quantity, and sqrt makes area linear.
-	$: maxPlays = data?.mine.length ? Math.max(...data.mine.map((m) => m.plays)) : 1;
+	let maxPlays = $derived(data?.mine.length ? Math.max(...data.mine.map((m) => m.plays)) : 1);
 	// Derived from the *visible* width, not the map's, so a mark keeps the same
 	// size on screen as you zoom. Scaling the viewBox alone would magnify every
 	// circle and label with it, which is the opposite of what zooming is for.
-	$: unit = trueScale ? Math.max(data?.map.width ?? 1, viewH) / 260 : region.w / 260;
-	const radius = (plays: number, max: number, unit: number) =>
-		unit * (2 + 9 * Math.sqrt(plays / Math.max(max, 1)));
-
-	// A year whose listens are only partly enriched is drawn faintly: the
-	// backfill runs newest-first, so a trajectory is the view most distorted by
-	// a half-done pass — it would look like the listening only started recently.
-	const coverage = (y: { listens: number; enriched: number }) =>
-		y.listens > 0 ? y.enriched / y.listens : 0;
-	$: years = traj?.years ?? [];
-	$: path = years.map((y) => `${y.x},${(y.y * yScale).toFixed(1)}`).join(' ');
-	$: thinYears = years.filter((y) => coverage(y) < 0.9).length;
-
+	let unit = $derived(trueScale ? Math.max(data?.map.width ?? 1, viewH) / 260 : region.w / 260);
+	let path = $derived(years.map((y) => `${y.x},${(y.y * yScale).toFixed(1)}`).join(' '));
+	let thinYears = $derived(years.filter((y) => coverage(y) < 0.9).length);
 	// `genre_artists` is only filled by the tier-2 walk, so an instance that has
 	// only fetched the one-request map has adjacency but no exemplars. Say so
 	// rather than showing bare cards that look like a bug.
-	$: anyExemplars = !!nbrs
-		&& [...nbrs.unexplored, ...nbrs.opposite].some((g) => g.exemplar_artists?.length);
-
-	$: pending = data ? data.listens_total - data.listens_with_genres : 0;
-	$: top = data ? [...data.mine].sort((a, b) => b.plays - a.plays).slice(0, 12) : [];
+	let anyExemplars = $derived(!!nbrs
+		&& [...nbrs.unexplored, ...nbrs.opposite].some((g) => g.exemplar_artists?.length));
+	let pending = $derived(data ? data.listens_total - data.listens_with_genres : 0);
+	let top = $derived(data ? [...data.mine].sort((a, b) => b.plays - a.plays).slice(0, 12) : []);
 </script>
 
 <svelte:head><title>Genre map · Tapedeck</title></svelte:head>
@@ -195,17 +190,17 @@
 			</div>
 			<div style="display:flex;gap:8px;flex-wrap:wrap;">
 				{#if years.length > 1}
-					<button class="btn btn-secondary" on:click={() => (showPath = !showPath)}>
+					<button class="btn btn-secondary" onclick={() => (showPath = !showPath)}>
 						{showPath ? 'Hide trajectory' : 'Show trajectory'}
 					</button>
 				{/if}
 				<!-- Clearing `hovered` matters: the circle is removed rather than
 				     moused out, so no `mouseleave` fires and the caption would keep
 				     naming a genre that is no longer drawn. -->
-				<button class="btn btn-secondary" on:click={() => { showMine = !showMine; hovered = null; }}>
+				<button class="btn btn-secondary" onclick={() => { showMine = !showMine; hovered = null; }}>
 					{showMine ? 'Hide my genres' : 'Show my genres'}
 				</button>
-				<button class="btn btn-secondary" on:click={() => (trueScale = !trueScale)}>
+				<button class="btn btn-secondary" onclick={() => (trueScale = !trueScale)}>
 					{trueScale ? 'Fit to screen' : 'True proportions'}
 				</button>
 				{#if focus && !trueScale}
@@ -214,9 +209,9 @@
 					     cluster of overlapping dots without jumping to a
 					     different projection. -->
 					<div class="seg-zoom">
-						<button class="zoom-btn" disabled={zoom === 0} on:click={() => (zoom = Math.max(0, zoom - 1))} aria-label="Zoom out">&minus;</button>
+						<button class="zoom-btn" disabled={zoom === 0} onclick={() => (zoom = Math.max(0, zoom - 1))} aria-label="Zoom out">&minus;</button>
 						<span class="zoom-label">{zoom === 0 ? 'Whole map' : `Zoom ${zoom}/${ZOOM_STAGES}`}</span>
-						<button class="zoom-btn" disabled={zoom === ZOOM_STAGES} on:click={() => (zoom = Math.min(ZOOM_STAGES, zoom + 1))} aria-label="Zoom in">+</button>
+						<button class="zoom-btn" disabled={zoom === ZOOM_STAGES} onclick={() => (zoom = Math.min(ZOOM_STAGES, zoom + 1))} aria-label="Zoom in">+</button>
 					</div>
 				{/if}
 			</div>
@@ -232,8 +227,8 @@
 				{#each showMine ? data.mine : [] as m}
 					<circle cx={m.x} cy={m.y * yScale} r={radius(m.plays, maxPlays, unit)} fill={m.color}
 						stroke="var(--td-bg)" stroke-width={unit * 0.45} opacity="0.95"
-						on:mouseenter={() => (hovered = m)} on:mouseleave={() => (hovered = null)}
-						on:focus={() => (hovered = m)} on:blur={() => (hovered = null)}
+						onmouseenter={() => (hovered = m)} onmouseleave={() => (hovered = null)}
+						onfocus={() => (hovered = m)} onblur={() => (hovered = null)}
 						role="button" aria-label="{m.name}, {m.plays} plays" tabindex="0"
 						style="cursor:pointer;" />
 				{/each}
@@ -247,8 +242,8 @@
 						<circle cx={y.x} cy={y.y * yScale} r={unit * 2.2}
 							fill={y.colour ?? 'var(--td-accent)'} stroke="var(--td-text)"
 							stroke-width={unit * 0.5} opacity={coverage(y) < 0.9 ? 0.45 : 1}
-							on:mouseenter={() => (hovered = { name: `${y.year} — centre of ${y.plays.toLocaleString()} placed plays` })}
-							on:mouseleave={() => (hovered = null)}
+							onmouseenter={() => (hovered = { name: `${y.year} — centre of ${y.plays.toLocaleString()} placed plays` })}
+							onmouseleave={() => (hovered = null)}
 							role="button" aria-label="{y.year}, centre of {y.plays} plays" tabindex="0"
 							style="cursor:pointer;" />
 						{#if i === 0 || i === years.length - 1}

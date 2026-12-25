@@ -33,7 +33,7 @@
 	 * its colours are literal (see the note on `.faceplate`). Everything else
 	 * follows the theme.
 	 */
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { lifetime } from '#lib/lifetime.js';
 	import { api, humanError } from '#lib/api.js';
 	import type {
@@ -50,77 +50,77 @@
 		TunerStatus
 	} from '#lib/api.js';
 
-	let presets: RadioPreset[] = [];
-	let stations: RadioStation[] = [];
-	let regions: string[] = [];
-	let genres: string[] = [];
-	let dirNote = '';
-	let tuner: TunerStatus | null = null;
-	let settings: RadioSettings | null = null;
-	let chains: SignalChain[] = [];
-	let log: AirLogEntry[] = [];
-	let review: AirLogEntry[] = [];
-	let recent: RadioSession[] = [];
-	let schedule: RadioSchedule | null = null;
-	let scheduleFor: number | null = null;
-	let selId: number | null = null;
-	let loading = true;
-	let busy = false;
-	let error = '';
+	let presets = $state<RadioPreset[]>([]);
+	let stations = $state<RadioStation[]>([]);
+	let regions = $state<string[]>([]);
+	let genres = $state<string[]>([]);
+	let dirNote = $state('');
+	let tuner = $state<TunerStatus | null>(null);
+	let settings = $state<RadioSettings | null>(null);
+	let chains = $state<SignalChain[]>([]);
+	let log = $state<AirLogEntry[]>([]);
+	let review = $state<AirLogEntry[]>([]);
+	let recent = $state<RadioSession[]>([]);
+	let schedule = $state<RadioSchedule | null>(null);
+	let scheduleFor = $state<number | null>(null);
+	let selId = $state<number | null>(null);
+	let loading = $state(true);
+	let busy = $state(false);
+	let error = $state('');
 
 	// Browse
-	let browse: 'genre' | 'region' = 'genre';
-	let chip: string | null = null;
-	let query = '';
-	let adding: { station: RadioStation; band: 'fm' | 'dab'; dial: string; city: string } | null = null;
+	let browse = $state<'genre' | 'region'>('genre');
+	let chip = $state<string | null>(null);
+	let query = $state('');
+	let adding = $state<{ station: RadioStation; band: 'fm' | 'dab'; dial: string; city: string } | null>(null);
 
 	// Preset editor
-	let editing = false;
+	let editing = $state(false);
 	// The preset the editor was opened for. Save writes to it and nothing
 	// else, and the editor closes if the selection moves on: adding a
 	// station selects it, and used to leave A's edits pointed at B (#64).
-	let editId: number | null = null;
+	let editId = $state<number | null>(null);
 	let editBand = '';
-	let editDial = '';
-	let editCity = '';
-	let editName = '';
-	let editHomepage = '';
-	let editLogo = '';
-	let editIgnore = '';
-	let editTagged: '' | 'yes' | 'no' = '';
-	let editDwell: number | null = null;
-	let editLocal = false;
-	let editReceiver = '';
+	let editDial = $state('');
+	let editCity = $state('');
+	let editName = $state('');
+	let editHomepage = $state('');
+	let editLogo = $state('');
+	let editIgnore = $state('');
+	let editTagged = $state<'' | 'yes' | 'no'>('');
+	let editDwell = $state<number | null>(null);
+	let editLocal = $state(false);
+	let editReceiver = $state('');
 
 	// Web stations
-	let webUrl = '';
-	let webName = '';
-	let webLogo = '';
-	let webHomepage = '';
-	let webMsg = '';
-	let fileInput: HTMLInputElement | undefined;
-	let serverLists: ServerStationList[] | null = null;
-	let serverLoading = false;
+	let webUrl = $state('');
+	let webName = $state('');
+	let webLogo = $state('');
+	let webHomepage = $state('');
+	let webMsg = $state('');
+	let fileInput = $state<HTMLInputElement | undefined>();
+	let serverLists = $state<ServerStationList[] | null>(null);
+	let serverLoading = $state(false);
 
 	// The world directory
-	let worldQuery = '';
-	let worldCountry = '';
-	let countries: { code: string; name: string; stations: number }[] = [];
-	let found: FoundStation[] | null = null;
-	let foundMore = false;
+	let worldQuery = $state('');
+	let worldCountry = $state('');
+	let countries = $state<{ code: string; name: string; stations: number }[]>([]);
+	let found = $state<FoundStation[] | null>(null);
+	let foundMore = $state(false);
 	let foundFor: { q?: string; country?: string } = {};
-	let searching = false;
-	let worldMsg = '';
+	let searching = $state(false);
+	let worldMsg = $state('');
 
 	// A DAB receiver
-	let rxUrl = '';
-	let rxDial = '';
-	let rx: ReceiverServices | null = null;
-	let rxMsg = '';
+	let rxUrl = $state('');
+	let rxDial = $state('');
+	let rx = $state<ReceiverServices | null>(null);
+	let rxMsg = $state('');
 
-	let ignoreText = '';
+	let ignoreText = $state('');
 
-	let now = Date.now() / 1000;
+	let now = $state(Date.now() / 1000);
 	let ticks = 0;
 	// Ends with the page however long the first loads take (#75).
 	const life = lifetime();
@@ -223,12 +223,14 @@
 
 	// ── What the faceplate shows ──
 
-	$: tuned = !!tuner?.tuned;
-	$: sel = (tuned && tuner?.preset ? tuner.preset : presets.find((p) => p.id === selId) ?? presets[0]) ?? null;
-	$: if (sel && sel.id !== scheduleFor) void loadSchedule(sel);
-	$: station = sel ? stations.find((s) => s.id === sel?.station_id) ?? null : null;
-	$: isDab = sel?.band === 'dab';
-	$: isWeb = sel?.band === 'web';
+	let tuned = $derived(!!tuner?.tuned);
+	let sel = $derived((tuned && tuner?.preset ? tuner.preset : presets.find((p) => p.id === selId) ?? presets[0]) ?? null);
+	$effect.pre(() => {
+		if (sel && sel.id !== scheduleFor) untrack(() => void loadSchedule(sel));
+	});
+	let station = $derived(sel ? stations.find((s) => s.id === sel?.station_id) ?? null : null);
+	let isDab = $derived(sel?.band === 'dab');
+	let isWeb = $derived(sel?.band === 'web');
 
 	const bandLabel = (b: string | null | undefined) => (b === 'dab' ? 'DAB+' : b === 'web' ? 'Web' : 'FM');
 	/** The host a web station streams from — what the faceplate shows in place of a dial. */
@@ -302,12 +304,12 @@
 				};
 		}
 	}
-	$: disp = display(tuner, settings, sel, now);
+	let disp = $derived(display(tuner, settings, sel, now));
 
-	$: code = sel?.station_id.split('.')[1]?.toUpperCase() ?? '';
+	let code = $derived(sel?.station_id.split('.')[1]?.toUpperCase() ?? '');
 	/** How a receiver says it hears the station. */
-	$: air = tuned && tuner?.broadcast?.delivery !== 'internet_radio' ? tuner?.broadcast ?? null : null;
-	$: airLine = air
+	let air = $derived(tuned && tuner?.broadcast?.delivery !== 'internet_radio' ? tuner?.broadcast ?? null : null);
+	let airLine = $derived(air
 		? [
 				air.ensemble,
 				air.codec,
@@ -317,9 +319,9 @@
 			]
 				.filter(Boolean)
 				.join(' · ')
-		: '';
-	$: idLine = !sel ? '' : isWeb ? `Web · ${hostOf(sel.stream_url)}` : `${isDab ? 'SId' : 'PI'} ${code} · ${station?.provider ?? ''}`;
-	$: dataLine = airLine
+		: '');
+	let idLine = $derived(!sel ? '' : isWeb ? `Web · ${hostOf(sel.stream_url)}` : `${isDab ? 'SId' : 'PI'} ${code} · ${station?.provider ?? ''}`);
+	let dataLine = $derived(airLine
 		? airLine
 		: sel?.receiver_url
 			? 'Read from your receiver'
@@ -329,7 +331,7 @@
 			? station.stream
 				? `ICY · ${station.stream.bitrate ? station.stream.bitrate + ' kbit/s ' : ''}stream`
 				: 'No stream · cannot log'
-			: '';
+			: '');
 
 	// ── The dial ──
 
@@ -347,21 +349,21 @@
 		const i = DAB.indexOf(dial.toUpperCase());
 		return i < 0 ? null : ((i + 0.5) / DAB.length) * 100;
 	}
-	$: dialTicks = isDab
+	let dialTicks = $derived(isDab
 		? DAB.map((c, i) => ({ left: ((i + 0.5) / DAB.length) * 100, major: c.endsWith('A'), label: c.endsWith('A') ? c.slice(0, -1) : '' }))
 		: Array.from({ length: 41 }, (_, i) => 88 + i * 0.5).map((f) => ({
 				left: ((f - 87.5) / 20.5) * 100,
 				major: f % 2 === 0,
 				label: f % 4 === 0 ? String(f) : ''
-			}));
-	$: markers = presets
+			})));
+	let markers = $derived(presets
 		.map((p, i) => ({ p, n: i + 1, left: p.band === (isDab ? 'dab' : 'fm') ? dialPos(p.band, p.dial) : null }))
-		.filter((m) => m.left !== null);
-	$: needle = sel ? dialPos(sel.band, sel.dial) : null;
+		.filter((m) => m.left !== null));
+	let needle = $derived(sel ? dialPos(sel.band, sel.dial) : null);
 
 	// ── Tonight ──
 
-	$: epg = (() => {
+	let epg = $derived.by(() => {
 		const progs = schedule?.programmes ?? [];
 		if (!progs.length) return [];
 		const end = (p: (typeof progs)[number]) => p.start + (p.duration ?? 0);
@@ -379,9 +381,9 @@
 				key: `${p.start}-${k}`
 			};
 		});
-	})();
-	$: epgTitle = new Date(now * 1000).getHours() >= 18 ? 'Tonight' : 'Today';
-	$: epgNote = !sel
+	});
+	let epgTitle = $derived(new Date(now * 1000).getHours() >= 18 ? 'Tonight' : 'Today');
+	let epgNote = $derived(!sel
 		? ''
 		: isWeb
 			? 'Internet stations publish no programme guide that Tapedeck can read.'
@@ -391,7 +393,7 @@
 				? 'The schedule could not be fetched just now.'
 				: isDab
 					? 'DAB carries this guide on air too; Tapedeck reads the same data from RadioDNS online.'
-					: 'FM carries no programme guide. This schedule comes from RadioDNS online.';
+					: 'FM carries no programme guide. This schedule comes from RadioDNS online.');
 
 	// ── Air log ──
 
@@ -409,23 +411,23 @@
 	const statusOf = (s: string) => STATUS[s] ?? [s, 'mute'];
 	const lineTitle = (e: AirLogEntry) => e.title ?? (e.kind === 'break' ? 'Break' : 'Station text');
 	const lineSub = (e: AirLogEntry) => e.artist ?? `“${e.raw}”`;
-	$: scrobbledCount = log.filter((e) => e.status === 'scrobbled' || e.status === 'kept').length;
+	let scrobbledCount = $derived(log.filter((e) => e.status === 'scrobbled' || e.status === 'kept').length);
 
 	// ── Rules ──
 
 	type RuleKey = 'skip_breaks' | 'tagged_only' | 'review' | 'tag_radio' | 'auto_stop' | 'attach_chain';
-	$: chain = settings?.chain_id ? chains.find((c) => c.id === settings?.chain_id) : null;
-	$: chainPath = chain
+	let chain = $derived(settings?.chain_id ? chains.find((c) => c.id === settings?.chain_id) : null);
+	let chainPath = $derived(chain
 		? chain.components?.map((c) => c.name).filter(Boolean).join(' → ') || chain.name
-		: 'Pick a chain below';
-	$: rules = [
+		: 'Pick a chain below');
+	let rules = $derived([
 		{ key: 'skip_breaks', label: 'Skip ads, talk & jingles', sub: 'News, traffic and promo lines are logged as skipped, never as listens' },
 		{ key: 'tagged_only', label: 'Forward tagged tracks only', sub: 'Tracks MusicBrainz recognises go straight to your services. Other names wait.' },
 		{ key: 'review', label: 'Review queue', sub: 'Unrecognised track names wait here for a yes' },
 		{ key: 'tag_radio', label: 'Tag as radio listening', sub: 'Saved with listening_context = radio' },
 		{ key: 'auto_stop', label: 'Auto-stop after', sub: 'Ends the session if you walk away with the tuner on' },
 		{ key: 'attach_chain', label: 'Attach signal chain', sub: chainPath }
-	] as { key: RuleKey; label: string; sub: string }[];
+	] as { key: RuleKey; label: string; sub: string }[]);
 
 	async function saveSettings(next: RadioSettings) {
 		const before = settings;
@@ -491,9 +493,9 @@
 		if (p) void tune(p);
 	}
 
-	$: sessionLine = tuned
+	let sessionLine = $derived(tuned
 		? `On since ${hhmm(tuner?.since)}${tuner?.ends_at ? ` · auto-stop ${hhmm(tuner.ends_at)}` : ''}`
-		: 'Off';
+		: 'Off');
 
 	// ── Review ──
 
@@ -509,8 +511,8 @@
 
 	// ── Browse & presets ──
 
-	$: chips = browse === 'genre' ? genres.slice(0, 12) : regions;
-	$: shownStations = stations
+	let chips = $derived(browse === 'genre' ? genres.slice(0, 12) : regions);
+	let shownStations = $derived(stations
 		.filter((s) => {
 			if (chip) {
 				if (browse === 'genre' && !s.genres.some((g) => g.toLowerCase() === chip?.toLowerCase())) return false;
@@ -519,7 +521,7 @@
 			const q = query.trim().toLowerCase();
 			return !q || s.name.toLowerCase().includes(q) || s.provider.toLowerCase().includes(q);
 		})
-		.slice(0, 40);
+		.slice(0, 40));
 	const hasPreset = (s: RadioStation, band: 'fm' | 'dab') =>
 		presets.some((p) => p.station_id === s.id && p.band === band);
 
@@ -546,7 +548,9 @@
 		}
 	}
 
-	$: if (editing && sel?.id !== editId) editing = false;
+	$effect.pre(() => {
+		if (editing && sel?.id !== editId) editing = false;
+	});
 
 	function openEditor() {
 		if (!sel) return;
@@ -667,7 +671,7 @@
 			busy = false;
 		}
 	}
-	$: savedStreams = new Set(presets.map((p) => p.stream_url).filter(Boolean));
+	let savedStreams = $derived(new Set(presets.map((p) => p.stream_url).filter(Boolean)));
 
 	async function askReceiver() {
 		busy = true;
@@ -750,7 +754,6 @@
 		try {
 			await api.addWebStation({ stream_url: s.stream_url, name: s.name, homepage: s.homepage });
 			s.saved = true;
-			serverLists = serverLists;
 			await loadPresets();
 		} catch (e) {
 			error = humanError(e, `Could not add ${s.name}`);
@@ -785,7 +788,7 @@
 		<div class="head-right">
 			<span class="session" class:on={tuned}>{sessionLine}</span>
 			{#if tuned}
-				<button class="btn btn-secondary" on:click={off} disabled={busy}>Off</button>
+				<button class="btn btn-secondary" onclick={off} disabled={busy}>Off</button>
 			{/if}
 		</div>
 	</div>
@@ -793,7 +796,7 @@
 	{#if error}
 		<div class="error" role="alert">
 			<span>{error}</span>
-			<button class="btn btn-ghost" on:click={() => (error = '')}>Dismiss</button>
+			<button class="btn btn-ghost" onclick={() => (error = '')}>Dismiss</button>
 		</div>
 	{/if}
 
@@ -854,7 +857,7 @@
 								style="left:{m.left}%"
 								title={m.p.name}
 								tabindex="-1"
-								on:click={() => tune(m.p)}>{m.n}</button>
+								onclick={() => tune(m.p)}>{m.n}</button>
 						{/each}
 						{#if needle !== null}
 							<span class="needle" class:dim={tuner?.state === 'dropped'} style="left:{needle}%"></span>
@@ -862,10 +865,10 @@
 					</div>
 
 					<div class="preset-row">
-						<button class="seek" on:click={() => seek(-1)} aria-label="Previous preset" disabled={busy || !presets.length}>‹</button>
+						<button class="seek" onclick={() => seek(-1)} aria-label="Previous preset" disabled={busy || !presets.length}>‹</button>
 						<div class="presets">
 							{#each presets as p, i (p.id)}
-								<button class="preset" class:on={p.id === sel?.id} on:click={() => tune(p)} disabled={busy} title="{p.name} · {bandLabel(p.band)}{p.dial ? ' ' + p.dial : ''}">
+								<button class="preset" class:on={p.id === sel?.id} onclick={() => tune(p)} disabled={busy} title="{p.name} · {bandLabel(p.band)}{p.dial ? ' ' + p.dial : ''}">
 									<span class="pn">{i + 1}</span>
 									<span class="ps">{p.short_name ?? p.name}</span>
 								</button>
@@ -873,12 +876,12 @@
 								<span class="fp-empty">No presets yet — add a station from Browse, or an internet station by its address.</span>
 							{/each}
 						</div>
-						<button class="seek" on:click={() => seek(1)} aria-label="Next preset" disabled={busy || !presets.length}>›</button>
+						<button class="seek" onclick={() => seek(1)} aria-label="Next preset" disabled={busy || !presets.length}>›</button>
 					</div>
 
 					{#if sel?.id}
 						<div class="fp-tools">
-							<button class="fp-link" on:click={openEditor}>{editing ? 'Close' : 'Edit preset'}</button>
+							<button class="fp-link" onclick={openEditor}>{editing ? 'Close' : 'Edit preset'}</button>
 						</div>
 						{#if editing}
 							<div class="editor">
@@ -933,10 +936,10 @@
 									<span>Keep this station's listens here, never forward them</span>
 								</label>
 								<div class="editor-actions">
-									<button class="fp-btn" on:click={() => move(-1)} aria-label="Move left">←</button>
-									<button class="fp-btn" on:click={() => move(1)} aria-label="Move right">→</button>
-									<button class="fp-btn primary" on:click={saveEdit} disabled={busy}>Save</button>
-									<button class="fp-btn" on:click={removePreset}>Remove</button>
+									<button class="fp-btn" onclick={() => move(-1)} aria-label="Move left">←</button>
+									<button class="fp-btn" onclick={() => move(1)} aria-label="Move right">→</button>
+									<button class="fp-btn primary" onclick={saveEdit} disabled={busy}>Save</button>
+									<button class="fp-btn" onclick={removePreset}>Remove</button>
 								</div>
 							</div>
 						{/if}
@@ -1008,13 +1011,13 @@
 									<div class="rule-sub">{r.sub}</div>
 									{#if r.key === 'auto_stop'}
 										<div class="stepper">
-											<button on:click={() => stopHours(-1)} aria-label="Fewer hours">−</button>
+											<button onclick={() => stopHours(-1)} aria-label="Fewer hours">−</button>
 											<span>{settings.auto_stop_hours}h</span>
-											<button on:click={() => stopHours(1)} aria-label="More hours">+</button>
+											<button onclick={() => stopHours(1)} aria-label="More hours">+</button>
 										</div>
 									{/if}
 									{#if r.key === 'attach_chain' && settings.attach_chain}
-										<select class="input chain-pick" value={settings.chain_id ?? ''} on:change={pickChain}>
+										<select class="input chain-pick" value={settings.chain_id ?? ''} onchange={pickChain}>
 											<option value="">No chain</option>
 											{#each chains as c (c.id)}
 												<option value={c.id}>{c.name}</option>
@@ -1028,13 +1031,13 @@
 									role="switch"
 									aria-checked={!!settings[r.key]}
 									aria-label={r.label}
-									on:click={() => toggleRule(r.key)}><span></span></button>
+									onclick={() => toggleRule(r.key)}><span></span></button>
 							</div>
 						{/each}
 						<label class="ignore">
 							<span class="rule-label">Lines that are never music</span>
 							<span class="rule-sub">On any station, one pattern per line, such as “^traffic”</span>
-							<textarea class="input" rows="2" bind:value={ignoreText} on:change={saveIgnore}></textarea>
+							<textarea class="input" rows="2" bind:value={ignoreText} onchange={saveIgnore}></textarea>
 						</label>
 					{/if}
 				</section>
@@ -1052,8 +1055,8 @@
 							<div class="muted small">{hhmm(q.started_at)} · {q.station_name} · “{q.raw}”</div>
 							<div class="queue-name">{q.artist} — {q.title}</div>
 							<div class="queue-actions">
-								<button class="btn btn-primary" on:click={() => decide(q, true)}>Keep &amp; forward</button>
-								<button class="btn btn-secondary" on:click={() => decide(q, false)}>Drop</button>
+								<button class="btn btn-primary" onclick={() => decide(q, true)}>Keep &amp; forward</button>
+								<button class="btn btn-secondary" onclick={() => decide(q, false)}>Drop</button>
 							</div>
 						</div>
 					{/each}
@@ -1063,7 +1066,7 @@
 					<h3>Recently tuned</h3>
 					{#if !recent.length}<p class="muted small">Nothing yet.</p>{/if}
 					{#each recent as r (r.id)}
-						<button class="recent" on:click={() => tuneRecent(r)}>
+						<button class="recent" onclick={() => tuneRecent(r)}>
 							<span>{r.station_name}</span>
 							<span class="muted small">{[`${bandLabel(r.band)}${r.dial ? ' ' + r.dial : ''}`, r.city].filter(Boolean).join(' · ')}</span>
 						</button>
@@ -1072,13 +1075,13 @@
 					<div class="browse-head">
 						<h3>Browse</h3>
 						<div class="seg">
-							<button class:on={browse === 'genre'} on:click={() => ((browse = 'genre'), (chip = null))}>Genre</button>
-							<button class:on={browse === 'region'} on:click={() => ((browse = 'region'), (chip = null))}>Region</button>
+							<button class:on={browse === 'genre'} onclick={() => ((browse = 'genre'), (chip = null))}>Genre</button>
+							<button class:on={browse === 'region'} onclick={() => ((browse = 'region'), (chip = null))}>Region</button>
 						</div>
 					</div>
 					<div class="chips">
 						{#each chips as c}
-							<button class="chip" class:on={chip === c} on:click={() => (chip = chip === c ? null : c)}>{c}</button>
+							<button class="chip" class:on={chip === c} onclick={() => (chip = chip === c ? null : c)}>{c}</button>
 						{/each}
 					</div>
 					<input class="input search" placeholder="Search stations" bind:value={query} />
@@ -1103,13 +1106,13 @@
 													: hasPreset(s, b === 'fm' ? 'fm' : 'dab')
 														? 'Already a preset'
 														: `Add on ${bandLabel(b)}`}
-												on:click={() => startAdd(s, b === 'fm' ? 'fm' : 'dab')}>+ {bandLabel(b)}</button>
+												onclick={() => startAdd(s, b === 'fm' ? 'fm' : 'dab')}>+ {bandLabel(b)}</button>
 										{/if}
 									{/each}
 								</div>
 							</div>
 							{#if adding && adding.station.id === s.id}
-								<form class="adder" on:submit|preventDefault={saveAdd}>
+								<form class="adder" onsubmit={(e) => { e.preventDefault(); saveAdd(); }}>
 									<label>
 										<span>{adding.band === 'dab' ? 'DAB channel' : 'FM frequency (MHz)'} · optional</span>
 										<input class="input" bind:value={adding.dial} placeholder={adding.band === 'dab' ? '5C' : '95.8'} />
@@ -1120,7 +1123,7 @@
 									</label>
 									<div class="queue-actions">
 										<button class="btn btn-primary" type="submit" disabled={busy}>Add preset</button>
-										<button class="btn btn-secondary" type="button" on:click={() => (adding = null)}>Cancel</button>
+										<button class="btn btn-secondary" type="button" onclick={() => (adding = null)}>Cancel</button>
 									</div>
 								</form>
 							{/if}
@@ -1132,14 +1135,14 @@
 				<!-- ═════════ The world ═════════ -->
 				<section class="card">
 					<h3>Find a station anywhere</h3>
-					<form class="adder" on:submit|preventDefault={() => searchWorld()}>
+					<form class="adder" onsubmit={(e) => { e.preventDefault(); searchWorld(); }}>
 						<label>
 							<span>Station name</span>
 							<input class="input" bind:value={worldQuery} maxlength="100" placeholder="FIP, KEXP, NTS…" />
 						</label>
 						<label>
 							<span>Country</span>
-							<select class="input" bind:value={worldCountry} on:focus={loadCountries} on:pointerdown={loadCountries}>
+							<select class="input" bind:value={worldCountry} onfocus={loadCountries} onpointerdown={loadCountries}>
 								<option value="">Anywhere</option>
 								{#each countries as c (c.code)}<option value={c.code}>{c.name}</option>{/each}
 							</select>
@@ -1169,13 +1172,13 @@
 											class="chip"
 											disabled={busy || savedStreams.has(s.stream_url)}
 											aria-label={savedStreams.has(s.stream_url) ? `${s.name} is saved` : `Add ${s.name}`}
-											on:click={() => addFound(s)}>{savedStreams.has(s.stream_url) ? 'Saved' : '+ Web'}</button>
+											onclick={() => addFound(s)}>{savedStreams.has(s.stream_url) ? 'Saved' : '+ Web'}</button>
 									</div>
 								</div>
 							{/each}
 						</div>
 						{#if foundMore}
-							<button class="btn btn-ghost" on:click={() => searchWorld(found?.length ?? 0)} disabled={searching}>More</button>
+							<button class="btn btn-ghost" onclick={() => searchWorld(found?.length ?? 0)} disabled={searching}>More</button>
 						{/if}
 					{/if}
 					<p class="note">From Radio Browser, a directory its community keeps. Only what you search for is sent to it.</p>
@@ -1188,7 +1191,7 @@
 						Any station with a web stream: SomaFM, KEXP, a Shoutcast or Icecast mount. Tapedeck reads its track names
 						the same way, when the stream sends them.
 					</p>
-					<form class="adder" on:submit|preventDefault={addWeb}>
+					<form class="adder" onsubmit={(e) => { e.preventDefault(); addWeb(); }}>
 						<label>
 							<span>Stream address</span>
 							<input class="input" type="url" required bind:value={webUrl} placeholder="https://ice1.somafm.com/groovesalad-128-mp3" />
@@ -1211,22 +1214,22 @@
 					</form>
 
 					<div class="web-tools">
-						<button class="btn btn-secondary" on:click={() => fileInput?.click()} disabled={busy}>Import .m3u / .pls</button>
+						<button class="btn btn-secondary" onclick={() => fileInput?.click()} disabled={busy}>Import .m3u / .pls</button>
 						<input
 							bind:this={fileInput}
 							type="file"
 							accept=".m3u,.m3u8,.pls,audio/x-mpegurl,audio/x-scpls"
 							class="visually-hidden-file"
-							on:change={importFile}
+							onchange={importFile}
 						/>
-						<button class="btn btn-ghost" on:click={() => exportList('m3u')} disabled={!presets.length}>Export .m3u</button>
-						<button class="btn btn-ghost" on:click={() => exportList('pls')} disabled={!presets.length}>.pls</button>
+						<button class="btn btn-ghost" onclick={() => exportList('m3u')} disabled={!presets.length}>Export .m3u</button>
+						<button class="btn btn-ghost" onclick={() => exportList('pls')} disabled={!presets.length}>.pls</button>
 					</div>
 					{#if webMsg}<p class="note" role="status">{webMsg}</p>{/if}
 
 					<div class="browse-head">
 						<h3>From Navidrome</h3>
-						<button class="btn btn-ghost" on:click={loadServerStations} disabled={serverLoading}>
+						<button class="btn btn-ghost" onclick={loadServerStations} disabled={serverLoading}>
 							{serverLoading ? 'Asking…' : serverLists ? 'Refresh' : 'Show'}
 						</button>
 					</div>
@@ -1248,7 +1251,7 @@
 										<div class="muted small">{hostOf(s.stream_url)}</div>
 									</div>
 									<div class="st-add">
-										<button class="chip" disabled={s.saved || busy} title={s.saved ? 'Already a preset' : 'Add as a web station'} on:click={() => addFromServer(s)}>
+										<button class="chip" disabled={s.saved || busy} title={s.saved ? 'Already a preset' : 'Add as a web station'} onclick={() => addFromServer(s)}>
 											{s.saved ? 'Saved' : '+ Web'}
 										</button>
 									</div>
@@ -1265,7 +1268,7 @@
 						A DAB+ stick with welle-cli running its web interface. Song names then come off the air, with how well
 						the station was received.
 					</p>
-					<form class="adder" on:submit|preventDefault={askReceiver}>
+					<form class="adder" onsubmit={(e) => { e.preventDefault(); askReceiver(); }}>
 						<label>
 							<span>Receiver address</span>
 							<input class="input" type="url" required bind:value={rxUrl} placeholder="http://192.168.1.20:7979" />
@@ -1294,7 +1297,7 @@
 											class="chip"
 											disabled={busy || heardHere(s.sid, presets)}
 											aria-label={heardHere(s.sid, presets) ? `${s.name} is saved` : `Add ${s.name}`}
-											on:click={() => addReceived(s)}>{heardHere(s.sid, presets) ? 'Saved' : '+ DAB+'}</button>
+											onclick={() => addReceived(s)}>{heardHere(s.sid, presets) ? 'Saved' : '+ DAB+'}</button>
 									</div>
 								</div>
 							{/each}

@@ -1,5 +1,7 @@
 <script lang="ts">
-	/**
+
+	interface Props {
+		/**
 	 * Twenty-four hours as a dial.
 	 *
 	 * A clock, not a bar chart, because the data is genuinely cyclic: 23:00 and
@@ -10,17 +12,25 @@
 	 * Hand-built arcs rather than LayerCake: there is no scale to compute beyond
 	 * "hour to angle", which is a constant, and no axis to lay out.
 	 */
-	export let hours: number[] = [];
-	export let size = 190;
-	/** A comparison ring, drawn faintly inside. */
-	export let baseline: number[] | null = null;
-	export let baselineLabel = 'Previous';
+		hours?: number[];
+		size?: number;
+		/** A comparison ring, drawn faintly inside. */
+		baseline?: number[] | null;
+		baselineLabel?: string;
+	}
+
+	let {
+		hours = [],
+		size = 190,
+		baseline = null,
+		baselineLabel = 'Previous'
+	}: Props = $props();
 
 	const R_OUT = 46;
 	const R_IN = 19;
 
-	$: max = Math.max(1, ...hours, ...(baseline ?? []));
-	$: peak = hours.length ? hours.indexOf(Math.max(...hours)) : 0;
+	let max = $derived(Math.max(1, ...hours, ...(baseline ?? [])));
+	let peak = $derived(hours.length ? hours.indexOf(Math.max(...hours)) : 0);
 
 	/** An hour's wedge, as an SVG path. Radius carries the value. */
 	function wedge(i: number, v: number, cap: number, rIn: number, rOutMax: number) {

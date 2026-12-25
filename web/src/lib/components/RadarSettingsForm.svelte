@@ -1,14 +1,19 @@
 <script lang="ts">
-	import { createEventDispatcher } from 'svelte';
+	import { untrack } from 'svelte';
 	import type { RadarSettings } from '#lib/api.js';
 
-	export let settings: RadarSettings;
-	export let saving = false;
+	interface Props {
+		settings: RadarSettings;
+		saving?: boolean;
+		onsave?: (detail: RadarSettings) => void;
+		oncancel?: () => void;
+	}
 
-	const dispatch = createEventDispatcher<{ save: RadarSettings; cancel: void }>();
+	let { settings, saving = false, onsave, oncancel }: Props = $props();
+
 	// A copy: nothing changes until it is saved.
-	let s: RadarSettings = structuredClone(settings);
-	let town = '';
+	let s = $state<RadarSettings>(untrack(() => $state.snapshot(settings)));
+	let town = $state('');
 
 	const KINDS: { k: 'albums' | 'eps' | 'singles' | 'live' | 'compilations' | 'remixes'; label: string }[] = [
 		{ k: 'albums', label: 'Albums' },
@@ -30,10 +35,10 @@
 		const n = [p.latitude, p.longitude, p.km].filter((v) => v !== null && v !== undefined).length;
 		return n > 0 && n < 3;
 	};
-	$: bad = s.places.some(half);
+	let bad = $derived(s.places.some(half));
 </script>
 
-<form on:submit|preventDefault={() => { add(); dispatch('save', s); }}>
+<form onsubmit={(e) => { e.preventDefault(); add(); onsave?.(s); }}>
 	<fieldset>
 		<legend>Artists</legend>
 		<div class="row">
@@ -72,22 +77,22 @@
 					<label>within <input class="input num" type="number" min="1" max="2000" step="any" aria-label={`Kilometres around ${p.name}`} bind:value={p.km}> km of</label>
 					<input class="input deg" type="number" min="-90" max="90" step="any" placeholder="Latitude" aria-label={`Latitude of ${p.name}`} bind:value={p.latitude}>
 					<input class="input deg" type="number" min="-180" max="180" step="any" placeholder="Longitude" aria-label={`Longitude of ${p.name}`} bind:value={p.longitude}>
-					<button type="button" class="btn btn-ghost" aria-label={`Remove ${p.name}`} on:click={() => (s.places = s.places.filter((_, j) => j !== i))}>Remove</button>
+					<button type="button" class="btn btn-ghost" aria-label={`Remove ${p.name}`} onclick={() => (s.places = s.places.filter((_, j) => j !== i))}>Remove</button>
 					{#if half(p)}<span class="small bad">A distance needs all three numbers.</span>{/if}
 				</div>
 			{/each}
 			<div class="row">
 				<input class="input" placeholder="Mannheim" aria-label="Add a town" maxlength="100" bind:value={town}
-					on:keydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}>
-				<button type="button" class="btn btn-secondary" disabled={!town.trim() || s.places.length >= 20} on:click={add}>Add town</button>
+					onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}>
+				<button type="button" class="btn btn-secondary" disabled={!town.trim() || s.places.length >= 20} onclick={add}>Add town</button>
 			</div>
 		{/if}
 	</fieldset>
 
 	<div class="row">
 		<button class="btn btn-primary" disabled={saving || bad}>{saving ? 'Saving…' : 'Save'}</button>
-		<button type="button" class="btn btn-ghost" on:click={() => dispatch('cancel')}>Cancel</button>
-		<button type="button" class="btn btn-ghost off" disabled={saving} on:click={() => dispatch('save', { ...settings, enabled: false })}>Turn off the radar</button>
+		<button type="button" class="btn btn-ghost" onclick={() => oncancel?.()}>Cancel</button>
+		<button type="button" class="btn btn-ghost off" disabled={saving} onclick={() => onsave?.({ ...settings, enabled: false })}>Turn off the radar</button>
 	</div>
 </form>
 

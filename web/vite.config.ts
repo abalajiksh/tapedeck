@@ -44,6 +44,11 @@ export default defineConfig({
 	plugins: [
 		sveltekit({
 			preprocess: vitePreprocess(),
+			// Every component is written with runes (#182); this refuses the old
+			// syntax in ours. A dependency's own components keep their mode.
+			compilerOptions: {
+				runes: ({ filename }) => (filename.includes('/node_modules/') ? undefined : true)
+			},
 			adapter: adapter({
 				// Build into ../static/ so rust-embed can include it
 				pages: '../static',

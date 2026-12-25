@@ -1,5 +1,7 @@
 <script lang="ts">
-	/**
+	
+	interface Props {
+		/**
 	 * Scrobbles by month across a year, with the prior year dashed behind it.
 	 *
 	 * Hand-built rather than run through LayerCake, for the same reason
@@ -10,9 +12,12 @@
 	 * Both series share one domain — drawing them against separate maxima would
 	 * make a worse year look identical to a better one.
 	 */
-	export let values: number[] = [];
-	export let previous: number[] | null = null;
-	export let labels: string[] = [];
+		values?: number[];
+		previous?: number[] | null;
+		labels?: string[];
+	}
+
+	let { values = [], previous = null, labels = [] }: Props = $props();
 
 	const W = 640;
 	const H = 210;
@@ -20,19 +25,19 @@
 	const TOP = 14;
 	const BASE = 182;
 
-	$: max = Math.max(1, ...values, ...(previous ?? []));
-	$: x = (i: number) =>
+	let max = $derived(Math.max(1, ...values, ...(previous ?? [])));
+	const x = (i: number) =>
 		values.length > 1 ? PAD_X + (i / (values.length - 1)) * (W - PAD_X * 2) : W / 2;
-	$: y = (v: number) => BASE - (v / max) * (BASE - TOP);
+	const y = (v: number) => BASE - (v / max) * (BASE - TOP);
 
 	const pts = (vals: number[], fx: (i: number) => number, fy: (v: number) => number) =>
 		vals.map((v, i) => `${fx(i).toFixed(1)},${fy(v).toFixed(1)}`).join(' ');
 
-	$: linePts = pts(values, x, y);
-	$: prevPts = previous?.length ? pts(previous, x, y) : '';
-	$: areaPath = values.length
+	let linePts = $derived(pts(values, x, y));
+	let prevPts = $derived(previous?.length ? pts(previous, x, y) : '');
+	let areaPath = $derived(values.length
 		? `M${x(0).toFixed(1)},${BASE} L${linePts.split(' ').join(' L')} L${x(values.length - 1).toFixed(1)},${BASE} Z`
-		: '';
+		: '');
 </script>
 
 <svg viewBox="0 0 {W} {H}" style="width:100%;height:auto;display:block;" role="img"

@@ -20,17 +20,17 @@
 	];
 	const ZOOM_STAGES = 4;
 
-	let scope: Scope = 'mine';
+	let scope = $state<Scope>('mine');
 	let center: string | null = null;
-	let data: ArtistMapData | null = null;
-	let loading = true;
-	let error = '';
-	let selected: string | null = null;
-	let zoom = 0;
-	let search = '';
-	let isAdmin = false;
-	let note = '';
-	let crated = new Set<string>();
+	let data = $state<ArtistMapData | null>(null);
+	let loading = $state(true);
+	let error = $state('');
+	let selected = $state<string | null>(null);
+	let zoom = $state(0);
+	let search = $state('');
+	let isAdmin = $state(false);
+	let note = $state('');
+	let crated = $state(new Set<string>());
 
 	onMount(async () => {
 		const q = $page.url.searchParams;
@@ -81,8 +81,8 @@
 		writeUrl();
 	}
 
-	$: node = data?.nodes.find((n) => n.id === selected) ?? null;
-	$: around = (() => {
+	let node = $derived(data?.nodes.find((n) => n.id === selected) ?? null);
+	let around = $derived.by(() => {
 		if (!data || !selected) return { yours: [] as ArtistMapNode[], fresh: [] as ArtistMapNode[] };
 		const byId = new Map(data.nodes.map((n) => [n.id, n]));
 		const linked = data.edges
@@ -91,10 +91,10 @@
 			.map((e) => byId.get(e.from === selected ? e.to : e.from))
 			.filter((n): n is ArtistMapNode => !!n);
 		return { yours: linked.filter((n) => n.in_history), fresh: linked.filter((n) => !n.in_history) };
-	})();
-	$: matches = search.trim().length >= 2 && data
+	});
+	let matches = $derived(search.trim().length >= 2 && data
 		? data.nodes.filter((n) => n.name.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 8)
-		: [];
+		: []);
 
 	async function copyName(n: ArtistMapNode) {
 		note = (await copyText(n.name)) ? `Copied “${n.name}”` : 'Couldn’t reach the clipboard';
@@ -125,7 +125,7 @@
 <div class="bar">
 	<div class="scopes" role="group" aria-label="What to show">
 		{#each SCOPES as s}
-			<button class="chip" aria-pressed={scope === s.k} on:click={() => setScope(s.k)}>{s.label}</button>
+			<button class="chip" aria-pressed={scope === s.k} onclick={() => setScope(s.k)}>{s.label}</button>
 		{/each}
 	</div>
 	<div class="find">
@@ -133,7 +133,7 @@
 		{#if matches.length}
 			<div class="matches">
 				{#each matches as m (m.id)}
-					<button on:click={() => { select(m); search = ''; }}>
+					<button onclick={() => { select(m); search = ''; }}>
 						{m.name}{#if !m.in_history}<span class="newtag">new to you</span>{/if}
 					</button>
 				{/each}
@@ -177,13 +177,13 @@
 					{#if data.placed < data.artists}· {(data.artists - data.placed).toLocaleString()} have no genre on the map yet{/if}
 				</span>
 				<div class="seg-zoom">
-					<button class="zoom-btn" disabled={zoom === 0} on:click={() => (zoom = Math.max(0, Math.ceil(zoom - 1)))} aria-label="Zoom out">&minus;</button>
+					<button class="zoom-btn" disabled={zoom === 0} onclick={() => (zoom = Math.max(0, Math.ceil(zoom - 1)))} aria-label="Zoom out">&minus;</button>
 					<span class="zoom-label">{zoom === 0 ? 'Everything' : `Zoom ${Number.isInteger(zoom) ? zoom : zoom.toFixed(1)}/${ZOOM_STAGES}`}</span>
-					<button class="zoom-btn" disabled={zoom === ZOOM_STAGES} on:click={() => (zoom = Math.min(ZOOM_STAGES, Math.floor(zoom + 1)))} aria-label="Zoom in">+</button>
+					<button class="zoom-btn" disabled={zoom === ZOOM_STAGES} onclick={() => (zoom = Math.min(ZOOM_STAGES, Math.floor(zoom + 1)))} aria-label="Zoom in">+</button>
 				</div>
 			</div>
 			<div class="mapbox">
-				<ArtistMapCanvas {data} {selected} bind:zoom maxZoom={ZOOM_STAGES} height={620} on:select={(e) => select(e.detail)} />
+				<ArtistMapCanvas {data} {selected} bind:zoom maxZoom={ZOOM_STAGES} height={620} onselect={(detail) => select(detail)} />
 			</div>
 			<div class="legend">
 				<span><i class="dot"></i> You’ve played · size = plays</span>
@@ -211,21 +211,21 @@
 				{/if}
 				<div class="actions">
 					{#if node.in_history}
-						<button class="btn btn-primary" on:click={() => node && openArtist(node.name)}>Open artist page</button>
+						<button class="btn btn-primary" onclick={() => node && openArtist(node.name)}>Open artist page</button>
 					{:else if crated.has(node.id)}
 						<span class="tag">In your Crate</span>
 					{:else}
-						<button class="btn btn-primary" on:click={() => node && crate(node, around.yours[0]?.name ?? 'your artists')}>Add to Crate</button>
+						<button class="btn btn-primary" onclick={() => node && crate(node, around.yours[0]?.name ?? 'your artists')}>Add to Crate</button>
 					{/if}
-					<button class="btn btn-secondary" on:click={() => node && copyName(node)}>Copy name</button>
-					<button class="btn btn-secondary" on:click={() => node && copyLink(node)}>Copy as liner-note link</button>
+					<button class="btn btn-secondary" onclick={() => node && copyName(node)}>Copy name</button>
+					<button class="btn btn-secondary" onclick={() => node && copyLink(node)}>Copy as liner-note link</button>
 				</div>
 				{#if note}<p class="small" style="color:var(--td-good-fg);margin:8px 0 0;" role="status">{note}</p>{/if}
 
 				{#if around.yours.length}
 					<h4>Yours, next door</h4>
 					{#each around.yours as n (n.id)}
-						<button class="row" on:click={() => select(n)}>
+						<button class="row" onclick={() => select(n)}>
 							<span>{n.name}</span><span class="muted small">{n.plays.toLocaleString()}</span>
 						</button>
 					{/each}
@@ -234,16 +234,16 @@
 					<h4>New to you</h4>
 					{#each around.fresh as n (n.id)}
 						<div class="row">
-							<button class="linkish" on:click={() => select(n)}>{n.name}</button>
+							<button class="linkish" onclick={() => select(n)}>{n.name}</button>
 							{#if crated.has(n.id)}
 								<span class="tag">In your Crate</span>
 							{:else}
-								<button class="btn btn-ghost small" on:click={() => node && crate(n, node.name)}>Add to Crate</button>
+								<button class="btn btn-ghost small" onclick={() => node && crate(n, node.name)}>Add to Crate</button>
 							{/if}
 						</div>
 					{/each}
 				{:else if node.in_history && scope === 'mine'}
-					<p class="muted small" style="margin-top:14px;">Switch to <button class="linkish" on:click={() => setScope('near')}>Yours + bordering</button> for artists you haven't played.</p>
+					<p class="muted small" style="margin-top:14px;">Switch to <button class="linkish" onclick={() => setScope('near')}>Yours + bordering</button> for artists you haven't played.</p>
 				{/if}
 			{:else}
 				<div class="h-display" style="font-size:17px;margin-bottom:6px;">Pick an artist</div>

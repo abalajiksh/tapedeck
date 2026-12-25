@@ -25,41 +25,41 @@
 		{ k: 'all', label: 'All Time', word: 'all time' }
 	];
 
-	let kind: ChartKind = 'artists';
-	let range: ChartRange = 'all';
-	let metric: 'plays' | 'hours' = 'plays';
-	let rows: ChartRow[] = [];
+	let kind = $state<ChartKind>('artists');
+	let range = $state<ChartRange>('all');
+	let metric = $state<'plays' | 'hours'>('plays');
+	let rows = $state<ChartRow[]>([]);
 	/** Classical and score left out, because they have tabs of their own. */
-	let splitOut = 0;
-	let loading = true;
+	let splitOut = $state(0);
+	let loading = $state(true);
 	// From/to dates (the browser's zone) replace the preset window; service
 	// and player narrow whichever window is on (#155).
-	let fromDate = '';
-	let toDate = '';
-	let fService = '';
-	let fPlayer = '';
-	let fHeard = '';
-	let facets: HistoryFacets | null = null;
-	$: dated = !!(fromDate || toDate);
+	let fromDate = $state('');
+	let toDate = $state('');
+	let fService = $state('');
+	let fPlayer = $state('');
+	let fHeard = $state('');
+	let facets = $state<HistoryFacets | null>(null);
+	let dated = $derived(!!(fromDate || toDate));
 	const day = (d: string, end = false) => {
 		const t = new Date(d + 'T00:00:00');
 		if (end) t.setDate(t.getDate() + 1);
 		return Math.floor(t.getTime() / 1000);
 	};
 	const shortDate = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-	$: datedWord = fromDate && toDate ? `from ${shortDate(fromDate)} to ${shortDate(toDate)}`
-		: fromDate ? `since ${shortDate(fromDate)}` : toDate ? `up to ${shortDate(toDate)}` : '';
-	$: sourceWord = [fService && `through ${fService}`, fPlayer && `on ${fPlayer}`].filter(Boolean).join(' ');
+	let datedWord = $derived(fromDate && toDate ? `from ${shortDate(fromDate)} to ${shortDate(toDate)}`
+		: fromDate ? `since ${shortDate(fromDate)}` : toDate ? `up to ${shortDate(toDate)}` : '');
+	let sourceWord = $derived([fService && `through ${fService}`, fPlayer && `on ${fPlayer}`].filter(Boolean).join(' '));
 
-	$: rangeWord = [dated ? datedWord : timeframes.find((t) => t.k === range)?.word ?? '', sourceWord].filter(Boolean).join(' ');
-	$: kindLabel = kinds.find((k) => k.k === kind)?.label ?? '';
-	$: unit = metric === 'hours' ? 'h' : '';
-	$: value = (r: ChartRow) =>
+	let rangeWord = $derived([dated ? datedWord : timeframes.find((t) => t.k === range)?.word ?? '', sourceWord].filter(Boolean).join(' '));
+	let kindLabel = $derived(kinds.find((k) => k.k === kind)?.label ?? '');
+	let unit = $derived(metric === 'hours' ? 'h' : '');
+	const value = (r: ChartRow) =>
 		metric === 'plays' ? r.plays : Math.round((r.seconds / 3600) * 10) / 10;
-	$: max = Math.max(1, ...rows.map((r) => value(r)));
-	$: podium = rows.slice(0, 3);
-	$: rest = rows.slice(3);
-	$: totalPlays = rows.reduce((n, r) => n + r.plays, 0);
+	let max = $derived(Math.max(1, ...rows.map((r) => value(r))));
+	let podium = $derived(rows.slice(0, 3));
+	let rest = $derived(rows.slice(3));
+	let totalPlays = $derived(rows.reduce((n, r) => n + r.plays, 0));
 
 	/** There is no track page, so a track opens the record it's on — the same
 	 *  rule as the Statistics top lists and search results. Falling back to the
@@ -148,47 +148,47 @@
 		{/if}
 	</div>
 	<div style="display:inline-flex;background:var(--td-sidebar);border-radius:999px;padding:3px;gap:2px;">
-		<button class="seg-btn" class:on={metric === 'plays'} on:click={() => setMetric('plays')}>Plays</button>
-		<button class="seg-btn" class:on={metric === 'hours'} on:click={() => setMetric('hours')}>Hours</button>
+		<button class="seg-btn" class:on={metric === 'plays'} onclick={() => setMetric('plays')}>Plays</button>
+		<button class="seg-btn" class:on={metric === 'hours'} onclick={() => setMetric('hours')}>Hours</button>
 	</div>
 </div>
 
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
 	{#each kinds as k}
-		<button class="kind" class:on={kind === k.k} on:click={() => setKind(k.k)}>{k.label}</button>
+		<button class="kind" class:on={kind === k.k} onclick={() => setKind(k.k)}>{k.label}</button>
 	{/each}
 </div>
 
 <div style="display:inline-flex;flex-wrap:wrap;background:var(--td-sidebar);border-radius:999px;padding:4px;gap:2px;margin-bottom:26px;">
 	{#each timeframes as tf}
-		<button class="seg-btn" class:on={!dated && range === tf.k} on:click={() => setRange(tf.k)}>{tf.label}</button>
+		<button class="seg-btn" class:on={!dated && range === tf.k} onclick={() => setRange(tf.k)}>{tf.label}</button>
 	{/each}
 </div>
 
 <div class="scope">
-	<label>From <input class="input" type="date" bind:value={fromDate} on:change={load} /></label>
-	<label>To <input class="input" type="date" bind:value={toDate} on:change={load} /></label>
+	<label>From <input class="input" type="date" bind:value={fromDate} onchange={load} /></label>
+	<label>To <input class="input" type="date" bind:value={toDate} onchange={load} /></label>
 	<label>Service
-		<select class="input" bind:value={fService} on:change={load}>
+		<select class="input" bind:value={fService} onchange={load}>
 			<option value="">Any</option>
 			{#each facets?.music_service ?? [] as f}<option value={f.value}>{f.value}</option>{/each}
 			{#if fService && !facets?.music_service.some((f) => f.value === fService)}<option value={fService}>{fService}</option>{/if}
 		</select>
 	</label>
 	<label>Player
-		<select class="input" bind:value={fPlayer} on:change={load}>
+		<select class="input" bind:value={fPlayer} onchange={load}>
 			<option value="">Any</option>
 			{#each facets?.media_player ?? [] as f}<option value={f.value}>{f.value}</option>{/each}
 			{#if fPlayer && !facets?.media_player.some((f) => f.value === fPlayer)}<option value={fPlayer}>{fPlayer}</option>{/if}
 		</select>
 	</label>
 	<label>Heard on
-		<select class="input" bind:value={fHeard} on:change={load}>
+		<select class="input" bind:value={fHeard} onchange={load}>
 			<option value="">Anything</option>
 			{#each HEARD_ON as h}<option value={h.value}>{h.label}</option>{/each}
 		</select>
 	</label>
-	{#if dated || fService || fPlayer || fHeard}<button class="btn btn-ghost" style="font-size:12.5px;" on:click={clearScope}>Clear</button>{/if}
+	{#if dated || fService || fPlayer || fHeard}<button class="btn btn-ghost" style="font-size:12.5px;" onclick={clearScope}>Clear</button>{/if}
 </div>
 
 {#if loading}
@@ -201,7 +201,7 @@
 	{#if podium.length === 3}
 		<div class="podium">
 			{#each podium as p, i}
-				<button class="pod" on:click={() => openRow(p)}>
+				<button class="pod" onclick={() => openRow(p)}>
 					<div class="pod-art">
 						<CoverArt url={p.artwork_url} caaId={p.caa_id} releaseMbid={p.caa_release_mbid}
 							seed={p.name} size={200} radius={16} />
@@ -222,7 +222,7 @@
 
 	<div class="panel" style="border-radius:22px;overflow:hidden;">
 		{#each rest as r, i}
-			<button class="row" on:click={() => openRow(r)}>
+			<button class="row" onclick={() => openRow(r)}>
 				<span class="rank h-display">{i + 4}</span>
 				<CoverArt url={r.artwork_url} caaId={r.caa_id} releaseMbid={r.caa_release_mbid}
 					seed={r.name} size={38} radius={kind === 'artists' ? 999 : 9} />

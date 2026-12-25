@@ -8,16 +8,20 @@
 	import { nf } from './graphs';
 	import { openArtist } from '#lib/entities.js';
 
-	export let total = 0;
-	export let artists: { name: string; plays: number }[] = [];
+	interface Props {
+		total?: number;
+		artists?: { name: string; plays: number }[];
+	}
 
-	$: max = Math.max(1, ...artists.map((a) => a.plays));
+	let { total = 0, artists = [] }: Props = $props();
+
+	let max = $derived(Math.max(1, ...artists.map((a) => a.plays)));
 </script>
 
 {#if artists.length}
 	<div class="rows">
 		{#each artists as a}
-			<button class="row" on:click={() => openArtist(a.name)} title="Open {a.name}">
+			<button class="row" onclick={() => openArtist(a.name)} title="Open {a.name}">
 				<span class="nm">{a.name}</span>
 				<span class="track"><span class="fill" style="width:{(a.plays / max) * 100}%;"></span></span>
 				<span class="n">{nf(a.plays)} <span class="of">of {nf(total)}</span></span>

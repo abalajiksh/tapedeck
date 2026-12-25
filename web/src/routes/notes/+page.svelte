@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { page } from '#lib/page.js';
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.js';
@@ -19,11 +19,11 @@
 	 * [[track:…]] shortcodes.
 	 */
 
-	let notes: Note[] = [];
-	let total = 0;
-	let loves: LovedRow[] = [];
-	let loading = true;
-	let error = '';
+	let notes = $state<Note[]>([]);
+	let total = $state(0);
+	let loves = $state<LovedRow[]>([]);
+	let loading = $state(true);
+	let error = $state('');
 
 	// ── Finding a note again ──
 	//
@@ -33,9 +33,9 @@
 	// `Database::search_notes`) rather than over an array here, because rendering
 	// one note costs four more queries and narrowing first is the difference
 	// between instant and the slowest screen in the app.
-	let q = '';
-	let kind: NoteQuery['kind'] = '';
-	let sort: NonNullable<NoteQuery['sort']> = 'updated';
+	let q = $state('');
+	let kind = $state<NoteQuery['kind']>('');
+	let sort = $state<NonNullable<NoteQuery['sort']>>('updated');
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const KINDS: { value: NoteQuery['kind']; label: string }[] = [
@@ -68,8 +68,6 @@
 		load();
 	}
 
-	$: filtering = q.trim().length > 0 || kind !== '';
-
 	// ── Loved ──
 	//
 	// This rendered the whole set flat, so at a few hundred loves the panel ran
@@ -83,36 +81,24 @@
 	// inconsistency: a note costs four more queries to render so narrowing has
 	// to happen in SQL, while loves are a few hundred rows already in hand.
 	// Same call `/loved` makes.
-	let loveQ = '';
-	let lovesOpen = false;
+	let loveQ = $state('');
+	let lovesOpen = $state(false);
 	const LOVE_PREVIEW = 8;
 
-	$: lovesFound = (() => {
-		const needle = loveQ.trim().toLowerCase();
-		if (!needle) return loves;
-		return loves.filter((l) =>
-			`${l.entity.name} ${l.entity.artist_name ?? ''}`.toLowerCase().includes(needle)
-		);
-	})();
-	/** Searching implies expanded — hiding matches behind "See all" would make
-	 *  the search look broken for anything past the eighth hit. */
-	$: lovesListing = lovesOpen || loveQ.trim() ? lovesFound : lovesFound.slice(0, LOVE_PREVIEW);
-	$: lovesScrolls = lovesListing.length > LOVE_PREVIEW;
-
 	// ── Editor ──
-	let open: Note | null = null;            // the note being edited, if it exists
-	let target: NoteTarget | null = null;    // what it's about
-	let targetLabel = '';
-	let targetKind = '';
-	let body = '';
-	let visibility: Visibility = 'private';
-	let loved = false;
-	let saving = false;
-	let dirty = false;
+	let open = $state<Note | null>(null);            // the note being edited, if it exists
+	let target = $state<NoteTarget | null>(null);    // what it's about
+	let targetLabel = $state('');
+	let targetKind = $state('');
+	let body = $state('');
+	let visibility = $state<Visibility>('private');
+	let loved = $state(false);
+	let saving = $state(false);
+	let dirty = $state(false);
 
-	let previewHtml = '';
-	let previewing = false;
-	let previewBusy = false;
+	let previewHtml = $state('');
+	let previewing = $state(false);
+	let previewBusy = $state(false);
 
 	// ── Annotate lines ──
 	//
@@ -120,14 +106,14 @@
 	// against — the same context the server resolves `[[line:12]]` with. Held
 	// separately from `targetLabel` because that one is a sentence for a
 	// heading and this has to be three fields.
-	let ctxArtist = '';
-	let ctxAlbum: string | null = null;
-	let ctxTrack: string | null = null;
+	let ctxArtist = $state('');
+	let ctxAlbum = $state<string | null>(null);
+	let ctxTrack = $state<string | null>(null);
 	/** The panel is off by default: most notes are prose about a record, and a
 	 *  lyric column that is always there would take a third of the editor from
 	 *  everyone to serve the notes that quote. Remembered per device. */
-	let annotating = false;
-	let editorEl: HTMLTextAreaElement | null = null;
+	let annotating = $state(false);
+	let editorEl = $state<HTMLTextAreaElement | null>(null);
 
 	// ── The two modes ──
 	//
@@ -137,12 +123,12 @@
 	// with different targets, and folding them into one screen is what made the
 	// first pass ship pinning inside the reader, which is not where the design
 	// puts it.
-	let mode: 'quote' | 'pins' = 'quote';
+	let mode = $state<'quote' | 'pins'>('quote');
 	/** A line the reader sent us to pin. Consumed once, so re-rendering does
 	 *  not keep re-opening an editor the writer closed. */
-	let pinFocus: number | null = null;
+	let pinFocus = $state<number | null>(null);
 	/** Every line pinned anywhere, for the sidebar. */
-	let pinned: PinnedLine[] = [];
+	let pinned = $state<PinnedLine[]>([]);
 
 	function setMode(m: 'quote' | 'pins') {
 		mode = m;
@@ -198,15 +184,6 @@
 			setMode('pins');
 		});
 	}
-
-	/** Whether there is anything to read against at all. An artist note has no
-	 *  track, so the toggle is not offered rather than opening onto a panel
-	 *  that can only say so. */
-	$: canAnnotate = !!ctxArtist && (!!ctxTrack || !!ctxAlbum);
-	$: void ctxArtist, ctxAlbum, loadAlbumTracks();
-	// A subject with nothing to read against cannot be annotated, so the mode
-	// falls back rather than showing an empty panel — an artist note is prose.
-	$: if (!canAnnotate && mode === 'pins') mode = 'quote';
 
 	function toggleAnnotate() {
 		annotating = !annotating;
@@ -269,24 +246,15 @@
 		});
 	}
 
-	/** How many distinct lines the body quotes, for the badge the design puts
-	 *  under the editor. Derived from the text rather than from the saved
-	 *  note's count, so it moves as you type. */
-	$: linesQuoted = new Set(
-		[...body.matchAll(/\[\[(?:line|lyric|quote|blockline):\s*([^\]]+?)\s*\]\]/g)].map((m) =>
-			m[1].toLowerCase()
-		)
-	).size;
-
-	let revisions: NoteRevision[] = [];
-	let showRevisions = false;
-	let confirmDelete = false;
+	let revisions = $state<NoteRevision[]>([]);
+	let showRevisions = $state(false);
+	let confirmDelete = $state(false);
 
 	// ── New-note form ──
-	let composing = false;
-	let newKind: 'track' | 'album' | 'artist' = 'album';
-	let newName = '';
-	let newArtist = '';
+	let composing = $state(false);
+	let newKind = $state<'track' | 'album' | 'artist'>('album');
+	let newName = $state('');
+	let newArtist = $state('');
 
 	const clean = (e: unknown) => String(e).replace(/^API \d+: /, '');
 
@@ -534,8 +502,7 @@
 	// rather than only on mount matters because a link *inside* a rendered note
 	// points back at this same page — the router swaps the query without
 	// remounting, so a mount-only read would leave the old note on screen.
-	let ready = false;
-	$: if (ready) syncFromUrl($page.url.searchParams.get('entity'), $page.url.searchParams.get('listen'));
+	let ready = $state(false);
 
 	async function syncFromUrl(entity: string | null, listen: string | null) {
 		if (entity && target?.entity_id !== Number(entity)) await openTarget({ entity_id: Number(entity) });
@@ -590,6 +557,43 @@
 		await openFromQuery(new URLSearchParams(window.location.search));
 		ready = true;
 	});
+	let filtering = $derived(q.trim().length > 0 || kind !== '');
+	let lovesFound = $derived.by(() => {
+		const needle = loveQ.trim().toLowerCase();
+		if (!needle) return loves;
+		return loves.filter((l) =>
+			`${l.entity.name} ${l.entity.artist_name ?? ''}`.toLowerCase().includes(needle)
+		);
+	});
+	/** Searching implies expanded — hiding matches behind "See all" would make
+	 *  the search look broken for anything past the eighth hit. */
+	let lovesListing = $derived(lovesOpen || loveQ.trim() ? lovesFound : lovesFound.slice(0, LOVE_PREVIEW));
+	let lovesScrolls = $derived(lovesListing.length > LOVE_PREVIEW);
+	/** Whether there is anything to read against at all. An artist note has no
+	 *  track, so the toggle is not offered rather than opening onto a panel
+	 *  that can only say so. */
+	let canAnnotate = $derived(!!ctxArtist && (!!ctxTrack || !!ctxAlbum));
+	$effect.pre(() => {
+		void [ctxArtist, ctxAlbum];
+		untrack(() => loadAlbumTracks());
+	});
+	// A subject with nothing to read against cannot be annotated, so the mode
+	// falls back rather than showing an empty panel — an artist note is prose.
+	$effect.pre(() => {
+		if (!canAnnotate && mode === 'pins') mode = 'quote';
+	});
+	/** How many distinct lines the body quotes, for the badge the design puts
+	 *  under the editor. Derived from the text rather than from the saved
+	 *  note's count, so it moves as you type. */
+	let linesQuoted = $derived(new Set(
+		[...body.matchAll(/\[\[(?:line|lyric|quote|blockline):\s*([^\]]+?)\s*\]\]/g)].map((m) =>
+			m[1].toLowerCase()
+		)
+	).size);
+	$effect.pre(() => {
+		void [$page];
+		if (ready) untrack(() => syncFromUrl($page.url.searchParams.get('entity'), $page.url.searchParams.get('listen')));
+	});
 </script>
 
 <svelte:head><title>Liner notes — Tapedeck</title></svelte:head>
@@ -608,15 +612,15 @@
 			     panel whose only job is to say so is worse than no tab. -->
 			<div class="modes" role="tablist" aria-label="Writing mode">
 				<button class="mode" class:on={mode === 'quote'} role="tab"
-					aria-selected={mode === 'quote'} on:click={() => setMode('quote')}>Write &amp; quote</button>
+					aria-selected={mode === 'quote'} onclick={() => setMode('quote')}>Write &amp; quote</button>
 				<button class="mode" class:on={mode === 'pins'} role="tab"
-					aria-selected={mode === 'pins'} on:click={() => setMode('pins')}>Annotate lines</button>
+					aria-selected={mode === 'pins'} onclick={() => setMode('pins')}>Annotate lines</button>
 			</div>
 		{/if}
 		<a class="btn btn-secondary" href="/settings#data" title="Export every note as Markdown">
 			Export
 		</a>
-		<button class="btn btn-primary" on:click={startNew}>+ New note</button>
+		<button class="btn btn-primary" onclick={startNew}>+ New note</button>
 	</div>
 </div>
 
@@ -642,7 +646,7 @@
 				{:else}
 					<div style="display:flex;flex-direction:column;gap:5px;">
 						{#each pinned as p (p.note_id)}
-							<button class="pinrow" on:click={() => openPinnedLine(p)}>
+							<button class="pinrow" onclick={() => openPinnedLine(p)}>
 								<div class="pinco">{p.line.title} · {p.line.line}</div>
 								<div class="pinwords">{p.line.text ?? '—'}</div>
 								<div class="pinmeta">
@@ -672,18 +676,18 @@
 					stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
 					<circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" />
 				</svg>
-				<input class="input" type="search" bind:value={q} on:input={onSearch}
+				<input class="input" type="search" bind:value={q} oninput={onSearch}
 					placeholder="Search your notes" aria-label="Search your notes" />
 			</div>
 
 			<div class="filters">
 				{#each KINDS as k}
-					<button class="fchip" class:on={kind === k.value} on:click={() => setKind(k.value)}>
+					<button class="fchip" class:on={kind === k.value} onclick={() => setKind(k.value)}>
 						{k.label}
 					</button>
 				{/each}
 				<span style="flex:1;"></span>
-				<select class="input sortsel" bind:value={sort} on:change={load} aria-label="Sort notes">
+				<select class="input sortsel" bind:value={sort} onchange={load} aria-label="Sort notes">
 					<option value="updated">Recently edited</option>
 					<option value="created">Recently written</option>
 					<option value="title">A–Z</option>
@@ -695,7 +699,7 @@
 			{:else if !notes.length && filtering}
 				<p style="font-size:13px;color:var(--td-muted);margin:0;">
 					Nothing matches that.
-					<button class="linkish" on:click={clearFilters}>Clear the search</button>
+					<button class="linkish" onclick={clearFilters}>Clear the search</button>
 				</p>
 			{:else if !notes.length}
 				<p style="font-size:13px;color:var(--td-muted);margin:0;">
@@ -705,7 +709,7 @@
 				<div style="display:flex;flex-direction:column;gap:6px;">
 					{#each notes as n (n.id)}
 						{@const l = labelFor(n)}
-						<button class="note-item" class:on={open?.id === n.id} on:click={() => openNote(n)}>
+						<button class="note-item" class:on={open?.id === n.id} onclick={() => openNote(n)}>
 							<div style="display:flex;align-items:baseline;gap:8px;">
 								<span style="font-size:13.5px;font-weight:600;">{l.label}</span>
 								<span style="font-size:11px;color:var(--td-muted-3);">{l.kind}</span>
@@ -734,7 +738,7 @@
 			</p>
 			<div style="display:flex;gap:6px;margin-bottom:14px;">
 				{#each ['track', 'album', 'artist'] as const as k}
-					<button class="seg-btn" class:on={newKind === k} on:click={() => (newKind = k)}>{k}</button>
+					<button class="seg-btn" class:on={newKind === k} onclick={() => (newKind = k)}>{k}</button>
 				{/each}
 			</div>
 			<div style="display:flex;gap:12px;flex-wrap:wrap;">
@@ -750,8 +754,8 @@
 				{/if}
 			</div>
 			<div style="display:flex;gap:10px;margin-top:16px;">
-				<button class="btn btn-primary" on:click={createFromForm} disabled={!newName.trim()}>Start writing</button>
-				<button class="btn btn-secondary" on:click={() => (composing = false)}>Cancel</button>
+				<button class="btn btn-primary" onclick={createFromForm} disabled={!newName.trim()}>Start writing</button>
+				<button class="btn btn-secondary" onclick={() => (composing = false)}>Cancel</button>
 			</div>
 		{:else if target}
 			<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
@@ -764,16 +768,16 @@
 						<!-- Not offered where there is nothing to read against: an
 						     artist note has no track, so a toggle would open onto
 						     a panel whose only job would be to say so. -->
-						<button class="btn btn-secondary" class:on={annotating} on:click={toggleAnnotate}>
+						<button class="btn btn-secondary" class:on={annotating} onclick={toggleAnnotate}>
 							{annotating ? 'Hide lyrics' : 'Annotate lines'}
 						</button>
 					{/if}
 					{#if target.entity_id}
-						<button class="btn btn-secondary" style="color:{loved ? '#b2622d' : 'inherit'};" on:click={toggleLove}>
+						<button class="btn btn-secondary" style="color:{loved ? '#b2622d' : 'inherit'};" onclick={toggleLove}>
 							{loved ? '♥ Loved' : '♡ Love'}
 						</button>
 					{/if}
-					<button class="btn btn-secondary" on:click={closeEditor}>Close</button>
+					<button class="btn btn-secondary" onclick={closeEditor}>Close</button>
 				</div>
 			</div>
 
@@ -786,8 +790,8 @@
 					track={ctxTrack}
 					album={ctxAlbum}
 					focus={pinFocus}
-					on:changed={pinsChanged}
-					on:prose={() => setMode('quote')}
+					onchanged={pinsChanged}
+					onprose={() => setMode('quote')}
 				/>
 			{:else if previewing}
 				<div class="note-body">
@@ -806,7 +810,7 @@
 							class="input note-input"
 							bind:this={editorEl}
 							bind:value={body}
-							on:input={() => (dirty = true)}
+							oninput={() => (dirty = true)}
 							placeholder="Bought this on a whim in 2011. [[track:3]] is the one that got me — nothing else on it sounds like [[artist:Boards of Canada]]."
 						></textarea>
 						{#if linesQuoted}
@@ -820,8 +824,8 @@
 							track={ctxTrack}
 							album={ctxAlbum}
 							{body}
-							on:insert={(e) => insertCode(e.detail)}
-							on:replace={(e) => replaceCode(e.detail.was, e.detail.now)}
+							oninsert={(detail) => insertCode(detail)}
+							onreplace={(detail) => replaceCode(detail.was, detail.now)}
 						/>
 					{/if}
 				</div>
@@ -829,10 +833,10 @@
 
 			{#if mode === 'quote'}
 			<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px;">
-				<button class="btn btn-primary" on:click={save} disabled={saving || !body.trim()}>
+				<button class="btn btn-primary" onclick={save} disabled={saving || !body.trim()}>
 					{saving ? '…' : dirty || !open ? 'Save' : 'Saved'}
 				</button>
-				<button class="btn btn-secondary" on:click={togglePreview} disabled={!body.trim()}>
+				<button class="btn btn-secondary" onclick={togglePreview} disabled={!body.trim()}>
 					{previewing ? 'Edit' : 'Preview'}
 				</button>
 				<select class="input" style="width:auto;padding:8px 12px;" bind:value={visibility}>
@@ -843,11 +847,11 @@
 				<span style="flex:1;"></span>
 				{#if open}
 					{#if open.revisions}
-						<button class="btn btn-ghost" style="font-size:13px;" on:click={loadRevisions}>
+						<button class="btn btn-ghost" style="font-size:13px;" onclick={loadRevisions}>
 							{showRevisions ? 'Hide' : `${open.revisions} earlier version${open.revisions > 1 ? 's' : ''}`}
 						</button>
 					{/if}
-					<button class="btn btn-ghost" style="color:#b2622d;font-size:13px;" on:click={() => (confirmDelete = true)}>Delete</button>
+					<button class="btn btn-ghost" style="color:#b2622d;font-size:13px;" onclick={() => (confirmDelete = true)}>Delete</button>
 				{/if}
 			</div>
 
@@ -895,7 +899,7 @@
 										<div style="font-size:12.5px;color:var(--td-muted-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{r.excerpt}</div>
 										<div style="font-size:11px;color:var(--td-muted-3);margin-top:2px;">{formatDateTime(r.created_at)}</div>
 									</div>
-									<button class="btn btn-secondary" style="font-size:12.5px;padding:6px 14px;" on:click={() => restore(r)}>Restore</button>
+									<button class="btn btn-secondary" style="font-size:12.5px;padding:6px 14px;" onclick={() => restore(r)}>Restore</button>
 								</div>
 							{/each}
 						</div>
@@ -941,13 +945,13 @@
 			{#if !lovesFound.length}
 				<p style="font-size:13px;color:var(--td-muted);margin:0;">
 					Nothing loved matches that.
-					<button class="linkish" on:click={() => (loveQ = '')}>Clear</button>
+					<button class="linkish" onclick={() => (loveQ = '')}>Clear</button>
 				</p>
 			{:else}
 				<div class="loves-list" class:scrolls={lovesScrolls}>
 					{#each lovesListing as l (l.entity.id)}
 						{@const e = entityLabel(l.entity)}
-						<button class="note-item" on:click={() => openTarget({ entity_id: l.entity.id })}>
+						<button class="note-item" onclick={() => openTarget({ entity_id: l.entity.id })}>
 							<div style="display:flex;align-items:baseline;gap:8px;">
 								<span style="color:#b2622d;">♥</span>
 								<span style="font-size:13.5px;flex:1;min-width:0;">{e.label}</span>
@@ -962,10 +966,10 @@
 						{lovesFound.length} of {loves.length}
 					{:else if lovesOpen}
 						All {loves.length}.
-						<button class="linkish" on:click={() => (lovesOpen = false)}>Show fewer</button>
+						<button class="linkish" onclick={() => (lovesOpen = false)}>Show fewer</button>
 					{:else if loves.length > LOVE_PREVIEW}
 						{LOVE_PREVIEW} of {loves.length}.
-						<button class="linkish" on:click={() => (lovesOpen = true)}>See all</button>
+						<button class="linkish" onclick={() => (lovesOpen = true)}>See all</button>
 					{:else}
 						{loves.length} loved
 					{/if}
@@ -979,15 +983,15 @@
 <ToTop />
 
 {#if confirmDelete}
-	<div class="dialog-backdrop" on:click={() => (confirmDelete = false)} on:keydown={() => {}} role="presentation">
-		<div class="dialog" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+	<div class="dialog-backdrop" onclick={() => (confirmDelete = false)} onkeydown={() => {}} role="presentation">
+		<div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 			<div class="dialog-title">Delete this note?</div>
 			<div class="dialog-body" style="color:var(--td-nav-fg);">
 				The note and every earlier version of it go. This can't be undone.
 			</div>
 			<div class="dialog-actions">
-				<button class="btn btn-secondary" on:click={() => (confirmDelete = false)}>Cancel</button>
-				<button class="btn btn-primary" style="background:#b2622d;" on:click={doDelete}>Delete</button>
+				<button class="btn btn-secondary" onclick={() => (confirmDelete = false)}>Cancel</button>
+				<button class="btn btn-primary" style="background:#b2622d;" onclick={doDelete}>Delete</button>
 			</div>
 		</div>
 	</div>

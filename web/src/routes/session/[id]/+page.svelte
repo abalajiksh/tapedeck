@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	// One sitting (item 21): what it was, how it went, and how it compares with
 	// everything before it. The statistics come from the background worker once
 	// the sitting has settled; until then the page shows the listens alone.
@@ -11,15 +12,12 @@
 	import StatStrip from '#lib/components/StatStrip.svelte';
 	import { errorText } from '#lib/errors.js';
 
-	let session: Session | null = null;
-	let scrobbles: Scrobble[] = [];
-	let st: SessionStatsResponse | null = null;
-	let chains: Record<number, { name: string; icon?: string | null }> = {};
-	let loading = true;
-	let error = '';
-
-	$: id = Number($page.params.id);
-	$: if (Number.isFinite(id)) load(id);
+	let session = $state<Session | null>(null);
+	let scrobbles = $state<Scrobble[]>([]);
+	let st = $state<SessionStatsResponse | null>(null);
+	let chains = $state<Record<number, { name: string; icon?: string | null }>>({});
+	let loading = $state(true);
+	let error = $state('');
 
 	async function load(sid: number) {
 		loading = true;
@@ -71,20 +69,24 @@
 		}
 	}
 
-	$: stats = st?.stats ?? null;
 	const clockOf = (t: number) =>
 		new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 	const namesList = (n: string[]) =>
 		n.length < 2 ? (n[0] ?? '') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`;
-	$: span = (() => {
+	let id = $derived(Number($page.params.id));
+	$effect.pre(() => {
+		if (Number.isFinite(id)) untrack(() => load(id));
+	});
+	let stats = $derived(st?.stats ?? null);
+	let span = $derived.by(() => {
 		if (!session) return '';
 		const a = new Date(session.started_at * 1000);
 		const b = session.ended_at ? new Date(session.ended_at * 1000) : null;
 		const t = (d: Date) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 		const day = a.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 		return b ? `${day} · ${t(a)}–${t(b)}` : `${day} · ${t(a)}`;
-	})();
-	$: tiles = (stats && st ? [
+	});
+	let tiles = $derived((stats && st ? [
 		{ k: 'Length', v: formatDuration(stats.shape.wall_time_s),
 			sub: st.standing.rank_length_pct == null ? undefined
 				: st.standing.rank_length_pct >= 0.5 ? `longer than ${pct(st.standing.rank_length_pct)} of your sessions`
@@ -99,14 +101,14 @@
 			sub: st.standing.typicality_pct != null ? 'of your sessions are more typical' : 'needs 30 sessions to compare', tone: 'dark' as const },
 		{ k: 'First listens', v: show(stats.contrast.first_listen_share, (v) => pct(v)),
 			sub: show(stats.contrast.new_artist_share, (v) => `${pct(v)} new artists`) }
-	] : []).map((t) => ({ ...t, sub: t.sub ?? '' })) as StatCard[];
+	] : []).map((t) => ({ ...t, sub: t.sub ?? '' })) as StatCard[]);
 	// Chapters drawn over the sitting's length, by listen index.
-	$: n = stats?.n ?? 0;
+	let n = $derived(stats?.n ?? 0);
 	// Same tracks, two chains (#166). With two chains in the sitting, the
 	// sitting's own span; with one, its whole day, since an A/B across two
 	// sources is cut into several sittings at each device change.
-	$: sittingChains = [...new Set(scrobbles.map((s) => s.chain_id).filter((c): c is number => c != null))];
-	$: compareHref = ((): string | null => {
+	let sittingChains = $derived([...new Set(scrobbles.map((s) => s.chain_id).filter((c): c is number => c != null))]);
+	let compareHref = $derived(((): string | null => {
 		if (!session || !sittingChains.length) return null;
 		const p = new URLSearchParams({ a: `chain:${sittingChains[0]}` });
 		if (sittingChains.length > 1) {
@@ -121,8 +123,8 @@
 			p.set('until', String(start + 86_400));
 		}
 		return `/chains/compare?${p}`;
-	})();
-	$: openFlags = (st?.hygiene ?? []).filter((h) => h.resolved_at == null);
+	})());
+	let openFlags = $derived((st?.hygiene ?? []).filter((h) => h.resolved_at == null));
 </script>
 
 <svelte:head><title>{session?.title ?? 'Session'} — Tapedeck</title></svelte:head>

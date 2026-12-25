@@ -11,12 +11,14 @@
 	 * pink field. The corner notes carry the reading instead.
 	 */
 	import { LayerCake, Svg } from 'layercake';
+	import type { CakeFrame } from './graphs.js';
 	import { scaleLinear, scaleSqrt } from 'd3-scale';
 	import ChartTip from './ChartTip.svelte';
 	import { fmtDate, nf, parseDay, pct } from './graphs';
 	import { openArtist } from '#lib/entities.js';
 
-	export let habits: {
+	interface Props {
+		habits?: {
 		name: string;
 		plays: number;
 		active_days: number;
@@ -24,20 +26,23 @@
 		return_rate: number;
 		top_day_share: number;
 		top_day: string;
-	}[] = [];
-	export let height = 340;
+	}[];
+		height?: number;
+	}
+
+	let { habits = [], height = 340 }: Props = $props();
 
 	const pad = { top: 14, right: 16, bottom: 34, left: 42 };
 
-	$: xMax = Math.min(1, Math.max(0.05, ...habits.map((h) => h.return_rate)) * 1.08);
-	$: yMax = Math.min(1, Math.max(0.05, ...habits.map((h) => h.top_day_share)) * 1.12);
-	$: r = scaleSqrt().domain([0, Math.max(1, ...habits.map((h) => h.plays))]).range([3, 16]);
+	let xMax = $derived(Math.min(1, Math.max(0.05, ...habits.map((h) => h.return_rate)) * 1.08));
+	let yMax = $derived(Math.min(1, Math.max(0.05, ...habits.map((h) => h.top_day_share)) * 1.12));
+	let r = $derived(scaleSqrt().domain([0, Math.max(1, ...habits.map((h) => h.plays))]).range([3, 16]));
 	/** Who gets a name on the plot, in priority order: the ten biggest, then
 	 *  the three burstiest. The rest are named on hover. */
-	$: candidates = [
+	let candidates = $derived([
 		...habits.slice(0, 10),
 		...[...habits].sort((a, b) => b.top_day_share - a.top_day_share).slice(0, 3)
-	].filter((h, i, all) => all.indexOf(h) === i);
+	].filter((h, i, all) => all.indexOf(h) === i));
 
 	/**
 	 * Place labels greedily, skipping any that would overlap one already
@@ -62,12 +67,12 @@
 		return out;
 	}
 	/** Big dots underneath, so a small one is never hidden behind a large one. */
-	$: drawn = [...habits].sort((a, b) => b.plays - a.plays);
+	let drawn = $derived([...habits].sort((a, b) => b.plays - a.plays));
 
-	let hover: (typeof habits)[number] | null = null;
-	let tipX = 0;
-	let tipY = 0;
-	let wrapWidth = 0;
+	let hover = $state.raw<(typeof habits)[number] | null>(null);
+	let tipX = $state(0);
+	let tipY = $state(0);
+	let wrapWidth = $state(0);
 </script>
 
 {#if habits.length}
@@ -77,35 +82,36 @@
 	</div>
 	<div class="wrap" style="height:{height}px;" bind:clientWidth={wrapWidth}>
 		<LayerCake padding={pad} xScale={scaleLinear()} yScale={scaleLinear()} xNice yNice
-			xDomain={[0, xMax]} yDomain={[0, yMax]} data={[]}
-			let:xScale let:yScale let:width let:height={h}>
-			<Svg>
-				{#each xScale.ticks(5) as t}
-					<line x1={xScale(t)} x2={xScale(t)} y1="0" y2={h} class="grid" />
-					<text x={xScale(t)} y={h + 16} text-anchor="middle" class="tick">{pct(t)}</text>
-				{/each}
-				{#each yScale.ticks(5) as t}
-					<line x1="0" x2={width} y1={yScale(t)} y2={yScale(t)} class="grid" />
-					<text x="-6" y={yScale(t)} dy="0.32em" text-anchor="end" class="tick">{pct(t)}</text>
-				{/each}
-				{#each drawn as d}
-					{@const cx = xScale(d.return_rate)}
-					{@const cy = yScale(d.top_day_share)}
-					<circle {cx} {cy} r={r(d.plays)} class="dot" class:on={hover === d}
-						role="button" tabindex="0" aria-label={d.name}
-						on:pointerenter={() => { hover = d; tipX = cx + pad.left; tipY = cy + pad.top; }}
-						on:pointerleave={() => (hover = null)}
-						on:focus={() => { hover = d; tipX = cx + pad.left; tipY = cy + pad.top; }}
-						on:blur={() => (hover = null)}
-						on:click={() => openArtist(d.name)}
-						on:keydown={(e) => e.key === 'Enter' && openArtist(d.name)} />
-				{/each}
-				{#each placeLabels(candidates, xScale, yScale, width) as l}
-					<text x={l.x} y={l.y} dy="0.32em" text-anchor={l.end ? 'end' : 'start'} class="label">{l.name}</text>
-				{/each}
-				<text x={width / 2} y={h + 30} text-anchor="middle" class="axis">comes back on this share of days →</text>
-			</Svg>
-		</LayerCake>
+			xDomain={[0, xMax]} yDomain={[0, yMax]} data={[]}>
+			{#snippet children({ xScale, yScale, width, height: h }: CakeFrame)}
+				<Svg>
+					{#each xScale.ticks(5) as t}
+						<line x1={xScale(t)} x2={xScale(t)} y1="0" y2={h} class="grid" />
+						<text x={xScale(t)} y={h + 16} text-anchor="middle" class="tick">{pct(t)}</text>
+					{/each}
+					{#each yScale.ticks(5) as t}
+						<line x1="0" x2={width} y1={yScale(t)} y2={yScale(t)} class="grid" />
+						<text x="-6" y={yScale(t)} dy="0.32em" text-anchor="end" class="tick">{pct(t)}</text>
+					{/each}
+					{#each drawn as d}
+						{@const cx = xScale(d.return_rate)}
+						{@const cy = yScale(d.top_day_share)}
+						<circle {cx} {cy} r={r(d.plays)} class="dot" class:on={hover === d}
+							role="button" tabindex="0" aria-label={d.name}
+							onpointerenter={() => { hover = d; tipX = cx + pad.left; tipY = cy + pad.top; }}
+							onpointerleave={() => (hover = null)}
+							onfocus={() => { hover = d; tipX = cx + pad.left; tipY = cy + pad.top; }}
+							onblur={() => (hover = null)}
+							onclick={() => openArtist(d.name)}
+							onkeydown={(e) => e.key === 'Enter' && openArtist(d.name)} />
+					{/each}
+					{#each placeLabels(candidates, xScale, yScale, width) as l}
+						<text x={l.x} y={l.y} dy="0.32em" text-anchor={l.end ? 'end' : 'start'} class="label">{l.name}</text>
+					{/each}
+					<text x={width / 2} y={h + 30} text-anchor="middle" class="axis">comes back on this share of days →</text>
+				</Svg>
+			{/snippet}
+				</LayerCake>
 		<ChartTip x={tipX} y={tipY} width={wrapWidth} show={hover !== null}>
 			{#if hover}
 				<strong>{hover.name}</strong> · {nf(hover.plays)} plays<br />

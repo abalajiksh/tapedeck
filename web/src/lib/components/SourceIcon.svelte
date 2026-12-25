@@ -1,5 +1,7 @@
 <script lang="ts">
-	/**
+
+	interface Props {
+		/**
 	 * Where a listen came from, as a glyph.
 	 *
 	 * These are **not** the services' logos. Reproducing Plex's or Jellyfin's
@@ -12,22 +14,29 @@
 	 * Everything draws in `currentColor` so it inherits the row's muted tone and
 	 * works in both themes. No hardcoded hex, same rule as everywhere else.
 	 */
-	export let source: string | null = null;
-	/** `submission_client` — names the app behind an `ingest:*` listen. */
-	export let client: string | null = null;
-	export let size = 15;
+		source?: string | null;
+		/** `submission_client` — names the app behind an `ingest:*` listen. */
+		client?: string | null;
+		size?: number;
+	}
 
+	let { source = null, client = null, size = 15 }: Props = $props();
+
+	const PLAYER: Record<string, string> = {
+		upnp: 'UPnP', mpd: 'MPD', lyrion: 'Lyrion', music_assistant: 'Music Assistant'
+	};
+
+	const LETTER: Record<string, string> = { plex: 'P', jellyfin: 'J', emby: 'E', navidrome: 'N', roon: 'R' };
 	// `source_name` is one of: Plex, jellyfin, emby, roon, navidrome, physical,
 	// rockbox, import, spotify, radio, upnp, mpd, lyrion, music_assistant, or `ingest:<client>`.
-	$: key = (source ?? '').toLowerCase();
-	$: kind = key.startsWith('ingest:')
+	let key = $derived((source ?? '').toLowerCase());
+	let kind = $derived(key.startsWith('ingest:')
 		? 'push'
 		: ['plex', 'jellyfin', 'emby', 'roon', 'navidrome', 'physical', 'rockbox', 'import', 'spotify', 'radio', 'upnp', 'mpd', 'lyrion', 'music_assistant'].includes(key)
 			? key
-			: 'unknown';
-
-	$: label =
-		kind === 'push'
+			: 'unknown');
+	let label =
+		$derived(kind === 'push'
 			? `Submitted by ${client || source?.slice(7) || 'a client'}`
 			: kind === 'physical'
 				? 'Played from the shelf'
@@ -43,13 +52,7 @@
 								? (source ?? 'Unknown source')
 								: PLAYER[kind]
 									? `Played on a ${PLAYER[kind]} player`
-								: key.charAt(0).toUpperCase() + key.slice(1);
-
-	const PLAYER: Record<string, string> = {
-		upnp: 'UPnP', mpd: 'MPD', lyrion: 'Lyrion', music_assistant: 'Music Assistant'
-	};
-
-	const LETTER: Record<string, string> = { plex: 'P', jellyfin: 'J', emby: 'E', navidrome: 'N', roon: 'R' };
+								: key.charAt(0).toUpperCase() + key.slice(1));
 </script>
 
 <span class="si" title={label} aria-label={label} role="img" style="width:{size}px;height:{size}px;">

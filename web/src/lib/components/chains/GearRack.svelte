@@ -1,4 +1,4 @@
-<script lang="ts" context="module">
+<script lang="ts" module>
 	// What kind of box a gear type is, for the filter chips — coarser than the
 	// type list (a DAP and a phone are both "where it plays from") and finer
 	// than the graph's lanes (headphones and IEMs are different questions).
@@ -47,40 +47,52 @@
 	// against the most-used piece, the chains it is in, and — for gear on the
 	// shelf — why. The kind and the shelf filter live in the URL (`syncUrl`),
 	// so Back undoes a filter and a link can open on "my headphones".
-	import { createEventDispatcher, onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import type { Equipment, SignalChain } from '#lib/api.js';
 	import { formatHours, ownedFor, formatDateTime } from '#lib/utils.js';
 	import { syncUrl } from '#lib/url.js';
 	import GearGlyph from './GearGlyph.svelte';
 	import { isGone, isBorrowed, goneLabel, loanLabel } from '#lib/gear.js';
 
-	export let equipment: Equipment[] = [];
-	/** Chains that name this gear (a step, a slot option or a setup). */
-	export let chainsUsing: (e: Equipment) => SignalChain[] = () => [];
-	export let typeLabel: (v: string) => string = (v) => v;
-	export let statuses: { v: string; label: string; colour: string }[] = [];
-	/** A `[[gear:…]]` link's target, ringed and scrolled to by the page. */
-	export let highlight: number | null = null;
+	interface Props {
+		equipment?: Equipment[];
+		/** Chains that name this gear (a step, a slot option or a setup). */
+		chainsUsing?: (e: Equipment) => SignalChain[];
+		typeLabel?: (v: string) => string;
+		statuses?: { v: string; label: string; colour: string }[];
+		/** A `[[gear:…]]` link's target, ringed and scrolled to by the page. */
+		highlight?: number | null;
+		onedit?: (detail: Equipment) => void;
+		ondelete?: (detail: Equipment) => void;
+		onstatus?: (detail: { gear: Equipment; status: string }) => void;
+		onchain?: (value: number) => void;
+	}
 
-	const dispatch = createEventDispatcher<{
-		edit: Equipment;
-		delete: Equipment;
-		status: { gear: Equipment; status: string };
-		chain: number;
-	}>();
+	let {
+		equipment = [],
+		chainsUsing = () => [],
+		typeLabel = (v) => v,
+		statuses = [],
+		highlight = null,
+		onedit,
+		ondelete,
+		onstatus,
+		onchain
+	}: Props = $props();
+
 
 	type Where = 'all' | 'chains' | 'shelf';
 	// Current, borrowed or past gear (#165). Past gear is hidden by default:
 	// it has left, and the rack is about what you listen on now. Its hours are
 	// still in every total.
 	type Life = 'current' | 'borrowed' | 'past';
-	let life: Life = 'current';
+	let life = $state<Life>('current');
 	type Sort = 'hours' | 'name' | 'newest';
-	let kind: GearKind | 'all' = 'all';
-	let where: Where = 'all';
-	let sort: Sort = 'hours';
-	let query = '';
-	let openHours: number | null = null;
+	let kind = $state<GearKind | 'all'>('all');
+	let where = $state<Where>('all');
+	let sort = $state<Sort>('hours');
+	let query = $state('');
+	let openHours = $state<number | null>(null);
 
 	onMount(() => {
 		const q = new URLSearchParams(window.location.search);
@@ -113,23 +125,25 @@
 		setParam('gearwhere', w === 'all' ? null : w);
 	}
 
-	$: used = new Map(equipment.map((e) => [e.id, chainsUsing(e)]));
-	$: topHours = equipment.reduce((m, e) => Math.max(m, e.total_hours), 0);
-	$: lifeN = {
+	let used = $derived(new Map(equipment.map((e) => [e.id, chainsUsing(e)])));
+	let topHours = $derived(equipment.reduce((m, e) => Math.max(m, e.total_hours), 0));
+	let lifeN = $derived({
 		current: equipment.filter((e) => inLife(e, 'current')).length,
 		borrowed: equipment.filter((e) => inLife(e, 'borrowed')).length,
 		past: equipment.filter((e) => inLife(e, 'past')).length
-	};
+	});
 	// A filter whose button has gone (the last past piece brought back into
 	// use) falls back to current gear rather than showing an empty rack.
-	$: if ((life === 'past' && !lifeN.past) || (life === 'borrowed' && !lifeN.borrowed)) pickLife('current');
-	$: living = equipment.filter((e) => inLife(e, life));
-	$: counts = living.reduce<Record<string, number>>((acc, e) => {
+	$effect.pre(() => {
+		if ((life === 'past' && !lifeN.past) || (life === 'borrowed' && !lifeN.borrowed)) untrack(() => pickLife('current'));
+	});
+	let living = $derived(equipment.filter((e) => inLife(e, life)));
+	let counts = $derived(living.reduce<Record<string, number>>((acc, e) => {
 		const k = kindOf(e.equipment_type);
 		acc[k] = (acc[k] ?? 0) + 1;
 		return acc;
-	}, {});
-	$: onShelf = living.filter((e) => !(used.get(e.id)?.length)).length;
+	}, {}));
+	let onShelf = $derived(living.filter((e) => !(used.get(e.id)?.length)).length);
 
 	function matches(e: Equipment, q: string): boolean {
 		if (!q) return true;
@@ -140,7 +154,7 @@
 		return e.purchased_at ?? e.first_used ?? 0;
 	}
 
-	$: shown = living
+	let shown = $derived(living
 		.filter((e) => kind === 'all' || kindOf(e.equipment_type) === kind)
 		.filter((e) => {
 			const n = used.get(e.id)?.length ?? 0;
@@ -153,17 +167,17 @@
 				: sort === 'newest'
 					? sortKey(b) - sortKey(a) || a.name.localeCompare(b.name)
 					: b.total_hours - a.total_hours || a.name.localeCompare(b.name)
-		);
+		));
 
 	// One lane per graph column when nothing narrows it to a kind; a filtered
 	// view is one flat grid, since a single lane heading would only repeat the
 	// chip that was just pressed.
-	$: lanes =
-		kind === 'all'
+	let lanes =
+		$derived(kind === 'all'
 			? LANES.map((l) => ({ title: l.title, items: shown.filter((e) => l.kinds.includes(kindOf(e.equipment_type))) })).filter(
 					(l) => l.items.length
 				)
-			: [{ title: '', items: shown }];
+			: [{ title: '', items: shown }]);
 
 	const status = (v: string | null | undefined) => statuses.find((s) => s.v === v);
 	function subline(e: Equipment): string {
@@ -175,12 +189,12 @@
 <section class="rack" aria-label="Your gear">
 	<div class="filters">
 		<div class="chips" role="group" aria-label="Kind of gear">
-			<button class="chip" class:on={kind === 'all'} aria-pressed={kind === 'all'} on:click={() => pickKind('all')}>
+			<button class="chip" class:on={kind === 'all'} aria-pressed={kind === 'all'} onclick={() => pickKind('all')}>
 				All<span class="n">{living.length}</span>
 			</button>
 			{#each KINDS as k (k.k)}
 				{#if counts[k.k]}
-					<button class="chip" class:on={kind === k.k} aria-pressed={kind === k.k} on:click={() => pickKind(k.k)}>
+					<button class="chip" class:on={kind === k.k} aria-pressed={kind === k.k} onclick={() => pickKind(k.k)}>
 						<span class="glyph" aria-hidden="true">
 							<GearGlyph kind={k.k} />
 						</span>
@@ -192,15 +206,15 @@
 		<div class="tools">
 			{#if lifeN.borrowed || lifeN.past}
 				<div class="seg" role="group" aria-label="Current, borrowed or past gear">
-					<button class:on={life === 'current'} on:click={() => pickLife('current')}>Current<span class="n">{lifeN.current}</span></button>
-					{#if lifeN.borrowed}<button class:on={life === 'borrowed'} on:click={() => pickLife('borrowed')}>Borrowed<span class="n">{lifeN.borrowed}</span></button>{/if}
-					{#if lifeN.past}<button class:on={life === 'past'} on:click={() => pickLife('past')}>Past<span class="n">{lifeN.past}</span></button>{/if}
+					<button class:on={life === 'current'} onclick={() => pickLife('current')}>Current<span class="n">{lifeN.current}</span></button>
+					{#if lifeN.borrowed}<button class:on={life === 'borrowed'} onclick={() => pickLife('borrowed')}>Borrowed<span class="n">{lifeN.borrowed}</span></button>{/if}
+					{#if lifeN.past}<button class:on={life === 'past'} onclick={() => pickLife('past')}>Past<span class="n">{lifeN.past}</span></button>{/if}
 				</div>
 			{/if}
 			<div class="seg" role="group" aria-label="In a chain or not">
-				<button class:on={where === 'all'} on:click={() => pickWhere('all')}>Everything</button>
-				<button class:on={where === 'chains'} on:click={() => pickWhere('chains')}>In chains</button>
-				<button class:on={where === 'shelf'} on:click={() => pickWhere('shelf')}>
+				<button class:on={where === 'all'} onclick={() => pickWhere('all')}>Everything</button>
+				<button class:on={where === 'chains'} onclick={() => pickWhere('chains')}>In chains</button>
+				<button class:on={where === 'shelf'} onclick={() => pickWhere('shelf')}>
 					On the shelf{#if onShelf}<span class="n">{onShelf}</span>{/if}
 				</button>
 			</div>
@@ -220,7 +234,7 @@
 		<p class="none">
 			Nothing here{query ? ` matching “${query}”` : ''}.
 			{#if kind !== 'all' || where !== 'all' || life !== 'current' || query}
-				<button class="linkish" on:click={() => { query = ''; pickWhere('all'); pickLife('current'); if (kind !== 'all') pickKind(kind); }}>Show everything</button>
+				<button class="linkish" onclick={() => { query = ''; pickWhere('all'); pickLife('current'); if (kind !== 'all') pickKind(kind); }}>Show everything</button>
 			{/if}
 		</p>
 	{/if}
@@ -244,10 +258,10 @@
 							<div class="sub">{subline(e)}</div>
 						</div>
 						<div class="acts">
-							<button class="icon-btn" title="Edit" on:click={() => dispatch('edit', e)} aria-label="Edit {e.name}">
+							<button class="icon-btn" title="Edit" onclick={() => onedit?.(e)} aria-label="Edit {e.name}">
 								<svg viewBox="0 0 24 24" width="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
 							</button>
-							<button class="icon-btn danger" title="Delete" on:click={() => dispatch('delete', e)} aria-label="Delete {e.name}">
+							<button class="icon-btn danger" title="Delete" onclick={() => ondelete?.(e)} aria-label="Delete {e.name}">
 								<svg viewBox="0 0 24 24" width="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/></svg>
 							</button>
 						</div>
@@ -255,7 +269,7 @@
 
 					<div class="hours">
 						{#if e.sources?.length}
-							<button class="hrs" aria-expanded={openHours === e.id} on:click={() => (openHours = openHours === e.id ? null : e.id)}
+							<button class="hrs" aria-expanded={openHours === e.id} onclick={() => (openHours = openHours === e.id ? null : e.id)}
 								title="Where these hours came from">
 								<span class="big">{formatHours(e.total_hours)}</span>
 								<span class="caret" class:on={openHours === e.id}>▾</span>
@@ -290,18 +304,18 @@
 						{#if chainsOf.length}
 							<div class="in">
 								{#each chainsOf.slice(0, 3) as c (c.id)}
-									<button class="cchip" on:click={() => dispatch('chain', c.id)} title="Light {c.name} on the graph">{c.name}</button>
+									<button class="cchip" onclick={() => onchain?.(c.id)} title="Light {c.name} on the graph">{c.name}</button>
 								{/each}
 								{#if chainsOf.length > 3}<span class="more">+{chainsOf.length - 3}</span>{/if}
 							</div>
 						{:else if gone}
-							<button class="linkish" on:click={() => dispatch('edit', e)}>Edit where it stands</button>
+							<button class="linkish" onclick={() => onedit?.(e)}>Edit where it stands</button>
 						{:else}
 							<!-- Why it is not in a chain: a select, reachable from a keyboard. -->
 							<select class="tagsel" class:tagged={!!st}
 								style={st ? `color:${st.colour};border-color:${st.colour};` : ''}
 								value={e.status ?? ''} aria-label="Why {e.name} is on the shelf"
-								on:change={(ev) => dispatch('status', { gear: e, status: ev.currentTarget.value })}>
+								onchange={(ev) => onstatus?.({ gear: e, status: ev.currentTarget.value })}>
 								<option value="">On the shelf · tag why</option>
 								{#each statuses as s}<option value={s.v}>{s.label}</option>{/each}
 							</select>

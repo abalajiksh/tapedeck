@@ -1,13 +1,18 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	// An album's or artist's plays over time, read after the page itself.
 	import { api } from '#lib/api.js';
 	import type { Timeline } from '#lib/api.js';
 	import TimelineChart from './charts/TimelineChart.svelte';
 
-	export let kind: 'album' | 'artist';
-	export let id: number;
+	interface Props {
+		kind: 'album' | 'artist';
+		id: number;
+	}
 
-	let t: Timeline | null = null;
+	let { kind, id }: Props = $props();
+
+	let t = $state<Timeline | null>(null);
 	let wanted = '';
 	function load(k: typeof kind, i: number) {
 		const key = `${k}/${i}`;
@@ -15,7 +20,10 @@
 		// An optional part of the page: without it there is no chart.
 		api.getTimeline(k, i).then((r) => { if (wanted === key) t = r; }).catch((e) => console.warn('timeline', e));
 	}
-	$: load(kind, id);
+	$effect.pre(() => {
+		void [kind, id];
+		untrack(() => load(kind, id));
+	});
 </script>
 
 {#if t && t.days.length > 1}

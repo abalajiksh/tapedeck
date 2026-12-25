@@ -4,14 +4,14 @@
 	import { api } from '#lib/api.js';
 	import type { DeleteLastAnswer } from '#lib/api.js';
 	import { ApiError } from '#lib/errors.js';
-	import { createEventDispatcher } from 'svelte';
 
-	const dispatch = createEventDispatcher<{ deleted: number }>();
-	let count = 1;
-	let preview: DeleteLastAnswer | null = null;
-	let busy = false;
-	let msg = '';
-	let err = '';
+	let { ondeleted }: { ondeleted?: (value: number) => void } = $props();
+
+	let count = $state(1);
+	let preview = $state<DeleteLastAnswer | null>(null);
+	let busy = $state(false);
+	let msg = $state('');
+	let err = $state('');
 
 	const when = (t: number) => new Date(t * 1000).toLocaleString();
 
@@ -27,7 +27,7 @@
 		try {
 			const r = await api.deleteLast(count, preview.confirm);
 			msg = `Deleted ${r.deleted} listen${r.deleted === 1 ? '' : 's'}.`;
-			dispatch('deleted', r.deleted ?? 0);
+			ondeleted?.(r.deleted ?? 0);
 			preview = null;
 		} catch (e) {
 			err = e instanceof ApiError && e.reason ? e.reason : 'Delete failed';
@@ -39,9 +39,9 @@
 
 <div class="dl">
 	<label>Delete my last
-		<input type="number" min="1" max="200" bind:value={count} on:input={() => (preview = null)} aria-label="How many listens" />
+		<input type="number" min="1" max="200" bind:value={count} oninput={() => (preview = null)} aria-label="How many listens" />
 		listens</label>
-	<button class="btn btn-secondary" disabled={busy || !(count >= 1 && count <= 200)} on:click={look}>Show which</button>
+	<button class="btn btn-secondary" disabled={busy || !(count >= 1 && count <= 200)} onclick={look}>Show which</button>
 	{#if msg}<span class="ok">✓ {msg}</span>{/if}
 </div>
 {#if preview?.listens}
@@ -55,8 +55,8 @@
 			{/each}
 		</ol>
 		<div style="display:flex;gap:8px;">
-			<button class="btn btn-secondary" on:click={() => (preview = null)}>Cancel</button>
-			<button class="btn btn-primary" style="background:#b2622d;" disabled={busy} on:click={confirm}>Delete these {preview.listens.length}</button>
+			<button class="btn btn-secondary" onclick={() => (preview = null)}>Cancel</button>
+			<button class="btn btn-primary" style="background:#b2622d;" disabled={busy} onclick={confirm}>Delete these {preview.listens.length}</button>
 		</div>
 	{/if}
 {/if}

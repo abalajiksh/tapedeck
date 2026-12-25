@@ -4,33 +4,37 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { api, type ScoringScript, type ScriptPreview, type ScriptSample } from '#lib/api.js';
 
-	export let isAdmin = false;
+	interface Props {
+		isAdmin?: boolean;
+	}
+
+	let { isAdmin = false }: Props = $props();
 
 	const DOCS = 'https://docs.tapedeck.cc/guides/custom-scoring/';
 
-	let state: ScoringScript | null = null;
-	let failed = '';
-	let open = false;
-	let source = '';
-	let preview: ScriptPreview | null = null;
+	let scoring = $state<ScoringScript | null>(null);
+	let failed = $state('');
+	let open = $state(false);
+	let source = $state('');
+	let preview = $state<ScriptPreview | null>(null);
 	/** What the preview ran: a changed script has to be tried again. */
-	let tried = '';
-	let busy = false;
-	let msg = '';
-	let removing = false;
-	let editor: HTMLTextAreaElement;
-	let gutter: HTMLElement;
+	let tried = $state('');
+	let busy = $state(false);
+	let msg = $state('');
+	let removing = $state(false);
+	let editor = $state<HTMLTextAreaElement>();
+	let gutter = $state<HTMLElement>();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	const why = (e: unknown) => String(e).replace(/^(Error: )?API \d+: /, '');
 
 	async function load() {
 		try {
-			state = await api.getScoringScript();
-			if (!source) source = state.script?.source ?? state.starter;
+			scoring = await api.getScoringScript();
+			if (!source) source = scoring.script?.source ?? scoring.starter;
 			clearTimeout(settle);
 			// Until it has been over the whole history, look again now and then.
-			if (state.script?.status === 'active' && !state.script.up_to_date) settle = setTimeout(load, 4000);
+			if (scoring.script?.status === 'active' && !scoring.script.up_to_date) settle = setTimeout(load, 4000);
 		} catch (e) {
 			failed = why(e);
 		}
@@ -42,13 +46,13 @@
 		clearTimeout(settle);
 	});
 
-	$: lines = source.split('\n').length;
-	$: running = preview?.state === 'queued' || preview?.state === 'running';
-	$: ready = preview?.state === 'ready' && tried === source;
-	$: script = state?.script ?? null;
-	$: changed = !script || script.source !== source;
-	$: r = preview?.result ?? null;
-	$: peak = r ? Math.max(1, ...r.standard, ...r.custom) : 1;
+	let lines = $derived(source.split('\n').length);
+	let running = $derived(preview?.state === 'queued' || preview?.state === 'running');
+	let ready = $derived(preview?.state === 'ready' && tried === source);
+	let script = $derived(scoring?.script ?? null);
+	let changed = $derived(!script || script.source !== source);
+	let r = $derived(preview?.result ?? null);
+	let peak = $derived(r ? Math.max(1, ...r.standard, ...r.custom) : 1);
 	const whole = (n: number | null) => (n === null ? 'unscored' : String(Math.round(n)));
 	const many = (n: number, what: string) => (n ? `${n} ${what}${n === 1 ? '' : 's'}` : '');
 	const day = (at: number) => new Date(at * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -79,7 +83,7 @@
 		if (!preview) return;
 		busy = true;
 		try {
-			state = await api.applyScoringScript(preview.id);
+			scoring = await api.applyScoringScript(preview.id);
 			preview = null;
 			msg = 'In use. Your history is being scored in the background.';
 			load();
@@ -118,6 +122,7 @@
 	function go(line: number) {
 		const all = source.split('\n');
 		const from = all.slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0);
+		if (!editor) return;
 		editor.focus();
 		editor.setSelectionRange(from, from + (all[line - 1] ?? '').length);
 		editor.scrollTop = Math.max(0, (line - 6) * 19);
@@ -135,10 +140,10 @@
 
 	{#if failed}
 		<p class="bad">{failed}</p>
-	{:else if !state}
+	{:else if !scoring}
 		<p class="say">Loading…</p>
 	{:else}
-		{#if !state.allowed}
+		{#if !scoring.allowed}
 			<p class="say">
 				{#if isAdmin}
 					Scripts are off for your account. Turn them on for yourself in <a href="/users">Users</a>,
@@ -150,7 +155,7 @@
 		{/if}
 		{#if script}
 			<p class="say" data-testid="script-status">
-				{#if !state.allowed}
+				{#if !scoring.allowed}
 					Your script is kept, and not in use.
 				{:else if script.status === 'paused'}
 					<strong class="bad">Paused.</strong> It failed 20 times in a row, so the standard score is
@@ -160,7 +165,7 @@
 				{:else}
 					<strong>In use.</strong> Going over your history; what it has not reached keeps its score.
 				{/if}
-				{#if script.drifting && state.allowed && script.status === 'active'}
+				{#if script.drifting && scoring.allowed && script.status === 'active'}
 					It looks at your history as it is now, so everything is scored again each night.
 				{/if}
 			</p>
@@ -169,19 +174,19 @@
 			{/if}
 		{/if}
 
-		{#if state.allowed || script}
+		{#if scoring.allowed || script}
 			<div class="acts">
-				<button class="btn btn-secondary" aria-expanded={open} on:click={() => (open = !open)}>
+				<button class="btn btn-secondary" aria-expanded={open} onclick={() => (open = !open)}>
 					{open ? 'Close the editor' : script ? 'Edit the script' : 'Write a script'}
 				</button>
 				{#if script}
 					<a class="btn btn-secondary" href="/api/v1/scoring/script/export" download="scoring.luau">Export</a>
 					{#if removing}
 						<span class="ask">Go back to the standard score?</span>
-						<button class="btn btn-secondary bad" disabled={busy} on:click={remove}>Remove it</button>
-						<button class="btn btn-secondary" on:click={() => (removing = false)}>Keep it</button>
+						<button class="btn btn-secondary bad" disabled={busy} onclick={remove}>Remove it</button>
+						<button class="btn btn-secondary" onclick={() => (removing = false)}>Keep it</button>
 					{:else}
-						<button class="btn btn-secondary" on:click={() => (removing = true)}>Remove</button>
+						<button class="btn btn-secondary" onclick={() => (removing = true)}>Remove</button>
 					{/if}
 				{/if}
 			</div>
@@ -190,17 +195,17 @@
 		{#if open}
 			<div class="editor">
 				<pre class="gutter" aria-hidden="true" bind:this={gutter}>{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre>
-				<textarea bind:this={editor} bind:value={source} on:scroll={() => (gutter.scrollTop = editor.scrollTop)}
+				<textarea bind:this={editor} bind:value={source} onscroll={(e) => gutter && (gutter.scrollTop = e.currentTarget.scrollTop)}
 					spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="Scoring script"></textarea>
 			</div>
 			<div class="acts">
-				<button class="btn btn-primary" on:click={tryIt} disabled={!state.allowed || running || !source.trim()}>
+				<button class="btn btn-primary" onclick={tryIt} disabled={!scoring.allowed || running || !source.trim()}>
 					{running ? 'Trying it…' : 'Preview'}
 				</button>
-				<button class="btn btn-secondary" on:click={apply} disabled={!ready || busy}>Apply</button>
-				<label class="btn btn-secondary">Import<input type="file" accept=".luau,.lua,.txt" on:change={bring}></label>
-				{#if source !== state.starter}
-					<button class="btn btn-secondary" on:click={() => { source = state?.starter ?? ''; preview = null; }}>Start from the standard score</button>
+				<button class="btn btn-secondary" onclick={apply} disabled={!ready || busy}>Apply</button>
+				<label class="btn btn-secondary">Import<input type="file" accept=".luau,.lua,.txt" onchange={bring}></label>
+				{#if source !== scoring.starter}
+					<button class="btn btn-secondary" onclick={() => { source = scoring?.starter ?? ''; preview = null; }}>Start from the standard score</button>
 				{/if}
 			</div>
 			{#if !ready && !running && changed}
@@ -222,7 +227,7 @@
 					<ul class="fails">
 						{#each r.failures as f}
 							<li>
-								{#if f.line}<button class="line" on:click={() => { open = true; go(f.line ?? 1); }}>Line {f.line}</button>{/if}
+								{#if f.line}<button class="line" onclick={() => { open = true; go(f.line ?? 1); }}>Line {f.line}</button>{/if}
 								<span>{f.error}</span>
 								<small>{f.item}</small>
 							</li>

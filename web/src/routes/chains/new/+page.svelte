@@ -22,34 +22,34 @@
 		type GearGroup
 	} from '#lib/components/chains/gear.js';
 
-	let equipment: Equipment[] = [];
-	let devices: Device[] = [];
-	let rooms: Room[] = [];
-	let loading = true;
-	let error = '';
+	let equipment = $state<Equipment[]>([]);
+	let devices = $state<Device[]>([]);
+	let rooms = $state<Room[]>([]);
+	let loading = $state(true);
+	let error = $state('');
 
-	let step = 1;
-	let ears: number[] = [];
-	let src: number | null = null;
-	let mids: number[] = [];
-	let name = '';
-	let named = false;
-	let roomIds: number[] = [];
-	let roomsTouched = false;
-	let find: 'ask' | 'device' = 'ask';
-	let creating = false;
+	let step = $state(1);
+	let ears = $state<number[]>([]);
+	let src = $state<number | null>(null);
+	let mids = $state<number[]>([]);
+	let name = $state('');
+	let named = $state(false);
+	let roomIds = $state<number[]>([]);
+	let roomsTouched = $state(false);
+	let find = $state<'ask' | 'device'>('ask');
+	let creating = $state(false);
 
 	// Where the first-run screen sent us from: a kind of start, which only
 	// changes what is offered first, or a box something already reports as.
 	type Start = 'desk' | 'go' | 'records' | 'blank';
-	let start: Start | null = null;
+	let start = $state<Start | null>(null);
 	const PREFER: Record<Start, string[]> = {
 		desk: ['computer', 'speakers', 'headphones', 'dac', 'dac-amp', 'amp'],
 		go: ['phone', 'dap', 'headphones', 'iem', 'earbuds'],
 		records: ['turntable', 'phono', 'speakers', 'amp'],
 		blank: []
 	};
-	$: prefer = (t: string) => (start ? PREFER[start].indexOf(t) : -1);
+	const prefer = (t: string) => (start ? PREFER[start].indexOf(t) : -1);
 
 	onMount(async () => {
 		try {
@@ -74,7 +74,7 @@
 	const gear = (id: number | null) => equipment.find((e) => e.id === id);
 	const sub = (g: Equipment) => [g.brand, g.model].filter(Boolean).join(' ') || g.equipment_type;
 	// What the start suggests first, then by name.
-	$: byGroup = (g: GearGroup) =>
+	const byGroup = (g: GearGroup) =>
 		equipment
 			// A new chain is built from gear you still have (#165).
 			.filter((e) => groupOf(e.equipment_type) === g && !isGone(e))
@@ -85,27 +85,33 @@
 			});
 	const toggle = (list: number[], id: number) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
-	$: srcGear = gear(src);
-	$: earNames = ears.map((id) => gear(id)?.name ?? '');
-	$: midNames = mids.map((id) => gear(id)?.name ?? '');
+	let srcGear = $derived(gear(src));
+	let earNames = $derived(ears.map((id) => gear(id)?.name ?? ''));
+	let midNames = $derived(mids.map((id) => gear(id)?.name ?? ''));
 	// A name from the gear until the person types one: where it plays from,
 	// and what it is heard on.
-	$: suggested = srcGear ? `${srcGear.name.split(' ')[0]} · ${earNames[0] ?? 'listening'}` : 'New chain';
-	$: if (!named) name = suggested;
+	let suggested = $derived(srcGear ? `${srcGear.name.split(' ')[0]} · ${earNames[0] ?? 'listening'}` : 'New chain');
+	$effect.pre(() => {
+		if (!named) name = suggested;
+	});
 	// A phone or a music player goes with you.
-	$: portable = rooms.find((r) => r.kind === 'portable');
-	$: if (!roomsTouched && portable)
-		roomIds = (srcGear && ['phone', 'dap'].includes(srcGear.equipment_type)) || (!srcGear && start === 'go') ? [portable.id] : [];
-	$: reporters = devices.filter((d) => d.equipment_id != null && d.equipment_id === src);
+	let portable = $derived(rooms.find((r) => r.kind === 'portable'));
+	$effect.pre(() => {
+		if (!roomsTouched && portable)
+			roomIds = (srcGear && ['phone', 'dap'].includes(srcGear.equipment_type)) || (!srcGear && start === 'go') ? [portable.id] : [];
+	});
+	let reporters = $derived(devices.filter((d) => d.equipment_id != null && d.equipment_id === src));
 	// A start from a box with no devices tied to it falls back to asking.
-	$: if (find === 'device' && !reporters.length && devices.length) find = 'ask';
+	$effect.pre(() => {
+		if (find === 'device' && !reporters.length && devices.length) find = 'ask';
+	});
 
-	$: canNext = step === 1 ? ears.length > 0 : step === 2 ? src != null : name.trim().length > 0;
+	let canNext = $derived(step === 1 ? ears.length > 0 : step === 2 ? src != null : name.trim().length > 0);
 
 	// Inline new gear, on whichever step asked for it.
-	let newFor: GearGroup | null = null;
-	let newName = '';
-	let newType = '';
+	let newFor = $state<GearGroup | null>(null);
+	let newName = $state('');
+	let newType = $state('');
 	async function makeGear() {
 		if (!newFor || !newName.trim()) return;
 		try {
@@ -126,7 +132,7 @@
 		newType = NEW_GEAR_TYPES[g][0].v;
 	}
 
-	let newRoom = '';
+	let newRoom = $state('');
 	async function addRoom() {
 		if (!newRoom.trim()) return;
 		try {
@@ -202,7 +208,7 @@
 			<p class="muted">The end of the route. If you swap between a few, pick them all: you get a “what’s on now” switch, not separate chains.</p>
 			<div class="grid">
 				{#each byGroup('heard') as g (g.id)}
-					<button class="pick" class:on={ears.includes(g.id)} aria-pressed={ears.includes(g.id)} on:click={() => (ears = toggle(ears, g.id))}>
+					<button class="pick" class:on={ears.includes(g.id)} aria-pressed={ears.includes(g.id)} onclick={() => (ears = toggle(ears, g.id))}>
 						<span class="box">{ears.includes(g.id) ? '✓' : ''}</span>
 						<span class="ct"><b>{g.name}</b><small>{sub(g)}{ears[0] === g.id && ears.length > 1 ? ' · wired' : ''}</small></span>
 					</button>
@@ -214,7 +220,7 @@
 			<p class="muted">The device the music starts on. Anything in between is optional.</p>
 			<div class="grid">
 				{#each byGroup('from') as g (g.id)}
-					<button class="pick" class:on={src === g.id} aria-pressed={src === g.id} on:click={() => (src = g.id)}>
+					<button class="pick" class:on={src === g.id} aria-pressed={src === g.id} onclick={() => (src = g.id)}>
 						<span class="radio"></span>
 						<span class="ct"><b>{g.name}</b><small>{sub(g)}</small></span>
 					</button>
@@ -223,7 +229,7 @@
 			<div class="kicker">In between · optional</div>
 			<div class="grid">
 				{#each byGroup('between') as g (g.id)}
-					<button class="pick" class:on={mids.includes(g.id)} aria-pressed={mids.includes(g.id)} on:click={() => (mids = toggle(mids, g.id))}>
+					<button class="pick" class:on={mids.includes(g.id)} aria-pressed={mids.includes(g.id)} onclick={() => (mids = toggle(mids, g.id))}>
 						<span class="box">{mids.includes(g.id) ? mids.indexOf(g.id) + 1 : ''}</span>
 						<span class="ct"><b>{g.name}</b><small>{sub(g)}</small></span>
 					</button>
@@ -234,30 +240,30 @@
 			<h2 class="h-display">Name it</h2>
 			<p class="muted">Call it after where you are or what you’re doing. Tapedeck suggested one from the gear.</p>
 			<label class="field"><span>Name</span>
-				<input class="input" bind:value={name} on:input={() => (named = true)} />
+				<input class="input" bind:value={name} oninput={() => (named = true)} />
 			</label>
 			<div class="field"><span>Which room is it in?</span>
 				<div class="chips">
 					{#each rooms as r (r.id)}
 						<button class="chip" class:on={roomIds.includes(r.id)} aria-pressed={roomIds.includes(r.id)}
-							on:click={() => { roomIds = toggle(roomIds, r.id); roomsTouched = true; }}>
+							onclick={() => { roomIds = toggle(roomIds, r.id); roomsTouched = true; }}>
 							<RoomIcon name={roomGlyph(r)} size={13} title="" />{r.name}
 						</button>
 					{/each}
 					<span class="newroom">
 						<input class="input" bind:value={newRoom} placeholder="+ New room" aria-label="New room name"
-							on:keydown={(e) => e.key === 'Enter' && addRoom()} />
-						{#if newRoom.trim()}<button class="btn btn-ghost" on:click={addRoom}>Add</button>{/if}
+							onkeydown={(e) => e.key === 'Enter' && addRoom()} />
+						{#if newRoom.trim()}<button class="btn btn-ghost" onclick={addRoom}>Add</button>{/if}
 					</span>
 				</div>
 			</div>
 			<div class="field"><span>How will plays find it?</span>
-				<button class="pick wide" class:on={find === 'ask'} aria-pressed={find === 'ask'} on:click={() => (find = 'ask')}>
+				<button class="pick wide" class:on={find === 'ask'} aria-pressed={find === 'ask'} onclick={() => (find = 'ask')}>
 					<span class="radio"></span>
 					<span class="ct"><b>Ask me when a new output turns up</b><small>The first play through it shows up as a question; one tap sends it here</small></span>
 				</button>
 				<button class="pick wide" class:on={find === 'device'} aria-pressed={find === 'device'} disabled={!reporters.length}
-					on:click={() => (find = 'device')}>
+					onclick={() => (find = 'device')}>
 					<span class="radio"></span>
 					<span class="ct">
 						<b>Everything from {srcGear?.name ?? 'that device'} with no other match</b>
@@ -277,15 +283,15 @@
 					<select class="input" bind:value={newType} aria-label="New gear type">
 						{#each NEW_GEAR_TYPES[newFor] as t}<option value={t.v}>{t.label}</option>{/each}
 					</select>
-					<button class="btn btn-ghost" on:click={() => (newFor = null)}>Cancel</button>
-					<button class="btn btn-secondary" disabled={!newName.trim()} on:click={makeGear}>Add</button>
+					<button class="btn btn-ghost" onclick={() => (newFor = null)}>Cancel</button>
+					<button class="btn btn-secondary" disabled={!newName.trim()} onclick={makeGear}>Add</button>
 				</div>
 			{:else if g}
-				<button class="padd" on:click={() => openNew('heard')}>+ New gear <small>add it here, inline</small></button>
+				<button class="padd" onclick={() => openNew('heard')}>+ New gear <small>add it here, inline</small></button>
 			{:else}
 				<div class="adds">
-					<button class="padd" on:click={() => openNew('from')}>+ New source</button>
-					<button class="padd" on:click={() => openNew('between')}>+ New box in between</button>
+					<button class="padd" onclick={() => openNew('from')}>+ New source</button>
+					<button class="padd" onclick={() => openNew('between')}>+ New box in between</button>
 				</div>
 			{/if}
 		{/if}
@@ -295,8 +301,8 @@
 	<div class="acts">
 		<a class="btn btn-ghost" href="/chains">Cancel</a>
 		<span class="grow"></span>
-		{#if step > 1}<button class="btn btn-secondary" on:click={() => (step -= 1)}>Back</button>{/if}
-		<button class="btn btn-primary" disabled={!canNext || creating} on:click={next}>
+		{#if step > 1}<button class="btn btn-secondary" onclick={() => (step -= 1)}>Back</button>{/if}
+		<button class="btn btn-primary" disabled={!canNext || creating} onclick={next}>
 			{step === 3 ? (creating ? 'Creating…' : 'Create chain') : 'Next'}
 		</button>
 	</div>

@@ -7,25 +7,25 @@
 	// through both, when, how far each got, what each chain received, and the
 	// notes written on either side. Sittings play no part, and nothing here
 	// says which side is better.
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { api, type AbCompare, type AbListen, type Equipment, type SignalChain, type SavedPlaylist } from '#lib/api.js';
 	import { formatDateTime, toDateInput } from '#lib/utils.js';
 	import { syncUrl } from '#lib/url.js';
 	import { isGone, goneLabel } from '#lib/gear.js';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
 
-	let chains: SignalChain[] = [];
-	let gear: Equipment[] = [];
-	let playlists: SavedPlaylist[] = [];
-	let a = '';
-	let b = '';
-	let from = '';
-	let to = '';
-	let playlist: number | null = null;
-	let result: AbCompare | null = null;
-	let loading = false;
-	let error = '';
-	let ready = false;
+	let chains = $state<SignalChain[]>([]);
+	let gear = $state<Equipment[]>([]);
+	let playlists = $state<SavedPlaylist[]>([]);
+	let a = $state('');
+	let b = $state('');
+	let from = $state('');
+	let to = $state('');
+	let playlist = $state<number | null>(null);
+	let result = $state<AbCompare | null>(null);
+	let loading = $state(false);
+	let error = $state('');
+	let ready = $state(false);
 
 	onMount(async () => {
 		const q = new URLSearchParams(window.location.search);
@@ -58,9 +58,6 @@
 		if (!y || !m || !d) return null;
 		return Math.floor(new Date(y, m - 1, d).getTime() / 1000);
 	}
-	$: since = dayStart(from);
-	// Through the end of the last day chosen.
-	$: until = to ? (dayStart(to) ?? 0) + 86_400 : null;
 
 	// The arguments are what it reads, named so Svelte re-runs it when any
 	// of them changes.
@@ -74,10 +71,7 @@
 		syncUrl(`/chains/compare${p.size ? `?${p}` : ''}`);
 	}
 
-	let asked = '';
-	$: wanted = ready && a && b && a !== b ? JSON.stringify([a, b, since, until, playlist]) : '';
-	$: if (wanted && wanted !== asked) run(wanted);
-	$: if (ready) keep(a, b, since, until, playlist);
+	let asked = $state('');
 
 	async function run(key: string) {
 		asked = key;
@@ -104,9 +98,6 @@
 		const g = gear.find((e) => e.id === n);
 		return g ? g.name : 'A piece of gear';
 	}
-	$: nameA = a ? nameOf(a, chains, gear) : 'A';
-	$: nameB = b ? nameOf(b, chains, gear) : 'B';
-	$: playlistName = playlists.find((p) => p.id === playlist)?.name ?? 'a playlist';
 
 	function swap() {
 		[a, b] = [b, a];
@@ -130,6 +121,20 @@
 	}
 	const share = (n: number, of: number) => (of ? `${Math.round((n / of) * 100)}%` : '—');
 	const day = (ts: number) => formatDateTime(ts);
+	let since = $derived(dayStart(from));
+	// Through the end of the last day chosen.
+	let until = $derived(to ? (dayStart(to) ?? 0) + 86_400 : null);
+	let wanted = $derived(ready && a && b && a !== b ? JSON.stringify([a, b, since, until, playlist]) : '');
+	$effect.pre(() => {
+		if (wanted && wanted !== asked) untrack(() => run(wanted));
+	});
+	$effect.pre(() => {
+		void [a, b, since, until, playlist];
+		if (ready) untrack(() => keep(a, b, since, until, playlist));
+	});
+	let nameA = $derived(a ? nameOf(a, chains, gear) : 'A');
+	let nameB = $derived(b ? nameOf(b, chains, gear) : 'B');
+	let playlistName = $derived(playlists.find((p) => p.id === playlist)?.name ?? 'a playlist');
 </script>
 
 <svelte:head><title>Same tracks, two chains — Tapedeck</title></svelte:head>
@@ -156,7 +161,7 @@
 				</optgroup>
 			</select>
 		</label>
-		<button class="btn btn-ghost swap" on:click={swap} disabled={!a && !b} title="Swap A and B" aria-label="Swap A and B">⇄</button>
+		<button class="btn btn-ghost swap" onclick={swap} disabled={!a && !b} title="Swap A and B" aria-label="Swap A and B">⇄</button>
 		<label class="side">
 			<span class="sk b">B</span>
 			<select class="input" bind:value={b} aria-label="Side B">
@@ -173,10 +178,10 @@
 	<div class="span">
 		<label>From <input class="input" type="date" bind:value={from} max={to || undefined} /></label>
 		<label>To <input class="input" type="date" bind:value={to} min={from || undefined} /></label>
-		{#if from || to}<button class="linkish" on:click={() => { from = ''; to = ''; }}>All time</button>{/if}
+		{#if from || to}<button class="linkish" onclick={() => { from = ''; to = ''; }}>All time</button>{/if}
 		{#if playlist != null}
 			<span class="chip">Only the tracks of {playlistName}
-				<button class="x" aria-label="Every track, not only the playlist's" on:click={() => (playlist = null)}>×</button></span>
+				<button class="x" aria-label="Every track, not only the playlist's" onclick={() => (playlist = null)}>×</button></span>
 		{/if}
 	</div>
 	<p class="hint">A piece of gear counts a listen when it was in that listen's path, so two headphones swapped at one step of one chain compare as two sides.</p>

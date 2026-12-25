@@ -1,27 +1,34 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	// The tracks behind one top artist or album, in the range the page shows
 	// (#173). Counted as the top list counts, so the plays add up to the row
 	// that was opened. The artist or album page is one link away.
-	import { createEventDispatcher } from 'svelte';
 	import { api, type StatsPeriodTrack, type SourceScope, type StatsRange } from '#lib/api.js';
 	import { openAlbum, openArtist } from '#lib/entities.js';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
 
-	export let range: StatsRange;
-	export let src: SourceScope = {};
-	/** What to list: an artist, or an album and who it is filed under. */
-	export let of: { kind: 'artist'; name: string } | { kind: 'album'; name: string; artist: string };
-	/** "in the last 7 days" and so on. */
-	export let when = '';
+	interface Props {
+		range: StatsRange;
+		src?: SourceScope;
+		/** What to list: an artist, or an album and who it is filed under. */
+		of: { kind: 'artist'; name: string } | { kind: 'album'; name: string; artist: string };
+		/** "in the last 7 days" and so on. */
+		when?: string;
+		onclose?: () => void;
+	}
 
-	const dispatch = createEventDispatcher<{ close: void }>();
-	let tracks: StatsPeriodTrack[] = [];
-	let busy = true;
-	let failed = false;
-	let key = '';
+	let {
+		range,
+		src = {},
+		of,
+		when = '',
+		onclose
+	}: Props = $props();
 
-	$: want = `${JSON.stringify(src)}|${range}|${of.kind}|${of.name}|${of.kind === 'album' ? of.artist : ''}`;
-	$: if (want !== key) load(want);
+	let tracks = $state<StatsPeriodTrack[]>([]);
+	let busy = $state(true);
+	let failed = $state(false);
+	let key = $state('');
 
 	async function load(k: string) {
 		key = k;
@@ -40,8 +47,6 @@
 		if (key === k) busy = false;
 	}
 
-	$: total = tracks.reduce((n, t) => n + t.plays, 0);
-	$: max = Math.max(1, ...tracks.map((t) => t.plays));
 	function openPage() {
 		if (of.kind === 'artist') openArtist(of.name);
 		else openAlbum(of.artist, of.name);
@@ -50,6 +55,12 @@
 		if (t.album) openAlbum(t.album_artist ?? t.artist, t.album);
 		else openArtist(t.artist);
 	}
+	let want = $derived(`${JSON.stringify(src)}|${range}|${of.kind}|${of.name}|${of.kind === 'album' ? of.artist : ''}`);
+	$effect.pre(() => {
+		if (want !== key) untrack(() => load(want));
+	});
+	let total = $derived(tracks.reduce((n, t) => n + t.plays, 0));
+	let max = $derived(Math.max(1, ...tracks.map((t) => t.plays)));
 </script>
 
 <div class="panel drill">
@@ -67,8 +78,8 @@
 			{/if}
 		</div>
 		<div class="acts">
-			<button class="btn btn-secondary" on:click={openPage}>Open {of.kind === 'artist' ? 'artist' : 'album'} →</button>
-			<button class="x" on:click={() => dispatch('close')} aria-label="Close" title="Close">
+			<button class="btn btn-secondary" onclick={openPage}>Open {of.kind === 'artist' ? 'artist' : 'album'} →</button>
+			<button class="x" onclick={() => onclose?.()} aria-label="Close" title="Close">
 				<svg viewBox="0 0 24 24" width="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
 			</button>
 		</div>
@@ -82,7 +93,7 @@
 	{:else}
 		<div class="list">
 			{#each tracks as t, i (t.title + '|' + t.artist)}
-				<button class="row" on:click={() => openTrack(t)} title={t.album ? `Open ${t.album}` : `Open ${t.artist}`}>
+				<button class="row" onclick={() => openTrack(t)} title={t.album ? `Open ${t.album}` : `Open ${t.artist}`}>
 					<span class="n">{i + 1}</span>
 					<span class="t">
 						<span class="tt">{t.title}</span>

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, untrack } from 'svelte';
 	import SignInMethods from '#lib/components/SignInMethods.svelte';
 	import InstanceConfig from '#lib/components/InstanceConfig.svelte';
 	import CustomScoring from '#lib/components/CustomScoring.svelte';
@@ -39,7 +39,7 @@
 	import FeedsPanel from '#lib/components/FeedsPanel.svelte';
 
 	const uiVersion = __UI_VERSION__;
-	let backendVersion = '…';
+	let backendVersion = $state('…');
 	let origin = typeof window !== 'undefined' ? window.location.origin : 'http://your-server:8080';
 
 	// ── Sub-sections ──
@@ -65,21 +65,21 @@
 		{ id: 'ops', label: 'Operations', hint: 'Engine, services, logs', admin: true },
 		{ id: 'about', label: 'About', hint: 'Version, sign out' }
 	];
-	let section = 'appearance';
+	let section = $state('appearance');
 	function go(id: string) {
 		section = id;
 		syncUrl(`#${id}`);
 	}
-	let focusConfig = false;
+	let focusConfig = $state(false);
 	function reviewConfig() {
 		focusConfig = true;
 		go('ops');
 	}
 
 	// ── The shelf, in and out ──
-	let shelfImporting = false;
-	let shelfMsg = '';
-	let shelfErr = '';
+	let shelfImporting = $state(false);
+	let shelfMsg = $state('');
+	let shelfErr = $state('');
 
 	async function onShelfImport(ev: Event) {
 		const input = ev.target as HTMLInputElement;
@@ -115,10 +115,10 @@
 	// on a page you look at, so the counts are shown before anything is
 	// written. The file is held between the two calls rather than chosen twice.
 	let dvinylFile: File | null = null;
-	let dvinylPreview: DvinylImported | null = null;
-	let dvinylBusy = false;
-	let dvinylMsg = '';
-	let dvinylErr = '';
+	let dvinylPreview = $state<DvinylImported | null>(null);
+	let dvinylBusy = $state(false);
+	let dvinylMsg = $state('');
+	let dvinylErr = $state('');
 
 	const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -179,27 +179,27 @@
 	}
 
 	// ── Account ──
-	let profile: UserProfile | null = null;
-	let pDisplayName = '';
-	let pBio = '';
-	let profileMsg = '';
-	let profileErr = '';
-	let savingProfile = false;
+	let profile = $state<UserProfile | null>(null);
+	let pDisplayName = $state('');
+	let pBio = $state('');
+	let profileMsg = $state('');
+	let profileErr = $state('');
+	let savingProfile = $state(false);
 	// Bumped after an upload so the <img> re-requests. The endpoint is a fixed
 	// URL cached `immutable`, so without this a new picture would not appear
 	// until the tab was reloaded.
-	let avatarBust = 0;
-	let avatarBusy = false;
+	let avatarBust = $state(0);
+	let avatarBusy = $state(false);
 
-	let curPw = '';
+	let curPw = $state('');
 	/** False for an account that signs in only through a provider (#96). */
-	let hasPassword = true;
-	let passwordUsable = true;
-	let newPw = '';
-	let confirmPw = '';
-	let pwMsg = '';
-	let pwErr = '';
-	let savingPw = false;
+	let hasPassword = $state(true);
+	let passwordUsable = $state(true);
+	let newPw = $state('');
+	let confirmPw = $state('');
+	let pwMsg = $state('');
+	let pwErr = $state('');
+	let savingPw = $state(false);
 
 	async function loadProfile() {
 		try {
@@ -275,31 +275,28 @@
 		savingPw = false;
 	}
 
-	/** The lettered tile, same fallback the rest of the app uses for missing art. */
-	$: avatarLetter = (profile?.display_name || profile?.username || '?').trim().charAt(0).toUpperCase();
+	let tokens = $state<TokenInfo[]>([]);
+	let chains = $state<SignalChain[]>([]);
+	let loading = $state(true);
+	let listenCount = $state(0);
+	let noteCount = $state(0);
 
-	let tokens: TokenInfo[] = [];
-	let chains: SignalChain[] = [];
-	let loading = true;
-	let listenCount = 0;
-	let noteCount = 0;
-
-	let newTokenName = '';
-	let newTokenChain = ''; // '' = no chain; otherwise the chain id as a string
+	let newTokenName = $state('');
+	let newTokenChain = $state(''); // '' = no chain; otherwise the chain id as a string
 	// Off by default, and deliberately: `read` is an explicit grant, never
 	// implied by `submit`. A scrobble client that only posts listens has no
 	// business enumerating your gear.
-	let newTokenRead = false;
-	let newTokenWrite = false;
-	let newTokenLiveImports = false;
+	let newTokenRead = $state(false);
+	let newTokenWrite = $state(false);
+	let newTokenLiveImports = $state(false);
 
 	// ── Pairing a device ──
 	// For clients with no browser: they show a code, you type it here.
-	let pairCode = '';
-	let pairInfo: Awaited<ReturnType<typeof api.describePairing>> | null = null;
-	let pairChain = '';
-	let pairMsg = '';
-	let pairBusy = false;
+	let pairCode = $state('');
+	let pairInfo = $state<Awaited<ReturnType<typeof api.describePairing>> | null>(null);
+	let pairChain = $state('');
+	let pairMsg = $state('');
+	let pairBusy = $state(false);
 
 	async function lookupPairing() {
 		pairInfo = null;
@@ -330,12 +327,12 @@
 		}
 		pairBusy = false;
 	}
-	let createdToken = '';
-	let tokenCopied = false;
-	let creating = false;
+	let createdToken = $state('');
+	let tokenCopied = $state(false);
+	let creating = $state(false);
 
-	let healthStatus = '';
-	let checking = false;
+	let healthStatus = $state('');
+	let checking = $state(false);
 
 	// ── Spotify plays held twice ──
 	// A history imported from the Spotify export and from a ListenBrainz archive
@@ -343,9 +340,9 @@
 	// only when there are any; removing them is a count said back to the server,
 	// so a history that changed since the preview refuses rather than removing
 	// something nobody looked at.
-	let spotifyDupes: import('#lib/api.js').SpotifyDuplicates | null = null;
-	let removingDupes = false;
-	let dupesMsg = '';
+	let spotifyDupes = $state<import('#lib/api.js').SpotifyDuplicates | null>(null);
+	let removingDupes = $state(false);
+	let dupesMsg = $state('');
 
 	async function loadSpotifyDupes() {
 		try { spotifyDupes = await api.spotifyDuplicates(); } catch { spotifyDupes = null; }
@@ -374,26 +371,26 @@
 	// Preview first, always. Scrobble metadata that came from a real MusicBrainz
 	// mapping is still data; rewriting it without showing what changes would be
 	// a worse failure than the mismatch being fixed.
-	let sanitize: import('#lib/api.js').SanitizePreview | null = null;
-	let sanitizing = false;
-	let sanitizeMsg = '';
+	let sanitize = $state<import('#lib/api.js').SanitizePreview | null>(null);
+	let sanitizing = $state(false);
+	let sanitizeMsg = $state('');
 	// Per-edit review: every proposed change is its own row with its own
 	// checkbox, because a majority vote of 4-of-29 is a guess and only the
 	// person who did the listening can tell. Keyed by identity, not index, so a
 	// refreshed preview doesn't silently re-point a tick at something else.
-	let pickedAlbums = new Set<string>();
-	let pickedCredits = new Set<string>();
-	let pickedVariants = new Set<string>();
+	let pickedAlbums = $state(new Set<string>());
+	let pickedCredits = $state(new Set<string>());
+	let pickedVariants = $state(new Set<string>());
 	/** Which release each album should unify onto — defaults to the plurality. */
-	let albumChoice: Record<string, string> = {};
+	let albumChoice = $state<Record<string, string>>({});
 	const albumKey = (a: { artist: string; album: string }) => `${a.artist}\u0001${a.album}`;
 	const variantKey = (from: string, to: string) => `${from}\u0001${to}`;
-	let pickedSplits = new Set<string>();
+	let pickedSplits = $state(new Set<string>());
 	const splitKey = (t: string, al: string, from: string) => `${t}\u0001${al}\u0001${from}`;
-	let pickedJoined = new Set<string>();
+	let pickedJoined = $state(new Set<string>());
 	const joinedKey = (j: { artist: string; credit: string | null }) => `${j.artist}\u0001${j.credit ?? ''}`;
 	/** Hand splits, `;`-separated — the one character artist names don't use. */
-	let handSplit: Record<string, string> = {};
+	let handSplit = $state<Record<string, string>>({});
 	const guessSplit = (artist: string) =>
 		artist.split(/,\s+|\s+&\s+|\s+x\s+|\s+and\s+|\s+avec\s+|\s+\+\s+|\s+vs\.?\s+/i).join('; ');
 	const parseSplit = (text: string) => text.split(';').map((n) => n.trim()).filter(Boolean);
@@ -435,23 +432,19 @@
 		for (const g of SAN_GROUPS) selectGroup(g, on);
 	}
 
-	$: pickedCount =
-		pickedAlbums.size + pickedCredits.size + pickedVariants.size + pickedSplits.size +
-		pickedJoined.size;
-
 	// ── The session gap ──
 	// Sessions are grouped in the background as listens arrive (#102); the gap
 	// is the one thing the user decides. Saving it regroups the history in the
 	// background and keeps merges, splits, names and notes. The preview reads
 	// only, so it follows the input as it changes.
-	let gapMinutes = 30;
-	let savedGapMinutes = 30;
-	let gapLoaded = false;
-	let gapPreview: GapPreview | null = null;
-	let gapPreviewError = '';
-	let gapPreviewing = false;
-	let savingGap = false;
-	let sessionMsg = '';
+	let gapMinutes = $state(30);
+	let savedGapMinutes = $state(30);
+	let gapLoaded = $state(false);
+	let gapPreview = $state<GapPreview | null>(null);
+	let gapPreviewError = $state('');
+	let gapPreviewing = $state(false);
+	let savingGap = $state(false);
+	let sessionMsg = $state('');
 	let gapTimer: ReturnType<typeof setTimeout> | undefined;
 	let gapAsked = 0;
 
@@ -464,9 +457,6 @@
 		} catch { /* the default stands */ }
 		await previewGap();
 	}
-	$: if (section === 'maintenance' && !gapLoaded) loadGap();
-
-	$: gapValid = Number.isInteger(gapMinutes) && gapMinutes >= 5 && gapMinutes <= 240;
 
 	async function previewGap() {
 		if (!gapValid) return;
@@ -526,18 +516,18 @@
 		{ id: 'H10', text: 'Among your longest sessions of the year' },
 		{ id: 'H13', text: 'Metadata issues to fix (the badge)' }
 	];
-	let statsLoaded = false;
-	let baselineDays = 30;
-	let savedBaselineDays = 30;
-	let keepJoint = false;
+	let statsLoaded = $state(false);
+	let baselineDays = $state(30);
+	let savedBaselineDays = $state(30);
+	let keepJoint = $state(false);
 	/** How analog listens are scored (#162). */
-	let countAnalog = false;
-	let vinylW = 0.9;
-	let cassetteW = 0.75;
-	let scoringMsg = '';
-	let pinned: string[] = [];
-	let hidden: string[] = [];
-	let statsMsg = '';
+	let countAnalog = $state(false);
+	let vinylW = $state(0.9);
+	let cassetteW = $state(0.75);
+	let scoringMsg = $state('');
+	let pinned = $state<string[]>([]);
+	let hidden = $state<string[]>([]);
+	let statsMsg = $state('');
 	async function loadStatsPrefs() {
 		statsLoaded = true;
 		try {
@@ -553,8 +543,6 @@
 			hidden = h?.hidden ?? [];
 		} catch { /* defaults stand */ }
 	}
-	$: if (section === 'maintenance' && !statsLoaded) loadStatsPrefs();
-	$: baselineValid = Number.isInteger(baselineDays) && baselineDays >= 7 && baselineDays <= 365;
 	async function saveHeadlines(nextPinned: string[], nextHidden: string[]) {
 		statsMsg = '';
 		try {
@@ -611,8 +599,8 @@
 	}
 
 	// ── Pulling loves from connected services ──
-	let pullingLoves = false;
-	let lovesMsg = '';
+	let pullingLoves = $state(false);
+	let lovesMsg = $state('');
 	async function pullLoves() {
 		pullingLoves = true;
 		lovesMsg = '';
@@ -635,11 +623,9 @@
 	// the `after` its earlier pages were read with, so Previous goes back.
 	const SAN_PAGE = 25;
 	type Group = import('#lib/api.js').SanitiseGroup;
-	let sanTrail: Partial<Record<Group, (string | undefined)[]>> = {};
-	let sanAt: Partial<Record<Group, string | undefined>> = {};
-	let sanFixing: Record<string, boolean> = {};
-	$: sanPage = (g: Group) => sanitize?.pages?.groups.find((p) => p.group === g);
-	$: sanFrom = (g: Group) => (sanAt[g] ? Number(sanAt[g]) : 0);
+	let sanTrail = $state<Partial<Record<Group, (string | undefined)[]>>>({});
+	let sanAt = $state<Partial<Record<Group, string | undefined>>>({});
+	let sanFixing = $state<Record<string, boolean>>({});
 	async function sanGo(g: Group, after: string | undefined, back = false) {
 		if (!sanitize) return;
 		try {
@@ -760,32 +746,32 @@
 		return next;
 	}
 
-	let confirmClear = false;
-	let clearing = false;
-	let exportMsg = '';
+	let confirmClear = $state(false);
+	let clearing = $state(false);
+	let exportMsg = $state('');
 
-	let timezone = '';
-	let tzSaved = false;
+	let timezone = $state('');
+	let tzSaved = $state(false);
 	// ── AudioMuse-AI, "amai" (admin, server-wide) ──
 	//
 	// The sonic sidecar. It analyses the audio of a media-server library and
 	// holds a per-recording vector — the one thing this application cannot
 	// derive from its own data, and what Playlist Lab's second space and the
 	// manifold view are both blocked on.
-	let amaiConfigured = false;
-	let amaiFromEnv = false;
-	let amaiUrlShown: string | null = null;
-	let amaiHasToken = false;
-	let amaiServerShown: string | null = null;
-	let amaiUrl = '';
-	let amaiToken = '';
-	let amaiServer = '';
-	let amaiMsg = '';
-	let amaiTestOk: boolean | null = null;
-	let amaiTesting = false;
-	let amaiCoverage: Awaited<ReturnType<typeof api.getAmaiCoverage>> | null = null;
-	let amaiMeasuring = false;
-	let amaiCoverageErr = '';
+	let amaiConfigured = $state(false);
+	let amaiFromEnv = $state(false);
+	let amaiUrlShown = $state<string | null>(null);
+	let amaiHasToken = $state(false);
+	let amaiServerShown = $state<string | null>(null);
+	let amaiUrl = $state('');
+	let amaiToken = $state('');
+	let amaiServer = $state('');
+	let amaiMsg = $state('');
+	let amaiTestOk = $state<boolean | null>(null);
+	let amaiTesting = $state(false);
+	let amaiCoverage = $state<Awaited<ReturnType<typeof api.getAmaiCoverage>> | null>(null);
+	let amaiMeasuring = $state(false);
+	let amaiCoverageErr = $state('');
 
 	async function loadAmai() {
 		try {
@@ -848,19 +834,19 @@
 	}
 
 	// ── Vafthrudnir (admin, server-wide) ──
-	let vafConfigured = false;
-	let vafFromEnv = false;
-	let vafUrlShown: string | null = null;
-	let vafHasToken = false;
-	let vafServerNames: string[] = [];
-	let vafUrl = '';
-	let vafToken = '';
-	let vafMsg = '';
-	let vafTestOk: boolean | null = null;
-	let vafTesting = false;
-	let vafCoverage: Awaited<ReturnType<typeof api.getVafthrudnirCoverage>> | null = null;
-	let vafMeasuring = false;
-	let vafCoverageErr = '';
+	let vafConfigured = $state(false);
+	let vafFromEnv = $state(false);
+	let vafUrlShown = $state<string | null>(null);
+	let vafHasToken = $state(false);
+	let vafServerNames = $state<string[]>([]);
+	let vafUrl = $state('');
+	let vafToken = $state('');
+	let vafMsg = $state('');
+	let vafTestOk = $state<boolean | null>(null);
+	let vafTesting = $state(false);
+	let vafCoverage = $state<Awaited<ReturnType<typeof api.getVafthrudnirCoverage>> | null>(null);
+	let vafMeasuring = $state(false);
+	let vafCoverageErr = $state('');
 
 	async function loadVafthrudnir() {
 		try {
@@ -953,28 +939,28 @@
 	// Server-wide rather than per-user because it is one API credential for the
 	// instance, like the metrics token — not something each household member
 	// would hold separately.
-	let discogsConfigured = false;
-	let discogsFromEnv = false;
-	let discogsToken = '';
-	let discogsKey = '';
-	let discogsSecret = '';
-	let discogsKind = 'none';
-	let discogsMsg = '';
+	let discogsConfigured = $state(false);
+	let discogsFromEnv = $state(false);
+	let discogsToken = $state('');
+	let discogsKey = $state('');
+	let discogsSecret = $state('');
+	let discogsKind = $state('none');
+	let discogsMsg = $state('');
 	/** 0=Sun..6=Sat. Monday is ISO-8601 and the default; Last.fm's chart week
 	 *  runs Friday to Friday, which is why this is settable at all. */
-	let weekStart = 1;
-	let weekSaved = false;
+	let weekStart = $state(1);
+	let weekSaved = $state(false);
 	/** Who a classical listen is filed under when MusicBrainz names both. */
-	let creditPrimary: 'performer' | 'composer' = 'performer';
+	let creditPrimary = $state<'performer' | 'composer'>('performer');
 	/** #154: which name an artist known by several is shown under. */
-	let artistNames: 'english' | 'original' = 'english';
-	let namesSaved = false;
+	let artistNames = $state<'english' | 'original'>('english');
+	let namesSaved = $state(false);
 	/** Whether classical, and score & ambient, keep to their own tabs rather
 	 *  than Top Charts. Both on unless switched off. */
-	let splitClassical = true;
-	let splitScores = true;
-	let splitSaved = false;
-	let creditSaved = false;
+	let splitClassical = $state(true);
+	let splitScores = $state(true);
+	let splitSaved = $state(false);
+	let creditSaved = $state(false);
 
 	// ── Scrobble threshold ──
 	// The defaults every source used to hardcode. Held as the numbers the
@@ -983,14 +969,10 @@
 	// Reset returns to.
 	const THRESHOLD_DEFAULT_PERCENT = 50;
 	const THRESHOLD_DEFAULT_SECS = 240;
-	let thresholdPercent = THRESHOLD_DEFAULT_PERCENT;
-	let thresholdSecs = THRESHOLD_DEFAULT_SECS;
-	let thresholdSaved = false;
-	let thresholdSaving = false;
-	/** True while the sliders sit exactly on what every source did before this
-	 *  setting existed — which is worth saying, so nobody has to remember it. */
-	$: thresholdIsDefault =
-		thresholdPercent === THRESHOLD_DEFAULT_PERCENT && thresholdSecs === THRESHOLD_DEFAULT_SECS;
+	let thresholdPercent = $state(THRESHOLD_DEFAULT_PERCENT);
+	let thresholdSecs = $state(THRESHOLD_DEFAULT_SECS);
+	let thresholdSaved = $state(false);
+	let thresholdSaving = $state(false);
 
 	/** What the current pair means for one real track length, which is far
 	 *  easier to judge than two abstract numbers. */
@@ -1014,8 +996,8 @@
 	// ── Short tracks (#135) ──
 	// Counted here either way; this only decides whether they go out. Off by
 	// default because Last.fm scrobbles a track only when it is longer than 30 s.
-	let forwardShort = false;
-	let forwardShortSaved = false;
+	let forwardShort = $state(false);
+	let forwardShortSaved = $state(false);
 	async function saveForwardShort() {
 		try {
 			await api.putPreferences({ forward_short_tracks: forwardShort });
@@ -1031,7 +1013,7 @@
 	}
 
 	// language enrichment
-	let isAdmin = false;
+	let isAdmin = $state(false);
 
 	// ── Operations ──
 	//
@@ -1040,26 +1022,26 @@
 	// deck went dark, and none of that was visible from inside the application.
 	// The diagnosis needed SSH and 3 MB of log; the only tool to hand was a
 	// force restart, three times.
-	let ops: OpsStatus | null = null;
-	let opsErr = '';
-	let logTail: LogTail | null = null;
-	let logLevel = 'info';
-	let logQuery = '';
+	let ops = $state<OpsStatus | null>(null);
+	let opsErr = $state('');
+	let logTail = $state<LogTail | null>(null);
+	let logLevel = $state('info');
+	let logQuery = $state('');
 	/** Read the filter as a regular expression. */
-	let logRegex = false;
+	let logRegex = $state(false);
 	/** Targets chosen from the chips; none means every target. */
-	let logTargets: string[] = [];
-	let logFile = '';
+	let logTargets = $state<string[]>([]);
+	let logFile = $state('');
 	let logLines = 300;
-	let logBusy = false;
-	let restarting = false;
+	let logBusy = $state(false);
+	let restarting = $state(false);
 	// Every poll on this page ends with it, including one a backfill or a
 	// load starts after the page was left (#74).
 	const life = lifetime();
-	let opsTimer: ReturnType<typeof setInterval> | null = null;
+	let opsTimer = $state<ReturnType<typeof setInterval> | null>(null);
 
 	// Artwork lookups (#106): the admin's switch on every request for a picture.
-	let lookupsBusy = false;
+	let lookupsBusy = $state(false);
 	async function toggleArtworkLookups() {
 		if (!ops || lookupsBusy) return;
 		lookupsBusy = true;
@@ -1106,7 +1088,7 @@
 	// filter that found them first, so a reader knows what they are looking
 	// at, then the lines in a fence. Only what the filter shows: narrowing it
 	// is how a person picks what to share, and reads it before they do.
-	let logCopied = false;
+	let logCopied = $state(false);
 	async function copyLogForIssue() {
 		if (!logTail) return;
 		const filter = [
@@ -1123,18 +1105,6 @@
 		} catch (e) {
 			opsErr = 'Could not copy: ' + (e instanceof Error ? e.message : String(e));
 		}
-	}
-
-	// Polled only while the section is open, and stopped when it is not: this
-	// page is the one an admin opens *because* the instance is struggling, so it
-	// must not be another thing asking it for work every few seconds.
-	$: if (section === 'ops' && isAdmin) {
-		if (!opsTimer) {
-			loadOps().then(loadLog);
-			opsTimer = life.every(loadOps, 5000);
-		}
-	} else if (opsTimer) {
-		opsTimer = life.stop(opsTimer);
 	}
 
 	function toggleTarget(t: string) {
@@ -1206,11 +1176,11 @@
 
 	// Ticks so the ages above re-render. Named in the template that uses it,
 	// because a reactive expression does not trace a variable through a call.
-	let nowSec = Math.floor(Date.now() / 1000);
+	let nowSec = $state(Math.floor(Date.now() / 1000));
 	life.every(() => (nowSec = Math.floor(Date.now() / 1000)), 1000);
 
-	let langStatus: { total: number; resolved: number; pending: number } | null = null;
-	let enriching = false;
+	let langStatus = $state<{ total: number; resolved: number; pending: number } | null>(null);
+	let enriching = $state(false);
 	let langPoll: ReturnType<typeof setInterval> | null = null;
 	async function loadLangStatus() {
 		try { langStatus = await api.getLanguageStatus(); } catch { /* optional */ }
@@ -1232,10 +1202,10 @@
 	}
 	// MusicBrainz recordings — the pass the others key off. An imported listen
 	// never got a recording MBID, because only `flush_pending` ever wrote one.
-	let mbidStatus: {
+	let mbidStatus = $state<{
 		total: number; resolved: number; pending: number; unmatched_tracks: number;
-	} | null = null;
-	let fetchingMbids = false;
+	} | null>(null);
+	let fetchingMbids = $state(false);
 	let mbidPoll: ReturnType<typeof setInterval> | null = null;
 	async function loadMbidStatus() {
 		try { mbidStatus = await api.getMbidStatus(); } catch { /* optional */ }
@@ -1263,11 +1233,11 @@
 	// control here would let a page refresh drive an unbounded number of
 	// requests at a free service. That pacing is the whole of our side of the
 	// bargain with them.
-	let lyricStatus: {
+	let lyricStatus = $state<{
 		available: boolean; why?: string;
 		asked?: number; with_lyrics?: number; instrumental?: number;
 		unresolved: number;
-	} | null = null;
+	} | null>(null);
 	async function loadLyricStatus() {
 		try { lyricStatus = await api.getLyricsStatus(); } catch { /* optional */ }
 	}
@@ -1275,8 +1245,8 @@
 	// How Indian scripts are romanized in the reader: lyric-site spelling or
 	// ISO 15919. A preference on the server, because the server makes the
 	// romanization (and keeps one per style).
-	let indicStyle: 'readable' | 'iso' = 'readable';
-	let indicSaved = false;
+	let indicStyle = $state<'readable' | 'iso'>('readable');
+	let indicSaved = $state(false);
 	async function saveIndicStyle() {
 		indicSaved = false;
 		try {
@@ -1288,8 +1258,8 @@
 	}
 
 	// How Russian is romanized: Wikipedia's spelling or ISO 9.
-	let cyrillicStyle: 'readable' | 'iso' = 'readable';
-	let cyrillicSaved = false;
+	let cyrillicStyle = $state<'readable' | 'iso'>('readable');
+	let cyrillicSaved = $state(false);
 	async function saveCyrillicStyle() {
 		cyrillicSaved = false;
 		try {
@@ -1301,8 +1271,8 @@
 	}
 
 	// artwork
-	let artStatus: { total: number; resolved: number; none_found: number; pending: number } | null = null;
-	let fetchingArt = false;
+	let artStatus = $state<{ total: number; resolved: number; none_found: number; pending: number } | null>(null);
+	let fetchingArt = $state(false);
 	let artPoll: ReturnType<typeof setInterval> | null = null;
 	async function loadArtStatus() {
 		try { artStatus = await api.getArtworkStatus(); } catch { /* optional */ }
@@ -1326,10 +1296,10 @@
 	// ── Every Noise genre map (admin) ──
 	// The site has been frozen since December 2023, so this is a one-time
 	// acquisition rather than anything that needs syncing.
-	let enStatus: import('#lib/api.js').EveryNoiseStatus | null = null;
-	let enContact = '';
-	let enMsg = '';
-	let enBusy = false;
+	let enStatus = $state<import('#lib/api.js').EveryNoiseStatus | null>(null);
+	let enContact = $state('');
+	let enMsg = $state('');
+	let enBusy = $state(false);
 	let enPoll: ReturnType<typeof setInterval> | null = null;
 
 	async function loadEveryNoise() {
@@ -1392,8 +1362,8 @@
 
 	// Discogs answers a bad credential with a normal 200, serving the request as
 	// anonymous — so "saved" says nothing about whether it works. This asks.
-	let discogsTesting = false;
-	let discogsTestOk: boolean | null = null;
+	let discogsTesting = $state(false);
+	let discogsTestOk = $state<boolean | null>(null);
 	async function testDiscogs() {
 		discogsTesting = true;
 		discogsTestOk = null;
@@ -1474,8 +1444,8 @@
 		try { return (Intl as any).supportedValuesOf?.('timeZone') ?? []; }
 		catch { return []; }
 	})();
-	let tzFocused = false;
-	let tzIndex = 0;
+	let tzFocused = $state(false);
+	let tzIndex = $state(0);
 
 	function matchZones(query: string, focused: boolean): string[] {
 		if (!focused || !allZones.length) return [];
@@ -1548,11 +1518,6 @@
 		}
 	}
 
-	$: tzFacts = timezone.trim() ? zoneFacts(timezone.trim()) : null;
-
-	$: tzMatches = matchZones(timezone, tzFocused);
-	$: if (tzIndex >= tzMatches.length) tzIndex = 0;
-
 	function pickZone(z: string) {
 		timezone = z;
 		tzFocused = false;
@@ -1568,25 +1533,24 @@
 	}
 
 	// connections
-	let connections: Connection[] = [];
+	let connections = $state<Connection[]>([]);
 	// Whether a play accepted out of a Shared Spool reaches the services above.
 	// A *state*, so it is drawn as a segmented pair rather than a checkbox — a
 	// checkbox label has to say what ticking does, and "Forward spool listens"
 	// beside a box that is already the answer is the ambiguity the
 	// Private | Shared pair was built to remove.
-	let spoolForward = false;
-	let spoolWindowDays = 14;
-	let spoolForwardBusy = false;
-	let spoolForwardErr = '';
-	let lbToken = '';
-	let lbBusy = false;
+	let spoolForward = $state(false);
+	let spoolWindowDays = $state(14);
+	let spoolForwardBusy = $state(false);
+	let spoolForwardErr = $state('');
+	let lbToken = $state('');
+	let lbBusy = $state(false);
 	// Last.fm and Libre.fm share the same approve-then-finish flow, so their
 	// in-flight state is keyed by service rather than duplicated.
 	type Scrobbler = 'lastfm' | 'librefm';
-	let fmBusy: Scrobbler | null = null;
-	let fmPendingToken: Record<Scrobbler, string> = { lastfm: '', librefm: '' };
-	let connError = '';
-	$: conn = (svc: string) => connections.find((c) => c.service === svc) ?? null;
+	let fmBusy = $state<Scrobbler | null>(null);
+	let fmPendingToken = $state<Record<Scrobbler, string>>({ lastfm: '', librefm: '' });
+	let connError = $state('');
 
 	async function setSpoolForward(on: boolean) {
 		// Clicking the lit segment is a no-op rather than a PUT setting the
@@ -1625,20 +1589,20 @@
 	// TIDAL. `configured` is the instance's app registration, `connected` this
 	// user's account — an instance with no client id cannot offer the button at
 	// all, which is a different thing from nobody having linked an account yet.
-	let tidalConfigured = false;
-	let tidalConnected = false;
-	let tidalBusy = false;
-	let tidalError = '';
+	let tidalConfigured = $state(false);
+	let tidalConnected = $state(false);
+	let tidalBusy = $state(false);
+	let tidalError = $state('');
 	// The server-wide registration (admin). The credential is never sent back,
 	// so these start empty and a placeholder says whether one is stored.
-	let tidalStored = false;
-	let tidalHasSecret = false;
-	let tidalFromEnv = false;
-	let tidalRedirect = '';
-	let tidalClientId = '';
-	let tidalClientSecret = '';
-	let tidalSaving = false;
-	let tidalSaved = '';
+	let tidalStored = $state(false);
+	let tidalHasSecret = $state(false);
+	let tidalFromEnv = $state(false);
+	let tidalRedirect = $state('');
+	let tidalClientId = $state('');
+	let tidalClientSecret = $state('');
+	let tidalSaving = $state(false);
+	let tidalSaved = $state('');
 
 	async function loadTidalSettings() {
 		if (!isAdmin) return;
@@ -1769,11 +1733,11 @@
 	// than to make it convenient: the master switch and the four field toggles
 	// are separate answers, and the page states in words what each one puts on
 	// the internet.
-	let publish: PublishSwitch | null = null;
-	let publishLoading = false;
-	let publishSaving = false;
-	let publishSaved = false;
-	let publishCopied = '';
+	let publish = $state<PublishSwitch | null>(null);
+	let publishLoading = $state(false);
+	let publishSaving = $state(false);
+	let publishSaved = $state(false);
+	let publishCopied = $state('');
 
 	// The vocabulary is the server's (`known_fields`); this is only the prose
 	// for it. A field the server grows without a line here still renders — with
@@ -1807,10 +1771,10 @@
 	// *while* private — a private deck holds patches in the inbox for approval —
 	// so somebody can be discoverable and unreadable at the same time, and
 	// collapsing the two would make that state unreachable.
-	let federation: FederationSwitch | null = null;
-	let federationLoading = false;
-	let federationSaving = false;
-	let federationCopied = '';
+	let federation = $state<FederationSwitch | null>(null);
+	let federationLoading = $state(false);
+	let federationSaving = $state(false);
+	let federationCopied = $state('');
 
 	// ── What a patched deck sees ──
 	//
@@ -1818,9 +1782,9 @@
 	// are about strangers: whether the deck can be *read* without a password,
 	// and whether the account can be *found*. This one is about somebody you
 	// have already let in.
-	let shareAll: { enabled: boolean } | null = null;
-	let shareAllLoading = false;
-	let shareAllSaving = false;
+	let shareAll = $state<{ enabled: boolean } | null>(null);
+	let shareAllLoading = $state(false);
+	let shareAllSaving = $state(false);
 
 	async function loadShareAll() {
 		shareAllLoading = true;
@@ -1917,13 +1881,6 @@
 		savePublish(publish.enabled, next);
 	}
 
-	$: publicUrl = publish ? origin + publish.path : '';
-
-	// The Hugo half. Handed over as text rather than described, because the one
-	// thing a shortcode has to get exactly right is the URL, and retyping it is
-	// where that goes wrong.
-	$: hugoShortcode = `{{< tapedeck-now-playing src="${publicUrl}" >}}`;
-
 	async function copyPublish(what: string, text: string) {
 		try {
 			await navigator.clipboard.writeText(text);
@@ -1934,27 +1891,18 @@
 		}
 	}
 
-	// ── AI connections (MCP) ──
-	//
-	// Loaded when the section is first opened rather than on mount: this is one
-	// of a dozen sections and most visits never come here.
-	$: if (section === 'ai' && !mcpEndpoint && !mcpLoading) loadMcp();
-	$: if (section === 'sharing' && !publish && !publishLoading) loadPublish();
-	$: if (section === 'sharing' && !federation && !federationLoading) loadFederation();
-	$: if (section === 'sharing' && !shareAll && !shareAllLoading) loadShareAll();
-
-	let mcpConnections: McpConnection[] = [];
-	let mcpEndpoint = '';
-	let mcpScopeCatalogue: { scope: string; description: string }[] = [];
-	let mcpAudit: McpAuditCall[] = [];
-	let mcpAuditOpen = false;
-	let mcpLoading = false;
-	let newMcpName = '';
+	let mcpConnections = $state<McpConnection[]>([]);
+	let mcpEndpoint = $state('');
+	let mcpScopeCatalogue = $state<{ scope: string; description: string }[]>([]);
+	let mcpAudit = $state<McpAuditCall[]>([]);
+	let mcpAuditOpen = $state(false);
+	let mcpLoading = $state(false);
+	let newMcpName = $state('');
 	// Off by default, every one of them. A grant has to be asked for — the same
 	// discipline the token scopes follow.
-	let newMcpScopes = new Set<string>(['listening:read']);
-	let createdMcpToken = '';
-	let mcpCopied = false;
+	let newMcpScopes = $state(new Set<string>(['listening:read']));
+	let createdMcpToken = $state('');
+	let mcpCopied = $state(false);
 
 	async function loadMcp() {
 		mcpLoading = true;
@@ -1976,7 +1924,7 @@
 	function toggleMcpScope(scope: string) {
 		if (newMcpScopes.has(scope)) newMcpScopes.delete(scope);
 		else newMcpScopes.add(scope);
-		newMcpScopes = newMcpScopes;
+		newMcpScopes = new Set(newMcpScopes);
 	}
 
 	async function createMcp() {
@@ -2167,7 +2115,7 @@
 		} catch (e) { exportMsg = 'Notes export failed'; }
 	}
 
-	let backupErr = '';
+	let backupErr = $state('');
 	async function doBackup() {
 		backupErr = '';
 		try {
@@ -2209,17 +2157,17 @@
 	// the units the threshold is typed in. The server does every comparison on
 	// the fraction of the first, so a rating that reads as four stars on a
 	// coarse display has not thereby cleared a four-star bar; `shown` is a lens.
-	let ratings: RatingsView | null = null;
-	let ratingsLoading = false;
-	let ratingsErr = '';
-	let ratingScale = '5';
-	let ratingThreshold = 4;
-	let ratingStarred = true;
-	let ratingPulling = false;
-	let ratingPullMsg = '';
-	let ratingPreview: RatingApplyResult['report'] | null = null;
-	let ratingApplying = false;
-	let ratingApplied: RatingApplyResult['report'] | null = null;
+	let ratings = $state<RatingsView | null>(null);
+	let ratingsLoading = $state(false);
+	let ratingsErr = $state('');
+	let ratingScale = $state('5');
+	let ratingThreshold = $state(4);
+	let ratingStarred = $state(true);
+	let ratingPulling = $state(false);
+	let ratingPullMsg = $state('');
+	let ratingPreview = $state<RatingApplyResult['report'] | null>(null);
+	let ratingApplying = $state(false);
+	let ratingApplied = $state<RatingApplyResult['report'] | null>(null);
 
 	const RATING_SCALES = [
 		{ id: '5', label: '5 stars' },
@@ -2227,16 +2175,6 @@
 		{ id: '10', label: '10 stars' },
 		{ id: '10h', label: '10 ½' }
 	];
-
-	/** Every value the chosen scale can express. Derived here rather than taken
-	 *  from the payload, so the control still works before the first load. */
-	$: ratingChoices = (() => {
-		const max = ratingScale.startsWith('10') ? 10 : 5;
-		const step = ratingScale.endsWith('h') ? 0.5 : 1;
-		const out: number[] = [];
-		for (let v = step; v <= max + 0.001; v += step) out.push(Math.round(v * 10) / 10);
-		return out;
-	})();
 
 	/** Keep the threshold expressible after a scale change, and keep it meaning
 	 *  roughly the same thing — 4/5 becomes 8/10 rather than 4/10. */
@@ -2383,6 +2321,74 @@
 		return `${shown} — ${r.rating}/${r.scale_max} from ${r.source_kind}`;
 	}
 
+	/** The lettered tile, same fallback the rest of the app uses for missing art. */
+	let avatarLetter = $derived((profile?.display_name || profile?.username || '?').trim().charAt(0).toUpperCase());
+	let pickedCount =
+		$derived(pickedAlbums.size + pickedCredits.size + pickedVariants.size + pickedSplits.size +
+		pickedJoined.size);
+	$effect.pre(() => {
+		if (section === 'maintenance' && !gapLoaded) untrack(() => loadGap());
+	});
+	let gapValid = $derived(Number.isInteger(gapMinutes) && gapMinutes >= 5 && gapMinutes <= 240);
+	$effect.pre(() => {
+		if (section === 'maintenance' && !statsLoaded) untrack(() => loadStatsPrefs());
+	});
+	let baselineValid = $derived(Number.isInteger(baselineDays) && baselineDays >= 7 && baselineDays <= 365);
+	const sanPage = (g: Group) => sanitize?.pages?.groups.find((p) => p.group === g);
+	const sanFrom = (g: Group) => (sanAt[g] ? Number(sanAt[g]) : 0);
+	/** True while the sliders sit exactly on what every source did before this
+	 *  setting existed — which is worth saying, so nobody has to remember it. */
+	let thresholdIsDefault =
+		$derived(thresholdPercent === THRESHOLD_DEFAULT_PERCENT && thresholdSecs === THRESHOLD_DEFAULT_SECS);
+	// Polled only while the section is open, and stopped when it is not: this
+	// page is the one an admin opens *because* the instance is struggling, so it
+	// must not be another thing asking it for work every few seconds.
+	$effect.pre(() => {
+		if (section === 'ops' && isAdmin) {
+			if (!opsTimer) {
+				untrack(() => loadOps().then(loadLog));
+				opsTimer = life.every(loadOps, 5000);
+			}
+		} else if (opsTimer) {
+			opsTimer = life.stop(opsTimer);
+		}
+	});
+	let tzFacts = $derived(timezone.trim() ? zoneFacts(timezone.trim()) : null);
+	let tzMatches = $derived(matchZones(timezone, tzFocused));
+	$effect.pre(() => {
+		if (tzIndex >= tzMatches.length) tzIndex = 0;
+	});
+	const conn = (svc: string) => connections.find((c) => c.service === svc) ?? null;
+	let publicUrl = $derived(publish ? origin + publish.path : '');
+	// The Hugo half. Handed over as text rather than described, because the one
+	// thing a shortcode has to get exactly right is the URL, and retyping it is
+	// where that goes wrong.
+	let hugoShortcode = $derived(`{{< tapedeck-now-playing src="${publicUrl}" >}}`);
+	// ── AI connections (MCP) ──
+	//
+	// Loaded when the section is first opened rather than on mount: this is one
+	// of a dozen sections and most visits never come here.
+	$effect.pre(() => {
+		if (section === 'ai' && !mcpEndpoint && !mcpLoading) untrack(() => loadMcp());
+	});
+	$effect.pre(() => {
+		if (section === 'sharing' && !publish && !publishLoading) untrack(() => loadPublish());
+	});
+	$effect.pre(() => {
+		if (section === 'sharing' && !federation && !federationLoading) untrack(() => loadFederation());
+	});
+	$effect.pre(() => {
+		if (section === 'sharing' && !shareAll && !shareAllLoading) untrack(() => loadShareAll());
+	});
+	/** Every value the chosen scale can express. Derived here rather than taken
+	 *  from the payload, so the control still works before the first load. */
+	let ratingChoices = $derived.by(() => {
+		const max = ratingScale.startsWith('10') ? 10 : 5;
+		const step = ratingScale.endsWith('h') ? 0.5 : 1;
+		const out: number[] = [];
+		for (let v = step; v <= max + 0.001; v += step) out.push(Math.round(v * 10) / 10);
+		return out;
+	});
 	// Rows as the controls currently describe them.
 	//
 	// A reactive statement rather than calling the helpers from the template:
@@ -2398,23 +2404,24 @@
 	// disagreement show up on the first paint rather than hiding behind a
 	// browser that quietly computes something else. The derived value is for
 	// the *proposal* only — a rule the server has not been asked about yet.
-	$: ratingRuleDirty =
-		!ratings ||
+	let ratingRuleDirty =
+		$derived(!ratings ||
 		ratingScale !== ratings.scale ||
 		ratingThreshold !== ratings.threshold ||
-		ratingStarred !== ratings.include_starred;
-	$: ratingRows = (ratings?.sample ?? []).map((r) => ({
+		ratingStarred !== ratings.include_starred);
+	let ratingRows = $derived((ratings?.sample ?? []).map((r) => ({
 		r,
 		label: ratingLabel(r, ratingRuleDirty ? ratingShownOn(r, ratingScale) : r.shown),
 		clears: ratingRuleDirty
 			? ratingClears(r, ratingThreshold, ratingScale, ratingStarred)
 			: r.loved
-	}));
-
+	})));
 	// Every control that changes the rule clears the preview where it changes
 	// it, rather than through a reactive statement — a preview left on screen
 	// describing the *previous* threshold is the kind of wrong that looks right.
-	$: if (section === 'ratings' && !ratings && !ratingsLoading) loadRatings();
+	$effect.pre(() => {
+		if (section === 'ratings' && !ratings && !ratingsLoading) untrack(() => loadRatings());
+	});
 </script>
 
 <svelte:head><title>Settings — Tapedeck</title></svelte:head>
@@ -2425,7 +2432,7 @@
 <div class="settings-layout">
 	<nav class="settings-nav" aria-label="Settings sections">
 		{#each SECTIONS.filter((s) => !s.admin || isAdmin) as s}
-			<button class="nav-item" class:on={section === s.id} on:click={() => go(s.id)}>
+			<button class="nav-item" class:on={section === s.id} onclick={() => go(s.id)}>
 				<span class="nav-label">{s.label}</span>
 				<span class="nav-hint">{s.hint}</span>
 			</button>
@@ -2436,7 +2443,7 @@
 		{#if isAdmin && section !== 'ops'}
 			<!-- Admins only, and only while tapedeck.toml or .env still supply
 			     settings (#142): the component draws nothing otherwise. -->
-			<InstanceConfig banner on:review={reviewConfig} />
+			<InstanceConfig banner onreview={reviewConfig} />
 		{/if}
 		{#if section === 'account'}
 			<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
@@ -2468,10 +2475,10 @@
 						<div style="display:flex;gap:8px;">
 							<label class="btn btn-secondary" style="cursor:pointer;font-size:12px;padding:5px 12px;">
 								{avatarBusy ? '…' : 'Change'}
-								<input type="file" accept="image/*" on:change={onAvatarPicked} style="display:none;" disabled={avatarBusy} />
+								<input type="file" accept="image/*" onchange={onAvatarPicked} style="display:none;" disabled={avatarBusy} />
 							</label>
 							{#if profile?.avatar}
-								<button class="btn btn-ghost" style="font-size:12px;padding:5px 12px;" on:click={removeAvatar} disabled={avatarBusy}>Remove</button>
+								<button class="btn btn-ghost" style="font-size:12px;padding:5px 12px;" onclick={removeAvatar} disabled={avatarBusy}>Remove</button>
 							{/if}
 						</div>
 					</div>
@@ -2490,7 +2497,7 @@
 							<p style="font-size:12px;color:var(--td-muted-2);margin:5px 0 0;">{pBio.length}/500</p>
 						</div>
 						<div style="display:flex;gap:10px;align-items:center;">
-							<button class="btn btn-primary" on:click={saveProfile} disabled={savingProfile}>
+							<button class="btn btn-primary" onclick={saveProfile} disabled={savingProfile}>
 								{savingProfile ? 'Saving…' : 'Save'}
 							</button>
 							{#if profileMsg}
@@ -2529,7 +2536,7 @@
 						<input id="npw2" class="input" type="password" autocomplete="new-password" bind:value={confirmPw} />
 					</div>
 					<div style="display:flex;gap:10px;align-items:center;">
-						<button class="btn btn-primary" on:click={savePassword} disabled={savingPw || !curPw || !newPw}>
+						<button class="btn btn-primary" onclick={savePassword} disabled={savingPw || !curPw || !newPw}>
 							{savingPw ? 'Changing…' : 'Change password'}
 						</button>
 					</div>
@@ -2578,7 +2585,7 @@
 						</div>
 						<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;white-space:nowrap;">
 							<input type="checkbox" checked={shareAll.enabled} disabled={shareAllSaving}
-								on:change={(e) => saveShareAll(e.currentTarget.checked)}
+								onchange={(e) => saveShareAll(e.currentTarget.checked)}
 								style="width:16px;height:16px;accent-color:var(--td-accent);cursor:pointer;">
 							{shareAllSaving ? 'Saving…' : shareAll.enabled ? 'On' : 'Off'}
 						</label>
@@ -2618,7 +2625,7 @@
 						</div>
 						<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;white-space:nowrap;">
 							<input type="checkbox" checked={publish.enabled} disabled={publishSaving}
-								on:change={(e) => savePublish(e.currentTarget.checked, publish?.fields ?? [])}
+								onchange={(e) => savePublish(e.currentTarget.checked, publish?.fields ?? [])}
 								style="width:16px;height:16px;accent-color:var(--td-accent);cursor:pointer;">
 							{publish.enabled ? 'On' : 'Off'}
 						</label>
@@ -2642,7 +2649,7 @@
 									<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;white-space:nowrap;">
 										<input type="checkbox" checked={publish.fields.includes(f)}
 											disabled={publishSaving}
-											on:change={(e) => toggleField(f, e.currentTarget.checked)}
+											onchange={(e) => toggleField(f, e.currentTarget.checked)}
 											style="width:16px;height:16px;accent-color:var(--td-accent);cursor:pointer;">
 										{publish.fields.includes(f) ? 'Public' : 'Private'}
 									</label>
@@ -2655,7 +2662,7 @@
 							<div class="copyrow">
 								<code>{publicUrl}</code>
 								<button class="btn btn-secondary" style="font-size:12.5px;"
-									on:click={() => copyPublish('url', publicUrl)}>
+									onclick={() => copyPublish('url', publicUrl)}>
 									{publishCopied === 'url' ? '✓ Copied' : 'Copy'}
 								</button>
 							</div>
@@ -2669,7 +2676,7 @@
 							<div class="copyrow">
 								<code>{hugoShortcode}</code>
 								<button class="btn btn-secondary" style="font-size:12.5px;"
-									on:click={() => copyPublish('hugo', hugoShortcode)}>
+									onclick={() => copyPublish('hugo', hugoShortcode)}>
 									{publishCopied === 'hugo' ? '✓ Copied' : 'Copy'}
 								</button>
 							</div>
@@ -2730,7 +2737,7 @@
 						</div>
 						<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;white-space:nowrap;">
 							<input type="checkbox" checked={federation.enabled} disabled={federationSaving}
-								on:change={(e) => saveFederation(e.currentTarget.checked)}
+								onchange={(e) => saveFederation(e.currentTarget.checked)}
 								style="width:16px;height:16px;accent-color:var(--td-accent);cursor:pointer;">
 							{federationSaving ? 'Saving…' : federation.enabled ? 'On' : 'Off'}
 						</label>
@@ -2742,7 +2749,7 @@
 							<div class="copyrow">
 								<code>{federation.handle}</code>
 								<button class="btn btn-secondary" style="font-size:12.5px;"
-									on:click={() => copyPatch(federation?.handle ?? '', 'handle')}>
+									onclick={() => copyPatch(federation?.handle ?? '', 'handle')}>
 									{federationCopied === 'handle' ? '✓ Copied' : 'Copy'}
 								</button>
 							</div>
@@ -2755,7 +2762,7 @@
 								<div class="copyrow">
 									<code>{federation.actor}</code>
 									<button class="btn btn-secondary" style="font-size:12.5px;"
-										on:click={() => copyPatch(federation?.actor ?? '', 'actor')}>
+										onclick={() => copyPatch(federation?.actor ?? '', 'actor')}>
 										{federationCopied === 'actor' ? '✓ Copied' : 'Copy'}
 									</button>
 								</div>
@@ -2791,13 +2798,13 @@
 				<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;">Choose a theme, or follow your system. Saved to your profile so every device matches.</p>
 				<div style="display:flex;background:var(--td-sidebar);border-radius:999px;padding:4px;gap:2px;max-width:360px;">
 					{#each themes as o}
-						<button class="seg-btn" class:on={$theme === o.v} on:click={() => setTheme(o.v)} style="flex:1;">{o.label}</button>
+						<button class="seg-btn" class:on={$theme === o.v} onclick={() => setTheme(o.v)} style="flex:1;">{o.label}</button>
 					{/each}
 				</div>
 
 				<div style="margin-top:18px;padding-top:18px;border-top:1px solid var(--td-border);">
 					<label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px;">
-						<input type="checkbox" checked={$showArtwork} on:change={(e) => setShowArtwork(e.currentTarget.checked)}
+						<input type="checkbox" checked={$showArtwork} onchange={(e) => setShowArtwork(e.currentTarget.checked)}
 							style="width:16px;height:16px;accent-color:var(--td-accent);cursor:pointer;">
 						Show album art
 					</label>
@@ -2805,7 +2812,7 @@
 						Covers come from your own library where the listen came from one, then Deezer, then the
 						Cover Art Archive. Listens with no match anywhere keep the lettered tile.
 						{#if artStatus}
-							<a href="#maintenance" on:click|preventDefault={() => go('maintenance')}>Fetch missing art →</a>
+							<a href="#maintenance" onclick={(e) => { e.preventDefault(); go('maintenance'); }}>Fetch missing art →</a>
 						{/if}
 					</p>
 				</div>
@@ -2822,12 +2829,12 @@
 					Only your own Top Charts change.
 				</p>
 				<label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px;">
-					<input type="checkbox" bind:checked={splitClassical} on:change={saveSplits}
+					<input type="checkbox" bind:checked={splitClassical} onchange={saveSplits}
 						style="width:16px;height:16px;accent-color:var(--td-accent);cursor:pointer;">
 					Keep classical out of Top Charts
 				</label>
 				<label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px;margin-top:10px;">
-					<input type="checkbox" bind:checked={splitScores} on:change={saveSplits}
+					<input type="checkbox" bind:checked={splitScores} onchange={saveSplits}
 						style="width:16px;height:16px;accent-color:var(--td-accent);cursor:pointer;">
 					Keep film, game and TV score, and ambient, out of Top Charts
 				</label>
@@ -2854,9 +2861,9 @@
 								<input
 									id="tz" class="input" bind:value={timezone} placeholder="Type to search — e.g. Berlin"
 									autocomplete="off" role="combobox" aria-expanded={tzMatches.length > 0} aria-controls="tz-list"
-									on:focus={() => (tzFocused = true)}
-									on:blur={() => setTimeout(() => (tzFocused = false), 120)}
-									on:keydown={tzKeydown}
+									onfocus={() => (tzFocused = true)}
+									onblur={() => setTimeout(() => (tzFocused = false), 120)}
+									onkeydown={tzKeydown}
 								>
 								{#if tzMatches.length}
 									<ul id="tz-list" class="tz-list">
@@ -2866,15 +2873,15 @@
 													type="button"
 													class="tz-option"
 													class:active={i === tzIndex}
-													on:mouseenter={() => (tzIndex = i)}
-													on:click={() => pickZone(z)}
+													onmouseenter={() => (tzIndex = i)}
+													onclick={() => pickZone(z)}
 												>{z.replace(/_/g, ' ')}</button>
 											</li>
 										{/each}
 									</ul>
 								{/if}
 							</div>
-							<button class="btn btn-secondary" on:click={saveTimezone}>{tzSaved ? '✓' : 'Save'}</button>
+							<button class="btn btn-secondary" onclick={saveTimezone}>{tzSaved ? '✓' : 'Save'}</button>
 						</div>
 					</div>
 
@@ -2911,7 +2918,7 @@
 							</div>
 						</div>
 						<div style="display:flex;gap:8px;align-items:center;">
-							<select class="input" style="width:auto;" bind:value={weekStart} on:change={saveWeekStart}>
+							<select class="input" style="width:auto;" bind:value={weekStart} onchange={saveWeekStart}>
 								<option value={1}>Monday</option>
 								<option value={0}>Sunday</option>
 								<option value={5}>Friday</option>
@@ -2947,7 +2954,7 @@
 						</div>
 					</div>
 					<input type="range" class="slider" min="5" max="100" step="5"
-						bind:value={thresholdPercent} on:change={saveThreshold}
+						bind:value={thresholdPercent} onchange={saveThreshold}
 						aria-label="Share of the track that must play">
 				</div>
 
@@ -2960,7 +2967,7 @@
 						</div>
 					</div>
 					<input type="range" class="slider" min="30" max="1200" step="30"
-						bind:value={thresholdSecs} on:change={saveThreshold}
+						bind:value={thresholdSecs} onchange={saveThreshold}
 						aria-label="Seconds after which a track counts regardless">
 				</div>
 
@@ -2972,7 +2979,7 @@
 				</div>
 
 				<div style="display:flex;gap:10px;align-items:center;margin-top:16px;flex-wrap:wrap;">
-					<button class="btn btn-secondary" on:click={resetThreshold} disabled={thresholdIsDefault || thresholdSaving}>
+					<button class="btn btn-secondary" onclick={resetThreshold} disabled={thresholdIsDefault || thresholdSaving}>
 						Back to the defaults
 					</button>
 					{#if thresholdSaved}<span style="color:var(--td-good-fg);font-size:13px;">✓ Saved</span>
@@ -2994,7 +3001,7 @@
 					kept here and not forwarded.
 				</p>
 				<label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px;">
-					<input type="checkbox" bind:checked={forwardShort} on:change={saveForwardShort}
+					<input type="checkbox" bind:checked={forwardShort} onchange={saveForwardShort}
 						style="width:16px;height:16px;accent-color:var(--td-accent);cursor:pointer;">
 					Forward tracks of 30 seconds or less too
 				</label>
@@ -3035,7 +3042,7 @@
 							it only reads what is there.
 						</div>
 					</div>
-					<button class="btn btn-secondary" on:click={pullRatings} disabled={ratingPulling}>
+					<button class="btn btn-secondary" onclick={pullRatings} disabled={ratingPulling}>
 						{ratingPulling ? 'Reading…' : 'Read ratings'}
 					</button>
 				</div>
@@ -3065,7 +3072,7 @@
 					<div style="display:flex;background:var(--td-sidebar);border-radius:999px;padding:4px;gap:2px;">
 						{#each RATING_SCALES as sc}
 							<button class="seg-btn" class:on={ratingScale === sc.id}
-								on:click={() => pickRatingScale(sc.id)}>{sc.label}</button>
+								onclick={() => pickRatingScale(sc.id)}>{sc.label}</button>
 						{/each}
 					</div>
 				</div>
@@ -3081,7 +3088,7 @@
 						</div>
 					</div>
 					<select class="input" style="width:auto;" bind:value={ratingThreshold}
-						on:change={() => (ratingPreview = null)}
+						onchange={() => (ratingPreview = null)}
 						aria-label="Lowest rating that counts as a love">
 						{#each ratingChoices as v}
 							<option value={v}>{v}</option>
@@ -3100,21 +3107,21 @@
 					</div>
 					<div style="display:flex;background:var(--td-sidebar);border-radius:999px;padding:4px;gap:2px;">
 						<button class="seg-btn" class:on={!ratingStarred}
-							on:click={() => { ratingStarred = false; ratingPreview = null; }}>Ratings only</button>
+							onclick={() => { ratingStarred = false; ratingPreview = null; }}>Ratings only</button>
 						<button class="seg-btn" class:on={ratingStarred}
-							on:click={() => { ratingStarred = true; ratingPreview = null; }}>Count them too</button>
+							onclick={() => { ratingStarred = true; ratingPreview = null; }}>Count them too</button>
 					</div>
 				</div>
 
 				<div style="display:flex;gap:10px;align-items:center;margin-top:16px;flex-wrap:wrap;">
-					<button class="btn btn-secondary" on:click={previewRatings} disabled={ratingApplying}>
+					<button class="btn btn-secondary" onclick={previewRatings} disabled={ratingApplying}>
 						{ratingApplying ? 'Working…' : 'What would this do?'}
 					</button>
-					<button class="btn" on:click={applyRatings} disabled={ratingApplying}>
+					<button class="btn" onclick={applyRatings} disabled={ratingApplying}>
 						Apply
 					</button>
 					{#if ratings && ratings.sources.length}
-						<button class="btn btn-danger" on:click={forgetRatings}>Forget the ratings</button>
+						<button class="btn btn-danger" onclick={forgetRatings}>Forget the ratings</button>
 					{/if}
 				</div>
 
@@ -3201,11 +3208,11 @@
 								placeholder={tidalStored ? '••••••  (client id stored)' : 'Client ID'}>
 							<input class="input" type="password" bind:value={tidalClientSecret} style="max-width:220px;"
 								placeholder={tidalHasSecret ? '••••••  (secret stored)' : 'Client secret'}>
-							<button class="btn btn-secondary" on:click={saveTidalApp} disabled={tidalSaving}>
+							<button class="btn btn-secondary" onclick={saveTidalApp} disabled={tidalSaving}>
 								{tidalSaving ? 'Saving…' : 'Save'}
 							</button>
 							{#if tidalStored}
-								<button class="btn btn-secondary" on:click={clearTidalApp} disabled={tidalSaving}>
+								<button class="btn btn-secondary" onclick={clearTidalApp} disabled={tidalSaving}>
 									Clear
 								</button>
 							{/if}
@@ -3238,11 +3245,11 @@
 					<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
 						{#if tidalConnected}
 							<span style="font-size:13px;color:var(--td-accent);">Connected</span>
-							<button class="btn btn-secondary" on:click={disconnectTidal} disabled={tidalBusy}>
+							<button class="btn btn-secondary" onclick={disconnectTidal} disabled={tidalBusy}>
 								Disconnect
 							</button>
 						{:else}
-							<button class="btn btn-secondary" on:click={connectTidal} disabled={tidalBusy}>
+							<button class="btn btn-secondary" onclick={connectTidal} disabled={tidalBusy}>
 								{tidalBusy ? 'Opening…' : 'Connect TIDAL'}
 							</button>
 							<span style="font-size:12.5px;color:var(--td-muted-2);">
@@ -3281,11 +3288,11 @@
 							placeholder={discogsKind === 'key_secret' ? '••••••  (key stored)' : 'Consumer key'}>
 						<input class="input" type="password" bind:value={discogsSecret} style="max-width:190px;"
 							placeholder={discogsKind === 'key_secret' ? '••••••  (secret stored)' : 'Consumer secret'}>
-						<button class="btn btn-secondary" on:click={saveDiscogs}>
+						<button class="btn btn-secondary" onclick={saveDiscogs}>
 							{discogsToken.trim() || discogsKey.trim() || discogsSecret.trim() ? 'Save' : 'Clear'}
 						</button>
 						{#if discogsConfigured}
-							<button class="btn btn-secondary" on:click={testDiscogs} disabled={discogsTesting}>
+							<button class="btn btn-secondary" onclick={testDiscogs} disabled={discogsTesting}>
 								{discogsTesting ? 'Testing…' : 'Test'}
 							</button>
 						{/if}
@@ -3339,12 +3346,12 @@
 					<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
 						<input class="input" type="text" bind:value={amaiServer} style="max-width:220px;"
 							placeholder={amaiServerShown ?? 'Media server name (optional)'}>
-						<button class="btn btn-secondary" on:click={saveAmai}>Save</button>
+						<button class="btn btn-secondary" onclick={saveAmai}>Save</button>
 						{#if amaiConfigured}
-							<button class="btn btn-secondary" on:click={testAmai} disabled={amaiTesting}>
+							<button class="btn btn-secondary" onclick={testAmai} disabled={amaiTesting}>
 								{amaiTesting ? 'Testing…' : 'Test'}
 							</button>
-							<button class="btn btn-danger" on:click={clearAmai}>Clear</button>
+							<button class="btn btn-danger" onclick={clearAmai}>Clear</button>
 						{/if}
 					</div>
 					{#if amaiMsg}
@@ -3375,7 +3382,7 @@
 						-->
 						<div style="border-top:1px solid var(--td-border);margin-top:18px;padding-top:16px;">
 							<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-								<button class="btn btn-secondary" on:click={measureAmai} disabled={amaiMeasuring}>
+								<button class="btn btn-secondary" onclick={measureAmai} disabled={amaiMeasuring}>
 									{amaiMeasuring ? 'Measuring…' : 'Measure coverage'}
 								</button>
 								<span style="font-size:12.5px;color:var(--td-muted-2);">
@@ -3439,12 +3446,12 @@
 							placeholder={vafUrlShown ?? 'http://192.168.1.10:8780'}>
 						<input class="input" type="password" bind:value={vafToken} style="max-width:220px;"
 							placeholder={vafHasToken ? '••••••••  (token stored)' : 'Token'}>
-						<button class="btn btn-secondary" on:click={saveVafthrudnir}>Save</button>
+						<button class="btn btn-secondary" onclick={saveVafthrudnir}>Save</button>
 						{#if vafConfigured}
-							<button class="btn btn-secondary" on:click={testVafthrudnir} disabled={vafTesting}>
+							<button class="btn btn-secondary" onclick={testVafthrudnir} disabled={vafTesting}>
 								{vafTesting ? 'Testing…' : 'Test'}
 							</button>
-							<button class="btn btn-danger" on:click={clearVafthrudnir}>Clear</button>
+							<button class="btn btn-danger" onclick={clearVafthrudnir}>Clear</button>
 						{/if}
 					</div>
 					{#if vafMsg}
@@ -3468,7 +3475,7 @@
 					{#if vafConfigured}
 						<div style="border-top:1px solid var(--td-border);margin-top:18px;padding-top:16px;">
 							<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-								<button class="btn btn-secondary" on:click={measureVafthrudnir} disabled={vafMeasuring}>
+								<button class="btn btn-secondary" onclick={measureVafthrudnir} disabled={vafMeasuring}>
 									{vafMeasuring ? 'Measuring…' : 'Measure coverage'}
 								</button>
 								<span style="font-size:12.5px;color:var(--td-muted-2);">
@@ -3542,9 +3549,9 @@
 						</div>
 						<div style="display:flex;background:var(--td-sidebar);border-radius:999px;padding:4px;gap:2px;">
 							<button class="seg-btn" class:on={!spoolForward} disabled={spoolForwardBusy}
-								on:click={() => setSpoolForward(false)}>Kept here</button>
+								onclick={() => setSpoolForward(false)}>Kept here</button>
 							<button class="seg-btn" class:on={spoolForward} disabled={spoolForwardBusy}
-								on:click={() => setSpoolForward(true)}>Forwarded on</button>
+								onclick={() => setSpoolForward(true)}>Forwarded on</button>
 						</div>
 					</div>
 
@@ -3556,7 +3563,7 @@
 								played here is skipped rather than invented.
 							</div>
 						</div>
-						<button class="btn btn-secondary" on:click={pullLoves} disabled={pullingLoves}>
+						<button class="btn btn-secondary" onclick={pullLoves} disabled={pullingLoves}>
 							{pullingLoves ? 'Pulling…' : 'Pull loves'}
 						</button>
 					</div>
@@ -3576,10 +3583,10 @@
 						{/if}
 					</div>
 					{#if conn('listenbrainz')}
-						<button class="btn btn-secondary" style="color:#b2622d;" on:click={() => disconnectSvc('listenbrainz')}>Disconnect</button>
+						<button class="btn btn-secondary" style="color:#b2622d;" onclick={() => disconnectSvc('listenbrainz')}>Disconnect</button>
 					{:else}
 						<input class="input" style="width:220px;" type="password" bind:value={lbToken} placeholder="ListenBrainz token">
-						<button class="btn btn-primary" on:click={connectLB} disabled={lbBusy || !lbToken.trim()}>{lbBusy ? '…' : 'Connect'}</button>
+						<button class="btn btn-primary" onclick={connectLB} disabled={lbBusy || !lbToken.trim()}>{lbBusy ? '…' : 'Connect'}</button>
 					{/if}
 				</div>
 
@@ -3598,12 +3605,12 @@
 							{/if}
 						</div>
 						{#if conn(key)}
-							<button class="btn btn-secondary" style="color:#b2622d;" on:click={() => disconnectSvc(key)}>Disconnect</button>
+							<button class="btn btn-secondary" style="color:#b2622d;" onclick={() => disconnectSvc(key)}>Disconnect</button>
 						{:else}
-							<button class="btn btn-primary" on:click={() => scrobblerConnect(key)} disabled={fmBusy !== null}>
+							<button class="btn btn-primary" onclick={() => scrobblerConnect(key)} disabled={fmBusy !== null}>
 								{fmBusy === key ? '…' : fmPendingToken[key] ? 'Finish connecting' : `Connect ${svc.label}`}
 							</button>
-							{#if fmPendingToken[key]}<button class="btn btn-secondary" on:click={() => (fmPendingToken[key] = '')}>Cancel</button>{/if}
+							{#if fmPendingToken[key]}<button class="btn btn-secondary" onclick={() => (fmPendingToken[key] = '')}>Cancel</button>{/if}
 						{/if}
 					</div>
 				{/each}
@@ -3627,16 +3634,16 @@
 										<div style="font-size:12px;color:var(--td-muted-2);margin-top:2px;">Created {formatDateTime(t.created_at)} · {t.last_used_at ? `Last used ${formatDateTime(t.last_used_at)}` : 'Never used'}</div>
 									</div>
 									<select class="input" style="width:auto;min-width:170px;font-size:12.5px;" value={t.default_chain_id ?? ''}
-										on:change={(e) => setTokenChain(t, e.currentTarget.value)} aria-label="Default signal chain">
+										onchange={(e) => setTokenChain(t, e.currentTarget.value)} aria-label="Default signal chain">
 										<option value="">— no chain —</option>
 										{#each chains as c}<option value={c.id}>{c.name}</option>{/each}
 									</select>
 									<label style="display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--td-muted);white-space:nowrap;" title="Some players send every scrobble as listen_type: import. Tick this if this client's listens should be forwarded on to Last.fm and ListenBrainz.">
-										<input type="checkbox" checked={t.imports_are_live} on:change={(e) => setTokenLiveImports(t, e.currentTarget.checked)} style="width:16px;height:16px;accent-color:var(--td-accent);cursor:pointer;">
+										<input type="checkbox" checked={t.imports_are_live} onchange={(e) => setTokenLiveImports(t, e.currentTarget.checked)} style="width:16px;height:16px;accent-color:var(--td-accent);cursor:pointer;">
 										Relay listens
 									</label>
-									<button class="btn btn-secondary" style="font-size:12.5px;" on:click={() => resetToken(t)}>Reset</button>
-									<button class="btn btn-danger" style="font-size:12.5px;" on:click={() => revokeToken(t.id)}>Revoke</button>
+									<button class="btn btn-secondary" style="font-size:12.5px;" onclick={() => resetToken(t)}>Reset</button>
+									<button class="btn btn-danger" style="font-size:12.5px;" onclick={() => revokeToken(t.id)}>Revoke</button>
 								</div>
 							{/each}
 						</div>
@@ -3652,7 +3659,7 @@
 							<div style="font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:#e0a06a;margin-bottom:8px;">Copy it now — it won't be shown again</div>
 							<div style="display:flex;gap:8px;align-items:center;">
 								<code style="flex:1;background:var(--td-panel2);color:#a9c48a;border-radius:10px;padding:10px 12px;font-size:13px;word-break:break-all;">{createdToken}</code>
-								<button class="btn btn-primary" on:click={copyToken}>{tokenCopied ? '✓ Copied' : 'Copy'}</button>
+								<button class="btn btn-primary" onclick={copyToken}>{tokenCopied ? '✓ Copied' : 'Copy'}</button>
 							</div>
 						</div>
 					{/if}
@@ -3677,7 +3684,7 @@
 							<input type="checkbox" bind:checked={newTokenLiveImports} style="width:16px;height:16px;accent-color:var(--td-accent);cursor:pointer;">
 							Relay listens
 						</label>
-						<button class="btn btn-primary" on:click={createToken} disabled={creating || !newTokenName.trim()}>{creating ? '…' : 'Create'}</button>
+						<button class="btn btn-primary" onclick={createToken} disabled={creating || !newTokenName.trim()}>{creating ? '…' : 'Create'}</button>
 					</div>
 					<p style="font-size:12px;color:var(--td-muted-2);margin:10px 0 0;">
 						One token per app is the idea: give it a chain here and every listen it submits is attributed to that chain, with nothing to configure in the app itself.
@@ -3702,8 +3709,8 @@
 				<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
 					<input class="input" bind:value={pairCode} placeholder="XXXX-XXXX"
 						style="max-width:180px;text-transform:uppercase;letter-spacing:.1em;font-family:ui-monospace,monospace;"
-						on:keydown={(e) => e.key === 'Enter' && lookupPairing()}>
-					<button class="btn btn-secondary" on:click={lookupPairing} disabled={pairBusy || !pairCode.trim()}>
+						onkeydown={(e) => e.key === 'Enter' && lookupPairing()}>
+					<button class="btn btn-secondary" onclick={lookupPairing} disabled={pairBusy || !pairCode.trim()}>
 						Look up
 					</button>
 				</div>
@@ -3736,7 +3743,7 @@
 									{#each chains as c}<option value={String(c.id)}>{c.name}</option>{/each}
 								</select>
 							{/if}
-							<button class="btn btn-primary" on:click={approvePairing} disabled={pairBusy}>
+							<button class="btn btn-primary" onclick={approvePairing} disabled={pairBusy}>
 								{pairBusy ? '…' : 'Approve'}
 							</button>
 						</div>
@@ -3795,7 +3802,7 @@
 											{#if c.expires_at} · expires {formatDateTime(c.expires_at)}{/if}
 										</div>
 									</div>
-									<button class="btn btn-secondary" style="font-size:12.5px;color:#b2622d;" on:click={() => revokeMcp(c)}>Revoke</button>
+									<button class="btn btn-secondary" style="font-size:12.5px;color:#b2622d;" onclick={() => revokeMcp(c)}>Revoke</button>
 								</div>
 							{/each}
 						</div>
@@ -3808,7 +3815,7 @@
 							<div style="font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:#e0a06a;margin-bottom:8px;">Copy it now — it won't be shown again</div>
 							<div style="display:flex;gap:8px;align-items:center;">
 								<code style="flex:1;background:var(--td-panel2);color:#a9c48a;border-radius:10px;padding:10px 12px;font-size:13px;word-break:break-all;">{createdMcpToken}</code>
-								<button class="btn btn-primary" on:click={copyMcpToken}>{mcpCopied ? '✓ Copied' : 'Copy'}</button>
+								<button class="btn btn-primary" onclick={copyMcpToken}>{mcpCopied ? '✓ Copied' : 'Copy'}</button>
 							</div>
 							<p style="font-size:12px;color:var(--td-muted-2);margin:10px 0 0;">
 								Point the client at <code class="chip">{mcpEndpoint}</code> and send it as
@@ -3823,12 +3830,12 @@
 						<div style="display:flex;flex-direction:column;gap:7px;margin-bottom:14px;">
 							{#each mcpScopeCatalogue as sc}
 								<label style="display:flex;align-items:flex-start;gap:9px;font-size:13px;color:var(--td-nav-fg);cursor:pointer;">
-									<input type="checkbox" checked={newMcpScopes.has(sc.scope)} on:change={() => toggleMcpScope(sc.scope)} style="width:16px;height:16px;margin-top:1px;accent-color:var(--td-accent);cursor:pointer;">
+									<input type="checkbox" checked={newMcpScopes.has(sc.scope)} onchange={() => toggleMcpScope(sc.scope)} style="width:16px;height:16px;margin-top:1px;accent-color:var(--td-accent);cursor:pointer;">
 									<span>{sc.description}</span>
 								</label>
 							{/each}
 						</div>
-						<button class="btn btn-primary" disabled={!newMcpName.trim() || !newMcpScopes.size} on:click={createMcp}>Create connection</button>
+						<button class="btn btn-primary" disabled={!newMcpName.trim() || !newMcpScopes.size} onclick={createMcp}>Create connection</button>
 						<p style="font-size:12px;color:var(--td-muted-2);margin:12px 0 0;">
 							A hosted assistant (claude.ai and the like) connects through OAuth instead — give it the endpoint above and
 							approve the request when it appears. Either way, every call is recorded below.
@@ -3843,7 +3850,7 @@
 						<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Activity</h3>
 						<p style="font-size:13px;color:var(--td-muted);margin:0;">Every call an assistant has made, and how much came back.</p>
 					</div>
-					<button class="btn btn-secondary" on:click={loadMcpAudit}>{mcpAuditOpen ? 'Hide' : 'Show'}</button>
+					<button class="btn btn-secondary" onclick={loadMcpAudit}>{mcpAuditOpen ? 'Hide' : 'Show'}</button>
 				</div>
 				{#if mcpAuditOpen}
 					{#if mcpAudit.length}
@@ -3886,11 +3893,11 @@
 				<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Data &amp; Backups</h3>
 				<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;">{listenCount} listens recorded. Export a full backup or wipe the deck clean.</p>
 				<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-					<button class="btn btn-secondary" on:click={() => doExport('json')}>Export JSON</button>
-					<button class="btn btn-secondary" on:click={() => doExport('csv')}>Export CSV</button>
-					<button class="btn btn-secondary" on:click={doBackup}>Download DB backup</button>
+					<button class="btn btn-secondary" onclick={() => doExport('json')}>Export JSON</button>
+					<button class="btn btn-secondary" onclick={() => doExport('csv')}>Export CSV</button>
+					<button class="btn btn-secondary" onclick={doBackup}>Download DB backup</button>
 					<span style="flex:1;"></span>
-					<button class="btn btn-ghost" style="color:#b2622d;" on:click={() => (confirmClear = true)}>Clear history</button>
+					<button class="btn btn-ghost" style="color:#b2622d;" onclick={() => (confirmClear = true)}>Clear history</button>
 				</div>
 				{#if exportMsg}
 					<div style="margin-top:14px;display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--td-good-fg);background:var(--td-good-bg);padding:7px 14px;border-radius:999px;">✓ {exportMsg}</div>
@@ -3899,7 +3906,7 @@
 					<div role="alert" style="margin-top:14px;font-size:13px;color:var(--td-bad-fg);background:var(--td-bad-bg);padding:9px 14px;border-radius:12px;max-width:62ch;">{backupErr}</div>
 				{/if}
 				<div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--td-border);">
-					<DeleteLast on:deleted={(e) => (listenCount = Math.max(0, listenCount - e.detail))} />
+					<DeleteLast ondeleted={(detail) => (listenCount = Math.max(0, listenCount - detail))} />
 				</div>
 			<p style="font-size:12px;color:var(--td-muted-2);margin:14px 0 0;">
 					The DB backup contains every user's listens and their encrypted credentials — treat it
@@ -3915,10 +3922,10 @@
 					for Obsidian, Logseq, or just a folder that still opens in ten years.
 				</p>
 				<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-					<button class="btn btn-secondary" disabled={!noteCount} on:click={() => doNotesExport('zip')}>
+					<button class="btn btn-secondary" disabled={!noteCount} onclick={() => doNotesExport('zip')}>
 						Export as a folder (.zip)
 					</button>
-					<button class="btn btn-secondary" disabled={!noteCount} on:click={() => doNotesExport('md')}>
+					<button class="btn btn-secondary" disabled={!noteCount} onclick={() => doNotesExport('md')}>
 						Export as one file (.md)
 					</button>
 				</div>
@@ -3952,7 +3959,7 @@
 					<label class="btn btn-secondary" style="cursor:pointer;">
 						{shelfImporting ? 'Importing…' : 'Import a shelf'}
 						<input type="file" accept=".zip,application/zip" style="display:none;"
-							disabled={shelfImporting} on:change={onShelfImport} />
+							disabled={shelfImporting} onchange={onShelfImport} />
 					</label>
 				</div>
 				{#if shelfMsg}
@@ -3989,16 +3996,16 @@
 					</p>
 					<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
 						<button class="btn btn-primary" disabled={dvinylBusy || (!dvinylPreview.releases && !dvinylPreview.wants)}
-							on:click={runDvinylImport}>
+							onclick={runDvinylImport}>
 							{dvinylBusy ? 'Importing…' : 'Import'}
 						</button>
-						<button class="btn btn-secondary" disabled={dvinylBusy} on:click={cancelDvinyl}>Cancel</button>
+						<button class="btn btn-secondary" disabled={dvinylBusy} onclick={cancelDvinyl}>Cancel</button>
 					</div>
 				{:else}
 					<label class="btn btn-secondary" style="cursor:pointer;">
 						{dvinylBusy ? 'Reading…' : 'Choose a DVinyl export'}
 						<input type="file" accept=".zip,.json,application/zip,application/json" style="display:none;"
-							disabled={dvinylBusy} on:change={onDvinylChosen} />
+							disabled={dvinylBusy} onchange={onDvinylChosen} />
 					</label>
 				{/if}
 				{#if dvinylMsg}
@@ -4039,9 +4046,9 @@
 						{#if creditSaved}<span style="color:var(--td-good-fg);">✓</span>{/if}
 						<div style="display:flex;background:var(--td-sidebar);border-radius:999px;padding:4px;gap:2px;">
 							<button class="seg-btn" class:on={creditPrimary === 'performer'}
-								on:click={() => { if (creditPrimary !== 'performer') { creditPrimary = 'performer'; saveCreditPrimary(); } }}>The performer</button>
+								onclick={() => { if (creditPrimary !== 'performer') { creditPrimary = 'performer'; saveCreditPrimary(); } }}>The performer</button>
 							<button class="seg-btn" class:on={creditPrimary === 'composer'}
-								on:click={() => { if (creditPrimary !== 'composer') { creditPrimary = 'composer'; saveCreditPrimary(); } }}>The composer</button>
+								onclick={() => { if (creditPrimary !== 'composer') { creditPrimary = 'composer'; saveCreditPrimary(); } }}>The composer</button>
 						</div>
 					</div>
 				</div>
@@ -4058,9 +4065,9 @@
 						{#if namesSaved}<span style="color:var(--td-good-fg);">✓</span>{/if}
 						<div style="display:flex;background:var(--td-sidebar);border-radius:999px;padding:4px;gap:2px;">
 							<button class="seg-btn" class:on={artistNames === 'english'}
-								on:click={() => { if (artistNames !== 'english') { artistNames = 'english'; saveArtistNames(); } }}>The English name</button>
+								onclick={() => { if (artistNames !== 'english') { artistNames = 'english'; saveArtistNames(); } }}>The English name</button>
 							<button class="seg-btn" class:on={artistNames === 'original'}
-								on:click={() => { if (artistNames !== 'original') { artistNames = 'original'; saveArtistNames(); } }}>The original</button>
+								onclick={() => { if (artistNames !== 'original') { artistNames = 'original'; saveArtistNames(); } }}>The original</button>
 						</div>
 					</div>
 				</div>
@@ -4105,7 +4112,7 @@
 								</span>
 							</div>
 						{/each}
-						<button class="btn btn-primary" style="margin-top:16px;" on:click={removeSpotifyDupes}
+						<button class="btn btn-primary" style="margin-top:16px;" onclick={removeSpotifyDupes}
 							disabled={removingDupes}>
 							{removingDupes ? 'Removing…' : `Remove ${spotifyDupes.copies.toLocaleString()} duplicate${spotifyDupes.copies === 1 ? '' : 's'}`}
 						</button>
@@ -4129,8 +4136,8 @@
 						<div class="san-bar">
 							<span style="font-weight:600;font-size:14px;">{pickedCount} of {total} on these pages selected</span>
 							<span style="flex:1;"></span>
-							<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => selectAll(true)}>Select all on these pages</button>
-							<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => selectAll(false)}>None</button>
+							<button class="btn btn-ghost" style="font-size:12.5px;" onclick={() => selectAll(true)}>Select all on these pages</button>
+							<button class="btn btn-ghost" style="font-size:12.5px;" onclick={() => selectAll(false)}>None</button>
 						</div>
 
 						{#if sanitize.mixed_albums.length}
@@ -4142,7 +4149,7 @@
 								{@const weak = chosenPlays * 2 <= a.plays}
 								<label class="san-row" class:on={pickedAlbums.has(key)}>
 									<input type="checkbox" checked={pickedAlbums.has(key)}
-										on:change={() => (pickedAlbums = toggle(pickedAlbums, key))}>
+										onchange={() => (pickedAlbums = toggle(pickedAlbums, key))}>
 									<span style="flex:1;min-width:0;">
 										<span class="san-name">{a.album}</span>
 										<span class="san-sub">
@@ -4150,7 +4157,7 @@
 										</span>
 										<span class="san-controls">
 											<select class="input san-select" value={chosen ?? ''}
-												on:change={(e) => (albumChoice = { ...albumChoice, [key]: e.currentTarget.value })}
+												onchange={(e) => (albumChoice = { ...albumChoice, [key]: e.currentTarget.value })}
 												aria-label="Release to unify onto">
 												{#each a.candidates as c}
 													<option value={c.mbid}>{c.mbid.slice(0, 8)}… — {c.plays} play{c.plays === 1 ? '' : 's'}</option>
@@ -4165,7 +4172,7 @@
 												<a class="san-link" href={`https://musicbrainz.org/release/${chosen}`} target="_blank" rel="noopener noreferrer">check →</a>
 											{/if}
 											<button class="btn btn-ghost" style="font-size:12.5px;" aria-expanded={!!sanFixing[key]}
-												on:click|preventDefault={() => (sanFixing = { ...sanFixing, [key]: !sanFixing[key] })}>
+												onclick={(e) => { e.preventDefault(); sanFixing = { ...sanFixing, [key]: !sanFixing[key] }; }}>
 												Fix IDs
 											</button>
 										</span>
@@ -4173,15 +4180,15 @@
 								</label>
 								{#if sanFixing[key]}
 									<div style="padding:0 12px 12px 40px;">
-										<FixIds artist={a.artist} album={a.album} on:applied={loadSanitize} />
+										<FixIds artist={a.artist} album={a.album} onapplied={loadSanitize} />
 									</div>
 								{/if}
 							{/each}
 							<SanitiseSection name="Albums on more than one release" picked={pickedAlbums.size} busy={sanitizing}
-								on:all={() => selectGroup('mixed_albums', true)} on:none={() => selectGroup('mixed_albums', false)} on:apply={() => runSanitize('mixed_albums')} />
+								onall={() => selectGroup('mixed_albums', true)} onnone={() => selectGroup('mixed_albums', false)} onapply={() => runSanitize('mixed_albums')} />
 							<GroupPager page={sanPage('mixed_albums')} from={sanFrom('mixed_albums')} shown={sanitize.mixed_albums.length}
 								canBack={!!sanTrail['mixed_albums']?.length}
-								on:next={(e) => sanGo('mixed_albums', e.detail)} on:prev={() => sanGo('mixed_albums', sanTrail['mixed_albums']?.at(-1), true)} />
+								onnext={(detail) => sanGo('mixed_albums', detail)} onprev={() => sanGo('mixed_albums', sanTrail['mixed_albums']?.at(-1), true)} />
 						{/if}
 
 						{#if sanitize.featured_artists.length}
@@ -4189,7 +4196,7 @@
 							{#each sanitize.featured_artists as a (a.artist)}
 								<label class="san-row" class:on={pickedCredits.has(a.artist)}>
 									<input type="checkbox" checked={pickedCredits.has(a.artist)}
-										on:change={() => (pickedCredits = toggle(pickedCredits, a.artist))}>
+										onchange={() => (pickedCredits = toggle(pickedCredits, a.artist))}>
 									<span style="flex:1;min-width:0;">
 										<span class="san-name">{a.artist}</span>
 										<span class="san-sub">→ {a.primary} · {a.plays} play{a.plays === 1 ? '' : 's'} · full credit is kept</span>
@@ -4197,10 +4204,10 @@
 								</label>
 							{/each}
 							<SanitiseSection name="Featured credits splitting an artist" picked={pickedCredits.size} busy={sanitizing}
-								on:all={() => selectGroup('featured_artists', true)} on:none={() => selectGroup('featured_artists', false)} on:apply={() => runSanitize('featured_artists')} />
+								onall={() => selectGroup('featured_artists', true)} onnone={() => selectGroup('featured_artists', false)} onapply={() => runSanitize('featured_artists')} />
 							<GroupPager page={sanPage('featured_artists')} from={sanFrom('featured_artists')} shown={sanitize.featured_artists.length}
 								canBack={!!sanTrail['featured_artists']?.length}
-								on:next={(e) => sanGo('featured_artists', e.detail)} on:prev={() => sanGo('featured_artists', sanTrail['featured_artists']?.at(-1), true)} />
+								onnext={(detail) => sanGo('featured_artists', detail)} onprev={() => sanGo('featured_artists', sanTrail['featured_artists']?.at(-1), true)} />
 						{/if}
 
 						{#if sanitize.artist_variants.length}
@@ -4218,7 +4225,7 @@
 									{@const key = variantKey(x[0], v.primary)}
 									<label class="san-row" class:on={pickedVariants.has(key)}>
 										<input type="checkbox" checked={pickedVariants.has(key)}
-											on:change={() => (pickedVariants = toggle(pickedVariants, key))}>
+											onchange={() => (pickedVariants = toggle(pickedVariants, key))}>
 										<span style="flex:1;min-width:0;">
 											<span class="san-name">{x[0]}</span>
 											<span class="san-sub">
@@ -4234,10 +4241,10 @@
 								{/each}
 							{/each}
 							<SanitiseSection name="One artist spelled several ways" picked={pickedVariants.size} busy={sanitizing}
-								on:all={() => selectGroup('artist_variants', true)} on:none={() => selectGroup('artist_variants', false)} on:apply={() => runSanitize('artist_variants')} />
+								onall={() => selectGroup('artist_variants', true)} onnone={() => selectGroup('artist_variants', false)} onapply={() => runSanitize('artist_variants')} />
 							<GroupPager page={sanPage('artist_variants')} from={sanFrom('artist_variants')} shown={sanitize.artist_variants.length}
 								canBack={!!sanTrail['artist_variants']?.length}
-								on:next={(e) => sanGo('artist_variants', e.detail)} on:prev={() => sanGo('artist_variants', sanTrail['artist_variants']?.at(-1), true)} />
+								onnext={(detail) => sanGo('artist_variants', detail)} onprev={() => sanGo('artist_variants', sanTrail['artist_variants']?.at(-1), true)} />
 						{/if}
 
 						{#if sanitize.split_attributions.length}
@@ -4253,7 +4260,7 @@
 									{@const key = splitKey(sp.title, sp.album, f[0])}
 									<label class="san-row" class:on={pickedSplits.has(key)}>
 										<input type="checkbox" checked={pickedSplits.has(key)}
-											on:change={() => (pickedSplits = toggle(pickedSplits, key))}>
+											onchange={() => (pickedSplits = toggle(pickedSplits, key))}>
 										<span style="flex:1;min-width:0;">
 											<span class="san-name">{f[0]}</span>
 											<span class="san-sub">
@@ -4270,10 +4277,10 @@
 								{/each}
 							{/each}
 							<SanitiseSection name="One track credited two ways on the same record" picked={pickedSplits.size} busy={sanitizing}
-								on:all={() => selectGroup('split_attributions', true)} on:none={() => selectGroup('split_attributions', false)} on:apply={() => runSanitize('split_attributions')} />
+								onall={() => selectGroup('split_attributions', true)} onnone={() => selectGroup('split_attributions', false)} onapply={() => runSanitize('split_attributions')} />
 							<GroupPager page={sanPage('split_attributions')} from={sanFrom('split_attributions')} shown={sanitize.split_attributions.length}
 								canBack={!!sanTrail['split_attributions']?.length}
-								on:next={(e) => sanGo('split_attributions', e.detail)} on:prev={() => sanGo('split_attributions', sanTrail['split_attributions']?.at(-1), true)} />
+								onnext={(detail) => sanGo('split_attributions', detail)} onprev={() => sanGo('split_attributions', sanTrail['split_attributions']?.at(-1), true)} />
 						{/if}
 
 						{#if sanitize.joined_credits.some((j) => j.names.length)}
@@ -4290,7 +4297,7 @@
 								{@const key = joinedKey(j)}
 								<label class="san-row" class:on={pickedJoined.has(key)}>
 									<input type="checkbox" checked={pickedJoined.has(key)}
-										on:change={() => (pickedJoined = toggle(pickedJoined, key))}>
+										onchange={() => (pickedJoined = toggle(pickedJoined, key))}>
 									<span style="flex:1;min-width:0;">
 										<span class="san-name">{j.credit && j.artist === j.names[0] ? j.credit : j.artist}</span>
 										<span class="san-sub">
@@ -4321,7 +4328,7 @@
 									<label class="san-row" class:on={pickedJoined.has(key)}>
 										<input type="checkbox" checked={pickedJoined.has(key)}
 											disabled={handNames.length < 2}
-											on:change={() => (pickedJoined = toggle(pickedJoined, key))}>
+											onchange={() => (pickedJoined = toggle(pickedJoined, key))}>
 										<span style="flex:1;min-width:0;">
 											<span class="san-name">{handSubject(j)}</span>
 											<span class="san-sub">
@@ -4331,7 +4338,7 @@
 												<input class="input san-select" style="min-width:16rem;"
 													value={handSplit[key] ?? ''}
 													aria-label={`Artists in ${handSubject(j)}, separated by semicolons`}
-													on:input={(e) => (handSplit = { ...handSplit, [key]: e.currentTarget.value })}>
+													oninput={(e) => (handSplit = { ...handSplit, [key]: e.currentTarget.value })}>
 												{#if handNames.length >= 2}
 													<span class="san-sub" style="margin:0;">→ {handNames.join(' + ')}</span>
 												{/if}
@@ -4344,12 +4351,12 @@
 
 						{#if sanitize.joined_credits.length}
 							<SanitiseSection name="Several artists stored as one" picked={pickedJoined.size} busy={sanitizing}
-								on:all={() => selectGroup('joined_credits', true)} on:none={() => selectGroup('joined_credits', false)} on:apply={() => runSanitize('joined_credits')} />
+								onall={() => selectGroup('joined_credits', true)} onnone={() => selectGroup('joined_credits', false)} onapply={() => runSanitize('joined_credits')} />
 						{/if}
 						<GroupPager page={sanPage('joined_credits')} from={sanFrom('joined_credits')} shown={sanitize.joined_credits.length}
 								canBack={!!sanTrail['joined_credits']?.length}
-								on:next={(e) => sanGo('joined_credits', e.detail)} on:prev={() => sanGo('joined_credits', sanTrail['joined_credits']?.at(-1), true)} />
-						<button class="btn btn-primary" style="margin-top:16px;" on:click={() => runSanitize()}
+								onnext={(detail) => sanGo('joined_credits', detail)} onprev={() => sanGo('joined_credits', sanTrail['joined_credits']?.at(-1), true)} />
+						<button class="btn btn-primary" style="margin-top:16px;" onclick={() => runSanitize()}
 							disabled={sanitizing || !pickedCount}>
 							{sanitizing ? 'Sanitising…' : `Apply ${pickedCount} change${pickedCount === 1 ? '' : 's'} on these pages`}
 						</button>
@@ -4378,10 +4385,10 @@
 					<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:center;gap:8px;">
 						New session after
 						<input class="input" type="number" min="5" max="240" step="1" bind:value={gapMinutes}
-							on:input={gapChanged} style="width:80px;" aria-label="Session gap in minutes">
+							oninput={gapChanged} style="width:80px;" aria-label="Session gap in minutes">
 						minutes of silence
 					</label>
-					<button class="btn btn-secondary" on:click={saveGap}
+					<button class="btn btn-secondary" onclick={saveGap}
 						disabled={savingGap || !gapValid || gapMinutes === savedGapMinutes}>
 						{savingGap ? 'Saving…' : 'Save'}
 					</button>
@@ -4413,7 +4420,7 @@
 
 						<p class="gap-verdict">{gapPreview.verdict}</p>
 						{#if gapPreview.suggestion && Math.round(gapPreview.suggestion.gap_seconds / 60) !== gapMinutes}
-							<button class="btn btn-ghost" style="font-size:13px;" on:click={useSuggestion}>
+							<button class="btn btn-ghost" style="font-size:13px;" onclick={useSuggestion}>
 								Try {Math.round(gapPreview.suggestion.gap_seconds / 60)} minutes
 							</button>
 						{/if}
@@ -4465,14 +4472,14 @@
 							style="width:80px;" aria-label="Recent window in days">
 						days
 					</label>
-					<button class="btn btn-secondary" on:click={saveBaseline} aria-label="Save the recent window"
+					<button class="btn btn-secondary" onclick={saveBaseline} aria-label="Save the recent window"
 						disabled={!baselineValid || baselineDays === savedBaselineDays}>Save</button>
 				</div>
 				{#if !baselineValid}
 					<p style="font-size:12px;color:var(--td-bad-fg);margin:-10px 0 12px;">A whole number of days from 7 to 365.</p>
 				{/if}
 				<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:flex-start;gap:8px;margin:0 0 18px;max-width:66ch;">
-					<input type="checkbox" bind:checked={keepJoint} on:change={saveKeepJoint} style="margin-top:3px;">
+					<input type="checkbox" bind:checked={keepJoint} onchange={saveKeepJoint} style="margin-top:3px;">
 					<span>Count Shared Spool listens in what later sessions are compared with. Off, a friend's
 						picks in a Spool don't change what "usual" means for you.</span>
 				</label>
@@ -4480,10 +4487,10 @@
 					{#each HEADLINES as h}
 						<div class="hl-row" class:hl-hidden={hidden.includes(h.id)}>
 							<span class="hl-text">{h.text}{#if pinned.includes(h.id)} <span class="hl-tag">pinned {pinned.indexOf(h.id) + 1}</span>{/if}</span>
-							<button class="btn btn-ghost hl-btn" aria-pressed={pinned.includes(h.id)} on:click={() => togglePin(h.id)}>
+							<button class="btn btn-ghost hl-btn" aria-pressed={pinned.includes(h.id)} onclick={() => togglePin(h.id)}>
 								{pinned.includes(h.id) ? 'Unpin' : 'Pin'}
 							</button>
-							<button class="btn btn-ghost hl-btn" aria-pressed={hidden.includes(h.id)} on:click={() => toggleHide(h.id)}>
+							<button class="btn btn-ghost hl-btn" aria-pressed={hidden.includes(h.id)} onclick={() => toggleHide(h.id)}>
 								{hidden.includes(h.id) ? 'Show' : 'Hide'}
 							</button>
 						</div>
@@ -4506,14 +4513,14 @@
 					bucket in the Fidelity Mix, and stay out of the averages unless you count them in.
 				</p>
 				<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:flex-start;gap:8px;margin:0 0 14px;max-width:66ch;">
-					<input type="checkbox" bind:checked={countAnalog} on:change={saveScoring} style="margin-top:3px;">
+					<input type="checkbox" bind:checked={countAnalog} onchange={saveScoring} style="margin-top:3px;">
 					<span>Count vinyl and cassette listens in the averages, at the scores below.</span>
 				</label>
 				{#if countAnalog}
 					<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;">
 						<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:center;gap:8px;">
 							Vinyl
-							<select class="input" style="width:90px;" bind:value={vinylW} on:change={saveScoring} aria-label="Vinyl score">
+							<select class="input" style="width:90px;" bind:value={vinylW} onchange={saveScoring} aria-label="Vinyl score">
 								{#each [1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5] as w}
 									<option value={w}>{Math.round(w * 100)}</option>
 								{/each}
@@ -4521,7 +4528,7 @@
 						</label>
 						<label style="font-size:13px;color:var(--td-muted);display:flex;align-items:center;gap:8px;">
 							Cassette
-							<select class="input" style="width:90px;" bind:value={cassetteW} on:change={saveScoring} aria-label="Cassette score">
+							<select class="input" style="width:90px;" bind:value={cassetteW} onchange={saveScoring} aria-label="Cassette score">
 								{#each [1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5] as w}
 									<option value={w}>{Math.round(w * 100)}</option>
 								{/each}
@@ -4564,7 +4571,7 @@
 							</div>
 						</div>
 						{#if isAdmin}
-							<button class="btn btn-secondary" on:click={runMbidBackfill} disabled={fetchingMbids || mbidStatus.pending === 0}>
+							<button class="btn btn-secondary" onclick={runMbidBackfill} disabled={fetchingMbids || mbidStatus.pending === 0}>
 								{fetchingMbids ? 'Identifying…' : mbidStatus.pending === 0 ? 'All identified' : 'Identify the rest'}
 							</button>
 						{/if}
@@ -4599,7 +4606,7 @@
 							</div>
 						</div>
 						{#if isAdmin}
-							<button class="btn btn-secondary" on:click={runArtworkBackfill} disabled={fetchingArt || artStatus.pending === 0}>
+							<button class="btn btn-secondary" onclick={runArtworkBackfill} disabled={fetchingArt || artStatus.pending === 0}>
 								{fetchingArt ? 'Fetching…' : artStatus.pending === 0 ? 'All fetched' : 'Fetch missing art'}
 							</button>
 						{/if}
@@ -4672,7 +4679,7 @@
 						Romanizing Indian scripts
 					</label>
 					<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-						<select id="indic-style" class="input" style="max-width:340px;" bind:value={indicStyle} on:change={saveIndicStyle}>
+						<select id="indic-style" class="input" style="max-width:340px;" bind:value={indicStyle} onchange={saveIndicStyle}>
 							<option value="readable">Readable — as lyric sites spell it (nilaave vaa, tum paas aaye)</option>
 							<option value="iso">ISO 15919 — exact, with diacritics (nilāvē vā, tuma pāsa āyē)</option>
 						</select>
@@ -4689,7 +4696,7 @@
 						Romanizing Russian
 					</label>
 					<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-						<select id="cyrillic-style" class="input" style="max-width:340px;" bind:value={cyrillicStyle} on:change={saveCyrillicStyle}>
+						<select id="cyrillic-style" class="input" style="max-width:340px;" bind:value={cyrillicStyle} onchange={saveCyrillicStyle}>
 							<option value="readable">Readable — as lyric sites spell it (moy marmeladny)</option>
 							<option value="iso">ISO 9 — one letter for each, with diacritics (moj marmeladnyj)</option>
 						</select>
@@ -4707,7 +4714,7 @@
 					<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Language Enrichment</h3>
 					<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;">Classify listens by language for the Analytics breakdown — instant for non-Latin scripts, MusicBrainz (rate-limited) for the rest. Runs automatically in the background; use this to fill the backlog now.</p>
 					<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
-						<button class="btn btn-primary" on:click={runEnrichment} disabled={enriching}>{enriching ? 'Enriching…' : 'Enrich languages'}</button>
+						<button class="btn btn-primary" onclick={runEnrichment} disabled={enriching}>{enriching ? 'Enriching…' : 'Enrich languages'}</button>
 						{#if langStatus}
 							<span style="font-size:13.5px;color:var(--td-muted);">{langStatus.resolved} / {langStatus.total} classified{langStatus.pending ? ` · ${langStatus.pending} pending` : ''}</span>
 						{/if}
@@ -4719,7 +4726,7 @@
 				<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Connection</h3>
 				<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;">Test connectivity to the Tapedeck backend.</p>
 				<div style="display:flex;align-items:center;gap:14px;">
-					<button class="btn btn-secondary" on:click={checkConnection} disabled={checking}>{checking ? 'Checking…' : 'Test connection'}</button>
+					<button class="btn btn-secondary" onclick={checkConnection} disabled={checking}>{checking ? 'Checking…' : 'Test connection'}</button>
 					{#if healthStatus}<span style="font-size:14px;font-weight:600;color:{healthStatus.startsWith('✓') ? 'var(--td-good-fg)' : '#b2622d'};">{healthStatus}</span>{/if}
 				</div>
 			</div>
@@ -4846,7 +4853,7 @@
 								restart to switch them from here.
 							</p>
 						{:else}
-							<button class="btn btn-secondary" on:click={toggleArtworkLookups} disabled={lookupsBusy}
+							<button class="btn btn-secondary" onclick={toggleArtworkLookups} disabled={lookupsBusy}
 								aria-pressed={ops.artwork_lookups.enabled}>
 								{lookupsBusy ? 'Saving…' : ops.artwork_lookups.enabled ? 'Switch off' : 'Switch on'}
 							</button>
@@ -4958,14 +4965,14 @@
 						</p>
 					{:else}
 						<div class="logbar">
-							<select class="input" bind:value={logLevel} on:change={loadLog} aria-label="Level">
+							<select class="input" bind:value={logLevel} onchange={loadLog} aria-label="Level">
 								<option value="">Everything</option>
 								<option value="info">Info and worse</option>
 								<option value="warn">Warnings and errors</option>
 								<option value="error">Errors only</option>
 							</select>
 							{#if logTail && logTail.files.length > 1}
-								<select class="input" bind:value={logFile} on:change={loadLog} aria-label="Day">
+								<select class="input" bind:value={logFile} onchange={loadLog} aria-label="Day">
 									{#each logTail.files as f}<option value={f}>{f}</option>{/each}
 								</select>
 							{/if}
@@ -4973,22 +4980,22 @@
 								class="input"
 								placeholder={logRegex ? 'Pattern, e.g. lrclib|deezer' : 'Filter…'}
 								bind:value={logQuery}
-								on:keydown={(e) => e.key === 'Enter' && loadLog()}
+								onkeydown={(e) => e.key === 'Enter' && loadLog()}
 								style="flex:1;min-width:140px;"
 								aria-label="Filter the log"
 								spellcheck="false"
 							/>
 							<label class="logre" title="Read the filter as a regular expression">
-								<input type="checkbox" bind:checked={logRegex} on:change={() => logQuery && loadLog()} />
+								<input type="checkbox" bind:checked={logRegex} onchange={() => logQuery && loadLog()} />
 								Regex
 							</label>
-							<button class="btn btn-secondary" on:click={loadLog} disabled={logBusy}>
+							<button class="btn btn-secondary" onclick={loadLog} disabled={logBusy}>
 								{logBusy ? '…' : 'Refresh'}
 							</button>
 							<a class="btn btn-secondary" href={api.logDownloadUrl(logFile || undefined)} download>
 								Download
 							</a>
-							<button class="btn btn-secondary" on:click={copyLogForIssue} disabled={!logTail?.lines.length}
+							<button class="btn btn-secondary" onclick={copyLogForIssue} disabled={!logTail?.lines.length}
 								title="Copy the lines shown, with the version and filter, as a block to paste into an issue">
 								{logCopied ? 'Copied' : 'Copy for an issue'}
 							</button>
@@ -4997,12 +5004,12 @@
 							<div class="logchips" role="group" aria-label="Targets">
 								{#each logTail.targets.slice(0, 16) as t (t.target)}
 									<button class="logchip" class:on={logTargets.includes(t.target)} aria-pressed={logTargets.includes(t.target)}
-										title={t.target} on:click={() => toggleTarget(t.target)}>
+										title={t.target} onclick={() => toggleTarget(t.target)}>
 										{shortTarget(t.target)} <span>{t.lines.toLocaleString()}</span>
 									</button>
 								{/each}
 								{#if logTargets.length}
-									<button class="logchip clear" on:click={() => { logTargets = []; loadLog(); }}>Every target</button>
+									<button class="logchip clear" onclick={() => { logTargets = []; loadLog(); }}>Every target</button>
 								{/if}
 							</div>
 						{/if}
@@ -5039,7 +5046,7 @@
 						It comes back only if something is supervising the process; under the systemd unit
 						in <code>deploy/</code> it does.
 					</p>
-					<button class="btn btn-danger" on:click={doRestart} disabled={restarting}>
+					<button class="btn btn-danger" onclick={doRestart} disabled={restarting}>
 						{restarting ? 'Draining…' : 'Restart Tapedeck'}
 					</button>
 					{#if restarting}
@@ -5068,7 +5075,7 @@
 				<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
 					<input id="en-contact" class="input" type="email" bind:value={enContact}
 						placeholder="you@example.com" style="flex:1;min-width:220px;">
-					<button class="btn btn-secondary" on:click={saveEnContact}>Save</button>
+					<button class="btn btn-secondary" onclick={saveEnContact}>Save</button>
 				</div>
 				<p style="font-size:12px;color:var(--td-muted-3);margin:8px 0 0;">
 					Sent in the request header so the site's owner can see who is asking. Required — a
@@ -5120,19 +5127,19 @@
 					{/if}
 
 					<div style="display:flex;gap:10px;flex-wrap:wrap;">
-						<button class="btn btn-secondary" on:click={() => startEnScrape('map')}
+						<button class="btn btn-secondary" onclick={() => startEnScrape('map')}
 							disabled={enBusy || enStatus.progress?.state === 'running'}>
 							Fetch genre map — 1 request
 						</button>
-						<button class="btn btn-secondary" on:click={() => startEnScrape('pages')}
+						<button class="btn btn-secondary" onclick={() => startEnScrape('pages')}
 							disabled={enBusy || enStatus.progress?.state === 'running' || !enStatus.summary.genres}>
 							Walk every genre page — ~2 hours
 						</button>
 						{#if enStatus.progress?.state === 'running'}
-							<button class="btn btn-secondary" on:click={cancelEnScrape}>Stop</button>
+							<button class="btn btn-secondary" onclick={cancelEnScrape}>Stop</button>
 						{/if}
 						{#if enStatus.summary.genres > 0}
-							<button class="btn btn-secondary" on:click={clearEveryNoise}
+							<button class="btn btn-secondary" onclick={clearEveryNoise}
 								disabled={enStatus.progress?.state === 'running'}>Delete local copy</button>
 						{/if}
 					</div>
@@ -5171,20 +5178,20 @@
 						</span>
 					</div>
 				</div>
-				<button class="btn btn-secondary" style="color:var(--td-accent);" on:click={handleLogout}>Sign out</button>
+				<button class="btn btn-secondary" style="color:var(--td-accent);" onclick={handleLogout}>Sign out</button>
 			</div>
 		{/if}
 	</div>
 </div>
 
 {#if confirmClear}
-	<div class="dialog-backdrop" on:click={() => (confirmClear = false)} on:keydown={() => {}} role="presentation">
-		<div class="dialog" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+	<div class="dialog-backdrop" onclick={() => (confirmClear = false)} onkeydown={() => {}} role="presentation">
+		<div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 			<div class="dialog-title">Clear listen history?</div>
 			<div class="dialog-body" style="color:var(--td-nav-fg);">This permanently deletes all {listenCount} recorded listens from this instance. Export a backup first if you might want them back — this can't be undone.</div>
 			<div class="dialog-actions">
-				<button class="btn btn-secondary" on:click={() => (confirmClear = false)}>Cancel</button>
-				<button class="btn btn-primary" style="background:#b2622d;" on:click={doClear} disabled={clearing}>{clearing ? 'Clearing…' : 'Clear everything'}</button>
+				<button class="btn btn-secondary" onclick={() => (confirmClear = false)}>Cancel</button>
+				<button class="btn btn-primary" style="background:#b2622d;" onclick={doClear} disabled={clearing}>{clearing ? 'Clearing…' : 'Clear everything'}</button>
 			</div>
 		</div>
 	</div>

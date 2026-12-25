@@ -1,21 +1,24 @@
 <script lang="ts">
-	import { afterUpdate } from 'svelte';
-
 	// The tab strip shown at the top of a grouped page. The sidebar has one
 	// entry per group; this is how you move between the pages inside it.
 	// The pages keep their own URLs, so every existing link and bookmark to
 	// /charts or /map still lands where it did — the grouping is navigation,
 	// not a route change.
-	export let label: string;
-	export let tabs: { href: string; label: string }[];
-	export let active: string;
+	interface Props {
+		label: string;
+		tabs: { href: string; label: string }[];
+		active: string;
+	}
+
+	let { label, tabs, active }: Props = $props();
 
 	// On a phone the strip scrolls, and landing on its last tab would leave the
 	// one you are on out of sight. Only the strip moves; the page stays put.
-	let strip: HTMLDivElement;
-	afterUpdate(() => {
+	let strip = $state<HTMLDivElement>();
+	$effect(() => {
+		void [active, tabs];
 		const on = strip?.querySelector<HTMLElement>('.tab.on');
-		if (!on) return;
+		if (!strip || !on) return;
 		const s = strip.getBoundingClientRect(), t = on.getBoundingClientRect();
 		if (t.left < s.left) strip.scrollLeft += t.left - s.left - 8;
 		else if (t.right > s.right) strip.scrollLeft += t.right - s.right + 8;

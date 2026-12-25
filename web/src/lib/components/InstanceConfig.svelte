@@ -3,30 +3,34 @@
 	// saved to tapedeck.kdl. `banner` shows only the notice about the
 	// deprecated files, for the top of Settings; the full panel lives in
 	// Operations.
-	import { createEventDispatcher, onMount } from 'svelte';
+	import { onMount } from 'svelte';
 	import { api } from '#lib/api.js';
 	import type { ConfigField, ConfigMigration, ConfigValue, InstanceConfigView } from '#lib/api.js';
 	import ProviderTest from '#lib/components/ProviderTest.svelte';
 	import { copyText } from '#lib/copy.js';
 
-	export let banner = false;
-	/** Scroll into view once loaded: arriving from the banner. */
-	export let focus = false;
+	interface Props {
+		banner?: boolean;
+		/** Scroll into view once loaded: arriving from the banner. */
+		focus?: boolean;
+		onreview?: () => void;
+	}
 
-	const dispatch = createEventDispatcher<{ review: void }>();
+	let { banner = false, focus = false, onreview }: Props = $props();
 
-	let cfg: InstanceConfigView | null = null;
-	let error = '';
-	let saving = false;
-	let saveMsg = '';
-	let saveErr = '';
-	let converting = false;
-	let migration: ConfigMigration | null = null;
-	let copyMsg = '';
+
+	let cfg = $state<InstanceConfigView | null>(null);
+	let error = $state('');
+	let saving = $state(false);
+	let saveMsg = $state('');
+	let saveErr = $state('');
+	let converting = $state(false);
+	let migration = $state<ConfigMigration | null>(null);
+	let copyMsg = $state('');
 	/** Edits not yet saved, by key; `null` clears. */
-	let edits: Record<string, ConfigValue | null> = {};
+	let edits = $state<Record<string, ConfigValue | null>>({});
 
-	let panel: HTMLElement | undefined;
+	let panel = $state<HTMLElement | undefined>();
 	onMount(async () => {
 		await load();
 		if (focus && panel) {
@@ -44,7 +48,7 @@
 		}
 	}
 
-	$: groups = (() => {
+	let groups = $derived.by(() => {
 		const out: { name: string; fields: ConfigField[] }[] = [];
 		for (const f of cfg?.fields ?? []) {
 			let g = out.find((x) => x.name === f.group);
@@ -52,8 +56,8 @@
 			g.fields.push(f);
 		}
 		return out;
-	})();
-	$: dirty = Object.keys(edits).length > 0;
+	});
+	let dirty = $derived(Object.keys(edits).length > 0);
 
 	function originText(f: ConfigField): string {
 		switch (f.origin) {
@@ -144,9 +148,9 @@
 			{/each}
 		</div>
 		{#if banner}
-			<button class="btn btn-secondary" on:click={() => dispatch('review')}>Review and convert</button>
+			<button class="btn btn-secondary" onclick={() => onreview?.()}>Review and convert</button>
 		{:else}
-			<button class="btn btn-primary" on:click={convert} disabled={converting || !cfg.file.writable}>
+			<button class="btn btn-primary" onclick={convert} disabled={converting || !cfg.file.writable}>
 				{converting ? 'Converting…' : 'Convert to tapedeck.kdl'}
 			</button>
 		{/if}
@@ -159,7 +163,7 @@
 			<h3 class="h-display" style="font-size:19px;margin:0;">Configuration</h3>
 			<div class="head-tools">
 				{#if copyMsg}<span class="small good" role="status">{copyMsg}</span>{/if}
-				<button class="btn btn-secondary small-btn" on:click={copyRedacted}>Copy redacted config</button>
+				<button class="btn btn-secondary small-btn" onclick={copyRedacted}>Copy redacted config</button>
 			</div>
 		</div>
 		<p class="muted">
@@ -211,7 +215,7 @@
 							{#if f.kind === 'bool'}
 								<label class="switch">
 									<input id={`cfg-${f.key}`} type="checkbox" checked={v === true} disabled={!f.editable}
-										on:change={(e) => edit(f, e.currentTarget.checked)}>
+										onchange={(e) => edit(f, e.currentTarget.checked)}>
 									<span>{v === true ? 'On' : 'Off'}</span>
 								</label>
 							{:else if f.kind === 'secret' || f.kind === 'secret_url'}
@@ -222,9 +226,9 @@
 									<input id={`cfg-${f.key}`} class="input" type="password" autocomplete="off"
 										placeholder={f.is_set ? 'Replace…' : 'Set…'} disabled={!f.editable}
 										value={typeof edits[f.key] === 'string' ? edits[f.key] : ''}
-										on:input={(e) => onText(f, e)}>
+										oninput={(e) => onText(f, e)}>
 									{#if f.is_set && f.editable}
-										<button class="btn btn-ghost small-btn" on:click={() => (edits = { ...edits, [f.key]: null })}>Clear</button>
+										<button class="btn btn-ghost small-btn" onclick={() => (edits = { ...edits, [f.key]: null })}>Clear</button>
 									{/if}
 								</div>
 							{:else}
@@ -232,7 +236,7 @@
 									disabled={!f.editable}
 									value={Array.isArray(v) ? v.join(', ') : v ?? ''}
 									placeholder={f.kind === 'list' ? 'comma-separated' : ''}
-									on:change={(e) => onText(f, e)}>
+									onchange={(e) => onText(f, e)}>
 							{/if}
 						</div>
 					</div>
@@ -242,10 +246,10 @@
 			{/each}
 
 			<div class="savebar">
-				<button class="btn btn-primary" on:click={save} disabled={!dirty || saving}>
+				<button class="btn btn-primary" onclick={save} disabled={!dirty || saving}>
 					{saving ? 'Saving…' : 'Save to tapedeck.kdl'}
 				</button>
-				{#if dirty}<button class="btn btn-ghost" on:click={() => (edits = {})}>Discard</button>{/if}
+				{#if dirty}<button class="btn btn-ghost" onclick={() => (edits = {})}>Discard</button>{/if}
 				{#if saveMsg}<span class="small good" role="status">{saveMsg}</span>{/if}
 				{#if saveErr}<span class="small bad" role="alert">{saveErr}</span>{/if}
 			</div>

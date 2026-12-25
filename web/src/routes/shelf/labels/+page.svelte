@@ -19,20 +19,20 @@
 	import type { PhysicalRelease } from '#lib/api.js';
 	import { syncUrl } from '#lib/url.js';
 
-	let shelf: PhysicalRelease[] = [];
-	let loading = true;
-	let error = '';
-	let picked = new Set<number>();
-	let place = '';
-	let origin = '';
+	let shelf = $state<PhysicalRelease[]>([]);
+	let loading = $state(true);
+	let error = $state('');
+	let picked = $state(new Set<number>());
+	let place = $state('');
+	let origin = $state('');
 
 	const KIND: Record<string, string> = { vinyl: 'Vinyl', cassette: 'Cassette', cd: 'CD', sacd: 'SACD' };
 
-	$: places = [...new Set(shelf.map((r) => r.location?.trim()).filter((l): l is string => !!l))].sort(
+	let places = $derived([...new Set(shelf.map((r) => r.location?.trim()).filter((l): l is string => !!l))].sort(
 		(a, b) => a.localeCompare(b)
-	);
-	$: listed = place ? shelf.filter((r) => (r.location ?? '').trim() === place) : shelf;
-	$: chosen = shelf.filter((r) => picked.has(r.id));
+	));
+	let listed = $derived(place ? shelf.filter((r) => (r.location ?? '').trim() === place) : shelf);
+	let chosen = $derived(shelf.filter((r) => picked.has(r.id)));
 
 	function remember() {
 		const ids = [...picked].sort((a, b) => a - b).join(',');
@@ -41,7 +41,7 @@
 	function toggle(id: number) {
 		if (picked.has(id)) picked.delete(id);
 		else picked.add(id);
-		picked = picked;
+		picked = new Set(picked);
 		remember();
 	}
 	function pickListed(on: boolean) {
@@ -49,7 +49,7 @@
 			if (on) picked.add(r.id);
 			else picked.delete(r.id);
 		}
-		picked = picked;
+		picked = new Set(picked);
 		remember();
 	}
 
@@ -103,17 +103,17 @@
 						{#each places as p}<option value={p}>{p}</option>{/each}
 					</select>
 				{/if}
-				<button class="btn btn-secondary" on:click={() => pickListed(true)}>Select these</button>
-				<button class="btn btn-secondary" on:click={() => pickListed(false)}>Clear these</button>
+				<button class="btn btn-secondary" onclick={() => pickListed(true)}>Select these</button>
+				<button class="btn btn-secondary" onclick={() => pickListed(false)}>Clear these</button>
 				<span style="flex:1;"></span>
-				<button class="btn btn-primary" disabled={!chosen.length} on:click={() => window.print()}>
+				<button class="btn btn-primary" disabled={!chosen.length} onclick={() => window.print()}>
 					Print {chosen.length || ''} label{chosen.length === 1 ? '' : 's'}
 				</button>
 			</div>
 			<div class="picklist">
 				{#each listed as r (r.id)}
 					<label class="pick">
-						<input type="checkbox" checked={picked.has(r.id)} on:change={() => toggle(r.id)} />
+						<input type="checkbox" checked={picked.has(r.id)} onchange={() => toggle(r.id)} />
 						<span><strong>{r.artist}</strong> — {r.title}</span>
 						<span style="color:var(--td-muted-2);">{kindLine(r)}</span>
 					</label>

@@ -4,28 +4,31 @@
 	 * hours (filled, below) over log-spaced lengths, with the latest sitting
 	 * marked. Equal widths are equal log widths, so the shape is honest.
 	 */
-	import { createEventDispatcher } from 'svelte';
 	import type { SessionsOverview } from '#lib/api.js';
 	import { dur, pct } from './fmt.js';
 
-	export let hours: NonNullable<SessionsOverview['hours']>;
-	export let compact = false;
-	const dispatch = createEventDispatcher<{ pick: { title: string; ids: number[] } }>();
+	interface Props {
+		hours: NonNullable<SessionsOverview['hours']>;
+		compact?: boolean;
+		onpick?: (detail: { title: string; ids: number[] }) => void;
+	}
+
+	let { hours, compact = false, onpick }: Props = $props();
 
 	const W = 600;
-	$: H = compact ? 150 : 200;
-	$: mid = H / 2;
+	let H = $derived(compact ? 150 : 200);
+	let mid = $derived(H / 2);
 	const PADB = 18;
-	$: n = hours.sessions.length;
-	$: bw = W / Math.max(1, n);
-	$: max = Math.max(0.0001, ...hours.sessions, ...hours.hours);
-	$: lo = Math.log(hours.bins_min[0]);
-	$: hi = Math.log(hours.bins_min[hours.bins_min.length - 1]);
+	let n = $derived(hours.sessions.length);
+	let bw = $derived(W / Math.max(1, n));
+	let max = $derived(Math.max(0.0001, ...hours.sessions, ...hours.hours));
+	let lo = $derived(Math.log(hours.bins_min[0]));
+	let hi = $derived(Math.log(hours.bins_min[hours.bins_min.length - 1]));
 	const xOf = (m: number) => ((Math.log(Math.max(m, 0.01)) - lo) / (hi - lo)) * W;
 	const TICKS: [number, string][] = [[5, '5 min'], [15, '15 min'], [30, '30 min'], [60, '1 h'], [120, '2 h'], [240, '4 h'], [480, '8 h']];
-	$: half = mid - 10;
-	$: latestX = hours.latest ? Math.min(W - 1, Math.max(1, xOf(hours.latest.wall_s / 60))) : null;
-	let hover: number | null = null;
+	let half = $derived(mid - 10);
+	let latestX = $derived(hours.latest ? Math.min(W - 1, Math.max(1, xOf(hours.latest.wall_s / 60))) : null);
+	let hover = $state<number | null>(null);
 	const label = (i: number) => `${dur(hours.bins_min[i] * 60)}–${dur(hours.bins_min[i + 1] * 60)}`;
 </script>
 
@@ -34,9 +37,9 @@
 		{#each hours.sessions as s, i}
 			{@const h = hours.hours[i]}
 			<g class="bin" role="button" tabindex="0"
-				on:mouseenter={() => (hover = i)} on:mouseleave={() => (hover = null)}
-				on:click={() => hours.session_ids[i].length && dispatch('pick', { title: `Sittings of ${label(i)}`, ids: hours.session_ids[i] })}
-				on:keydown={(e) => e.key === 'Enter' && hours.session_ids[i].length && dispatch('pick', { title: `Sittings of ${label(i)}`, ids: hours.session_ids[i] })}>
+				onmouseenter={() => (hover = i)} onmouseleave={() => (hover = null)}
+				onclick={() => hours.session_ids[i].length && onpick?.({ title: `Sittings of ${label(i)}`, ids: hours.session_ids[i] })}
+				onkeydown={(e) => e.key === 'Enter' && hours.session_ids[i].length && onpick?.({ title: `Sittings of ${label(i)}`, ids: hours.session_ids[i] })}>
 				<rect x={i * bw} y="0" width={bw} height={H} fill="transparent" />
 				<rect class="sess" x={i * bw + 2} y={mid - 2 - (s / max) * half} width={bw - 4} height={(s / max) * half} />
 				{#if !hours.counts_only}

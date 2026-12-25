@@ -18,23 +18,38 @@
 	import CrushBand from './CrushBand.svelte';
 	import { nf } from './bits';
 
-	export let p: ReportPeriod;
-	export let onShare: (() => void) | null = null;
+	interface Props {
+		p: ReportPeriod;
+		onShare?: (() => void) | null;
+		blurb?: import('svelte').Snippet;
+		footer?: import('svelte').Snippet;
+	}
+
+	let {
+		p,
+		onShare = null,
+		blurb,
+		footer
+	}: Props = $props();
+
+	const blurb_render = $derived(blurb);
 </script>
 
 <article class="panel card">
 	<ChapterHead {p} unit="week" {onShare}>
-		<p slot="blurb" class="blurb"><slot name="blurb" /></p>
-		<svelte:fragment slot="chart">
+		{#snippet blurb()}
+			<p  class="blurb">{@render blurb_render?.()}</p>
+		{/snippet}
+		{#snippet chart()}
 			<div class="chart-k">Scrobbles by day</div>
-			<PeriodBars
-				values={p.sub}
-				labels={p.sub_labels}
-				previous={p.prev?.sub ?? null}
-				currentLabel={p.label}
-				previousLabel={p.prev?.label ?? 'Previous'}
-			/>
-		</svelte:fragment>
+				<PeriodBars
+					values={p.sub}
+					labels={p.sub_labels}
+					previous={p.prev?.sub ?? null}
+					currentLabel={p.label}
+					previousLabel={p.prev?.label ?? 'Previous'}
+				/>
+		{/snippet}
 	</ChapterHead>
 
 	{#if p.milestones.length}
@@ -98,7 +113,7 @@
 		</div>
 	{/if}
 
-	<slot name="footer" />
+	{@render footer?.()}
 </article>
 
 <style>

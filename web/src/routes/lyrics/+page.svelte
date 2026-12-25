@@ -32,7 +32,7 @@
 	 * because `/api/get` returns one record with no version history. Both would
 	 * be controls over data that does not exist.
 	 */
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { lifetime } from '#lib/lifetime.js';
 	import { page } from '#lib/page.js';
 	import { api, lyricKey, romanOriginal } from '#lib/api.js';
@@ -44,68 +44,32 @@
 	import { lyricView, setLyricView, VIEW_LABEL } from '#lib/lyricview.js';
 	import type { LyricView } from '#lib/lyricview.js';
 
-	let doc: LyricDoc | null = null;
-	let loading = true;
-	let error = '';
-
-	/** **The address is read reactively, not once on mount**, and both halves of
-	 *  that matter.
-	 *
-	 *  A sibling-track link is a navigation to *this same route*, so Svelte
-	 *  keeps the component alive and only the page store changes — reading the
-	 *  query string in `onMount` meant clicking a track in the wing changed the
-	 *  address and not the words. And it is what lets the reader move between
-	 *  live and addressed without a reload. */
-	$: q = $page.url.searchParams;
-	$: wantArtist = (q.get('artist') ?? '').trim();
-	$: wantTitle = (q.get('title') ?? '').trim();
-	$: wantAlbum = (q.get('album') ?? '').trim();
-
-	/** **Live is the default, and the reason is the bug it fixes.** The reader
-	 *  used to be addressed only — `?artist=…&title=…` — so it went on showing
-	 *  whatever the URL named after the next song started, and the only way out
-	 *  was to edit the query string.
-	 *
-	 *  So a bare `/lyrics` follows the deck: it asks `/api/v1/lyrics/live` once,
-	 *  and again whenever the deck's track changes. An address still wins when
-	 *  there is one, because a `[[line:…]]` chip and a history row are naming a
-	 *  particular song on purpose — and *Follow the deck* hands it back. */
-	$: live = !wantArtist || !wantTitle;
-
-	/** What `doc` is about, and what the deck is on. Compared as folded keys,
-	 *  which is the same fold the server stores lyrics under. */
-	$: deckKey = $deck.playing && $deck.track ? lyricKey($deck.track.artist, $deck.track.title) : '';
-	$: addressed = live ? '' : lyricKey(wantArtist, wantTitle);
+	let doc = $state<LyricDoc | null>(null);
+	let loading = $state(true);
+	let error = $state('');
 
 	/** The key of whatever we have asked for. A sentinel to begin with, so the
 	 *  first pass always loads — including in live mode with an empty deck,
 	 *  where the target key is legitimately the empty string. */
-	let wanted = '\u0000';
-	let ready = false;
+	let wanted = $state('\u0000');
+	let ready = $state(false);
 	/** Set when the deck has nothing on and the reader has nothing to show. */
-	let idle = false;
+	let idle = $state(false);
 
 	/** Fetching the words on demand — the button, not the backfill. */
-	let looking = false;
-	let lookMsg = '';
+	let looking = $state(false);
+	let lookMsg = $state('');
 
 	/** *Other versions*: the other LRCLIB records for this track, and the way
 	 *  to hold one of them instead. Offered whether or not words are held —
 	 *  the reader had no way to it at all once any were, which is exactly when
 	 *  somebody is looking at the wrong ones. */
-	let versions = false;
-	let versionMsg = '';
-
-	/** What the words are drawn as. Only a lyric the server romanized offers
-	 *  a choice; anything else is its own script, whatever the setting says. */
-	$: view = (doc?.romanization ? $lyricView : 'original') as LyricView;
-	/** Words held in Latin letters with no romanization behind them — the
-	 *  case an original-script companion is for (*Other versions* offers it). */
-	$: latinHeld = !!doc && !doc.romanization && (doc.lines ?? []).some((l) => l.text.trim());
+	let versions = $state(false);
+	let versionMsg = $state('');
 
 	/** Japanese long vowels, toggled in the reader and kept as a preference;
 	 *  the words are fetched again in the new style. */
-	let restyling = false;
+	let restyling = $state(false);
 	async function toggleMacrons() {
 		if (!doc?.romanization || restyling) return;
 		restyling = true;
@@ -128,10 +92,10 @@
 
 	/** The enlarged line. Moved by the deck when it is following, by the reader
 	 *  otherwise — the design's one theatre for timed and untimed alike. */
-	let cursor: number | null = null;
+	let cursor = $state<number | null>(null);
 	/** Set by pointing at a line by hand: the deck stops driving the cursor, or
 	 *  the next tick would drag the reader back and it would look broken. */
-	let steering = false;
+	let steering = $state(false);
 
 	const clean = (e: unknown) => String(e).replace(/^API \d+: /, '');
 
@@ -241,8 +205,8 @@
 
 	/** Another listener's words (#137): keep a copy as yours, or ask LRCLIB
 	 *  for its own instead. */
-	let theirsBusy = false;
-	let theirsMsg = '';
+	let theirsBusy = $state(false);
+	let theirsMsg = $state('');
 	async function keepTheirs() {
 		if (!doc || theirsBusy) return;
 		theirsBusy = true;
@@ -283,22 +247,13 @@
 		}
 	}
 
-	/** The track's own length, to set each LRCLIB record's against: from the
-	 *  record's tracklist, or the deck when it is playing this. */
-	$: trackDuration =
-		doc?.tracklist?.find((t) => t.title.trim().toLowerCase() === doc?.title.trim().toLowerCase())
-			?.duration ??
-		(onDeck ? ($deck.track?.duration ?? null) : null);
-
-	async function adopted(
-		e: CustomEvent<{ renumbered: boolean; lines_before: number; lines_after: number; companion?: boolean }>
-	) {
+	async function adopted(detail: { renumbered: boolean; lines_before: number; lines_after: number; companion?: boolean }) {
 		versions = false;
 		cursor = null;
 		steering = false;
 		if (live) await loadLive();
 		else await loadAddressed();
-		const r = e.detail;
+		const r = detail;
 		// Said after the reload, which clears it for a different track.
 		if (r.companion) {
 			versionMsg = 'Kept beside your words as their original script — romanization is made from it.';
@@ -309,22 +264,6 @@
 			? `Swapped — ${r.lines_after} lines where there were ${r.lines_before}, so every quote past the change now points at a different line.`
 			: 'Swapped. Kept from now on, and still credited to LRCLIB.';
 	}
-
-	// ── Following the deck ──
-	//
-	// Through the shared `deck` store rather than a poll of its own: it is
-	// reference-counted, so the sidebar card, the dashboard and this page
-	// together are one request every three seconds, and it ticks between polls.
-	//
-	// Only ever from a **measured** playhead. `position_known` false means the
-	// server is counting up from when a submission arrived rather than reading a
-	// position, and an estimate must not drive a highlight that looks measured.
-	$: onDeck =
-		$deck.playing &&
-		!!$deck.track &&
-		!!doc &&
-		lyricKey($deck.track.artist, $deck.track.title) === lyricKey(doc.artist, doc.title);
-	$: deckOn = onDeck && ($deck.track?.position_known ?? false) && !steering;
 
 	/** Put the cursor where the clock is: the last line whose cue has passed.
 	 *
@@ -352,8 +291,6 @@
 		if (n != null) cursor = n;
 	}
 
-	$: if (deckOn && doc?.timed) lineAt($deck.position);
-
 	// ── The hand clock ──
 	//
 	// For when nothing can tell the reader where the song is: a Pano Scrobbler
@@ -369,24 +306,15 @@
 
 	/** `at` seconds into the song, counted on from `from` (a `performance.now()`)
 	 *  while running; `from` is null while paused. */
-	let hand: { at: number; from: number | null } | null = null;
+	let hand = $state<{ at: number; from: number | null } | null>(null);
 	/** Bumped four times a second while the clock runs, so the statements
 	 *  below re-run — they cannot see time passing on their own. */
-	let handTick = 0;
+	let handTick = $state(0);
 	let handTimer: ReturnType<typeof setInterval> | null = null;
 	const life = lifetime();
-	let handKey = '';
-	let dragging = false;
-	let trackEl: HTMLDivElement;
-
-	/** The length the ribbon stands for: the track's, when the deck is on it
-	 *  and knows; otherwise a little past the last cue, which is the most the
-	 *  words themselves can say. */
-	$: lastCue = Math.max(0, ...(doc?.lines ?? []).map((l) => l.at ?? 0));
-	$: handScale = onDeck && $deck.track?.duration ? $deck.track.duration : lastCue + 15;
-	$: scrubbable = !!doc && !doc.instrumental && spoken.length > 0;
-	/** A track the deck is on and cannot measure — Pano Scrobbler's case. */
-	$: noPlayhead = onDeck && !($deck.track?.position_known ?? false);
+	let handKey = $state('');
+	let dragging = $state(false);
+	let trackEl = $state<HTMLDivElement>();
 
 	function handNow(): number {
 		if (!hand) return 0;
@@ -398,17 +326,6 @@
 	 *  does not trace them through `handNow`. */
 	function handAt(_h: typeof hand, _tick: number, _scale: number): number {
 		return hand ? handNow() : 0;
-	}
-	$: handPos = handAt(hand, handTick, handScale);
-	$: handRunning = !!hand && hand.from != null;
-	$: if (hand && doc?.timed) lineAt(handPos);
-
-	// A different song starts from nothing; a clock from the last one would
-	// be someone else's place.
-	$: docKey = doc ? lyricKey(doc.artist, doc.title) : '';
-	$: if (docKey !== handKey) {
-		handKey = docKey;
-		dropHand();
 	}
 
 	function startTimer() {
@@ -469,7 +386,8 @@
 	/** The ribbon stands on its end above 900px and lies down below it, so the
 	 *  axis is read off its shape rather than a media query kept in step. */
 	function fracAt(e: PointerEvent): number {
-		const r = trackEl.getBoundingClientRect();
+		const r = trackEl?.getBoundingClientRect();
+		if (!r) return 0;
 		return r.height > r.width ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width;
 	}
 	function onScrubDown(e: PointerEvent) {
@@ -478,7 +396,7 @@
 		// Capture is what keeps a drag going when the pointer leaves an 8px
 		// bar; failing to get it must not cost the tap itself.
 		try {
-			trackEl.setPointerCapture(e.pointerId);
+			trackEl?.setPointerCapture(e.pointerId);
 		} catch {
 			/* a pointer the browser no longer tracks */
 		}
@@ -490,7 +408,7 @@
 	function onScrubUp(e: PointerEvent) {
 		dragging = false;
 		try {
-			trackEl.releasePointerCapture(e.pointerId);
+			trackEl?.releasePointerCapture(e.pointerId);
 		} catch {
 			/* already released */
 		}
@@ -508,34 +426,6 @@
 		e.preventDefault();
 		e.stopPropagation();
 	}
-
-	/** **An untimed lyric scrolls too, and it is honest about being a guess.**
-	 *
-	 *  The design's rule is that the ribbon becomes your place in the *words*
-	 *  when there are no cues, and moving it by hand is right for reading a
-	 *  lyric with nothing playing. It is the wrong answer while the record is
-	 *  on: the words then simply do not follow, which is what the theatre is
-	 *  for.
-	 *
-	 *  So the clock drives it proportionally — but only where there is a real
-	 *  playhead *and* a length to divide by, and the ribbon says `≈` for as long
-	 *  as it is doing so. This estimates the **line**, never the position: the
-	 *  seconds under the ribbon stay the measurement they always were. Verses
-	 *  and instrumental breaks make it wrong in the middle of a song, which is
-	 *  exactly why it is marked rather than presented as a cue. */
-	$: if (deckOn && doc && !doc.timed && spoken.length && ($deck.track?.duration ?? 0) > 0) {
-		const frac = Math.min(1, Math.max(0, $deck.position / ($deck.track?.duration ?? 1)));
-		cursor = spoken[Math.min(spoken.length - 1, Math.floor(frac * spoken.length))].n;
-	}
-
-	/** Whether the line being lit is estimated rather than cued. */
-	$: estimating = deckOn && !!doc && !doc.timed && spoken.length > 0;
-
-	/** Only the lines with words. A stanza break is a numbered line — that is
-	 *  what makes an index stable — but the theatre reads one line at a time,
-	 *  and stepping onto a blank one would be stepping onto nothing. */
-	$: spoken = (doc?.lines ?? []).filter((l) => l.text.trim());
-	$: at = resolveAt(cursor, spoken);
 
 	/** Where the cursor sits among the lines that have words.
 	 *
@@ -558,52 +448,6 @@
 		for (let i = 0; i < sp.length; i++) if (sp[i].n < c) before = i;
 		return before >= 0 ? before : 0;
 	}
-	$: current = at >= 0 ? spoken[at] : null;
-	/** Three above and four below, fading and shrinking away — the design's own
-	 *  counts, and what turns a list into a place in a song. */
-	$: above = at > 0 ? spoken.slice(Math.max(0, at - 3), at) : [];
-	$: below = at >= 0 ? spoken.slice(at + 1, at + 5) : [];
-	$: pinnedLines = (doc?.lines ?? []).filter((l) => l.pin);
-
-	/** How far through — the ribbon's fill.
-	 *
-	 *  The playhead when the deck is driving; otherwise the position *in the
-	 *  lyric*, which is the design's "the ribbon becomes a plain scroll
-	 *  position". Two different measurements, and the label under it says which. */
-	$: progress = (() => {
-		if (hand && doc?.timed) return Math.min(1, handPos / handScale);
-		if (deckOn && $deck.track?.duration) {
-			return Math.min(1, $deck.position / $deck.track.duration);
-		}
-		// Pano's case before anyone touches it: the ribbon sits at Tapedeck's
-		// estimate, marked `≈`, and the play toggle starts from there.
-		if (noPlayhead && !steering && doc?.timed && $deck.track?.duration) {
-			return Math.min(1, $deck.position / $deck.track.duration);
-		}
-		return spoken.length > 1 && at >= 0 ? at / (spoken.length - 1) : 0;
-	})();
-	// `≈` when the *line* is estimated from the playhead rather than cued. The
-	// seconds themselves are still a measurement — see `estimating`.
-	$: ribbonLabel =
-		hand && doc?.timed
-			? mmss(handPos)
-			: deckOn
-				? `${estimating ? '≈' : ''}${mmss($deck.position)}`
-				: noPlayhead && !steering && doc?.timed
-					? `≈${mmss($deck.position)}`
-					: current?.at != null
-						? mmss(current.at)
-						: `${at + 1}/${spoken.length}`;
-
-	/** The coordinate, as the design writes it: the track's position on the
-	 *  record where one is known, and the line either way. */
-	$: trackNo = doc?.tracklist?.find(
-		(t) => t.title.trim().toLowerCase() === (doc?.title ?? '').trim().toLowerCase()
-	)?.track_number;
-	$: mark = trackNo ? `${trackNo}` : '';
-	$: coord = current
-		? `${trackNo ? `${trackNo} · ` : ''}line ${current.n}${current.at != null ? ` · ${mmss(current.at)}` : ''}`
-		: '';
 
 	function pointAt(n: number) {
 		// Pointing at a line is a different way of steering; a clock still
@@ -642,16 +486,6 @@
 		// looking like nothing happened.
 		if (onDeck) lineAt($deck.position);
 	}
-
-	/** Whether handing it back is on offer.
-	 *
-	 *  Either the cursor is frozen on a track the deck really is playing with a
-	 *  measured playhead, or the reader is addressed and something is on. The
-	 *  second case does not require the deck to be on *this* track — that is
-	 *  the whole point of it. */
-	$: canFollow =
-		(onDeck && ($deck.track?.position_known ?? false) && steering) ||
-		(!live && $deck.playing && !!$deck.track);
 
 	function step(by: number) {
 		if (!spoken.length) return;
@@ -721,30 +555,6 @@
 		return `/notes?${p}`;
 	}
 
-	/** Which track comes before and after, so the reader can walk the record. */
-	$: siblings = doc?.tracklist ?? [];
-	$: mine = siblings.findIndex(
-		(t) => t.title.trim().toLowerCase() === (doc?.title ?? '').trim().toLowerCase()
-	);
-	$: prev = mine > 0 ? siblings[mine - 1] : null;
-	$: next = mine >= 0 && mine < siblings.length - 1 ? siblings[mine + 1] : null;
-
-	/** What the reader should be showing: the deck's track in live mode, the
-	 *  addressed one otherwise.
-	 *
-	 *  **This is the whole of "it switches on its own".** The deck store already
-	 *  polls once every three seconds for the sidebar and the dashboard; all
-	 *  this does is notice when the track behind that poll has changed. So a
-	 *  song change costs **one** request for the new words, and a poll that
-	 *  finds the same song costs nothing — where re-asking `/lyrics/live` on a
-	 *  timer would pull a document with a tracklist and every pin in it twenty
-	 *  times a minute. */
-	$: target = live ? deckKey : addressed;
-	$: if (ready && target !== wanted) {
-		wanted = target;
-		void (live ? loadLive() : loadAddressed());
-	}
-
 	onMount(async () => {
 		// `?line=` still arrives steered, and that is deliberate: somebody
 		// clicked a particular line. `followDeck` is the way back out, which is
@@ -769,10 +579,194 @@
 		// was still out (#75).
 		life.hold(watchNowPlaying());
 	});
+	/** **The address is read reactively, not once on mount**, and both halves of
+	 *  that matter.
+	 *
+	 *  A sibling-track link is a navigation to *this same route*, so Svelte
+	 *  keeps the component alive and only the page store changes — reading the
+	 *  query string in `onMount` meant clicking a track in the wing changed the
+	 *  address and not the words. And it is what lets the reader move between
+	 *  live and addressed without a reload. */
+	let q = $derived($page.url.searchParams);
+	let wantArtist = $derived((q.get('artist') ?? '').trim());
+	let wantTitle = $derived((q.get('title') ?? '').trim());
+	let wantAlbum = $derived((q.get('album') ?? '').trim());
+	/** **Live is the default, and the reason is the bug it fixes.** The reader
+	 *  used to be addressed only — `?artist=…&title=…` — so it went on showing
+	 *  whatever the URL named after the next song started, and the only way out
+	 *  was to edit the query string.
+	 *
+	 *  So a bare `/lyrics` follows the deck: it asks `/api/v1/lyrics/live` once,
+	 *  and again whenever the deck's track changes. An address still wins when
+	 *  there is one, because a `[[line:…]]` chip and a history row are naming a
+	 *  particular song on purpose — and *Follow the deck* hands it back. */
+	let live = $derived(!wantArtist || !wantTitle);
+	/** What `doc` is about, and what the deck is on. Compared as folded keys,
+	 *  which is the same fold the server stores lyrics under. */
+	let deckKey = $derived($deck.playing && $deck.track ? lyricKey($deck.track.artist, $deck.track.title) : '');
+	let addressed = $derived(live ? '' : lyricKey(wantArtist, wantTitle));
+	/** What the words are drawn as. Only a lyric the server romanized offers
+	 *  a choice; anything else is its own script, whatever the setting says. */
+	let view = $derived((doc?.romanization ? $lyricView : 'original') as LyricView);
+	/** Words held in Latin letters with no romanization behind them — the
+	 *  case an original-script companion is for (*Other versions* offers it). */
+	let latinHeld = $derived(!!doc && !doc.romanization && (doc.lines ?? []).some((l) => l.text.trim()));
+	// ── Following the deck ──
+	//
+	// Through the shared `deck` store rather than a poll of its own: it is
+	// reference-counted, so the sidebar card, the dashboard and this page
+	// together are one request every three seconds, and it ticks between polls.
+	//
+	// Only ever from a **measured** playhead. `position_known` false means the
+	// server is counting up from when a submission arrived rather than reading a
+	// position, and an estimate must not drive a highlight that looks measured.
+	let onDeck =
+		$derived($deck.playing &&
+		!!$deck.track &&
+		!!doc &&
+		lyricKey($deck.track.artist, $deck.track.title) === lyricKey(doc.artist, doc.title));
+	/** The track's own length, to set each LRCLIB record's against: from the
+	 *  record's tracklist, or the deck when it is playing this. */
+	let trackDuration =
+		$derived(doc?.tracklist?.find((t) => t.title.trim().toLowerCase() === doc?.title.trim().toLowerCase())
+			?.duration ??
+		(onDeck ? ($deck.track?.duration ?? null) : null));
+	let deckOn = $derived(onDeck && ($deck.track?.position_known ?? false) && !steering);
+	$effect.pre(() => {
+		void [$deck];
+		if (deckOn && doc?.timed) untrack(() => lineAt($deck.position));
+	});
+	/** The length the ribbon stands for: the track's, when the deck is on it
+	 *  and knows; otherwise a little past the last cue, which is the most the
+	 *  words themselves can say. */
+	let lastCue = $derived(Math.max(0, ...(doc?.lines ?? []).map((l) => l.at ?? 0)));
+	let handScale = $derived(onDeck && $deck.track?.duration ? $deck.track.duration : lastCue + 15);
+	/** Only the lines with words. A stanza break is a numbered line — that is
+	 *  what makes an index stable — but the theatre reads one line at a time,
+	 *  and stepping onto a blank one would be stepping onto nothing. */
+	let spoken = $derived((doc?.lines ?? []).filter((l) => l.text.trim()));
+	let scrubbable = $derived(!!doc && !doc.instrumental && spoken.length > 0);
+	/** A track the deck is on and cannot measure — Pano Scrobbler's case. */
+	let noPlayhead = $derived(onDeck && !($deck.track?.position_known ?? false));
+	let handPos = $derived(handAt(hand, handTick, handScale));
+	let handRunning = $derived(!!hand && hand.from != null);
+	$effect.pre(() => {
+		void [handPos];
+		if (hand && doc?.timed) untrack(() => lineAt(handPos));
+	});
+	// A different song starts from nothing; a clock from the last one would
+	// be someone else's place.
+	let docKey = $derived(doc ? lyricKey(doc.artist, doc.title) : '');
+	$effect.pre(() => {
+		if (docKey !== handKey) {
+			handKey = docKey;
+			untrack(() => dropHand());
+		}
+	});
+	/** **An untimed lyric scrolls too, and it is honest about being a guess.**
+	 *
+	 *  The design's rule is that the ribbon becomes your place in the *words*
+	 *  when there are no cues, and moving it by hand is right for reading a
+	 *  lyric with nothing playing. It is the wrong answer while the record is
+	 *  on: the words then simply do not follow, which is what the theatre is
+	 *  for.
+	 *
+	 *  So the clock drives it proportionally — but only where there is a real
+	 *  playhead *and* a length to divide by, and the ribbon says `≈` for as long
+	 *  as it is doing so. This estimates the **line**, never the position: the
+	 *  seconds under the ribbon stay the measurement they always were. Verses
+	 *  and instrumental breaks make it wrong in the middle of a song, which is
+	 *  exactly why it is marked rather than presented as a cue. */
+	$effect.pre(() => {
+		if (deckOn && doc && !doc.timed && spoken.length && ($deck.track?.duration ?? 0) > 0) {
+			const frac = Math.min(1, Math.max(0, $deck.position / ($deck.track?.duration ?? 1)));
+			cursor = spoken[Math.min(spoken.length - 1, Math.floor(frac * spoken.length))].n;
+		}
+	});
+	/** Whether the line being lit is estimated rather than cued. */
+	let estimating = $derived(deckOn && !!doc && !doc.timed && spoken.length > 0);
+	let at = $derived(resolveAt(cursor, spoken));
+	let current = $derived(at >= 0 ? spoken[at] : null);
+	/** Three above and four below, fading and shrinking away — the design's own
+	 *  counts, and what turns a list into a place in a song. */
+	let above = $derived(at > 0 ? spoken.slice(Math.max(0, at - 3), at) : []);
+	let below = $derived(at >= 0 ? spoken.slice(at + 1, at + 5) : []);
+	let pinnedLines = $derived((doc?.lines ?? []).filter((l) => l.pin));
+	/** How far through — the ribbon's fill.
+	 *
+	 *  The playhead when the deck is driving; otherwise the position *in the
+	 *  lyric*, which is the design's "the ribbon becomes a plain scroll
+	 *  position". Two different measurements, and the label under it says which. */
+	let progress = $derived.by(() => {
+		if (hand && doc?.timed) return Math.min(1, handPos / handScale);
+		if (deckOn && $deck.track?.duration) {
+			return Math.min(1, $deck.position / $deck.track.duration);
+		}
+		// Pano's case before anyone touches it: the ribbon sits at Tapedeck's
+		// estimate, marked `≈`, and the play toggle starts from there.
+		if (noPlayhead && !steering && doc?.timed && $deck.track?.duration) {
+			return Math.min(1, $deck.position / $deck.track.duration);
+		}
+		return spoken.length > 1 && at >= 0 ? at / (spoken.length - 1) : 0;
+	});
+	// `≈` when the *line* is estimated from the playhead rather than cued. The
+	// seconds themselves are still a measurement — see `estimating`.
+	let ribbonLabel =
+		$derived(hand && doc?.timed
+			? mmss(handPos)
+			: deckOn
+				? `${estimating ? '≈' : ''}${mmss($deck.position)}`
+				: noPlayhead && !steering && doc?.timed
+					? `≈${mmss($deck.position)}`
+					: current?.at != null
+						? mmss(current.at)
+						: `${at + 1}/${spoken.length}`);
+	/** The coordinate, as the design writes it: the track's position on the
+	 *  record where one is known, and the line either way. */
+	let trackNo = $derived(doc?.tracklist?.find(
+		(t) => t.title.trim().toLowerCase() === (doc?.title ?? '').trim().toLowerCase()
+	)?.track_number);
+	let mark = $derived(trackNo ? `${trackNo}` : '');
+	let coord = $derived(current
+		? `${trackNo ? `${trackNo} · ` : ''}line ${current.n}${current.at != null ? ` · ${mmss(current.at)}` : ''}`
+		: '');
+	/** Whether handing it back is on offer.
+	 *
+	 *  Either the cursor is frozen on a track the deck really is playing with a
+	 *  measured playhead, or the reader is addressed and something is on. The
+	 *  second case does not require the deck to be on *this* track — that is
+	 *  the whole point of it. */
+	let canFollow =
+		$derived((onDeck && ($deck.track?.position_known ?? false) && steering) ||
+		(!live && $deck.playing && !!$deck.track));
+	/** Which track comes before and after, so the reader can walk the record. */
+	let siblings = $derived(doc?.tracklist ?? []);
+	let mine = $derived(siblings.findIndex(
+		(t) => t.title.trim().toLowerCase() === (doc?.title ?? '').trim().toLowerCase()
+	));
+	let prev = $derived(mine > 0 ? siblings[mine - 1] : null);
+	let next = $derived(mine >= 0 && mine < siblings.length - 1 ? siblings[mine + 1] : null);
+	/** What the reader should be showing: the deck's track in live mode, the
+	 *  addressed one otherwise.
+	 *
+	 *  **This is the whole of "it switches on its own".** The deck store already
+	 *  polls once every three seconds for the sidebar and the dashboard; all
+	 *  this does is notice when the track behind that poll has changed. So a
+	 *  song change costs **one** request for the new words, and a poll that
+	 *  finds the same song costs nothing — where re-asking `/lyrics/live` on a
+	 *  timer would pull a document with a tracklist and every pin in it twenty
+	 *  times a minute. */
+	let target = $derived(live ? deckKey : addressed);
+	$effect.pre(() => {
+		if (ready && target !== wanted) {
+			wanted = target;
+			untrack(() => void (live ? loadLive() : loadAddressed()));
+		}
+	});
 </script>
 
 <svelte:head><title>{doc ? `${doc.title} — Lyrics` : 'Lyrics'} — Tapedeck</title></svelte:head>
-<svelte:window on:keydown={onKey} />
+<svelte:window onkeydown={onKey} />
 
 {#if loading && !doc}
 	<div class="shell"><div class="stage plain">Reading…</div></div>
@@ -823,11 +817,11 @@
 					aria-valuemax={100}
 					aria-valuenow={Math.round(progress * 100)}
 					aria-valuetext={ribbonLabel}
-					on:pointerdown={onScrubDown}
-					on:pointermove={onScrubMove}
-					on:pointerup={onScrubUp}
-					on:pointercancel={onScrubUp}
-					on:keydown={onScrubKey}
+					onpointerdown={onScrubDown}
+					onpointermove={onScrubMove}
+					onpointerup={onScrubUp}
+					onpointercancel={onScrubUp}
+					onkeydown={onScrubKey}
 				>
 					<span class="rfill"></span>
 					<span class="rhead"></span>
@@ -836,7 +830,7 @@
 				{#if doc.timed && scrubbable && !deckOn}
 					<button
 						class="rplay"
-						on:click={toggleHand}
+						onclick={toggleHand}
 						aria-pressed={handRunning}
 						aria-label={handRunning ? 'Pause your clock' : `Run the words from ${ribbonLabel}`}
 						title={handRunning ? 'Pause your clock (Space on the bar)' : 'Run the words from here (Space on the bar)'}
@@ -861,17 +855,17 @@
 					<!-- The button the queue's pace makes necessary. A deliberate
 					     press is not a page load, which is why this may ask
 					     LRCLIB where opening the reader may not. -->
-					<button class="lookbtn" on:click={lookNow} disabled={looking}>
+					<button class="lookbtn" onclick={lookNow} disabled={looking}>
 						{looking ? 'Looking…' : 'Look for the words now'}
 					</button>
 					<!-- A record filed under another name never comes back from a
 					     lookup, which matches on the exact title. -->
-					<button class="lookalt" on:click={() => (versions = true)}>Other versions…</button>
+					<button class="lookalt" onclick={() => (versions = true)}>Other versions…</button>
 					{#if lookMsg}<p class="lookmsg">{lookMsg}</p>{/if}
 				{:else}
 					<div class="prevlines">
 						{#each above as l, i (l.n)}
-							<button class="ghost g{above.length - i}" on:click={() => pointAt(l.n)}>
+							<button class="ghost g{above.length - i}" onclick={() => pointAt(l.n)}>
 								{#if view !== 'original' && l.roman}
 									{#if view === 'both'}<span class="gorig">{romanOriginal(l.roman)}</span>{/if}
 									<RomanLine line={l.roman} />
@@ -912,7 +906,7 @@
 
 					<div class="nextlines">
 						{#each below as l, i (l.n)}
-							<button class="ghost b{i + 1}" on:click={() => pointAt(l.n)}>
+							<button class="ghost b{i + 1}" onclick={() => pointAt(l.n)}>
 								{#if view !== 'original' && l.roman}
 									{#if view === 'both'}<span class="gorig">{romanOriginal(l.roman)}</span>{/if}
 									<RomanLine line={l.roman} />
@@ -929,7 +923,7 @@
 						<div class="wttl">{doc.title}</div>
 						<div class="wsub">{doc.artist}{doc.album ? ` · ${doc.album}` : ''}</div>
 					</div>
-					<button class="wclose" on:click={close} aria-label="Close the reader">
+					<button class="wclose" onclick={close} aria-label="Close the reader">
 						<svg viewBox="0 0 24 24" width="13" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
 					</button>
 				</div>
@@ -963,7 +957,7 @@
 						<!-- The way back. Drawn only when the deck really is on this
 						     track with a measured playhead, so it never offers to
 						     follow something it cannot. -->
-						<button class="wpill follow" on:click={followDeck} title="Follow the deck again (Esc)">
+						<button class="wpill follow" onclick={followDeck} title="Follow the deck again (Esc)">
 							<span class="blip"></span>Follow the deck
 						</button>
 					{/if}
@@ -974,7 +968,7 @@
 					     deck strip and the notes panel. -->
 					<div class="wseg" role="group" aria-label="Show the words as">
 						{#each ['original', 'romanized', 'both'] as const as v}
-							<button class="wsegb" class:on={view === v} aria-pressed={view === v} on:click={() => setLyricView(v)}>
+							<button class="wsegb" class:on={view === v} aria-pressed={view === v} onclick={() => setLyricView(v)}>
 								{VIEW_LABEL[v]}
 							</button>
 						{/each}
@@ -983,7 +977,7 @@
 						<div class="wacts">
 							<button
 								class="wpill wbtn"
-								on:click={toggleMacrons}
+								onclick={toggleMacrons}
 								disabled={restyling}
 								aria-pressed={doc.romanization.macrons}
 								title="Long vowels as macrons (tōkyō) or spelled out (toukyou)"
@@ -995,7 +989,7 @@
 					{#if doc.romanization.from_companion}
 						<p class="wmsg">
 							Romanized from LRCLIB's {doc.romanization.language ?? 'original'} words, kept beside yours.
-							<button class="wlink" on:click={forgetCompanion}>Forget it</button>
+							<button class="wlink" onclick={forgetCompanion}>Forget it</button>
 						</p>
 					{/if}
 					{#if !doc.romanization.kanji && (doc.romanization.language === 'Japanese' || doc.romanization.language === 'Chinese')}
@@ -1005,7 +999,7 @@
 					<p class="wmsg">
 						The original-script version kept for this track no longer lines up with these words, so it is
 						not used.
-						<button class="wlink" on:click={forgetCompanion}>Forget it</button>
+						<button class="wlink" onclick={forgetCompanion}>Forget it</button>
 					</p>
 				{/if}
 				{#if doc.from_another_listener && spoken.length}
@@ -1017,15 +1011,15 @@
 					</p>
 					<div class="wacts">
 						{#if !doc.kept}
-							<button class="wpill wbtn" on:click={keepTheirs} disabled={theirsBusy}>Keep these</button>
+							<button class="wpill wbtn" onclick={keepTheirs} disabled={theirsBusy}>Keep these</button>
 						{/if}
-						<button class="wpill wbtn" on:click={lrclibInstead} disabled={theirsBusy}>Find on LRCLIB</button>
+						<button class="wpill wbtn" onclick={lrclibInstead} disabled={theirsBusy}>Find on LRCLIB</button>
 					</div>
 					{#if theirsMsg}<p class="wmsg">{theirsMsg}</p>{/if}
 				{/if}
 				{#if spoken.length}
 					<div class="wacts">
-						<button class="wpill wbtn" on:click={() => (versions = true)}>Other versions</button>
+						<button class="wpill wbtn" onclick={() => (versions = true)}>Other versions</button>
 					</div>
 				{/if}
 				{#if versionMsg}<p class="wmsg">{versionMsg}</p>{/if}
@@ -1066,7 +1060,7 @@
 					<div class="wpins">
 						<div class="wlabel">Pinned on this track</div>
 						{#each pinnedLines as l (l.n)}
-							<button class="wpin" on:click={() => pointAt(l.n)}>
+							<button class="wpin" onclick={() => pointAt(l.n)}>
 								<span class="wpinn">line {l.n}</span> — {l.pin?.excerpt}
 							</button>
 						{/each}
@@ -1127,8 +1121,8 @@
 		duration={trackDuration}
 		lines={doc.lines.length}
 		{latinHeld}
-		on:close={() => (versions = false)}
-		on:adopted={adopted}
+		onclose={() => (versions = false)}
+		onadopted={adopted}
 	/>
 {/if}
 

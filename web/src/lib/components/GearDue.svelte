@@ -6,7 +6,7 @@
 	import { api, type Equipment } from '#lib/api.js';
 	import { LOANS, daysLeft, loanLabel, statusOf } from '#lib/gear.js';
 
-	let loans: Equipment[] = [];
+	let loans = $state<Equipment[]>([]);
 
 	onMount(async () => {
 		try {

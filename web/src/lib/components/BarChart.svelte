@@ -1,5 +1,7 @@
 <script lang="ts">
-	/**
+
+	interface Props {
+		/**
 	 * The vertical bar chart used for "by decade" on Statistics and "plays by
 	 * year" on an artist page.
 	 *
@@ -7,11 +9,14 @@
 	 * and drifted into different bar widths, colours and label placement, which
 	 * made the same kind of fact look like two different kinds of chart.
 	 */
-	export let bars: { label: string; value: number }[] = [];
-	/** Minimum width per bar before the panel starts scrolling sideways. */
-	export let minBarWidth = 60;
+		bars?: { label: string; value: number }[];
+		/** Minimum width per bar before the panel starts scrolling sideways. */
+		minBarWidth?: number;
+	}
 
-	$: max = Math.max(1, ...bars.map((b) => b.value));
+	let { bars = [], minBarWidth = 60 }: Props = $props();
+
+	let max = $derived(Math.max(1, ...bars.map((b) => b.value)));
 </script>
 
 <div class="panel wrap">

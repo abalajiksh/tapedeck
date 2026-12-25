@@ -3,24 +3,24 @@
 	import { api, type User } from '#lib/api.js';
 	import { formatDateTime } from '#lib/utils.js';
 
-	let users: User[] = [];
-	let meId = 0;
-	let loading = true;
-	let error = '';
+	let users = $state<User[]>([]);
+	let meId = $state(0);
+	let loading = $state(true);
+	let error = $state('');
 
 	// create
-	let showCreate = false;
-	let cUser = '', cDisplay = '', cPass = '';
-	let creating = false;
-	let createdToken = '';
-	let tokenCopied = false;
+	let showCreate = $state(false);
+	let cUser = $state(''), cDisplay = $state(''), cPass = $state('');
+	let creating = $state(false);
+	let createdToken = $state('');
+	let tokenCopied = $state(false);
 
 	// reset password
-	let resetFor: User | null = null;
-	let rpPass = '';
-	let resetting = false;
+	let resetFor = $state<User | null>(null);
+	let rpPass = $state('');
+	let resetting = $state(false);
 
-	let confirmDelete: User | null = null;
+	let confirmDelete = $state<User | null>(null);
 
 	async function load() {
 		loading = true;
@@ -111,7 +111,7 @@
 		<h1 class="h-display" style="font-size:38px;">Users</h1>
 		<p style="margin:6px 0 0;color:var(--td-muted);font-size:15px;">Manage accounts, roles, and access to this instance.</p>
 	</div>
-	<button class="btn btn-primary" on:click={() => { showCreate = true; createdToken = ''; }}>+ New user</button>
+	<button class="btn btn-primary" onclick={() => { showCreate = true; createdToken = ''; }}>+ New user</button>
 </div>
 
 {#if loading}
@@ -133,18 +133,18 @@
 						</td>
 						<td>
 							<select class="input" style="width:auto;min-width:100px;padding:4px 12px;min-height:32px;"
-								value={u.role} on:change={(e) => setRole(u, e.currentTarget.value)}>
+								value={u.role} onchange={(e) => setRole(u, e.currentTarget.value)}>
 								<option value="user">user</option>
 								<option value="admin">admin</option>
 							</select>
 						</td>
-						<td><input type="checkbox" checked={u.scripting_allowed} on:change={() => toggleScripts(u)} aria-label={`Allow ${u.username} a scoring script`}></td>
+						<td><input type="checkbox" checked={u.scripting_allowed} onchange={() => toggleScripts(u)} aria-label={`Allow ${u.username} a scoring script`}></td>
 						<td style="color:var(--td-muted);">{formatDateTime(u.created_at)}</td>
 						<td style="text-align:right;white-space:nowrap;">
-							<button class="btn btn-secondary" style="padding:5px 12px;font-size:12.5px;" on:click={() => { resetFor = u; rpPass = ''; }}>Reset password</button>
+							<button class="btn btn-secondary" style="padding:5px 12px;font-size:12.5px;" onclick={() => { resetFor = u; rpPass = ''; }}>Reset password</button>
 							{#if u.id !== meId}
-								<button class="btn btn-secondary" style="padding:5px 12px;font-size:12.5px;margin-left:6px;" on:click={() => toggleDisabled(u)}>{u.disabled ? 'Enable' : 'Disable'}</button>
-								<button class="btn btn-secondary" style="padding:5px 12px;font-size:12.5px;color:#b2622d;margin-left:6px;" on:click={() => (confirmDelete = u)}>Delete</button>
+								<button class="btn btn-secondary" style="padding:5px 12px;font-size:12.5px;margin-left:6px;" onclick={() => toggleDisabled(u)}>{u.disabled ? 'Enable' : 'Disable'}</button>
+								<button class="btn btn-secondary" style="padding:5px 12px;font-size:12.5px;color:#b2622d;margin-left:6px;" onclick={() => (confirmDelete = u)}>Delete</button>
 							{/if}
 						</td>
 					</tr>
@@ -156,8 +156,8 @@
 
 <!-- Create user dialog -->
 {#if showCreate}
-	<div class="dialog-backdrop" on:click={() => (showCreate = false)} on:keydown={() => {}} role="presentation">
-		<div class="dialog" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+	<div class="dialog-backdrop" onclick={() => (showCreate = false)} onkeydown={() => {}} role="presentation">
+		<div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 			<div class="dialog-title">New user</div>
 			<div class="dialog-body">
 				{#if createdToken}
@@ -165,7 +165,7 @@
 						<div style="font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:#e0a06a;margin-bottom:8px;">User created — their API token (shown once)</div>
 						<div style="display:flex;gap:8px;align-items:center;">
 							<code style="flex:1;background:var(--td-panel2);color:#a9c48a;border-radius:10px;padding:10px 12px;font-size:13px;word-break:break-all;">{createdToken}</code>
-							<button class="btn btn-primary" on:click={copyToken}>{tokenCopied ? '✓' : 'Copy'}</button>
+							<button class="btn btn-primary" onclick={copyToken}>{tokenCopied ? '✓' : 'Copy'}</button>
 						</div>
 					</div>
 				{:else}
@@ -178,10 +178,10 @@
 			</div>
 			<div class="dialog-actions">
 				{#if createdToken}
-					<button class="btn btn-primary" on:click={() => (showCreate = false)}>Done</button>
+					<button class="btn btn-primary" onclick={() => (showCreate = false)}>Done</button>
 				{:else}
-					<button class="btn btn-secondary" on:click={() => (showCreate = false)}>Cancel</button>
-					<button class="btn btn-primary" on:click={createUser} disabled={creating || !cUser.trim() || (cPass.length > 0 && cPass.length < 8)}>{creating ? 'Creating…' : 'Create user'}</button>
+					<button class="btn btn-secondary" onclick={() => (showCreate = false)}>Cancel</button>
+					<button class="btn btn-primary" onclick={createUser} disabled={creating || !cUser.trim() || (cPass.length > 0 && cPass.length < 8)}>{creating ? 'Creating…' : 'Create user'}</button>
 				{/if}
 			</div>
 		</div>
@@ -190,15 +190,15 @@
 
 <!-- Reset password dialog -->
 {#if resetFor}
-	<div class="dialog-backdrop" on:click={() => (resetFor = null)} on:keydown={() => {}} role="presentation">
-		<div class="dialog" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+	<div class="dialog-backdrop" onclick={() => (resetFor = null)} onkeydown={() => {}} role="presentation">
+		<div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 			<div class="dialog-title">Reset password — {resetFor.username}</div>
 			<div class="dialog-body">
 				<div class="field"><label for="rp">New password</label><input id="rp" class="input" type="password" bind:value={rpPass} placeholder="At least 8 characters"></div>
 			</div>
 			<div class="dialog-actions">
-				<button class="btn btn-secondary" on:click={() => (resetFor = null)}>Cancel</button>
-				<button class="btn btn-primary" on:click={resetPassword} disabled={resetting || rpPass.length < 8}>{resetting ? 'Saving…' : 'Set password'}</button>
+				<button class="btn btn-secondary" onclick={() => (resetFor = null)}>Cancel</button>
+				<button class="btn btn-primary" onclick={resetPassword} disabled={resetting || rpPass.length < 8}>{resetting ? 'Saving…' : 'Set password'}</button>
 			</div>
 		</div>
 	</div>
@@ -206,13 +206,13 @@
 
 <!-- Confirm delete -->
 {#if confirmDelete}
-	<div class="dialog-backdrop" on:click={() => (confirmDelete = null)} on:keydown={() => {}} role="presentation">
-		<div class="dialog" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+	<div class="dialog-backdrop" onclick={() => (confirmDelete = null)} onkeydown={() => {}} role="presentation">
+		<div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 			<div class="dialog-title">Delete “{confirmDelete.username}”?</div>
 			<div class="dialog-body" style="color:var(--td-nav-fg);">This permanently removes the user and <strong>all their listens, chains, tokens, and history</strong>. This can't be undone.</div>
 			<div class="dialog-actions">
-				<button class="btn btn-secondary" on:click={() => (confirmDelete = null)}>Cancel</button>
-				<button class="btn btn-primary" style="background:#b2622d;" on:click={() => confirmDelete && doDelete(confirmDelete)}>Delete user</button>
+				<button class="btn btn-secondary" onclick={() => (confirmDelete = null)}>Cancel</button>
+				<button class="btn btn-primary" style="background:#b2622d;" onclick={() => confirmDelete && doDelete(confirmDelete)}>Delete user</button>
 			</div>
 		</div>
 	</div>

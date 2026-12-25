@@ -39,35 +39,37 @@
 		{ k: 'stats', label: 'Statistics' },
 		{ k: 'timeline', label: 'Timeline' }
 	];
-	let view: View = 'rankings';
-	let stats: Stats | null = null;
-	let timeline: TimelineData | null = null;
-	let rank: ClassicalRank = 'pieces';
-	let range: ChartRange = 'all';
-	let metric: ClassicalMetric = 'hours';
+	let view = $state<View>('rankings');
+	let stats = $state<Stats | null>(null);
+	let timeline = $state<TimelineData | null>(null);
+	let rank = $state<ClassicalRank>('pieces');
+	let range = $state<ChartRange>('all');
+	let metric = $state<ClassicalMetric>('hours');
 	/** Each filter keeps the name it was picked by, for its chip. */
-	let composer: { key: string; name: string } | null = null;
-	let piece: { key: string; name: string } | null = null;
-	let performer: { key: string; name: string } | null = null;
-	let instrument: string | null = null;
+	let composer = $state<{ key: string; name: string } | null>(null);
+	let piece = $state<{ key: string; name: string } | null>(null);
+	let performer = $state<{ key: string; name: string } | null>(null);
+	let instrument = $state<string | null>(null);
 
-	let data: ClassicalChart | null = null;
-	let loading = true;
-	let error = '';
-	let expanded: Record<string, InsightRow[] | 'loading'> = {};
+	let data = $state<ClassicalChart | null>(null);
+	let loading = $state(true);
+	let error = $state('');
+	let expanded = $state<Record<string, InsightRow[] | 'loading'>>({});
 
-	$: performerRank = ['conductor', 'orchestra', 'ensemble', 'soloist'].includes(rank);
-	$: if (performerRank && metric === 'hearings') metric = 'hours';
-	$: metrics = [
+	let performerRank = $derived(['conductor', 'orchestra', 'ensemble', 'soloist'].includes(rank));
+	$effect.pre(() => {
+		if (performerRank && metric === 'hearings') metric = 'hours';
+	});
+	let metrics = $derived([
 		{ k: 'hours', label: 'Hours' },
 		{ k: 'plays', label: 'Plays' },
 		{ k: 'hearings', label: 'Hearings', disabled: !['pieces', 'composers'].includes(rank),
 			hint: 'Complete hearings: every movement of a piece in one sitting' }
-	];
-	$: rangeWord = timeframes.find((t) => t.k === range)?.word ?? '';
-	$: noun = ranks.find((r) => r.k === rank)?.noun ?? 'pieces';
-	$: rows = data?.rows ?? [];
-	$: hours = Math.round(rows.reduce((n, r) => n + r.seconds, 0) / 360) / 10;
+	]);
+	let rangeWord = $derived(timeframes.find((t) => t.k === range)?.word ?? '');
+	let noun = $derived(ranks.find((r) => r.k === rank)?.noun ?? 'pieces');
+	let rows = $derived(data?.rows ?? []);
+	let hours = $derived(Math.round(rows.reduce((n, r) => n + r.seconds, 0) / 360) / 10);
 
 	function url() {
 		const q = new URLSearchParams({ view, rank, range, metric });
@@ -110,8 +112,8 @@
 
 	/** A row narrows the view rather than leaving it: a composer opens their
 	 *  pieces, a piece its performances, a performer what they played. */
-	function open(e: CustomEvent<InsightRow>) {
-		const r = e.detail;
+	function open(detail: InsightRow) {
+		const r = detail;
 		if (rank === 'composers') {
 			composer = { key: r.key, name: r.name };
 			rank = 'pieces';
@@ -131,8 +133,8 @@
 	}
 
 	/** An opera, a symphony, a suite: its movements and numbers in place. */
-	async function toggle(e: CustomEvent<InsightRow>) {
-		const r = e.detail;
+	async function toggle(detail: InsightRow) {
+		const r = detail;
 		if (expanded[r.key]) {
 			const { [r.key]: _, ...rest } = expanded;
 			expanded = rest;
@@ -148,24 +150,24 @@
 		}
 	}
 
-	async function action(e: CustomEvent<{ id: string; row: InsightRow }>) {
-		if (e.detail.id !== 'not') return;
+	async function action(detail: { id: string; row: InsightRow }) {
+		if (detail.id !== 'not') return;
 		try {
-			await api.setFacetOverride('work', e.detail.row.key, 'classical', false);
+			await api.setFacetOverride('work', detail.row.key, 'classical', false);
 			await load();
 		} catch (err) {
 			error = humanError(err, 'That could not be changed');
 		}
 	}
 
-	function toComposer(e: CustomEvent<{ key: string; name: string }>) {
-		composer = { key: e.detail.key, name: e.detail.name };
+	function toComposer(detail: { key: string; name: string }) {
+		composer = { key: detail.key, name: detail.name };
 		view = 'rankings';
 		rank = 'pieces';
 		load();
 	}
-	function toPiece(e: CustomEvent<{ key: string; title: string }>) {
-		piece = { key: e.detail.key, name: e.detail.title };
+	function toPiece(detail: { key: string; title: string }) {
+		piece = { key: detail.key, name: detail.title };
 		view = 'rankings';
 		rank = 'performances';
 		load();
@@ -224,36 +226,36 @@
 		</p>
 	</div>
 	<div style="display:flex;gap:10px;flex-wrap:wrap;">
-		<Seg options={views} value={view} on:change={(e) => { view = e.detail as View; load(); }} />
+		<Seg options={views} value={view} onchange={(detail) => { view = detail as View; load(); }} />
 		{#if view === 'rankings'}
-			<Seg options={metrics} value={metric} on:change={(e) => { metric = e.detail as ClassicalMetric; load(); }} />
+			<Seg options={metrics} value={metric} onchange={(detail) => { metric = detail as ClassicalMetric; load(); }} />
 		{/if}
 	</div>
 </div>
 
 {#if view === 'rankings'}
 <div style="margin-bottom:12px;">
-	<Seg chips options={ranks} value={rank} on:change={(e) => { rank = e.detail as ClassicalRank; load(); }} />
+	<Seg chips options={ranks} value={rank} onchange={(detail) => { rank = detail as ClassicalRank; load(); }} />
 </div>
 
 {/if}
 
 {#if view === 'rankings' && rank === 'soloist' && data?.instruments.length}
 	<div style="margin-bottom:12px;">
-		<Seg chips small value={instrument ?? ''} on:change={(e) => { instrument = e.detail || null; load(); }}
+		<Seg chips small value={instrument ?? ''} onchange={(detail) => { instrument = detail || null; load(); }}
 			options={[{ k: '', label: 'Every instrument' }, ...data.instruments.map((i) => ({ k: i.name, label: i.name[0].toUpperCase() + i.name.slice(1) }))]} />
 	</div>
 {/if}
 
 <div style="margin-bottom:18px;">
-	<Seg options={timeframes} value={range} on:change={(e) => { range = e.detail as ChartRange; load(); }} />
+	<Seg options={timeframes} value={range} onchange={(detail) => { range = detail as ChartRange; load(); }} />
 </div>
 
 {#if view === 'rankings' && (composer || piece || performer)}
 	<div class="filters">
-		{#if composer}<button class="filter" on:click={() => clear('composer')}>Composer: {composer.name} <span aria-hidden="true">×</span></button>{/if}
-		{#if piece}<button class="filter" on:click={() => clear('piece')}>Piece: {piece.name} <span aria-hidden="true">×</span></button>{/if}
-		{#if performer}<button class="filter" on:click={() => clear('performer')}>Played by {performer.name} <span aria-hidden="true">×</span></button>{/if}
+		{#if composer}<button class="filter" onclick={() => clear('composer')}>Composer: {composer.name} <span aria-hidden="true">×</span></button>{/if}
+		{#if piece}<button class="filter" onclick={() => clear('piece')}>Piece: {piece.name} <span aria-hidden="true">×</span></button>{/if}
+		{#if performer}<button class="filter" onclick={() => clear('performer')}>Played by {performer.name} <span aria-hidden="true">×</span></button>{/if}
 	</div>
 {/if}
 
@@ -271,7 +273,7 @@
 	{:else if error}
 		<div class="panel empty">{error}</div>
 	{:else if stats && stats.seconds > 0}
-		<ClassicalStats {stats} on:composer={toComposer} />
+		<ClassicalStats {stats} oncomposer={toComposer} />
 	{:else}
 		<div class="panel empty">Nothing classical {rangeWord} yet.</div>
 	{/if}
@@ -281,7 +283,7 @@
 	{:else if error}
 		<div class="panel empty">{error}</div>
 	{:else if timeline && timeline.pieces.length}
-		<ClassicalTimeline {timeline} on:piece={toPiece} />
+		<ClassicalTimeline {timeline} onpiece={toPiece} />
 	{:else}
 		<div class="panel empty">Nothing classical {rangeWord} to place on the timeline yet.</div>
 	{/if}
@@ -298,7 +300,7 @@
 	<RankedRows {rows} metric={metric} round={performerRank || rank === 'composers'} {expanded} {extra}
 		expandable={(r) => rank === 'pieces' && r.key.startsWith('w:')}
 		actions={rank === 'pieces' ? [{ id: 'not', label: 'Not classical' }] : []}
-		on:open={open} on:toggle={toggle} on:action={action} />
+		onopen={open} ontoggle={toggle} onaction={action} />
 	{#if data?.pending}
 		<p class="foot">Still sorting {data.pending.toLocaleString()} listens; until then they stay in Top Charts.</p>
 	{/if}

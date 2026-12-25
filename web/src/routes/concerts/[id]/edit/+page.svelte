@@ -7,9 +7,9 @@
 	import { errorText } from '#lib/errors.js';
 	import ConcertEditor from '#lib/components/ConcertEditor.svelte';
 
-	let concert: ConcertDetail | null = null;
-	let setlistfm = false;
-	let error = '';
+	let concert = $state<ConcertDetail | null>(null);
+	let setlistfm = $state(false);
+	let error = $state('');
 	onMount(async () => {
 		try {
 			const id = Number($page.params.id);

@@ -2,13 +2,16 @@
 	/** Module D: the last 90 days by hours, and the same over time. Modes come
 	 *  from ordering: a soundtrack played in order is an album whoever is
 	 *  credited. */
-	import { createEventDispatcher } from 'svelte';
 	import type { SessionsOverview } from '#lib/api.js';
 	import { MODES, pct } from './fmt.js';
 
-	export let modes: NonNullable<SessionsOverview['modes']>;
-	const dispatch = createEventDispatcher<{ pick: { title: string; ids: number[] } }>();
-	$: maxH = Math.max(0.0001, ...modes.series.map((p) => p.hours));
+	interface Props {
+		modes: NonNullable<SessionsOverview['modes']>;
+		onpick?: (detail: { title: string; ids: number[] }) => void;
+	}
+
+	let { modes, onpick }: Props = $props();
+	let maxH = $derived(Math.max(0.0001, ...modes.series.map((p) => p.hours)));
 </script>
 
 <div class="k">Last 90 days, by hours</div>
@@ -17,7 +20,7 @@
 		{@const v = modes.current[m.key]}
 		{#if v > 0}
 			<button style="flex:{v};background:{m.fill};color:{m.ink};" title="{m.label}: {pct(v)} of hours"
-				on:click={() => dispatch('pick', { title: `${m.label}, last 90 days`, ids: modes.current_ids[m.key] ?? [] })}>
+				onclick={() => onpick?.({ title: `${m.label}, last 90 days`, ids: modes.current_ids[m.key] ?? [] })}>
 				{#if v >= 0.08}{m.label} {pct(v)}{/if}
 			</button>
 		{/if}

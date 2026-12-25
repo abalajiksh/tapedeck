@@ -1,7 +1,11 @@
 <script lang="ts">
 	import type { StatCard } from '#lib/api.js';
 
-	export let stats: StatCard[] = [];
+	interface Props {
+		stats?: StatCard[];
+	}
+
+	let { stats = [] }: Props = $props();
 </script>
 
 <!-- Values arrive pre-formatted; this only lays them out. The `dark` tone is

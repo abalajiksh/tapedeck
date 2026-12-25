@@ -2,7 +2,7 @@
 	// The rack: every artist in the history as a cassette on a wall of shelves
 	// (temp/tapedeck-artists-concerts.zip, TapeRack). Only the shelves in view
 	// are drawn, and the tapes come ten shelves at a time.
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { api } from '#lib/api.js';
 	import type { RackArtist, RackFamilyKey, RackPage, RackSort } from '#lib/api.js';
 	import { page } from '#lib/page.js';
@@ -14,37 +14,23 @@
 
 	const FAMILY_KEYS = Object.keys(FAMILIES) as RackFamilyKey[];
 
-	let sort: RackSort = 'plays';
-	let family: RackFamilyKey | '' = '';
-	let head: RackPage | null = null;
-	let tapes: (RackArtist | undefined)[] = [];
-	let selected: RackArtist | null = null;
-	let error = '';
-	let find = '';
-	let note = '';
+	let sort = $state<RackSort>('plays');
+	let family = $state<RackFamilyKey | ''>('');
+	let head = $state<RackPage | null>(null);
+	let tapes = $state<(RackArtist | undefined)[]>([]);
+	let selected = $state<RackArtist | null>(null);
+	let error = $state('');
+	let find = $state('');
+	let note = $state('');
 
-	let wall: HTMLDivElement;
-	let left = 0;
-	let width = 1000;
+	let wall = $state<HTMLDivElement>();
+	let left = $state(0);
+	let width = $state(1000);
 	/** The one tape Tab lands on. */
-	let focus = 0;
+	let focus = $state(0);
 	/** Raised with every new order: an answer to an older one is dropped. */
 	let order = 0;
 	let asked = new Set<number>();
-
-	$: total = head?.total ?? 0;
-	$: shelves = Math.ceil(total / PER_SHELF);
-	$: firstShelf = Math.max(0, Math.floor(left / SHELF_STEP) - 3);
-	$: lastShelf = Math.min(shelves, Math.ceil((left + width) / SHELF_STEP) + 3);
-	$: drawn = Array.from({ length: Math.max(0, lastShelf - firstShelf) }, (_, i) => firstShelf + i);
-	$: progress = Math.min(1, Math.max(0, left / Math.max(1, shelves * SHELF_STEP - width)));
-	$: counter = String(total ? Math.round(progress * (total - 1)) + 1 : 0).padStart(4, '0');
-	/** Said aloud once a shelf, not at every pixel. */
-	$: heard = total ? `Shelf ${Math.min(shelves, Math.floor(left / SHELF_STEP) + 1)} of ${shelves}` : '';
-	$: if (head) void fill(firstShelf, lastShelf);
-	$: tabStop = Math.floor(focus / PER_SHELF) >= firstShelf && Math.floor(focus / PER_SHELF) < lastShelf
-		? focus
-		: Math.min(total - 1, Math.ceil(left / SHELF_STEP) * PER_SHELF);
 
 	const said = (e: unknown) => (e instanceof Error ? e.message.replace(/^API \d+: /, '') : 'Your artists could not be read');
 
@@ -86,7 +72,6 @@
 			const r = await api.getRack({ sort, family, offset: p * PAGE, limit: PAGE });
 			if (mine !== order) return;
 			r.items.forEach((t, i) => (tapes[p * PAGE + i] = t));
-			tapes = tapes;
 		} catch (e) {
 			if (mine !== order) return;
 			asked.delete(p);
@@ -100,6 +85,7 @@
 	}
 
 	async function reveal(i: number) {
+		if (!wall) return;
 		const x = Math.floor(i / PER_SHELF) * SHELF_STEP;
 		if (x < wall.scrollLeft || x + SHELF_STEP > wall.scrollLeft + wall.clientWidth)
 			wall.scrollLeft = Math.max(0, x - (wall.clientWidth - SHELF_STEP) / 2);
@@ -189,14 +175,30 @@
 		await ask(Math.floor(to / PAGE));
 		focus = to;
 		await reveal(to);
-		wall.querySelector<HTMLElement>(`[data-i="${to}"]`)?.focus({ preventScroll: true });
+		wall?.querySelector<HTMLElement>(`[data-i="${to}"]`)?.focus({ preventScroll: true });
 	}
 
-	$: context = (() => {
+	let total = $derived(head?.total ?? 0);
+	let shelves = $derived(Math.ceil(total / PER_SHELF));
+	let firstShelf = $derived(Math.max(0, Math.floor(left / SHELF_STEP) - 3));
+	let lastShelf = $derived(Math.min(shelves, Math.ceil((left + width) / SHELF_STEP) + 3));
+	let drawn = $derived(Array.from({ length: Math.max(0, lastShelf - firstShelf) }, (_, i) => firstShelf + i));
+	let progress = $derived(Math.min(1, Math.max(0, left / Math.max(1, shelves * SHELF_STEP - width))));
+	let counter = $derived(String(total ? Math.round(progress * (total - 1)) + 1 : 0).padStart(4, '0'));
+	/** Said aloud once a shelf, not at every pixel. */
+	let heard = $derived(total ? `Shelf ${Math.min(shelves, Math.floor(left / SHELF_STEP) + 1)} of ${shelves}` : '');
+	$effect.pre(() => {
+		void [firstShelf, lastShelf];
+		if (head) untrack(() => void fill(firstShelf, lastShelf));
+	});
+	let tabStop = $derived(Math.floor(focus / PER_SHELF) >= firstShelf && Math.floor(focus / PER_SHELF) < lastShelf
+		? focus
+		: Math.min(total - 1, Math.ceil(left / SHELF_STEP) * PER_SHELF));
+	let context = $derived.by(() => {
 		if (!selected) return '';
 		const each = selected.seconds > 0 ? ` About ${(selected.seconds / selected.plays / 60).toFixed(1)} minutes a play.` : '';
 		return `First heard ${formatDate(selected.first_heard)}.${each}`;
-	})();
+	});
 </script>
 
 <svelte:head><title>Artists · Tapedeck</title></svelte:head>
@@ -207,7 +209,7 @@
 		<p>Every artist you’ve played, one cassette each. Thicker tapes have more plays. Scroll along the wall and pull one out.</p>
 	</div>
 	<div class="find">
-		<ArtistInput label="Find an artist" placeholder="Find an artist…" bind:value={find} on:pick={(e) => look(e.detail)} />
+		<ArtistInput label="Find an artist" placeholder="Find an artist…" bind:value={find} onpick={(detail) => look(detail)} />
 	</div>
 </div>
 
@@ -237,14 +239,14 @@
 		<div class="keys" role="group" aria-label="Shelve by">
 			<span class="cap" aria-hidden="true">Shelve by</span>
 			{#each SORTS as o}
-				<button class="key" aria-pressed={sort === o.k} on:click={() => setSort(o.k)}>{o.label}</button>
+				<button class="key" aria-pressed={sort === o.k} onclick={() => setSort(o.k)}>{o.label}</button>
 			{/each}
 		</div>
 		<div class="keys fams" role="group" aria-label="Genre family">
 			{#each head.families as f (f.family)}
 				<button class="fam" aria-pressed={family === f.family} disabled={f.artists === 0}
 					title={`${f.artists.toLocaleString()} ${f.artists === 1 ? 'artist' : 'artists'}`}
-					on:click={() => setFamily(f.family)}>
+					onclick={() => setFamily(f.family)}>
 					<i class="t-{f.family}"></i>{FAMILIES[f.family]}
 				</button>
 			{/each}
@@ -253,7 +255,7 @@
 
 	<div class="cols">
 		<div class="left">
-			<div class="wall" bind:this={wall} bind:clientWidth={width} on:scroll={scrolled} role="group" aria-label="Artists on the rack">
+			<div class="wall" bind:this={wall} bind:clientWidth={width} onscroll={scrolled} role="group" aria-label="Artists on the rack">
 				<div class="run" style="width:{shelves * SHELF_STEP + 14}px">
 					{#each drawn as s (s)}
 						{@const first = s * PER_SHELF}
@@ -269,8 +271,8 @@
 										aria-pressed={selected?.name === t.name}
 										aria-label={`${t.name}, ${t.plays.toLocaleString()} ${t.plays === 1 ? 'play' : 'plays'}`}
 										tabindex={first + i === tabStop ? 0 : -1}
-										on:click={() => pull(first + i)}
-										on:keydown={(e) => keyed(e, first + i)}>
+										onclick={() => pull(first + i)}
+										onkeydown={(e) => keyed(e, first + i)}>
 										<span class="dot"></span>
 										<span class="label"><span class="n">{t.name}</span><span class="num">{figure(t, sort)}</span></span>
 									</button>
@@ -317,7 +319,7 @@
 					</dl>
 					<p>{context}</p>
 					<div class="acts">
-						<button class="btn btn-primary" on:click={() => selected && openArtist(selected.name)}>Open artist page</button>
+						<button class="btn btn-primary" onclick={() => selected && openArtist(selected.name)}>Open artist page</button>
 						<a class="btn onmap" href={`/artist-map?center=${encodeURIComponent(selected.name)}`}>On the map</a>
 					</div>
 				</div>

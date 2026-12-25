@@ -2,8 +2,12 @@
 	/** The three headline trends under the band: value, change, and what it was. */
 	import { delta, deltaText } from './bits';
 
-	export let rows: { label: string; value: string; now: number; before: number | null | undefined; was: string | null }[] = [];
-	export let size = 30;
+	interface Props {
+		rows?: { label: string; value: string; now: number; before: number | null | undefined; was: string | null }[];
+		size?: number;
+	}
+
+	let { rows = [], size = 30 }: Props = $props();
 </script>
 
 <div class="trio">

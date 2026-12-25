@@ -8,31 +8,42 @@
 	 * The label states both rates, so the mark explains itself.
 	 */
 	import { LayerCake, Svg } from 'layercake';
+	import type { ScaleTime } from 'd3-scale';
+	import type { CakeFrame } from './graphs.js';
 	import { scaleLinear, scaleUtc } from 'd3-scale';
 	import { area, line, curveStepAfter } from 'd3-shape';
 	import ChartTip from './ChartTip.svelte';
 	import { fmtDate, nf, parseDay, pointerX, valueTicks } from './graphs';
 
-	/** The days they were played, oldest first. */
-	export let daily: { date: string; plays: number }[] = [];
-	/** The last day of the history, so the line runs on to it. */
-	export let end: string | null = null;
-	export let step: { date: string; before_per_week: number; after_per_week: number } | undefined = undefined;
-	export let height = 220;
+	interface Props {
+		/** The days they were played, oldest first. */
+		daily?: { date: string; plays: number }[];
+		/** The last day of the history, so the line runs on to it. */
+		end?: string | null;
+		step?: { date: string; before_per_week: number; after_per_week: number } | undefined;
+		height?: number;
+	}
+
+	let {
+		daily = [],
+		end = null,
+		step = undefined,
+		height = 220
+	}: Props = $props();
 
 	const pad = { top: 26, right: 12, bottom: 24, left: 40 };
 
-	$: points = (() => {
+	let points = $derived.by(() => {
 		let run = 0;
 		const out = daily.map((d) => ({ t: parseDay(d.date), v: (run += d.plays) }));
 		if (end && out.length && parseDay(end) > out[out.length - 1].t) out.push({ t: parseDay(end), v: run });
 		return out;
-	})();
-	$: total = points.length ? points[points.length - 1].v : 0;
-	$: x0 = points[0]?.t ?? new Date();
-	$: x1 = points[points.length - 1]?.t ?? new Date();
-	$: yTicks = valueTicks(total);
-	$: stepAt = step ? parseDay(step.date) : null;
+	});
+	let total = $derived(points.length ? points[points.length - 1].v : 0);
+	let x0 = $derived(points[0]?.t ?? new Date());
+	let x1 = $derived(points[points.length - 1]?.t ?? new Date());
+	let yTicks = $derived(valueTicks(total));
+	let stepAt = $derived(step ? parseDay(step.date) : null);
 	/** Listens up to a date — the last point at or before it. */
 	function at(t: Date): number {
 		let v = 0;
@@ -43,9 +54,9 @@
 		return v;
 	}
 
-	let hover: Date | null = null;
-	let tipX = 0;
-	let wrapWidth = 0;
+	let hover = $state<Date | null>(null);
+	let tipX = $state(0);
+	let wrapWidth = $state(0);
 	function move(e: PointerEvent, invert: (px: number) => Date) {
 		const x = pointerX(e);
 		const t = invert(x);
@@ -58,37 +69,38 @@
 {#if points.length > 1}
 	<div class="wrap" style="height:{height}px;" bind:clientWidth={wrapWidth}>
 		<LayerCake padding={pad} xScale={scaleUtc()} yScale={scaleLinear()}
-			xDomain={[x0.getTime(), x1.getTime()]} yDomain={[0, Math.max(1, total)]} data={[]}
-			let:xScale let:yScale let:width let:height={h}>
-			{@const ln = line<{ t: Date; v: number }>().x((p) => xScale(p.t)).y((p) => yScale(p.v)).curve(curveStepAfter)}
-			{@const ar = area<{ t: Date; v: number }>().x((p) => xScale(p.t)).y0(h).y1((p) => yScale(p.v)).curve(curveStepAfter)}
-			<Svg>
-				{#each yTicks as t}
-					<line x1="0" x2={width} y1={yScale(t)} y2={yScale(t)} class="grid" />
-					<text x="-6" y={yScale(t)} dy="0.32em" text-anchor="end" class="tick">{nf(t)}</text>
-				{/each}
-				<path d={ar(points)} fill="var(--td-accent)" opacity="0.14" />
-				<path d={ln(points)} fill="none" stroke="var(--td-accent)" stroke-width="2" />
-				{#if step && stepAt}
-					{@const sx = xScale(stepAt)}
-					<line x1={sx} x2={sx} y1={-14} y2={h} class="step" />
-					<text x={sx > width * 0.6 ? sx - 6 : sx + 6} y={-4} text-anchor={sx > width * 0.6 ? 'end' : 'start'} class="note">
-						Stepped up {fmtDate(stepAt)} · {fmt(step.before_per_week)} → {fmt(step.after_per_week)} a week
-					</text>
-				{/if}
-				{#each xScale.ticks(Math.max(2, Math.floor(width / 110))) as t}
-					<text x={xScale(t)} y={h + 16} text-anchor="middle" class="tick">
-						{t.toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', year: '2-digit' })}
-					</text>
-				{/each}
-				{#if hover}
-					<line x1={xScale(hover)} x2={xScale(hover)} y1="0" y2={h} class="cross" />
-					<circle cx={xScale(hover)} cy={yScale(at(hover))} r="4" fill="var(--td-accent)" stroke="var(--td-surface)" stroke-width="2" />
-				{/if}
-				<rect x="0" y="0" width={Math.max(width, 0)} height={h} fill="transparent" role="presentation"
-					on:pointermove={(e) => move(e, xScale.invert)} on:pointerleave={() => (hover = null)} />
-			</Svg>
-		</LayerCake>
+			xDomain={[x0.getTime(), x1.getTime()]} yDomain={[0, Math.max(1, total)]} data={[]}>
+			{#snippet children({ xScale, yScale, width, height: h }: CakeFrame<ScaleTime<number, number>>)}
+				{@const ln = line<{ t: Date; v: number }>().x((p) => xScale(p.t)).y((p) => yScale(p.v)).curve(curveStepAfter)}
+				{@const ar = area<{ t: Date; v: number }>().x((p) => xScale(p.t)).y0(h).y1((p) => yScale(p.v)).curve(curveStepAfter)}
+				<Svg>
+					{#each yTicks as t}
+						<line x1="0" x2={width} y1={yScale(t)} y2={yScale(t)} class="grid" />
+						<text x="-6" y={yScale(t)} dy="0.32em" text-anchor="end" class="tick">{nf(t)}</text>
+					{/each}
+					<path d={ar(points)} fill="var(--td-accent)" opacity="0.14" />
+					<path d={ln(points)} fill="none" stroke="var(--td-accent)" stroke-width="2" />
+					{#if step && stepAt}
+						{@const sx = xScale(stepAt)}
+						<line x1={sx} x2={sx} y1={-14} y2={h} class="step" />
+						<text x={sx > width * 0.6 ? sx - 6 : sx + 6} y={-4} text-anchor={sx > width * 0.6 ? 'end' : 'start'} class="note">
+							Stepped up {fmtDate(stepAt)} · {fmt(step.before_per_week)} → {fmt(step.after_per_week)} a week
+						</text>
+					{/if}
+					{#each xScale.ticks(Math.max(2, Math.floor(width / 110))) as t}
+						<text x={xScale(t)} y={h + 16} text-anchor="middle" class="tick">
+							{t.toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', year: '2-digit' })}
+						</text>
+					{/each}
+					{#if hover}
+						<line x1={xScale(hover)} x2={xScale(hover)} y1="0" y2={h} class="cross" />
+						<circle cx={xScale(hover)} cy={yScale(at(hover))} r="4" fill="var(--td-accent)" stroke="var(--td-surface)" stroke-width="2" />
+					{/if}
+					<rect x="0" y="0" width={Math.max(width, 0)} height={h} fill="transparent" role="presentation"
+						onpointermove={(e) => move(e, xScale.invert)} onpointerleave={() => (hover = null)} />
+				</Svg>
+			{/snippet}
+				</LayerCake>
 		<ChartTip x={tipX} y={8} width={wrapWidth} show={hover !== null}>
 			{#if hover}
 				<strong>{fmtDate(hover)}</strong><br />
