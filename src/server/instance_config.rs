@@ -298,6 +298,10 @@ fn to_change(f: &'static Field, v: &serde_json::Value) -> Result<Change, String>
         }
         Kind::SecretUrl => {
             let s = text(v)?;
+            if f.key == "network.proxy" {
+                crate::outbound::parse_proxy(&s)?;
+                return Ok(Change::Set(Val::One(s)));
+            }
             if !(s.starts_with("postgres://") || s.starts_with("postgresql://")) {
                 return Err(format!("{} must start with postgres://", f.label));
             }
@@ -335,8 +339,8 @@ fn to_change(f: &'static Field, v: &serde_json::Value) -> Result<Change, String>
 }
 
 // Edits only what it's sent, re-reading the file under a lock so a hand edit
-// made since the start survives. Applies the two settings that can change on
-// a running process (the Last.fm application, the log level) at once.
+// made since the start survives. Applies the settings that can change on a
+// running process (`Applies::Now`) at once.
 /// Save instance settings to `tapedeck.kdl`.
 ///
 /// Session-only, admin role. `values` maps a setting's key to its new value,
@@ -459,6 +463,26 @@ async fn save(
             "🎵 Last.fm: now using {}",
             if app.custom { "this instance's own application" } else { "the built-in application" }
         );
+    }
+    if keys.iter().any(|k| k.starts_with("network.")) {
+        let bypass = field("network.proxy-bypass").and_then(|f| now.get(f));
+        let bypass = bypass.map(|(v, _)| v.list()).unwrap_or_default();
+        match crate::outbound::configure(get("network.proxy").as_deref(), &bypass) {
+            Ok(()) => tracing::info!(
+                "🧦 Outside services are asked {}",
+                crate::outbound::described()
+                    .map_or("directly".into(), |at| format!("through {at}"))
+            ),
+            Err(e) => tracing::error!("❌ network.proxy: {e}. No outside service is asked."),
+        }
+    }
+    if keys.contains(&"lyrics.backfill-disabled") {
+        let f = field("lyrics.backfill-disabled").expect("a setting");
+        let off = get(f.key).is_some_and(|v| file::parse_bool(f, &v));
+        crate::engine::set_lyrics_backfill_disabled(off);
+    }
+    if keys.contains(&"metrics.token") {
+        super::set_metrics_token(get("metrics.token"));
     }
     if keys.contains(&"logging.level") {
         let level = get("logging.level").unwrap_or_else(|| "info".into());

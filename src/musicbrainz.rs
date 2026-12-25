@@ -292,7 +292,7 @@ impl MusicBrainzClient {
             // lookup for the full thirty seconds — and these run inside the
             // engine tick, so that is thirty seconds of the deck being stale
             // for one unreachable host.
-            http_client: reqwest::Client::builder()
+            http_client: crate::outbound::builder()
                 .timeout(Duration::from_secs(30))
                 .connect_timeout(Duration::from_secs(10))
                 .build()?,

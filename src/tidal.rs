@@ -195,7 +195,7 @@ fn first_env(names: &[&str]) -> Option<String> {
 }
 
 fn http() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
+    crate::outbound::builder()
         .timeout(Duration::from_secs(20))
         .user_agent(concat!("tapedeck/", env!("CARGO_PKG_VERSION")))
         .build()

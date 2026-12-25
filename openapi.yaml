@@ -9336,8 +9336,9 @@ paths:
         Admin, session-only — a token gets 401 and scopes never enter into it,
         the line `/api/v1/sources` already sits on. Server-wide rather than
         per-user: amai is one box the operator runs over one library, and every
-        user here reads the same catalogue. Stored encrypted, and a stored value
-        beats `TAPEDECK_AMAI_URL` / `_TOKEN` / `_SERVER`.
+        user here reads the same catalogue. Saved to `tapedeck.kdl`, or to the
+        database when there is no such file. One that `TAPEDECK_AMAI_URL`,
+        `_TOKEN` or `_SERVER` sets can't be saved here (**409**): the variable wins.
 
         Each field is written only when present, so saving one does not wipe
         another; clearing is an explicit empty string. An address with no
@@ -9373,6 +9374,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: Admin only.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'Can''t be saved: set by the environment, or the file can''t be written.'
           content:
             application/json:
               schema:
@@ -9516,8 +9523,9 @@ paths:
       - Settings
       summary: Point this instance at a Vafthrudnir instance.
       description: |-
-        Admin, session-only. Server-wide; a stored value beats
-        `TAPEDECK_VAFTHRUDNIR_URL` / `_TOKEN`.
+        Admin, session-only. Server-wide. Saved to `tapedeck.kdl`, or to the
+        database when there is no such file. One that `TAPEDECK_VAFTHRUDNIR_URL`
+        or `_TOKEN` sets can't be saved here (**409**): the variable wins.
       operationId: set_vafthrudnir_settings
       requestBody:
         content:
@@ -9542,6 +9550,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: Admin only.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'Can''t be saved: set by the environment, or the file can''t be written.'
           content:
             application/json:
               schema:
@@ -48345,7 +48359,7 @@ components:
           example: true
         stored:
           type: boolean
-          description: Something is stored in this instance's settings, which beats the environment.
+          description: Something is saved, in `tapedeck.kdl` or the database.
           example: true
         from_env:
           type: boolean
@@ -49014,7 +49028,7 @@ components:
       type: http
       scheme: bearer
       description: |-
-        `Authorization: Bearer $TAPEDECK_METRICS_TOKEN`, for `GET /metrics`
+        `Authorization: Bearer <metrics.token>`, for `GET /metrics`
         only. An admin session also works. Never open.
     sessionCookie:
       type: apiKey

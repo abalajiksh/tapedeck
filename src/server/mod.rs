@@ -28,6 +28,7 @@ mod loves_pull;
 mod matching;
 pub mod mcp;
 mod metrics;
+pub(crate) use metrics::set_token as set_metrics_token;
 pub mod models;
 pub mod notes;
 pub mod now_playing;

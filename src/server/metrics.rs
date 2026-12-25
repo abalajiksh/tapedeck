@@ -6,10 +6,10 @@
 //! here are the live import gauges and resident memory, not request counters.
 //!
 //! **Auth.** Prometheus doesn't carry a session cookie, so this accepts either a
-//! logged-in session *or* `Authorization: Bearer <TAPEDECK_METRICS_TOKEN>` when
-//! that variable is set. It is never open: listen counts and usernames are the
+//! logged-in session *or* `Authorization: Bearer <metrics.token>` when
+//! that setting has a value. It is never open: listen counts and usernames are the
 //! user's business, and this instance is reachable from the internet whenever
-//! it's behind a tunnel. Set the variable to scrape it.
+//! it's behind a tunnel. Set the token to scrape it.
 
 use crate::logging::OrWarn;
 use axum::{
@@ -24,6 +24,13 @@ use std::sync::Arc;
 
 use super::AppState;
 
+/// `metrics.token`, replaced when it's saved from Settings.
+static TOKEN: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+pub(crate) fn set_token(token: Option<String>) {
+    let token = token.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    *TOKEN.write().unwrap_or_else(|e| e.into_inner()) = token;
+}
 /// Resident set size, from `/proc/self/statm`.
 ///
 /// Linux only — that is where Tapedeck is deployed, and where the 512 MB host
@@ -79,7 +86,7 @@ async fn metrics(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Resp
         .and_then(|v| v.to_str().ok())
         .and_then(|h| h.strip_prefix("Bearer "))
         .map(str::trim);
-    let configured = std::env::var("TAPEDECK_METRICS_TOKEN").ok().filter(|t| !t.trim().is_empty());
+    let configured = TOKEN.read().ok().and_then(|t| t.clone());
     let token_ok = match (&configured, bearer) {
         (Some(want), Some(got)) => want == got,
         _ => false,
@@ -105,7 +112,7 @@ async fn metrics(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Resp
         if !is_admin {
             return (
                 StatusCode::UNAUTHORIZED,
-                "Set TAPEDECK_METRICS_TOKEN and scrape with a Bearer token, or sign in as an admin.\n",
+                "Set metrics.token in tapedeck.kdl and scrape with a Bearer token, or sign in as an admin.\n",
             )
                 .into_response();
         }

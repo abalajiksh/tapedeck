@@ -719,7 +719,7 @@ async fn run_listenbrainz(
 ) -> Result<(), String> {
     // The default client has *no* timeout: a stalled read would hang the job
     // forever with no way to tell it from slow progress.
-    let client = reqwest::Client::builder()
+    let client = crate::outbound::builder()
         .timeout(Duration::from_secs(30))
         .connect_timeout(Duration::from_secs(10))
         .build()
@@ -785,7 +785,7 @@ async fn run_lastfm(
 ) -> Result<(), String> {
     // The same timeouts as run_listenbrainz, for the same reason: the default
     // client has none, and a stalled page would hang the job forever.
-    let client = reqwest::Client::builder()
+    let client = crate::outbound::builder()
         .timeout(Duration::from_secs(30))
         .connect_timeout(Duration::from_secs(10))
         .build()

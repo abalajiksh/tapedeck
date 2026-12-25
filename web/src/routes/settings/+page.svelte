@@ -3347,7 +3347,7 @@
 							http:// or https:// scheme.
 						{:else if amaiConfigured}
 							Pointing at {amaiUrlShown}{amaiServerShown ? `, reading its "${amaiServerShown}" library` : ''}{amaiHasToken ? '' : ' — no token set, which only works if AudioMuse-AI has auth switched off'}.
-							{#if amaiFromEnv}Supplied by the environment; saving one here overrides it.{/if}
+							{#if amaiFromEnv}The address comes from TAPEDECK_AMAI_URL, which wins. Change it where the service is started.{/if}
 						{:else}
 							Not configured. Everything works without it; nothing reads its
 							vectors yet either — this is the connection, not a feature.
@@ -3447,7 +3447,7 @@
 							http:// or https:// scheme.
 						{:else if vafConfigured}
 							Pointing at {vafUrlShown}{vafHasToken ? '' : ' — no token set, so every question will be refused'}.
-							{#if vafFromEnv}Supplied by the environment; saving one here overrides it.{/if}
+							{#if vafFromEnv}The address comes from TAPEDECK_VAFTHRUDNIR_URL, which wins. Change it where the service is started.{/if}
 						{:else}
 							Not configured. Everything works without it; nothing reads its
 							analysis yet either — this is the connection, not a feature.

@@ -651,7 +651,9 @@ impl Target {
         let cache_url = format!("sqlite:{}?mode=rwc", place.cache.display());
         let cache = super::open_aux_pool(&cache_url, &place.url, 2).await.map_err(cannot)?;
         crate::musicbrainz::create_cache_tables(&cache).await.map_err(cannot)?;
-        crate::lyrics::LyricsClient::new(cache.clone()).await.map_err(|e| e.to_string())?;
+        crate::lyrics::LyricsClient::new(cache.clone(), crate::lyrics::HOME)
+            .await
+            .map_err(|e| e.to_string())?;
         let genres_url = format!("sqlite:{}?mode=rwc", place.genres.display());
         let genres = crate::everynoise::store::EveryNoiseStore::open(&genres_url, &place.url)
             .await

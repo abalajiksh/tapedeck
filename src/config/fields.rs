@@ -211,12 +211,30 @@ pub static FIELDS: &[Field] = &[
       "Sources", "Your own station packs",
       "A folder of .kdl files describing stations and where each says what is on. A pack with a \
        bundled one's id replaces it. The format is in integrations/radio/README.md."),
+    // ── Services outside this network (#183) ──
+    f("network.proxy", None, &["TAPEDECK_PROXY"], SecretUrl, "", Now, true,
+      "Network", "Proxy for outside services",
+      "Sends requests to MusicBrainz, Cover Art Archive, Deezer, Discogs, Last.fm, ListenBrainz \
+       and the other services through this address, such as socks5h://127.0.0.1:1080 or \
+       http://user:password@proxy.example.com:3128. socks5h also looks names up at the proxy. \
+       Media servers, players, radio stations and other Tapedeck instances are always reached \
+       directly. While the proxy is down, those services are not asked."),
+    f("network.proxy-bypass", None, &["TAPEDECK_PROXY_BYPASS"], List, "", Now, true,
+      "Network", "Reach without the proxy",
+      "Names or networks to reach directly, such as example.org or 203.0.113.0/24. A name covers \
+       everything under it. Addresses on your own network never use the proxy."),
     // ── Custom scoring (#181) ──
     f("scoring.scripts", None, &["TAPEDECK_SCORING_SCRIPTS"], Text, "chosen", Restart, true,
       "Custom scoring", "Who may use a scoring script",
       "off, chosen or everyone. A script is a member's own Luau program that scores their own \
        listens. It runs sandboxed, one at a time, with up to an eighth of this machine's memory. \
        chosen leaves it to an admin, member by member, on the Users page."),
+    // ── Lyrics ──
+    f("lyrics.lrclib-url", None, &["TAPEDECK_LRCLIB_URL"], Url, "https://lrclib.net", Restart,
+      true, "Lyrics", "LRCLIB address", "Where lyrics are looked up. Change it for a mirror."),
+    f("lyrics.backfill-disabled", None, &["TAPEDECK_DISABLE_LYRICS_BACKFILL"], Bool, "false", Now,
+      true, "Lyrics", "Stop fetching lyrics in the background",
+      "Lyrics already here stay readable, and one can still be looked up by hand."),
     // ── Artwork and descriptions ──
     f("artwork.lookups", None, &["TAPEDECK_ARTWORK_LOOKUPS"], Bool, "true", Restart, false,
       "Artwork", "Artwork lookups allowed",
@@ -259,6 +277,25 @@ pub static FIELDS: &[Field] = &[
       "Metadata services", "Genre map contact",
       "An email address sent with the genre-map scrape, so the site's owner can reach you. The \
        scrape doesn't start without one."),
+    // ── Audio analysis beside this instance ──
+    // `app_settings` rows until v0.143.0, as the metadata services were.
+    f("amai.url", None, &["TAPEDECK_AMAI_URL"], Url, "", Now, true,
+      "Audio analysis", "AudioMuse-AI address", "Such as http://192.168.1.20:8000."),
+    f("amai.token", None, &["TAPEDECK_AMAI_TOKEN"], Secret, "", Now, true,
+      "Audio analysis", "AudioMuse-AI API token", ""),
+    f("amai.server", None, &["TAPEDECK_AMAI_SERVER"], Text, "", Now, true,
+      "Audio analysis", "AudioMuse-AI media server",
+      "Which of AudioMuse-AI's media servers your listens come from, by name. Empty is its \
+       default one."),
+    f("vafthrudnir.url", None, &["TAPEDECK_VAFTHRUDNIR_URL"], Url, "", Now, true,
+      "Audio analysis", "Vafthrudnir address", "Such as http://192.168.1.20:8780."),
+    f("vafthrudnir.token", None, &["TAPEDECK_VAFTHRUDNIR_TOKEN"], Secret, "", Now, true,
+      "Audio analysis", "Vafthrudnir token", "Made in Vafthrudnir's Settings → Tapedeck."),
+    // ── Metrics ──
+    f("metrics.token", None, &["TAPEDECK_METRICS_TOKEN"], Secret, "", Now, true,
+      "Metrics", "Metrics token",
+      "Lets Prometheus read /metrics with this as its bearer token. Without one, only an admin's \
+       session can."),
     // ── Legacy: server-wide Plex, long since moved into the database ──
     legacy_plex("plex.enabled", "sources.plex.enabled", &["PLEX_ENABLED"], Bool),
     legacy_plex("plex.url", "sources.plex.url", &["PLEX_URL"], Url),
@@ -301,12 +338,5 @@ pub fn field(key: &str) -> Option<&'static Field> {
 /// Read from the environment, never from a file, and never written by
 /// Tapedeck: a production `tapedeck.kdl` copied onto a replica must not be
 /// able to make it forward listens.
-pub const ENV_ONLY: &[&str] = &[
-    "TAPEDECK_REPLICA",
-    "TAPEDECK_METRICS_TOKEN",
-    "TAPEDECK_CARD_DIR",
-    "TAPEDECK_LRCLIB_URL",
-    "TAPEDECK_DISABLE_LYRICS_BACKFILL",
-    "TAPEDECK_MIXDOWN_STYLE",
-    "TAPEDECK_CONFIG",
-];
+pub const ENV_ONLY: &[&str] =
+    &["TAPEDECK_REPLICA", "TAPEDECK_CARD_DIR", "TAPEDECK_MIXDOWN_STYLE", "TAPEDECK_CONFIG"];

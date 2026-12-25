@@ -353,8 +353,10 @@ impl Egress {
             // enough that a chain cannot be walked somewhere interesting.
             Egress::Member | Egress::Stranger => {
                 let hops = if self == Egress::Stranger { 2 } else { 10 };
-                builder.dns_resolver(Arc::new(GuardedResolver(self))).redirect(
-                    reqwest::redirect::Policy::custom(move |attempt| {
+                builder
+                    .dns_resolver(Arc::new(GuardedResolver(self)))
+                    .proxy(crate::outbound::guarded_env_proxy())
+                    .redirect(reqwest::redirect::Policy::custom(move |attempt| {
                         if attempt.previous().len() >= hops {
                             return attempt.error("too many redirects");
                         }
@@ -362,8 +364,7 @@ impl Egress {
                             Ok(()) => attempt.follow(),
                             Err(e) => attempt.error(e),
                         }
-                    }),
-                )
+                    }))
             }
         };
         let builder =

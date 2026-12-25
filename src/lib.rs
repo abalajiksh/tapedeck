@@ -40,6 +40,7 @@ mod models;
 mod musicbrainz;
 mod notes;
 mod openapi;
+mod outbound;
 mod patch;
 mod playlist_lab;
 mod playlists;

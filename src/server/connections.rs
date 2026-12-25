@@ -29,7 +29,7 @@ use crate::openapi::{BadRequest, Unauthorized};
 /// accepts the connection and never answers would hold the request open
 /// until the browser gave up.
 fn http() -> reqwest::Client {
-    reqwest::Client::builder()
+    crate::outbound::builder()
         .timeout(Duration::from_secs(15))
         .connect_timeout(Duration::from_secs(10))
         .build()

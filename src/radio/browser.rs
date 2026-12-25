@@ -168,8 +168,15 @@ async fn get(base: &str, path: &str, query: &[(&str, String)]) -> Result<String,
     // `HOME` is ours, but its mirrors are named by DNS.
     let egress = if base == HOME { Egress::Member } else { Egress::for_owner(true) };
     egress.check_url(url.as_str()).map_err(|e| e.to_string())?;
+    // Behind the instance's proxy the mirror's address is the proxy's to find,
+    // so there is none here for the guard to judge.
+    let client = if base == HOME && crate::outbound::described().is_some() {
+        crate::outbound::builder().timeout(WAIT).build().map_err(unanswered)?
+    } else {
+        egress.client(WAIT)
+    };
     let read = async {
-        let mut resp = egress.client(WAIT).get(url).send().await.map_err(unanswered)?;
+        let mut resp = client.get(url).send().await.map_err(unanswered)?;
         if !resp.status().is_success() {
             return Err(format!("the directory answered {}", resp.status()));
         }

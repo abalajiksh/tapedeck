@@ -89,8 +89,10 @@ pub const SERVICE: &str = "AudioMuse-AI";
 
 /// `app_settings` keys. Server-wide and admin-set, like Discogs and the TIDAL
 /// registration: it is the *operator's* sidecar, not a per-user connection.
+///
+/// Settings in `tapedeck.kdl` since v0.143.0; these are the rows read last.
+/// Named here for the archive, which carries the two that aren't credentials.
 pub const URL_KEY: &str = "amai_url";
-pub const TOKEN_KEY: &str = "amai_token";
 pub const SERVER_KEY: &str = "amai_server";
 
 /// Their `before_request` barrier exempts exactly this path, so it answers

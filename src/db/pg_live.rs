@@ -2357,7 +2357,7 @@ mod tests {
         let keys: Vec<String> = wanting.iter().map(|c| c.key.clone()).collect();
         db.library_refs_for_tracks(&keys).await.unwrap_or_else(die("library_refs_for_tracks"));
 
-        let lyrics = crate::lyrics::LyricsClient::new(db.pool.clone())
+        let lyrics = crate::lyrics::LyricsClient::new(db.pool.clone(), crate::lyrics::HOME)
             .await
             .unwrap_or_else(|e| panic!("LyricsClient::new: {e}"));
         for c in &wanting {
@@ -2544,7 +2544,7 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("mb: {e}"));
         mb.initialize_schema().await.unwrap_or_else(|e| panic!("mb schema: {e}"));
-        let _lyrics = crate::lyrics::LyricsClient::new(db.pool.clone())
+        let _lyrics = crate::lyrics::LyricsClient::new(db.pool.clone(), crate::lyrics::HOME)
             .await
             .unwrap_or_else(|e| panic!("LyricsClient::new: {e}"));
         sqlx::query(&crate::sql!(

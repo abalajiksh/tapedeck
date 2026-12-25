@@ -74,7 +74,7 @@ impl Default for DeezerProvider {
 impl DeezerProvider {
     pub fn new() -> Self {
         Self {
-            client: Client::builder()
+            client: crate::outbound::builder()
                 .timeout(Duration::from_secs(10))
                 .user_agent(format!("{}/{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")))
                 .build()

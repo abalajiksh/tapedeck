@@ -117,7 +117,7 @@ pub struct ReleaseCandidate {
 }
 
 fn client() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
+    crate::outbound::builder()
         .timeout(Duration::from_secs(15))
         .user_agent(format!(
             "{}/{} ( https://codeberg.org/abksh/tapedeck )",

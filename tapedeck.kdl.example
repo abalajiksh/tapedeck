@@ -172,6 +172,23 @@ radio {
     // packs-dir ""
 }
 
+network {
+    // Proxy for outside services. Sends requests to MusicBrainz, Cover Art Archive,
+    // Deezer, Discogs, Last.fm, ListenBrainz and the other services through this address,
+    // such as socks5h://127.0.0.1:1080 or http://user:password@proxy.example.com:3128.
+    // socks5h also looks names up at the proxy. Media servers, players, radio stations and
+    // other Tapedeck instances are always reached directly. While the proxy is down, those
+    // services are not asked.
+    // Environment: TAPEDECK_PROXY. Used as soon as it's saved in Settings.
+    // proxy ""
+
+    // Reach without the proxy. Names or networks to reach directly, such as example.org or
+    // 203.0.113.0/24. A name covers everything under it. Addresses on your own network
+    // never use the proxy.
+    // Environment: TAPEDECK_PROXY_BYPASS. Used as soon as it's saved in Settings.
+    // proxy-bypass "192.168.178.0/24"
+}
+
 scoring {
     // Who may use a scoring script. off, chosen or everyone. A script is a member's own
     // Luau program that scores their own listens. It runs sandboxed, one at a time, with
@@ -179,6 +196,17 @@ scoring {
     // member, on the Users page.
     // Environment: TAPEDECK_SCORING_SCRIPTS. Takes effect after a restart.
     // scripts "chosen"
+}
+
+lyrics {
+    // LRCLIB address. Where lyrics are looked up. Change it for a mirror.
+    // Environment: TAPEDECK_LRCLIB_URL. Takes effect after a restart.
+    // lrclib-url "https://lrclib.net"
+
+    // Stop fetching lyrics in the background. Lyrics already here stay readable, and one
+    // can still be looked up by hand.
+    // Environment: TAPEDECK_DISABLE_LYRICS_BACKFILL. Used as soon as it's saved in Settings.
+    // backfill-disabled #false
 }
 
 artwork {
@@ -246,4 +274,36 @@ everynoise {
     // owner can reach you. The scrape doesn't start without one.
     // Environment: TAPEDECK_EVERYNOISE_CONTACT. Used as soon as it's saved in Settings.
     // contact ""
+}
+
+amai {
+    // AudioMuse-AI address. Such as http://192.168.1.20:8000.
+    // Environment: TAPEDECK_AMAI_URL. Used as soon as it's saved in Settings.
+    // url ""
+
+    // AudioMuse-AI API token.
+    // Environment: TAPEDECK_AMAI_TOKEN. Used as soon as it's saved in Settings.
+    // token ""
+
+    // AudioMuse-AI media server. Which of AudioMuse-AI's media servers your listens come
+    // from, by name. Empty is its default one.
+    // Environment: TAPEDECK_AMAI_SERVER. Used as soon as it's saved in Settings.
+    // server ""
+}
+
+vafthrudnir {
+    // Vafthrudnir address. Such as http://192.168.1.20:8780.
+    // Environment: TAPEDECK_VAFTHRUDNIR_URL. Used as soon as it's saved in Settings.
+    // url ""
+
+    // Vafthrudnir token. Made in Vafthrudnir's Settings → Tapedeck.
+    // Environment: TAPEDECK_VAFTHRUDNIR_TOKEN. Used as soon as it's saved in Settings.
+    // token ""
+}
+
+metrics {
+    // Metrics token. Lets Prometheus read /metrics with this as its bearer token. Without
+    // one, only an admin's session can.
+    // Environment: TAPEDECK_METRICS_TOKEN. Used as soon as it's saved in Settings.
+    // token ""
 }

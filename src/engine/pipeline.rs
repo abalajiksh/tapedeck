@@ -526,13 +526,17 @@ const BACKFILL_INTERVAL_SECS: i64 = 60;
 
 /// Whether the operator has switched the lyrics backfill off.
 ///
-/// Anything other than `0`, `false` or empty counts as on, because a flag set
-/// to stop an outage should not need its spelling checked.
+/// `lyrics.backfill-disabled`; asked each pass, so a change saved in Settings
+/// takes effect on the next one.
 pub(crate) fn lyrics_backfill_disabled() -> bool {
-    match std::env::var("TAPEDECK_DISABLE_LYRICS_BACKFILL") {
-        Ok(v) => !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "no"),
-        Err(_) => false,
-    }
+    LYRICS_BACKFILL_DISABLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static LYRICS_BACKFILL_DISABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_lyrics_backfill_disabled(off: bool) {
+    LYRICS_BACKFILL_DISABLED.store(off, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The backfill passes, in the order [`ScrobbleEngine::run_backfills`]

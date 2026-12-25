@@ -27,13 +27,19 @@ rules:
 
   - id: http-client-outside-egress
     languages: [rust]
-    severity: WARNING
+    severity: ERROR
     message: >-
-      An HTTP client built outside sources::egress. Fine for a fixed public host
-      (Last.fm, ListenBrainz, MusicBrainz, LRCLIB). A URL that a user stored or
-      sent must go through Egress::check_url() and Egress::client() instead.
+      An HTTP client built by hand. For a fixed public service (Last.fm,
+      MusicBrainz, LRCLIB) use crate::outbound::builder(), or `network.proxy`
+      misses it. A URL that a user stored or sent must go through
+      Egress::check_url() and Egress::client() instead.
     paths:
-      exclude: ["src/sources/**"]
+      exclude:
+        - "src/sources/**"
+        - "src/outbound.rs"
+        # The operator's own sidecars, on their network by design.
+        - "src/amai.rs"
+        - "src/vafthrudnir.rs"
     pattern-either:
       - pattern: reqwest::Client::new()
       - pattern: reqwest::Client::builder()

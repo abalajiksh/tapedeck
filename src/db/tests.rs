@@ -16724,7 +16724,8 @@ async fn the_old_matchers_misses_are_requeued_once() {
         .await
         .unwrap();
     mb.initialize_schema().await.unwrap();
-    let _lyrics = crate::lyrics::LyricsClient::new(db.pool.clone()).await.unwrap();
+    let _lyrics =
+        crate::lyrics::LyricsClient::new(db.pool.clone(), crate::lyrics::HOME).await.unwrap();
     for (mbid, title) in [(None, "Missed"), (Some("68dfb551-6462-4f77-a2cb-71271f4733d2"), "Found")]
     {
         sqlx::query(

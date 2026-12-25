@@ -41,6 +41,9 @@ use crate::db::Db;
 use serde::Deserialize;
 use sqlx::Pool;
 
+/// LRCLIB itself; `lyrics.lrclib-url` may name a mirror.
+pub(crate) const HOME: &str = "https://lrclib.net";
+
 /// How long a miss is believed before asking again.
 ///
 /// LRCLIB fills in gaps on its own, so "nobody has this" is a fact about today.
@@ -332,16 +335,16 @@ pub struct LyricsClient {
 }
 
 impl LyricsClient {
-    pub async fn new(pool: Pool<Db>) -> Result<Self, Box<dyn std::error::Error>> {
+    /// `base` is LRCLIB, or a mirror of it (`lyrics.lrclib-url`).
+    pub async fn new(pool: Pool<Db>, base: &str) -> Result<Self, Box<dyn std::error::Error>> {
         // The docs require a name, a version and a link. A project URL rather
         // than an address, so this needs no configuration and cannot ship a
         // made-up contact — the objection the Every Noise scraper answers by
         // refusing to start without one.
         let ua =
             format!("Tapedeck/{} (https://codeberg.org/abksh/tapedeck)", env!("CARGO_PKG_VERSION"));
-        let http = reqwest::Client::builder().user_agent(ua).timeout(TIMEOUT).build()?;
-        let base = std::env::var("TAPEDECK_LRCLIB_URL")
-            .unwrap_or_else(|_| "https://lrclib.net".to_string());
+        let http = crate::outbound::builder().user_agent(ua).timeout(TIMEOUT).build()?;
+        let base = base.trim().trim_end_matches('/').to_string();
         let c = LyricsClient { http, pool, base, last_request: tokio::sync::Mutex::new(None) };
         c.init().await?;
         Ok(c)
@@ -353,7 +356,7 @@ impl LyricsClient {
         let c = LyricsClient {
             // The real client's timeout, so a stub that stops answering fails
             // the test instead of hanging it.
-            http: reqwest::Client::builder()
+            http: crate::outbound::builder()
                 .timeout(TIMEOUT)
                 .build()
                 .expect("a reqwest client with a timeout builds"),
@@ -1672,7 +1675,7 @@ mod tests {
     #[tokio::test]
     async fn a_chosen_record_is_credited_to_lrclib_and_kept() {
         let pool = testpool().await;
-        let c = LyricsClient::new(pool).await.unwrap();
+        let c = LyricsClient::new(pool, HOME).await.unwrap();
 
         c.remember_library(1, "JISOO", "꽃", Some("Kkothyanggiman".into()), None, "Plex")
             .await
@@ -1711,7 +1714,7 @@ mod tests {
     #[tokio::test]
     async fn a_companion_romanizes_words_held_in_latin_letters() {
         let pool = testpool().await;
-        let c = LyricsClient::new(pool).await.unwrap();
+        let c = LyricsClient::new(pool, HOME).await.unwrap();
         let opts = crate::romanize::Options::default();
         c.remember_library(
             1,
@@ -1755,7 +1758,7 @@ mod tests {
     #[tokio::test]
     async fn library_words_drop_the_lrclib_id_they_replace() {
         let pool = testpool().await;
-        let c = LyricsClient::new(pool).await.unwrap();
+        let c = LyricsClient::new(pool, HOME).await.unwrap();
         let found = Found::Lyrics { plain: Some("words".into()), synced: None, language: None };
         c.remember("A", "t", Some((&found, Some(77)))).await;
         assert_eq!(c.held("A", "t").await.unwrap().lrclib_id, Some(77));
@@ -1777,7 +1780,7 @@ mod tests {
     /// theirs labelled as another listener's, never with a server's name.
     #[tokio::test]
     async fn each_listener_reads_their_own_library_first() {
-        let c = LyricsClient::new(testpool().await).await.unwrap();
+        let c = LyricsClient::new(testpool().await, HOME).await.unwrap();
         c.remember_library(1, "Elvis", "Hound Dog", Some("emby words".into()), None, "Emby")
             .await
             .unwrap();
@@ -1805,7 +1808,7 @@ mod tests {
     /// change, still labelled as theirs; the keeper's own library still wins.
     #[tokio::test]
     async fn kept_words_stay_and_your_own_library_still_wins() {
-        let c = LyricsClient::new(testpool().await).await.unwrap();
+        let c = LyricsClient::new(testpool().await, HOME).await.unwrap();
         c.remember_library(1, "A", "t", Some("first".into()), None, "Emby").await.unwrap();
         c.keep_for(3, "A", "t", Some("first"), None, None).await.unwrap();
         c.remember_library(1, "A", "t", Some("changed".into()), None, "Emby").await.unwrap();
@@ -1823,7 +1826,7 @@ mod tests {
     /// who chose the shared words is not put back on their library by a poll.
     #[tokio::test]
     async fn a_miss_keeps_library_words_and_a_choice_outlives_a_poll() {
-        let c = LyricsClient::new(testpool().await).await.unwrap();
+        let c = LyricsClient::new(testpool().await, HOME).await.unwrap();
         c.remember_library(1, "A", "t", Some("library".into()), None, "Plex").await.unwrap();
         c.remember("A", "t", None).await;
         assert!(matches!(c.cached("A", "t").await, Some(Found::Lyrics { .. })));
@@ -1839,7 +1842,7 @@ mod tests {
     /// offered, labelled. A miss of your own library is believed for a day.
     #[tokio::test]
     async fn another_listeners_copy_answers_when_nothing_is_shared() {
-        let c = LyricsClient::new(testpool().await).await.unwrap();
+        let c = LyricsClient::new(testpool().await, HOME).await.unwrap();
         c.remember_library(1, "A", "t", Some("theirs".into()), None, "Emby").await.unwrap();
         sqlx::query(&crate::sql!("DELETE FROM lyrics_cache")).execute(&c.pool).await.unwrap();
         c.remember_library_miss(2, "A", "t").await.unwrap();
@@ -1859,7 +1862,7 @@ mod tests {
     #[tokio::test]
     async fn a_fetched_lyric_says_where_it_came_from() {
         let c = LyricsClient {
-            http: reqwest::Client::new(),
+            http: crate::outbound::builder().build().unwrap(),
             pool: testpool().await,
             base: "http://127.0.0.1:1".into(),
             last_request: tokio::sync::Mutex::new(None),
@@ -1964,7 +1967,7 @@ mod tests {
     #[tokio::test]
     async fn two_lookups_at_once_are_still_spaced_apart() {
         let c = std::sync::Arc::new(LyricsClient {
-            http: reqwest::Client::new(),
+            http: crate::outbound::builder().build().unwrap(),
             pool: testpool().await,
             base: "http://127.0.0.1:1".into(),
             last_request: tokio::sync::Mutex::new(None),
@@ -2003,7 +2006,7 @@ mod tests {
     #[tokio::test]
     async fn an_unreadable_lyrics_cache_is_not_an_empty_one() {
         let pool = testpool().await;
-        let c = LyricsClient::new(pool.clone()).await.unwrap();
+        let c = LyricsClient::new(pool.clone(), HOME).await.unwrap();
 
         assert_eq!(
             c.coverage().await,
