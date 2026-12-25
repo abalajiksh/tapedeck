@@ -866,6 +866,116 @@ mod tests {
         );
     }
 
+    /// A column the SQLite upgrade adds, the Postgres one adds too.
+    ///
+    /// Forgetting the Postgres half is invisible to every other test, since
+    /// each starts from a fresh database, where `init()` made the column. It
+    /// happened with `scrobbles.facets` (v0.132.0) and `web_sessions.id_token`
+    /// (v0.143.0); the second would have failed every sign-in after an
+    /// upgrade. Only the PR guard, which upgrades a real database, saw them.
+    #[test]
+    fn a_column_added_for_sqlite_is_added_for_postgres_too() {
+        /// Every `table.column` an arm asks `has_column` about: named in the
+        /// call, or in the list its loop walks.
+        fn added(arm: &str) -> BTreeSet<String> {
+            let re = |s: &str| regex::Regex::new(s).unwrap();
+            let mut out = BTreeSet::new();
+            for c in re(r#"has_column\(&self\.pool, "(\w+)", "(\w+)"\)"#).captures_iter(arm) {
+                out.insert(format!("{}.{}", &c[1], &c[2]));
+            }
+            let pair = re(r#"\("(\w+)", "(\w+)""#);
+            for c in re(r"for \(table, column[^)]*\) in \[([^{}]*?)\] \{").captures_iter(arm) {
+                for p in pair.captures_iter(&c[1]) {
+                    out.insert(format!("{}.{}", &p[1], &p[2]));
+                }
+            }
+            let (alone, first) = (re(r#""(\w+)[^"]*""#), re(r#"\("(\w+)""#));
+            let of_one_table = r#"for (\(?)col(?:umn)?\b[^)]*?\)? in &?\[([^{}]*?)\] \{\s*if !has_column\(&self\.pool, "(\w+)", col(?:umn)?\)"#;
+            for c in re(of_one_table).captures_iter(arm) {
+                let name = if c[1].is_empty() { &alone } else { &first };
+                for n in name.captures_iter(&c[2]) {
+                    out.insert(format!("{}.{}", &c[3], &n[1]));
+                }
+            }
+            if arm.contains("in super::CLIENT_COLUMNS") {
+                out.extend(crate::db::CLIENT_COLUMNS.iter().map(|c| format!("scrobbles.{c}")));
+            }
+            out
+        }
+
+        // In the shape v0.126.7 created, the first release that could make a
+        // Postgres database, so no Postgres database is without them. A column
+        // added since never belongs here.
+        const BEFORE_POSTGRES: &[(&str, &str)] = &[
+            ("artists", "genres landscape_url"),
+            ("entities", "image_url match_key"),
+            ("equipment", "purchased_at status"),
+            ("loves", "source"),
+            ("physical_plays", "chain_variant_id recorded_at"),
+            (
+                "physical_releases",
+                "acquired_as acquired_from chain_variant_id country edition label location \
+                 parked_side purchased_at",
+            ),
+            ("physical_spins", "start_secs"),
+            ("recommendations", "from_user_id"),
+            (
+                "scrobbles",
+                "album_artist album_filed_under artist_credit artist_display artwork_url \
+                 chain_variant_id company container credit_source delivered_sinks format_type \
+                 genres isrc joint_session_id language language_source listened_ms \
+                 mbid_album_artist mbid_recording mbid_release_group mbid_release_track \
+                 mbid_work previous_artist_credit release_year skipped source_ref \
+                 spotify_track_id timestamp_original track_number user_id",
+            ),
+            ("sessions", "notes token_id uuid"),
+            ("signal_chains", "icon shared"),
+            ("spool_captures", "company"),
+            ("spool_members", "present_from"),
+            ("spools", "notes session_uuid"),
+            ("tokens", "default_chain_id imports_are_live source_ref"),
+            ("user_sources", "label options"),
+            (
+                "users",
+                "avatar_url credit_primary disabled federation_enabled forward_spool_listens \
+                 public_now_playing role share_all_with_patched spool_chain_id",
+            ),
+            // Not from then: only builds of the v0.139.0 branch made this table
+            // without the column, and no release did.
+            ("session_stats", "session_updated_at"),
+        ];
+
+        let src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/db/migrate.rs"),
+        )
+        .expect("read migrate.rs");
+        let at = |name: &str| src.find(name).unwrap_or_else(|| panic!("no {name} in migrate.rs"));
+        let (pg, lite) = (at("async fn migrate_postgres"), at("async fn migrate_sqlite"));
+        assert!(pg < lite, "the arms changed places, and this test cuts between them");
+        let (postgres, sqlite) = (added(&src[pg..lite]), added(&src[lite..]));
+        assert!(
+            postgres.len() >= 40 && sqlite.len() >= 100,
+            "the scanner found {} Postgres and {} SQLite columns: it is broken",
+            postgres.len(),
+            sqlite.len()
+        );
+
+        let before: BTreeSet<String> = BEFORE_POSTGRES
+            .iter()
+            .flat_map(|(t, cs)| cs.split_whitespace().map(move |c| format!("{t}.{c}")))
+            .collect();
+        let missing: Vec<&String> =
+            sqlite.iter().filter(|c| !postgres.contains(*c) && !before.contains(*c)).collect();
+        assert!(
+            missing.is_empty(),
+            "an upgraded Postgres database would not have {missing:?}: add a block to \
+             migrate_postgres as well as migrate_sqlite"
+        );
+        let stale: Vec<&String> =
+            before.iter().filter(|c| !sqlite.contains(*c) || postgres.contains(*c)).collect();
+        assert!(stale.is_empty(), "listed as older than Postgres, and no longer so: {stale:?}");
+    }
+
     /// Under Postgres all four schemas share one database, so a table name
     /// used twice would have one module silently reading the other's rows.
     ///

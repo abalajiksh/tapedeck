@@ -672,6 +672,43 @@ mod tests {
         }
     }
 
+    /// A v0.142 database has neither column v0.143.0 added. Every sign-in
+    /// writes `web_sessions.id_token`, so an upgrade that leaves it out locks
+    /// everybody out (#96, caught by the PR guard).
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn signing_in_works_on_a_database_from_before_id_tokens() {
+        let url = fresh("id_token_upgrade").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let me = db.setup_admin("tester", None, "not-a-real-hash").await.unwrap();
+        let before = db.create_web_session(me).await.unwrap();
+        drop(db);
+
+        let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.unwrap();
+        for sql in [
+            "ALTER TABLE web_sessions DROP COLUMN id_token",
+            "ALTER TABLE playlist_matches DROP COLUMN library_id",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap_or_else(die("build the v0.142 shape"));
+        }
+        pool.close().await;
+
+        // Twice: the second start finds nothing to do.
+        for start in ["the upgrade", "the start after it"] {
+            let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+                .await
+                .unwrap_or_else(die(start));
+            assert!(db.validate_session(&before).await.unwrap().is_some(), "{start}: still in");
+            let session = db
+                .create_web_session_with(me, Some("an ID token"))
+                .await
+                .unwrap_or_else(die("sign in after the upgrade"));
+            assert!(db.validate_session(&session).await.unwrap().is_some(), "{start}");
+        }
+    }
+
     /// A Postgres database made before v0.132.0 has `json` columns for
     /// `users.settings`, `signal_chains.components` and
     /// `chain_variants.overrides`, which refused every text bind and would not
