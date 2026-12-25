@@ -331,15 +331,21 @@ impl Egress {
     /// through [`GuardedResolver`] and follows a redirect only to an address
     /// it may reach.
     pub fn client(self, timeout: Duration) -> reqwest::Client {
-        self.build(timeout, true)
+        self.build(timeout, true, true)
     }
 
     /// The same, answering a redirect as it stands instead of following it.
     pub fn client_without_redirects(self, timeout: Duration) -> reqwest::Client {
-        self.build(timeout, false)
+        self.build(timeout, false, true)
     }
 
-    fn build(self, timeout: Duration, follow: bool) -> reqwest::Client {
+    /// That one, connecting anew for every request: for a device that promises
+    /// to keep a connection open and doesn't.
+    pub fn client_without_reuse(self, timeout: Duration) -> reqwest::Client {
+        self.build(timeout, false, false)
+    }
+
+    fn build(self, timeout: Duration, follow: bool, reuse: bool) -> reqwest::Client {
         let builder = reqwest::Client::builder().timeout(timeout).user_agent(format!(
             "{}/{}",
             env!("CARGO_PKG_NAME"),
@@ -369,6 +375,7 @@ impl Egress {
         };
         let builder =
             if follow { builder } else { builder.redirect(reqwest::redirect::Policy::none()) };
+        let builder = if reuse { builder } else { builder.pool_max_idle_per_host(0) };
         // Fail closed. The old fallback, `reqwest::Client::new()`, carried
         // neither the GuardedResolver nor the redirect policy nor a timeout,
         // so a member's source would have reached anything had the build ever

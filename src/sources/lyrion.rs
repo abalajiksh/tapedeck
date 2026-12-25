@@ -221,6 +221,7 @@ fn reading(zone: &str, player: &str, status: &Value) -> Option<ZoneReading> {
         quality,
         position_ms: number(status, "time").filter(|t| *t >= 0.0).map(|t| (t * 1000.0) as u64),
         // Told to play and still fetching.
+        playhead_hidden: false,
         playing: playing && number(status, "waitingToPlay") != Some(1.0),
         stream,
         service: if remote { service_name(&url) } else { None },

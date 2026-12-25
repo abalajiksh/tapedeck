@@ -50,6 +50,9 @@ const REWIND_MS: u64 = 20_000;
 /// A change of address and a change of title arrive this close together when
 /// they are one change reported in two halves.
 const SETTLE_MS: i64 = 15_000;
+/// Out of touch for longer than this, a player with a hidden playhead may have
+/// begun its track at any time. More than the slowest any source asks.
+const IN_TOUCH_MS: i64 = 90_000;
 /// Listens kept for the engine; a bound, not a budget.
 const MAX_QUEUED: usize = 256;
 
@@ -76,6 +79,9 @@ pub struct ZoneReading {
     pub quality: Option<AudioQuality>,
     /// `None` when the player doesn't say.
     pub position_ms: Option<u64>,
+    /// It has a playhead that can't be trusted, so `position_ms` was left out
+    /// on purpose. A track found already playing may then be nearly over.
+    pub playhead_hidden: bool,
     pub playing: bool,
     /// Endless: a radio station.
     pub stream: bool,
@@ -366,7 +372,11 @@ impl Clock {
             // is on began after it, and that much of the playhead was played.
             let idle = self.idle_at.remove(&id).or(self.reported_at);
             let pos = next.position_ms.unwrap_or(0) as i64;
-            let watched = idle.is_some_and(|i| next.stream || pos <= at - i + 2_000);
+            let watched = if next.playhead_hidden {
+                self.reported_at.is_some_and(|r| at - r <= IN_TOUCH_MS)
+            } else {
+                idle.is_some_and(|i| next.stream || pos <= at - i + 2_000)
+            };
             let credit = match idle {
                 Some(i) if next.playing && !next.stream => pos.min((at - i).max(0)),
                 _ => 0,
@@ -417,7 +427,11 @@ impl Clock {
                         ) {
                             self.ready.extend(z.track("scrobble"));
                         }
-                    } else if heard >= 1 && z.duration().is_some() {
+                    } else if heard >= 1
+                        && z.duration().is_some()
+                        // Found playing, it may simply have ended.
+                        && (z.saw_start || !z.now.playhead_hidden)
+                    {
                         self.skipped.extend(z.track("skip"));
                     }
                 }
@@ -786,6 +800,7 @@ mod tests {
             play: Some(play),
             quality: None,
             position_ms: Some(pos * 1000),
+            playhead_hidden: false,
             playing,
             stream: false,
             service: None,
@@ -908,6 +923,37 @@ mod tests {
         assert!(c.now_playing().is_empty());
         c.report(vec![song("b", "B", 0, true)], at(23));
         assert_eq!(titles(&c.skipped), ["A"]);
+    }
+
+    #[test]
+    fn with_a_hidden_playhead_a_track_found_playing_is_not_a_skip() {
+        let on = |c: &mut Clock, title: &str, from: i64, to: i64| {
+            for s in (from..=to).step_by(5) {
+                let mut r = song("in", title, 0, true);
+                r.position_ms = None;
+                r.playhead_hidden = true;
+                c.report(vec![r], at(s));
+            }
+        };
+        let mut c = Clock::default();
+        on(&mut c, "Joined", 0, 20);
+        on(&mut c, "Whole", 25, 220);
+        on(&mut c, "Skipped", 225, 250);
+        on(&mut c, "Next", 255, 260);
+        assert_eq!(titles(&c.skipped), ["Skipped"]);
+        assert_eq!(titles(&c.ready), ["Whole"]);
+        assert_eq!(c.ready[0].play.timestamp as i64, T0 / 1000 + 25);
+        // Out of reach for ten minutes: whatever is on now began unseen.
+        c.lost(at(260));
+        on(&mut c, "Unseen", 860, 880);
+        on(&mut c, "After", 885, 890);
+        assert_eq!(titles(&c.skipped), ["Skipped"]);
+        // And a player that was idle a moment ago is seen from the start.
+        c.report(vec![], at(895));
+        c.tick(at(915));
+        on(&mut c, "Fresh", 920, 940);
+        on(&mut c, "Last", 945, 950);
+        assert_eq!(titles(&c.skipped), ["Skipped", "Fresh"]);
     }
 
     #[test]
