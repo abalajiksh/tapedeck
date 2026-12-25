@@ -359,6 +359,7 @@ fn reading(
             .and_then(|v| v.parse::<f64>().ok())
             .filter(|v| v.is_finite() && *v >= 0.0)
             .map(|v| (v * 1000.0) as u64),
+        playhead_hidden: false,
         playing,
         stream,
         service: if remote { service_name(file) } else { None },

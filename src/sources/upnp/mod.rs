@@ -8,13 +8,15 @@
 //! State always comes from asking (`GetTransportInfo`, `GetPositionInfo`).
 //! Events, when the renderer can reach Tapedeck, only say when to ask.
 //!
-//! **No maker or model is named anywhere here**, and none should be: what one
-//! renderer gets wrong another will too, so a quirk is handled for all.
+//! What one maker's devices get wrong is corrected in a module named after
+//! them ([`wiim`]), picked by what the description says the device is, and
+//! touches no other renderer. **No maker or model is named anywhere else.**
 
 pub mod description;
 pub mod didl;
 pub mod discovery;
 pub mod events;
+pub mod wiim;
 pub mod xml;
 
 use std::sync::Arc;
@@ -165,7 +167,7 @@ fn reading(
         }
         p
     });
-    Some(ZoneReading {
+    let mut out = ZoneReading {
         zone: r.udn.clone(),
         item: uri.to_string(),
         play,
@@ -175,6 +177,7 @@ fn reading(
             .and_then(didl::millis)
             // An "unknown" can also be a time past the end.
             .filter(|p| duration.is_none_or(|d| *p <= (d + 5) * 1000)),
+        playhead_hidden: false,
         playing: state == "PLAYING",
         stream,
         service: service_name(uri),
@@ -184,7 +187,11 @@ fn reading(
             platform: r.manufacturer.clone(),
             product: r.model.clone(),
         },
-    })
+    };
+    if wiim::is_one(r) {
+        wiim::correct(&mut out);
+    }
+    Some(out)
 }
 
 /// Artist and title. A station puts both in the title, and its own name
@@ -208,7 +215,6 @@ fn names(item: &didl::Item, stream: bool) -> Option<(String, String)> {
 /// The background task: ask, sleep, and wake early for an event or when the
 /// renderer announces itself.
 pub async fn watch(cfg: Config, board: Arc<Board>) {
-    let http = client(cfg.egress);
     let mut url = cfg.url.clone();
     let mut heard = discovery::listen();
     let mut wait = 1;
@@ -224,6 +230,8 @@ pub async fn watch(cfg: Config, board: Arc<Board>) {
         match found {
             Ok(r) => {
                 wait = 1;
+                let http =
+                    if wiim::is_one(&r) { wiim::client(cfg.egress) } else { client(cfg.egress) };
                 let sub = events::Subscription::new(&http, &r, cfg.callback.as_deref());
                 let left = follow(&http, &r, &board, sub, &mut heard, &cfg).await;
                 board.set_events(false);

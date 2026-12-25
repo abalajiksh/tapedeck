@@ -275,6 +275,7 @@ fn reading(player: &Value, id: &str, queue: &Value, now: f64) -> Option<ZoneRead
         play,
         quality: quality(details, id),
         position_ms: position(queue, playing, now),
+        playhead_hidden: false,
         playing,
         stream,
         service: service_name(&provider),
