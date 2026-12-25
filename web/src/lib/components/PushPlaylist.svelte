@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, type PlaylistTarget, type PlaylistPushTrack, type PlaylistPushResult } from '#lib/api.js';
-	import { playlistTargets, suggestPlaylistName } from '#lib/playlists.js';
+	import {
+		hasLibraryChoice, libraryToSend, playlistTargets, startingLibrary, suggestPlaylistName
+	} from '#lib/playlists.js';
 
 	interface Props {
 		/**
@@ -38,6 +40,9 @@
 	let targets = $state<PlaylistTarget[]>([]);
 	let open = $state(false);
 	let chosen = $state<number | null>(null);
+	const target = $derived(targets.find((t) => t.source_id === chosen));
+	/** The library the push is limited to (#213); '' for all of them. */
+	let library = $state('');
 	let name = $state('');
 	let pushing = $state(false);
 	let result = $state<PlaylistPushResult | null>(null);
@@ -65,6 +70,7 @@
 		try {
 			await api.setPlaylistMatch({
 				source_id: chosen,
+				library_id: result?.library?.id,
 				artist: m.artist,
 				title: m.title,
 				remote_id: cand.id,
@@ -83,8 +89,21 @@
 		result = null;
 		error = '';
 		name = suggestPlaylistName(title);
-		chosen = targets[0]?.source_id ?? null;
+		choose(targets[0]);
 		open = true;
+	}
+
+	function choose(t: PlaylistTarget | undefined) {
+		chosen = t?.source_id ?? null;
+		library = startingLibrary(t);
+	}
+
+	/** "3 from Music, 1 from Live": worth saying only when it is more than one. */
+	function spread(r: PlaylistPushResult): string {
+		const counts = new Map<string, number>();
+		for (const t of r.landed ?? [])
+			if (t.library) counts.set(t.library.name, (counts.get(t.library.name) ?? 0) + 1);
+		return counts.size > 1 ? [...counts].map(([n, c]) => `${c} from ${n}`).join(', ') : '';
 	}
 
 	function close() {
@@ -97,7 +116,7 @@
 		pushing = true;
 		error = '';
 		try {
-			result = await api.pushPlaylist(chosen, name.trim(), tracks);
+			result = await api.pushPlaylist(chosen, name.trim(), tracks, libraryToSend(target, library));
 		} catch (e) {
 			error = clean(e);
 		}
@@ -154,6 +173,11 @@
 							track{result.requested === 1 ? '' : 's'} landed on {result.target.label}
 							as “{result.name}”.
 						{/if}
+						{#if result.library}
+							Only the library <strong>{result.library.name}</strong> was used.
+						{:else if spread(result)}
+							That is {spread(result)}.
+						{/if}
 					</p>
 					<!-- What the resolution cache saved.
 					     v0.76.4 built it after three pushes of one playlist matched 24,
@@ -181,8 +205,13 @@
 					{/if}
 					{#if result.missing.length}
 						<p style="margin:0 0 6px;font-size:13px;color:var(--td-muted);">
-							Not in that library — these are in your history but not on this server, or
-							filed under a spelling it doesn't share:
+							{#if result.library}
+								Not in {result.library.name} — these may be in another library on this
+								server, or filed under a spelling it doesn't share:
+							{:else}
+								Not on that server — these are in your history but not in its library, or
+								filed under a spelling it doesn't share:
+							{/if}
 						</p>
 						<ul class="missing">
 							{#each result.missing as m}
@@ -240,7 +269,7 @@
 								<button
 									class="target"
 									class:on={chosen === t.source_id}
-									onclick={() => (chosen = t.source_id)}
+									onclick={() => choose(t)}
 								>
 									<span class="t-name">{t.label}</span>
 									<span class="t-proto">
@@ -250,6 +279,23 @@
 							{/each}
 						</div>
 					</div>
+
+					{#if hasLibraryChoice(target)}
+						<div class="field" style="margin-top:14px;">
+							<label for="pl-library">Library</label>
+							<select id="pl-library" class="input" bind:value={library}>
+								<option value="">All libraries</option>
+								{#each target?.libraries ?? [] as l (l.id)}
+									<option value={l.id}>{l.name}</option>
+								{/each}
+							</select>
+							{#if library}
+								<p style="margin:6px 0 0;font-size:12px;color:var(--td-muted-2);">
+									A track that is only in another library is reported as missing.
+								</p>
+							{/if}
+						</div>
+					{/if}
 
 					{#if error}
 						<p style="margin:12px 0 0;font-size:13px;color:#b2622d;">{error}</p>

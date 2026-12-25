@@ -472,8 +472,20 @@ main patches
   updated_at int
   uuid text
 
+main playlist_library_matches
+  artist_key text
+  library_id text
+  origin text
+  remote_id text
+  remote_label text
+  resolved_at int
+  source_id int
+  title_key text
+  user_id int
+
 main playlist_matches
   artist_key text
+  library_id text
   origin text
   remote_id text
   remote_label text

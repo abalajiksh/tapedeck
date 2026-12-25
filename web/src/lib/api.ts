@@ -2089,6 +2089,9 @@ export interface UserSource {
 	devices_block: string[];
 	/** Plex, Jellyfin, Emby: concerts with named chapters (a listen per song) and music videos count. */
 	music_videos: boolean;
+	/** Plex, Navidrome, Jellyfin, Emby: the library playlists sent there are
+	 *  limited to; null for the whole server. */
+	playlist_library?: string | null;
 	/** Lyrion / Music Assistant player ids, or MPD partitions. */
 	players?: string[];
 	/** A watched player's state right now; null for the other kinds. */
@@ -3655,6 +3658,16 @@ export interface PlaylistTarget {
 	protocol: string;
 	label: string;
 	account: string | null;
+	/** Music libraries a push can be limited to (#213). Empty for TIDAL; null
+	 *  when the server did not answer just now. */
+	libraries?: MusicLibrary[] | null;
+	/** Set on the source: where a push goes when it names no library. */
+	default_library_id?: string | null;
+}
+
+export interface MusicLibrary {
+	id: string;
+	name: string;
 }
 
 /** Names only. Tapedeck stores no server item ids for a generated list, so the
@@ -3677,8 +3690,12 @@ export interface PlaylistPushResult {
 	name: string;
 	protocol: string;
 	target: PlaylistTarget;
+	/** The one library it was limited to; null for the whole server. */
+	library?: MusicLibrary | null;
 	requested: number;
 	matched: number;
+	/** What did land, and which library each copy is in where that is known. */
+	landed?: { title: string; artist: string; album: string | null; library: MusicLibrary | null }[];
 	/** Named rather than counted: "nine of twelve" without saying which three is
 	 *  a number that is just wrong to anyone trying to fix it. */
 	missing: PlaylistPushTrack[];
@@ -5213,9 +5230,12 @@ class TapedeckAPI {
 	async pushPlaylist(
 		source_id: number,
 		name: string,
-		tracks: PlaylistPushTrack[]
+		tracks: PlaylistPushTrack[],
+		/** An id: that library only. Null: the whole server. Undefined: the
+		 *  source's default, which the server knows. */
+		library_id?: string | null
 	): Promise<PlaylistPushResult> {
-		return this.post('/api/v1/playlists', { source_id, name, tracks });
+		return this.post('/api/v1/playlists', { source_id, name, tracks, library_id });
 	}
 
 	/** Pin a track to one of the candidates a push offered. Recorded as a
@@ -5223,6 +5243,8 @@ class TapedeckAPI {
 	 *  not overwrite it. */
 	async setPlaylistMatch(body: {
 		source_id: number;
+		/** The library the push was limited to: the match holds for it alone. */
+		library_id?: string;
 		artist: string;
 		title: string;
 		remote_id: string;
@@ -6640,11 +6662,12 @@ class TapedeckAPI {
 		await this.del(`/api/v1/crate/${id}`);
 	}
 
-	async pushSavedPlaylist(id: number, sourceId: number): Promise<{
+	async pushSavedPlaylist(id: number, sourceId: number, library_id?: string | null): Promise<{
 		matched: number; requested: number; protocol: string;
+		library: MusicLibrary | null;
 		missing: { title: string; artist: string }[];
 	}> {
-		return this.post(`/api/v1/saved-playlists/${id}/push`, { source_id: sourceId });
+		return this.post(`/api/v1/saved-playlists/${id}/push`, { source_id: sourceId, library_id });
 	}
 }
 

@@ -593,7 +593,9 @@ against the real library at push time. Build it from music they actually have. P
             title: "Where a playlist can be sent",
             description: "The user's media servers that can receive a playlist. Call this before \
 push_playlist — the answer may well be empty, in which case saving to Tapedeck is the only \
-destination and you should say so.",
+destination and you should say so. A server can hold several music libraries: each target lists \
+them in 'libraries' (null when the server did not answer just now), and 'default_library_id' is \
+the one the user has set for playlists, if any.",
             scope: scopes::PLAYLISTS_PUSH,
             read_only: true,
             schema: no_args(),
@@ -604,13 +606,25 @@ destination and you should say so.",
             description:
                 "Send a saved playlist to one of their media servers. A partial match is the \
 normal outcome — a listening history is not the same set as any one library — and the result \
-names every track that did not land. Report those rather than implying the whole list went.",
+names every track that did not land. Report those rather than implying the whole list went. \
+With a library, only tracks in that library are used: one that is only in another is reported \
+missing.",
             scope: scopes::PLAYLISTS_PUSH,
             read_only: false,
             schema: obj(
                 vec![
                     ("playlist_id", int_arg("Which saved playlist to send")),
                     ("source_id", int_arg("Which target, from playlist_targets")),
+                    (
+                        "library_id",
+                        json!({
+                            "type": ["string", "null"],
+                            "description": "Use only this library of the target, by its id in \
+playlist_targets. Leave it out for the user's default library, or the whole server when they have \
+set none; null means the whole server whatever the default. An id the server does not have is an \
+error, not the whole server.",
+                        }),
+                    ),
                 ],
                 &["playlist_id", "source_id"],
             ),
@@ -1580,6 +1594,15 @@ async fn push_playlist(
         .ok_or_else(|| ToolFailure::Execution("'playlist_id' is required".into()))?;
     let source_id = arg_i64(args, "source_id")
         .ok_or_else(|| ToolFailure::Execution("'source_id' is required".into()))?;
+    // Present but null is the whole server; absent is the source's default. Some
+    // clients send a number for an id that looks like one.
+    let library_id = match args.get("library_id") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(s)) => Some(Some(s.clone())),
+        Some(Value::Number(n)) => Some(Some(n.to_string())),
+        Some(_) => return Err(ToolFailure::Execution("'library_id' must be a string".into())),
+    };
 
     let saved = state
         .db
@@ -1616,6 +1639,7 @@ async fn push_playlist(
         state,
         auth.user.user_id,
         source_id,
+        library_id,
         &saved.name,
         &wanted,
     )

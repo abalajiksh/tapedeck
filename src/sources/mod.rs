@@ -9,6 +9,8 @@ mod navidrome;
 pub mod plex;
 pub mod plex_video;
 pub mod roon;
+#[cfg(test)]
+pub(crate) mod stub;
 pub mod upnp;
 pub mod zones;
 

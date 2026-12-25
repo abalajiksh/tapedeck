@@ -13,11 +13,14 @@
 	import { onMount, tick } from 'svelte';
 	import { api } from '#lib/api.js';
 	import type { SavedPlaylist, PlaylistTrackView, PlaylistTarget } from '#lib/api.js';
+	import { hasLibraryChoice, libraryToSend, startingLibrary } from '#lib/playlists.js';
 	import { formatDateTime } from '#lib/utils.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
 
 	let playlists = $state<SavedPlaylist[]>([]);
 	let targets = $state<PlaylistTarget[]>([]);
+	/** The library chosen for each target (#213); '' for all of them. */
+	let library = $state<Record<number, string>>({});
 	let openId = $state<number | null>(null);
 	let tracks = $state<PlaylistTrackView[]>([]);
 	let loading = $state(true);
@@ -32,6 +35,7 @@
 			// writable source at all — and the page says so rather than showing
 			// a button that cannot work.
 			targets = (await api.playlistTargets()).targets;
+			library = Object.fromEntries(targets.map((t) => [t.source_id, startingLibrary(t)]));
 		} catch {
 			/* no targets is a normal state */
 		}
@@ -70,18 +74,21 @@
 			?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 	}
 
-	async function push(p: SavedPlaylist, sourceId: number) {
+	async function push(p: SavedPlaylist, t: PlaylistTarget) {
 		busy = true;
 		result = '';
 		try {
-			const r = await api.pushSavedPlaylist(p.id, sourceId);
+			const r = await api.pushSavedPlaylist(
+				p.id, t.source_id, libraryToSend(t, library[t.source_id] ?? '')
+			);
+			const where = r.library ? `${r.protocol} (${r.library.name})` : r.protocol;
 			// A partial match is the normal outcome, so it is reported as one.
 			// Saying "sent" when three tracks did not land is the failure this
 			// codebase keeps finding in other forms.
 			result =
 				r.matched === r.requested
-					? `Sent all ${r.matched} tracks to ${r.protocol}.`
-					: `Sent ${r.matched} of ${r.requested} to ${r.protocol}. Not found: ` +
+					? `Sent all ${r.matched} tracks to ${where}.`
+					: `Sent ${r.matched} of ${r.requested} to ${where}. Not found: ` +
 						r.missing.map((m) => `${m.artist} — ${m.title}`).join(', ');
 			await load();
 		} catch (e) {
@@ -143,8 +150,16 @@
 					</button>
 					<div class="cardactions">
 						{#if openId === p.id && targets.length}
-							{#each targets as t}
-								<button class="btn btn-primary send" disabled={busy} onclick={() => push(p, t.source_id)}>
+							{#each targets as t (t.source_id)}
+								{#if hasLibraryChoice(t)}
+									<select class="input lib" aria-label="Library on {t.label}" bind:value={library[t.source_id]}>
+										<option value="">All libraries</option>
+										{#each t.libraries ?? [] as l (l.id)}
+											<option value={l.id}>{l.name}</option>
+										{/each}
+									</select>
+								{/if}
+								<button class="btn btn-primary send" disabled={busy} onclick={() => push(p, t)}>
 									Send to {t.label}
 								</button>
 							{/each}
@@ -234,6 +249,7 @@
 	.meta { font-size: 12.5px; color: var(--td-muted-2); margin-top: 8px; }
 	.cardactions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 	.send { font-size: 12.5px; }
+	.lib { width: auto; max-width: 180px; font-size: 12.5px; padding: 6px 10px; }
 	.del { background: none; border: 0; color: #b2622d; font-size: 12.5px; cursor: pointer; }
 	.result { font-size: 12.5px; color: var(--td-muted); margin: 14px 0 0; }
 	.note { margin: 14px 0 0; }

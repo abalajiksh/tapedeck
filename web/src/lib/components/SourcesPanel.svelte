@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, type UserSource, type SourceTestResult, type SourcePlayer, type FoundRenderer } from '#lib/api.js';
+	import { api, type UserSource, type SourceTestResult, type SourcePlayer, type FoundRenderer, type MusicLibrary } from '#lib/api.js';
+	import { forgetPlaylistTargets } from '#lib/playlists.js';
 	import { timeAgo } from '#lib/utils.js';
 
 	/**
@@ -105,7 +106,11 @@
 		saved: { usePlugin: boolean; lyrics: boolean };
 		/** Whose listens to take: player ids, or MPD partitions. */
 		players: string[];
+		/** The library playlists go to (#213); '' for the whole server. */
+		playlistLibrary: string;
 	};
+	/** The edited server's music libraries, once it has said; empty until then. */
+	let libraries = $state<MusicLibrary[]>([]);
 	let draft = $state<Draft | null>(null);
 	let advanced = $state(false);
 	let busy = $state(false);
@@ -121,8 +126,19 @@
 		filters: { libraries_allow: '', libraries_block: '', devices_allow: '', devices_block: '' },
 		musicVideos: false,
 		usePlugin: false, lyrics: false, saved: { usePlugin: false, lyrics: false },
-		players: []
+		players: [],
+		playlistLibrary: ''
 	});
+
+	/** Only a saved, enabled server that can receive a playlist has any to show. */
+	async function loadLibraries(id: number) {
+		try {
+			const t = (await api.playlistTargets()).targets.find((t) => t.source_id === id);
+			if (draft?.id === id) libraries = t?.libraries ?? [];
+		} catch {
+			/* the choice stays away; the rest of the form works without it */
+		}
+	}
 
 	function edit(s: UserSource) {
 		draft = {
@@ -147,8 +163,11 @@
 			usePlugin: !!s.plugin,
 			lyrics: s.plugin?.lyrics ?? false,
 			saved: { usePlugin: !!s.plugin, lyrics: s.plugin?.lyrics ?? false },
-			players: [...(s.players ?? [])]
+			players: [...(s.players ?? [])],
+			playlistLibrary: s.playlist_library ?? ''
 		};
+		libraries = [];
+		if (s.enabled) void loadLibraries(s.id);
 		found = null;
 		advanced = false;
 		test = null;
@@ -160,12 +179,15 @@
 
 	function add(kind: Kind) {
 		draft = blank(kind);
+		libraries = [];
 		found = null;
 		advanced = false;
 		test = null;
 		message = '';
 		error = '';
 	}
+
+	const showLibrary = (d: Draft) => libraries.length > 1 || (libraries.length > 0 && !!d.playlistLibrary);
 
 	const split = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
 
@@ -212,6 +234,8 @@
 	}
 
 	async function load() {
+		// What a "Send to…" button offers may have changed with it.
+		forgetPlaylistTargets();
 		try {
 			sources = (await api.getSources()).sources;
 		} catch (e) {
@@ -239,7 +263,9 @@
 			libraries_block: split(d.filters.libraries_block),
 			devices_allow: split(d.filters.devices_allow),
 			devices_block: split(d.filters.devices_block),
-			...(hasVideos(d.kind) ? { music_videos: d.musicVideos } : {})
+			...(hasVideos(d.kind) ? { music_videos: d.musicVideos } : {}),
+			// Said only where it could be seen: omitted keeps what is stored.
+			...(showLibrary(d) ? { playlist_library: d.playlistLibrary || null } : {})
 		};
 		try {
 			if (d.id == null) {
@@ -577,6 +603,22 @@
 						</span>
 					</span>
 				</label>
+			{/if}
+			{#if showLibrary(draft)}
+				<div class="field" style="margin-top:14px;max-width:340px;">
+					<label for="f-pl-library">Library for playlists</label>
+					<select id="f-pl-library" class="input" bind:value={draft.playlistLibrary}>
+						<option value="">All libraries</option>
+						{#each libraries as l (l.id)}<option value={l.id}>{l.name}</option>{/each}
+						{#if draft.playlistLibrary && !libraries.some((l) => l.id === draft?.playlistLibrary)}
+							<option value={draft.playlistLibrary}>No longer on this server</option>
+						{/if}
+					</select>
+					<p style="font-size:12px;color:var(--td-muted-2);margin:6px 0 0;">
+						Where Tapedeck looks for the tracks of a playlist you send here. You can choose
+						another one each time you send.
+					</p>
+				</div>
 			{/if}
 			{#if draft.kind === 'plex'}
 				<button class="btn btn-ghost" style="margin-top:12px;font-size:13px;" onclick={() => (advanced = !advanced)}>

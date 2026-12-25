@@ -64,6 +64,21 @@ pub struct Candidate {
     pub title: String,
     pub artist: String,
     pub album: Option<String>,
+    /// The library it is in, where the server says. Plex does; Jellyfin, Emby
+    /// and Subsonic do not, and then it is known only when one was asked for.
+    pub library_id: Option<String>,
+}
+
+/// One music library on a server.
+//
+// The id is opaque and a string everywhere, though Plex and Subsonic number
+// theirs: it only ever goes back to the server that produced it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+#[schema(as = MusicLibrary)]
+pub struct Library {
+    /// What `library_id` takes.
+    pub id: String,
+    pub name: String,
 }
 
 /// Where a playlist can be sent.
@@ -83,12 +98,30 @@ pub struct Candidate {
 pub trait PlaylistTarget: Send + Sync {
     /// Ask the server for tracks that might be this one. Fuzzy by nature; the
     /// caller decides which (if any) is really it.
-    async fn search_tracks(&self, want: &PlaylistTrack) -> Result<Vec<Candidate>, String>;
+    ///
+    /// With a `library`, only what is in it: a copy somewhere else on the
+    /// server must not be offered, or a push limited to one library would fill
+    /// its gaps from another without saying so (#213).
+    async fn search_tracks(
+        &self,
+        want: &PlaylistTrack,
+        library: Option<&str>,
+    ) -> Result<Vec<Candidate>, String>;
 
     /// The tracks behind ids the history already holds. An id the server no
-    /// longer knows is left out rather than an error. Defaulted to "none", for
-    /// a target whose ids no listen carries.
-    async fn tracks_by_id(&self, _ids: &[String]) -> Result<Vec<Candidate>, String> {
+    /// longer knows, or that is not in `library`, is left out rather than an
+    /// error. Defaulted to "none", for a target whose ids no listen carries.
+    async fn tracks_by_id(
+        &self,
+        _ids: &[String],
+        _library: Option<&str>,
+    ) -> Result<Vec<Candidate>, String> {
+        Ok(Vec::new())
+    }
+
+    /// The music libraries a push can be limited to. Defaulted to none, for a
+    /// catalogue that has no such thing.
+    async fn libraries(&self) -> Result<Vec<Library>, String> {
         Ok(Vec::new())
     }
 
@@ -384,12 +417,27 @@ where
 
 #[async_trait]
 impl PlaylistTarget for crate::sources::PlexSource {
-    async fn search_tracks(&self, want: &PlaylistTrack) -> Result<Vec<Candidate>, String> {
-        search_until_found(want, false, |q| async move { Self::search_tracks(self, &q).await })
-            .await
+    async fn search_tracks(
+        &self,
+        want: &PlaylistTrack,
+        library: Option<&str>,
+    ) -> Result<Vec<Candidate>, String> {
+        search_until_found(
+            want,
+            false,
+            |q| async move { Self::search_tracks(self, &q, library).await },
+        )
+        .await
     }
-    async fn tracks_by_id(&self, ids: &[String]) -> Result<Vec<Candidate>, String> {
-        Self::tracks_by_id(self, ids).await.map_err(|e| e.to_string())
+    async fn tracks_by_id(
+        &self,
+        ids: &[String],
+        library: Option<&str>,
+    ) -> Result<Vec<Candidate>, String> {
+        Self::tracks_by_id(self, ids, library).await.map_err(|e| e.to_string())
+    }
+    async fn libraries(&self) -> Result<Vec<Library>, String> {
+        self.music_libraries().await.map_err(|e| e.to_string())
     }
     async fn create_playlist(&self, name: &str, ids: &[String]) -> Result<String, String> {
         Self::create_playlist(self, name, ids).await.map_err(|e| e.to_string())
@@ -401,12 +449,27 @@ impl PlaylistTarget for crate::sources::PlexSource {
 
 #[async_trait]
 impl PlaylistTarget for crate::sources::MediaBrowserSource {
-    async fn search_tracks(&self, want: &PlaylistTrack) -> Result<Vec<Candidate>, String> {
-        search_until_found(want, false, |q| async move { Self::search_tracks(self, &q).await })
-            .await
+    async fn search_tracks(
+        &self,
+        want: &PlaylistTrack,
+        library: Option<&str>,
+    ) -> Result<Vec<Candidate>, String> {
+        search_until_found(
+            want,
+            false,
+            |q| async move { Self::search_tracks(self, &q, library).await },
+        )
+        .await
     }
-    async fn tracks_by_id(&self, ids: &[String]) -> Result<Vec<Candidate>, String> {
-        Self::tracks_by_id(self, ids).await.map_err(|e| e.to_string())
+    async fn tracks_by_id(
+        &self,
+        ids: &[String],
+        library: Option<&str>,
+    ) -> Result<Vec<Candidate>, String> {
+        Self::tracks_by_id(self, ids, library).await.map_err(|e| e.to_string())
+    }
+    async fn libraries(&self) -> Result<Vec<Library>, String> {
+        self.music_libraries().await.map_err(|e| e.to_string())
     }
     async fn create_playlist(&self, name: &str, ids: &[String]) -> Result<String, String> {
         Self::create_playlist(self, name, ids).await.map_err(|e| e.to_string())
@@ -418,11 +481,27 @@ impl PlaylistTarget for crate::sources::MediaBrowserSource {
 
 #[async_trait]
 impl PlaylistTarget for crate::sources::NavidromeSource {
-    async fn search_tracks(&self, want: &PlaylistTrack) -> Result<Vec<Candidate>, String> {
-        search_until_found(want, true, |q| async move { Self::search_tracks(self, &q).await }).await
+    async fn search_tracks(
+        &self,
+        want: &PlaylistTrack,
+        library: Option<&str>,
+    ) -> Result<Vec<Candidate>, String> {
+        search_until_found(
+            want,
+            true,
+            |q| async move { Self::search_tracks(self, &q, library).await },
+        )
+        .await
     }
-    async fn tracks_by_id(&self, ids: &[String]) -> Result<Vec<Candidate>, String> {
-        Self::tracks_by_id(self, ids).await.map_err(|e| e.to_string())
+    async fn tracks_by_id(
+        &self,
+        ids: &[String],
+        library: Option<&str>,
+    ) -> Result<Vec<Candidate>, String> {
+        Self::tracks_by_id(self, ids, library).await.map_err(|e| e.to_string())
+    }
+    async fn libraries(&self) -> Result<Vec<Library>, String> {
+        self.music_libraries().await.map_err(|e| e.to_string())
     }
     async fn create_playlist(&self, name: &str, ids: &[String]) -> Result<String, String> {
         Self::create_playlist(self, name, ids).await.map_err(|e| e.to_string())
@@ -442,6 +521,7 @@ mod tests {
             title: title.into(),
             artist: artist.into(),
             album: album.map(Into::into),
+            library_id: None,
         }
     }
 

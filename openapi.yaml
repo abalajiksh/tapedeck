@@ -12933,6 +12933,10 @@ paths:
         are `search3` and `createPlaylist`, which any OpenSubsonic server
         answers. A kind missing from the list is a source that polls and cannot
         be written to, not a bug.
+
+        Each server is asked for its music libraries, for a push to be limited to
+        one of them. A server that does not answer within three seconds is still
+        listed, with `libraries` null.
       operationId: list_targets
       responses:
         '200':
@@ -13177,7 +13181,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PlaylistPushed'
         '400':
-          description: The source cannot receive a playlist.
+          description: The source cannot receive a playlist, or has no such library.
           content:
             application/json:
               schema:
@@ -30338,6 +30342,31 @@ components:
         note:
           type: string
           example: Played this one on the new amp — warmer than I remembered.
+    LandedTrack:
+      type: object
+      required:
+      - title
+      - artist
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        library:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/MusicLibrary'
+            description: |-
+              The library this copy is in. Null when the push was of the whole server
+              and the server does not say; Plex does, Jellyfin, Emby and Subsonic do
+              not.
     LanguageShare:
       type: object
       required:
@@ -33850,6 +33879,20 @@ components:
           - 'null'
           description: Pass as `after` for the next page; absent on the last.
           example: Next
+    MusicLibrary:
+      type: object
+      description: One music library on a server.
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+          description: What `library_id` takes.
+          example: 4f1c2a9e
+        name:
+          type: string
+          example: Navidrome
     MyGenre:
       type: object
       required:
@@ -36476,6 +36519,15 @@ components:
           format: int64
           description: From `/api/v1/playlist-targets`.
           example: 7
+        library_id:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Limit the push to one of the target's `libraries`. Omitted means the
+            source's default library, or the whole server when it has none; null
+            means the whole server. An id the server does not have is a 400.
+          example: 4f1c2a9e
     PlaylistMade:
       type: object
       required:
@@ -36508,6 +36560,14 @@ components:
           format: int64
           description: The target this resolution is for. `-1` is TIDAL.
           example: 7
+        library_id:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The library the push was limited to, when it was: a match holds for the
+            library it was made in. Omit it for a push of the whole server.
+          example: 4f1c2a9e
         artist:
           type: string
           example: Nina Simone
@@ -36543,6 +36603,16 @@ components:
           format: int64
           description: From `/api/v1/playlist-targets`.
           example: 7
+        library_id:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Limit the push to one of the target's `libraries`: a track that is only
+            in another one is reported missing. Omitted means the source's default
+            library, or the whole server when it has none; null means the whole
+            server whatever the default. An id the server does not have is a 400.
+          example: 4f1c2a9e
         name:
           type: string
           description: Trimmed, and truncated to 120 characters. Not blank.
@@ -36565,6 +36635,7 @@ components:
       - target
       - requested
       - matched
+      - landed
       - from_cache
       - missing
       - updated_existing
@@ -36583,6 +36654,13 @@ components:
           example: https
         target:
           $ref: '#/components/schemas/PushTarget'
+        library:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/MusicLibrary'
+            description: |-
+              The one library this push was limited to; null when it was the whole
+              server.
         requested:
           type: integer
           example: 128
@@ -36591,6 +36669,11 @@ components:
           type: integer
           example: 128
           minimum: 0
+        landed:
+          type: array
+          items:
+            $ref: '#/components/schemas/LandedTrack'
+          description: The tracks that did land, in playlist order.
         from_cache:
           type: integer
           description: |-
@@ -38103,6 +38186,24 @@ components:
           - string
           - 'null'
           example: alex
+        libraries:
+          type:
+          - array
+          - 'null'
+          items:
+            $ref: '#/components/schemas/MusicLibrary'
+          description: |-
+            The music libraries a push can be limited to, with `library_id`. Empty
+            where there is no such thing (TIDAL), and null when the server did not
+            answer just now. Filled in by `/api/v1/playlist-targets` only.
+        default_library_id:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The library a push goes to when it names none, set on the source.
+            Null means the whole server.
+          example: 4f1c2a9e
     PushTargets:
       type: object
       required:
@@ -44119,6 +44220,14 @@ components:
             Plex, Jellyfin and Emby: concerts with named chapters and music videos
             count as listens.
           example: true
+        playlist_library:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Plex, Navidrome, Jellyfin and Emby: the library a playlist sent there is
+            limited to when the push names none. Null means the whole server.
+          example: Playlist library
         players:
           type: array
           items:
@@ -44532,6 +44641,16 @@ components:
             and music videos.
             Omitted keeps what is stored; off on create.
           example: true
+        playlist_library:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Plex, Navidrome, Jellyfin and Emby: the library a playlist sent there is
+            limited to when the push names none, by its id in
+            `/api/v1/playlist-targets`. A new one is checked with the server. Null
+            means the whole server; omitted keeps what is stored.
+          example: Playlist library
         players:
           type:
           - array

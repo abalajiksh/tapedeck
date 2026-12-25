@@ -5396,14 +5396,27 @@ async fn the_mbid_queue_asks_once_per_track_and_includes_imports() {
 async fn a_hand_picked_match_outlives_every_guess_after_it() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
-    let get = |a: &'static str, t: &'static str| db.playlist_match(uid, -1, a, t);
+    let get = |a: &'static str, t: &'static str| {
+        let db = &db;
+        async move { db.playlist_match(uid, -1, None, a, t).await.map(|m| m.map(|m| m.remote_id)) }
+    };
+    let found =
+        |id: &str, manual| RememberedMatch { remote_id: id.into(), library_id: None, manual };
 
     assert_eq!(get("SE SO NEON", "A Long Dream").await.unwrap(), None);
 
     // What the matcher found. Remembered, so the next push does not ask.
-    db.remember_playlist_match(uid, -1, "SE SO NEON", "A Long Dream", "t-1", None, false)
-        .await
-        .unwrap();
+    db.remember_playlist_match(
+        uid,
+        -1,
+        None,
+        "SE SO NEON",
+        "A Long Dream",
+        None,
+        &found("t-1", false),
+    )
+    .await
+    .unwrap();
     assert_eq!(get("SE SO NEON", "A Long Dream").await.unwrap().as_deref(), Some("t-1"));
 
     // The same fold `playlists::pick` matches with, so a cache hit and a
@@ -5411,15 +5424,31 @@ async fn a_hand_picked_match_outlives_every_guess_after_it() {
     assert_eq!(get("se so neon", "a  long dream").await.unwrap().as_deref(), Some("t-1"));
 
     // A person corrects it from the offered candidates.
-    db.remember_playlist_match(uid, -1, "SE SO NEON", "A Long Dream", "t-2", Some("x"), true)
-        .await
-        .unwrap();
+    db.remember_playlist_match(
+        uid,
+        -1,
+        None,
+        "SE SO NEON",
+        "A Long Dream",
+        Some("x"),
+        &found("t-2", true),
+    )
+    .await
+    .unwrap();
     assert_eq!(get("SE SO NEON", "A Long Dream").await.unwrap().as_deref(), Some("t-2"));
 
     // …and the next push's guess must not quietly undo it.
-    db.remember_playlist_match(uid, -1, "SE SO NEON", "A Long Dream", "t-3", None, false)
-        .await
-        .unwrap();
+    db.remember_playlist_match(
+        uid,
+        -1,
+        None,
+        "SE SO NEON",
+        "A Long Dream",
+        None,
+        &found("t-3", false),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         get("SE SO NEON", "A Long Dream").await.unwrap().as_deref(),
         Some("t-2"),
@@ -5427,7 +5456,7 @@ async fn a_hand_picked_match_outlives_every_guess_after_it() {
     );
 
     // Forgetting it sends the next push back to searching.
-    db.forget_playlist_match(uid, -1, "SE SO NEON", "A Long Dream").await.unwrap();
+    db.forget_playlist_match(uid, -1, None, "SE SO NEON", "A Long Dream").await.unwrap();
     assert_eq!(get("SE SO NEON", "A Long Dream").await.unwrap(), None);
 }
 
@@ -5460,8 +5489,58 @@ async fn a_guess_goes_stale_and_a_decision_does_not() {
         .unwrap();
     }
 
-    assert_eq!(db.playlist_match(uid, -1, "Guessed", "Song").await.unwrap(), None);
-    assert_eq!(db.playlist_match(uid, -1, "Chosen", "Song").await.unwrap().as_deref(), Some("old"));
+    assert_eq!(db.playlist_match(uid, -1, None, "Guessed", "Song").await.unwrap(), None);
+    let chosen = db.playlist_match(uid, -1, None, "Chosen", "Song").await.unwrap().unwrap();
+    assert_eq!((chosen.remote_id.as_str(), chosen.manual), ("old", true));
+}
+
+/// What a track resolved to in one library answers for no other (#213).
+///
+/// Pushing to A and then to B must ask again for B: the copy in A is a
+/// different file, and one that is only in A is missing from B.
+#[tokio::test]
+async fn a_match_in_one_library_answers_for_no_other() {
+    let db = testdb().await;
+    let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
+    let put = |library: Option<&'static str>, id: &str, manual| {
+        let (db, id) = (&db, id.to_string());
+        async move {
+            let m = RememberedMatch { remote_id: id, library_id: library.map(Into::into), manual };
+            db.remember_playlist_match(uid, 3, library, "Northfield", "Sampler One", None, &m)
+                .await
+                .unwrap();
+        }
+    };
+    let get = |source, library: Option<&'static str>| {
+        let db = &db;
+        async move {
+            db.playlist_match(uid, source, library, "Northfield", "Sampler One")
+                .await
+                .unwrap()
+                .map(|m| (m.remote_id, m.library_id))
+        }
+    };
+
+    put(Some("1"), "in-1", false).await;
+    assert_eq!(get(3, Some("1")).await, Some(("in-1".into(), Some("1".into()))));
+    assert_eq!(get(3, Some("4")).await, None, "another library");
+    assert_eq!(get(3, None).await, None, "the whole server");
+    assert_eq!(get(5, Some("1")).await, None, "a library 1 on another server");
+
+    put(Some("4"), "in-4", false).await;
+    put(None, "anywhere", false).await;
+    assert_eq!(get(3, Some("1")).await.unwrap().0, "in-1");
+    assert_eq!(get(3, Some("4")).await.unwrap().0, "in-4");
+    assert_eq!(get(3, None).await, Some(("anywhere".into(), None)));
+
+    // A choice outranks a guess here as well, in its own library only.
+    put(Some("4"), "chosen", true).await;
+    put(Some("4"), "guess", false).await;
+    assert_eq!(get(3, Some("4")).await.unwrap().0, "chosen");
+    assert_eq!(get(3, Some("1")).await.unwrap().0, "in-1");
+    db.forget_playlist_match(uid, 3, Some("4"), "Northfield", "Sampler One").await.unwrap();
+    assert_eq!(get(3, Some("4")).await, None);
+    assert_eq!(get(3, Some("1")).await.unwrap().0, "in-1");
 }
 
 /// A re-push rewrites the playlist it made last time.

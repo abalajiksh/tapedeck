@@ -31,6 +31,7 @@ use utoipa::ToSchema;
 
 use super::auth::AuthUser;
 use super::models::ErrorResponse;
+use super::playlists::{build_target, has_libraries, library_named, DEFAULT_LIBRARY};
 use super::AppState;
 use crate::db::UserSource;
 use crate::openapi::{BadRequest, NotFound, Unauthorized};
@@ -68,6 +69,9 @@ pub struct Source {
     /// Plex, Jellyfin and Emby: concerts with named chapters and music videos
     /// count as listens.
     pub music_videos: bool,
+    /// Plex, Navidrome, Jellyfin and Emby: the library a playlist sent there is
+    /// limited to when the push names none. Null means the whole server.
+    pub playlist_library: Option<String>,
     /// The players whose listens are yours: Lyrion and Music Assistant player
     /// ids, or MPD partitions (none means the default one).
     pub players: Vec<String>,
@@ -204,6 +208,7 @@ fn public_view(s: &UserSource) -> Source {
         devices_allow: s.option_list("devices_allow"),
         devices_block: s.option_list("devices_block"),
         music_videos: s.option_bool("music_videos"),
+        playlist_library: s.option_text(DEFAULT_LIBRARY),
         players: s.option_names("players"),
         live: live_status(s.id).filter(|_| s.enabled),
         last_polled_at: s.last_polled_at,
@@ -289,6 +294,13 @@ struct SourceUpdate {
     /// and music videos.
     /// Omitted keeps what is stored; off on create.
     music_videos: Option<bool>,
+    /// Plex, Navidrome, Jellyfin and Emby: the library a playlist sent there is
+    /// limited to when the push names none, by its id in
+    /// `/api/v1/playlist-targets`. A new one is checked with the server. Null
+    /// means the whole server; omitted keeps what is stored.
+    #[serde(default, deserialize_with = "double_option_str")]
+    #[schema(value_type = Option<String>)]
+    playlist_library: Option<Option<String>>,
     /// Whose listens to take: Lyrion and Music Assistant player ids, at least
     /// one to enable the source, or MPD partitions. Omitted keeps what is
     /// stored.
@@ -585,7 +597,46 @@ async fn resolve_save(
             })
             .unwrap_or_else(|| current.map(|c| c.option_list(key)).unwrap_or_default())
     };
+    let stored_library = current.and_then(|c| c.option_text(DEFAULT_LIBRARY));
+    let library = match body.playlist_library.take() {
+        None => stored_library,
+        Some(asked) => {
+            let asked = asked.map(|l| l.trim().to_string()).filter(|l| !l.is_empty());
+            // Checked only when it is new: a server that is off must not stop
+            // somebody renaming the source.
+            if let Some(id) = asked.as_deref().filter(|id| stored_library.as_deref() != Some(id)) {
+                if !has_libraries(kind) {
+                    return Err(err(
+                        400,
+                        format!("A {kind} source has no libraries for playlists"),
+                    ));
+                }
+                let as_saved = UserSource {
+                    id: 0,
+                    user_id: 0,
+                    kind: kind.to_string(),
+                    label: String::new(),
+                    enabled,
+                    url: url.clone(),
+                    credentials: credentials.clone(),
+                    remote_account: remote_account.clone(),
+                    poll_interval_secs: None,
+                    options: String::new(),
+                    last_polled_at: None,
+                    last_error: None,
+                    updated_at: 0,
+                    owner_is_admin: egress == Egress::Open,
+                };
+                let target = build_target(&as_saved).map_err(|e| err(400, e))?;
+                library_named(target.as_ref(), "server", id)
+                    .await
+                    .map_err(|e| err(400, e.message))?;
+            }
+            asked
+        }
+    };
     let options = serde_json::json!({
+        DEFAULT_LIBRARY: library,
         "libraries_allow": keep_list(body.libraries_allow.take(), "libraries_allow"),
         "libraries_block": keep_list(body.libraries_block.take(), "libraries_block"),
         "devices_allow": keep_list(body.devices_allow.take(), "devices_allow"),
@@ -642,6 +693,13 @@ async fn ask_player(
             Ok(vec![PlayerChoice { id: r.udn, name: r.name, model: r.model }])
         }
     }
+}
+
+fn double_option_str<'de, D>(de: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(de).map(Some)
 }
 
 // POST /api/v1/sources — add another server.

@@ -334,11 +334,26 @@ struct SubsonicResponse {
     playlist: Option<SubsonicPlaylist>,
     #[serde(default)]
     song: Option<SubsonicSong>,
+    #[serde(rename = "musicFolders", default)]
+    music_folders: Option<MusicFolders>,
     /// `getInternetRadioStations`. An empty list comes as
     /// `"internetRadioStations": {}` with no inner array at all (captured from
     /// Navidrome 0.65.0), which is why the inner field is defaulted too.
     #[serde(rename = "internetRadioStations", default)]
     internet_radio_stations: Option<InternetRadioStations>,
+}
+
+#[derive(Deserialize)]
+struct MusicFolders {
+    #[serde(rename = "musicFolder", default)]
+    music_folder: Vec<MusicFolder>,
+}
+
+#[derive(Deserialize)]
+struct MusicFolder {
+    id: serde_json::Value,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -905,22 +920,25 @@ impl NavidromeSource {
     /// speaking the protocol and not only Navidrome. Album and artist counts are
     /// zeroed: this is looking for songs, and asking for the other two costs the
     /// server work whose results are thrown away.
+    ///
+    /// `library` is a music folder. Navidrome took `musicFolderId` here with
+    /// its multi-library support (0.58); the id was checked against
+    /// `getMusicFolders` before this is reached.
     pub async fn search_tracks(
         &self,
         query: &str,
+        library: Option<&str>,
     ) -> Result<Vec<crate::playlists::Candidate>, Box<dyn std::error::Error + Send + Sync>> {
-        let resp = self
-            .subsonic_get_with(
-                "search3",
-                &[
-                    ("query".into(), query.to_string()),
-                    ("songCount".into(), "20".into()),
-                    ("artistCount".into(), "0".into()),
-                    ("albumCount".into(), "0".into()),
-                ],
-            )
-            .await
-            .map_err(stringify)?;
+        let mut params = vec![
+            ("query".to_string(), query.to_string()),
+            ("songCount".into(), "20".into()),
+            ("artistCount".into(), "0".into()),
+            ("albumCount".into(), "0".into()),
+        ];
+        if let Some(l) = library {
+            params.push(("musicFolderId".into(), l.to_string()));
+        }
+        let resp = self.subsonic_get_with("search3", &params).await.map_err(stringify)?;
 
         Ok(resp
             .search_result3
@@ -932,15 +950,46 @@ impl NavidromeSource {
                 title: s.title.unwrap_or_default(),
                 artist: s.artist.unwrap_or_default(),
                 album: s.album,
+                library_id: library.map(str::to_string),
+            })
+            .collect())
+    }
+
+    /// The server's music folders, for a playlist push to choose between. A
+    /// server from before several were possible answers with the one it has.
+    pub async fn music_libraries(
+        &self,
+    ) -> Result<Vec<crate::playlists::Library>, Box<dyn std::error::Error + Send + Sync>> {
+        let resp = self.subsonic_get("getMusicFolders").await.map_err(stringify)?;
+        Ok(resp
+            .music_folders
+            .map(|f| f.music_folder)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| {
+                // Numbers in Navidrome, strings in some other servers.
+                let id = match f.id {
+                    serde_json::Value::String(s) => s,
+                    other => other.to_string(),
+                };
+                let name = f
+                    .name
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| format!("Library {id}"));
+                crate::playlists::Library { id, name }
             })
             .collect())
     }
 
     /// The tracks behind `ids`, one `getSong` each. An id that does not resolve
     /// is left out: the search that follows says so if the server is down.
+    ///
+    /// A song does not say which folder it is in, so with a `library` each one
+    /// is also looked for there by its own title, and kept when that finds it.
     pub async fn tracks_by_id(
         &self,
         ids: &[String],
+        library: Option<&str>,
     ) -> Result<Vec<crate::playlists::Candidate>, Box<dyn std::error::Error + Send + Sync>> {
         let mut found = Vec::new();
         for id in ids {
@@ -949,12 +998,21 @@ impl NavidromeSource {
                 .await
                 .map_err(stringify);
             if let Ok(Some(s)) = answer.map(|r| r.song) {
-                found.push(crate::playlists::Candidate {
+                let song = crate::playlists::Candidate {
                     id: s.id,
                     title: s.title.unwrap_or_default(),
                     artist: s.artist.unwrap_or_default(),
                     album: s.album,
-                });
+                    library_id: library.map(str::to_string),
+                };
+                if library.is_some() {
+                    let query = format!("{} {}", song.title, song.artist);
+                    let there = self.search_tracks(&query, library).await.unwrap_or_default();
+                    if !there.iter().any(|c| c.id == song.id) {
+                        continue;
+                    }
+                }
+                found.push(song);
             }
         }
         Ok(found)
@@ -1579,5 +1637,47 @@ mod tests {
         let src =
             NavidromeSource::new("http://nd:4533/".into(), "u".into(), "p".into(), Egress::Open);
         assert_eq!(src.url, "http://nd:4533");
+    }
+
+    // One library of several (#213). `getMusicFolders` as Navidrome 0.64
+    // answers it, numbers for ids; another server's strings are taken too.
+    #[tokio::test]
+    async fn a_push_can_be_limited_to_one_music_folder() {
+        use crate::sources::stub::routed_stub;
+        let ok = |inner: &str| {
+            format!(r#"{{"subsonic-response":{{"status":"ok","version":"1.16.1",{inner}}}}}"#)
+        };
+        let song = r#"{"id":"s1","title":"Sampler One","artist":"Northfield","album":"Vol. 1"}"#;
+        let (url, asked) = routed_stub(
+            vec![
+                (
+                    "getMusicFolders",
+                    ok(r#""musicFolders":{"musicFolder":[{"id":1,"name":"Music Library"},{"id":"b"}]}"#),
+                ),
+                ("musicFolderId=1", ok(&format!(r#""searchResult3":{{"song":[{song}]}}"#))),
+                ("musicFolderId=2", ok(r#""searchResult3":{}"#)),
+                ("search3", ok(&format!(r#""searchResult3":{{"song":[{song}]}}"#))),
+                ("getSong", ok(&format!(r#""song":{song}"#))),
+            ],
+            8,
+        )
+        .await;
+        let nd =
+            NavidromeSource::new(url, "u".into(), "p".into(), crate::sources::egress::Egress::Open);
+        let found = nd.music_libraries().await.unwrap();
+        let found: Vec<_> = found.iter().map(|l| (l.id.as_str(), l.name.as_str())).collect();
+        assert_eq!(found, [("1", "Music Library"), ("b", "Library b")]);
+
+        let here = nd.search_tracks("Sampler One", Some("1")).await.unwrap();
+        assert_eq!(here[0].library_id.as_deref(), Some("1"));
+        assert_eq!(nd.search_tracks("Sampler One", None).await.unwrap()[0].library_id, None);
+        assert!(!asked.lock().unwrap()[2].contains("musicFolderId"));
+
+        // A song does not name its folder, so an id from the history is looked
+        // for in the one asked about.
+        let ids = ["s1".to_string()];
+        assert_eq!(nd.tracks_by_id(&ids, Some("1")).await.unwrap().len(), 1);
+        assert!(nd.tracks_by_id(&ids, Some("2")).await.unwrap().is_empty());
+        assert_eq!(nd.tracks_by_id(&ids, None).await.unwrap().len(), 1);
     }
 }

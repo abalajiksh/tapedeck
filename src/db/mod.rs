@@ -1010,6 +1010,14 @@ impl UserSource {
             .unwrap_or(false)
     }
 
+    /// A text option as it was written; blank or absent is none.
+    pub fn option_text(&self, key: &str) -> Option<String> {
+        serde_json::from_str::<serde_json::Value>(&self.options)
+            .ok()
+            .and_then(|v| v.get(key)?.as_str().map(str::to_string))
+            .filter(|s| !s.trim().is_empty())
+    }
+
     /// A comma-or-array option read as a lowercased list, which is the shape
     /// `PlexFilters` matches against.
     pub fn option_list(&self, key: &str) -> Vec<String> {
@@ -4153,6 +4161,7 @@ pub use radio::{
 };
 mod ratings;
 mod rediscovery;
+pub use rediscovery::RememberedMatch;
 // The rating types are named by the sources that produce them and by the
 // handler that serves them, so they surface here rather than being reached
 // through the module.

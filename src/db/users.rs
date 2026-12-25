@@ -40,6 +40,7 @@ pub(crate) const USER_ROWS: &[(&str, &str)] = &[
     ("inbox_activities", "user_id = ?"),
     ("actors", "user_id = ?"),
     ("playlist_matches", "user_id = ?"),
+    ("playlist_library_matches", "user_id = ?"),
     ("pushed_playlists", "user_id = ?"),
     // Points at the server it was read from.
     ("library_ratings", "user_id = ?"),

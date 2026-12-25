@@ -309,6 +309,14 @@ impl Database {
         }
         self.carry_chain_rules_once().await?;
 
+        // v0.143.0 (#213): which library a remembered match was found in.
+        if !has_column(&self.pool, "playlist_matches", "library_id").await? {
+            info!("⚙️ Migrating: playlist_matches.library_id...");
+            sqlx::query("ALTER TABLE playlist_matches ADD COLUMN library_id TEXT")
+                .execute(&self.pool)
+                .await?;
+        }
+
         Ok(())
     }
 
@@ -2162,6 +2170,15 @@ impl Database {
         if !has_column(&self.pool, "web_sessions", "id_token").await {
             info!("⚙️ Migrating: adding web_sessions.id_token...");
             sqlx::query("ALTER TABLE web_sessions ADD COLUMN id_token TEXT")
+                .execute(&self.pool)
+                .await?;
+        }
+
+        // v0.143.0: which library a remembered match was found in (#213). NULL
+        // on every one made before: not known.
+        if !has_column(&self.pool, "playlist_matches", "library_id").await {
+            info!("⚙️ Migrating: adding playlist_matches.library_id...");
+            sqlx::query("ALTER TABLE playlist_matches ADD COLUMN library_id TEXT")
                 .execute(&self.pool)
                 .await?;
         }
