@@ -54,7 +54,7 @@ const EXEMPT: &[(&str, &str)] = &[
          UPDATE alone did; reads ids, counts nothing",
     ),
     (
-        "unify_album_release",
+        "unify_album_releases",
         "gives every listen of an album one release, a skip included; reads how \
          its name is stored, counts nothing",
     ),

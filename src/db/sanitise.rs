@@ -99,47 +99,63 @@ impl Database {
         out.sort_by(|a, b| b.plays.cmp(&a.plays));
         Ok(out)
     }
-    /// Force every listen of one album onto a single release MBID.
+    /// Force every listen of each album onto a single release MBID, given as
+    /// `(artist, album, release)`. Returns how many albums and listens changed.
     ///
     /// Artwork is cleared alongside it — the resolved cover belongs to the
     /// release being replaced, and `artwork_url`/`caa_id` are the queue keys for
     /// the backfill, so nulling them is what re-fetches the right one.
-    /// Returns how many rows changed.
-    pub async fn unify_album_release(
+    ///
+    /// The history is read once however many albums there are, and before the
+    /// write lock is asked for. Names are compared here rather than in SQL: the
+    /// preview folds accented letters too, and SQLite doesn't, so some of what
+    /// it offered was never reached.
+    pub async fn unify_album_releases(
         &self,
         user_id: i64,
-        artist: &str,
-        album: &str,
-        mbid_release: &str,
-    ) -> Result<u64, sqlx::Error> {
-        // Compared here rather than in SQL: the preview folds accented letters
-        // too, and SQLite doesn't, so some of what it offered was never reached.
-        let stored: Vec<(String, String)> = sqlx::query_as(&crate::sql!(
-            "SELECT DISTINCT COALESCE(album_filed_under, artist), album FROM scrobbles
-              WHERE user_id = ? AND album IS NOT NULL
-                AND (mbid_release IS NULL OR mbid_release != ?)"
+        albums: &[(&str, &str, &str)],
+    ) -> Result<(u64, u64), sqlx::Error> {
+        let fold = |s: &str| s.trim().to_lowercase();
+        let release: HashMap<(String, String), &str> =
+            albums.iter().map(|(a, b, r)| ((fold(a), fold(b)), *r)).collect();
+        if release.is_empty() {
+            return Ok((0, 0));
+        }
+        let stored: Vec<(i64, String, String, Option<String>)> = sqlx::query_as(&crate::sql!(
+            "SELECT id, COALESCE(album_filed_under, artist), album, mbid_release FROM scrobbles
+              WHERE user_id = ? AND album IS NOT NULL"
         ))
         .bind(user_id)
-        .bind(mbid_release)
         .fetch_all(&self.pool)
         .await?;
-        let mut changed = 0;
-        for (a, b) in &stored {
-            if !same_folded(a, artist) || !same_folded(b, album) {
-                continue;
+        let mut moving: HashMap<(String, String), Vec<i64>> = HashMap::new();
+        for (id, artist, album, now) in stored {
+            let key = (fold(&artist), fold(&album));
+            if release.get(&key).is_some_and(|r| now.as_deref() != Some(*r)) {
+                moving.entry(key).or_default().push(id);
             }
-            changed += self
-                .update_listens_where(
-                    user_id,
-                    "mbid_release = ?, artwork_url = NULL, caa_id = NULL, caa_release_mbid = NULL",
-                    &[mbid_release],
-                    "COALESCE(album_filed_under, artist) = ? AND album = ?
-                        AND (mbid_release IS NULL OR mbid_release != ?)",
-                    &[a, b, mbid_release],
-                )
-                .await?;
         }
-        Ok(changed)
+        if moving.is_empty() {
+            return Ok((0, 0));
+        }
+
+        let mut changed = 0;
+        let mut tx = crate::db::begin_write(&self.pool).await?;
+        for (key, ids) in &moving {
+            let to = release[key];
+            for ids in ids.chunks(500) {
+                let marks = vec!["?"; ids.len()].join(",");
+                let sql = format!(
+                    "UPDATE scrobbles
+                        SET mbid_release = ?, artwork_url = NULL, caa_id = NULL,
+                            caa_release_mbid = NULL
+                      WHERE (mbid_release IS NULL OR mbid_release != ?) AND id IN ({marks})"
+                );
+                changed += run_for(&mut tx, &sql, &[to, to], ids).await?;
+            }
+        }
+        tx.commit().await?;
+        Ok((moving.len() as u64, changed))
     }
 
     /// Change every listen of one user that matches, holding the write lock
@@ -661,13 +677,13 @@ impl Recredit {
     }
 }
 
-/// Run a statement whose last binds are `ids`.
+/// Run a statement whose last binds are `ids`. Returns how many rows changed.
 async fn run_for(
     tx: &mut sqlx::Transaction<'static, Db>,
     sql: &str,
     binds: &[&str],
     ids: &[i64],
-) -> Result<(), sqlx::Error> {
+) -> Result<u64, sqlx::Error> {
     let stmt = crate::sql!(sql);
     let mut q = sqlx::query(&stmt);
     for b in binds {
@@ -676,8 +692,7 @@ async fn run_for(
     for id in ids {
         q = q.bind(id);
     }
-    q.execute(&mut **tx).await?;
-    Ok(())
+    Ok(q.execute(&mut **tx).await?.rows_affected())
 }
 
 /// A stored credit with one name spelt `to`, once.
@@ -857,6 +872,7 @@ pub(crate) async fn steps_agree_case(db: &Database, uid: i64) {
     }
     let mixed = db.albums_with_mixed_releases(uid).await.unwrap();
     assert_eq!((mixed.len(), mixed[0].winner.as_deref()), (1, Some("r1")));
-    assert_eq!(db.unify_album_release(uid, "Mira Sen", &mixed[0].album, "r1").await.unwrap(), 1);
+    let fix = [("Mira Sen", mixed[0].album.as_str(), "r1")];
+    assert_eq!(db.unify_album_releases(uid, &fix).await.unwrap(), (1, 1));
     assert!(db.albums_with_mixed_releases(uid).await.unwrap().is_empty());
 }

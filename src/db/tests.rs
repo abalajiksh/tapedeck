@@ -1293,7 +1293,7 @@ async fn a_live_skip_is_measured_stored_and_never_forwarded() {
 /// A misspelled key must not be able to wipe an attribution.
 ///
 /// This is the fourth place the same shape has come up (`bulk-chain`,
-/// `default_chain_id`, `unify_album_release`) and the reason is always the
+/// `default_chain_id`, `unify_album_releases`) and the reason is always the
 /// same: a bare `Option` reads *absent* and *null* as the same thing, so a
 /// typo in a body reads as "clear this" and answers 200. On the shelf that
 /// means editing a purchase date silently unassigns the turntable.
@@ -3872,8 +3872,8 @@ async fn mixed_album_preview_reports_every_candidate_and_the_untagged() {
     // Unifying onto the *minority* release is allowed — that's the point of
     // reviewing — and it also stamps the untagged listens.
     let loser = m.candidates[1].mbid.clone();
-    let n = db.unify_album_release(uid, "Band", "Record", &loser).await.unwrap();
-    assert_eq!(n, 6, "everything except the one already on that release");
+    let n = db.unify_album_releases(uid, &[("Band", "Record", &loser)]).await.unwrap();
+    assert_eq!(n, (1, 6), "everything except the one already on that release");
     assert!(db.albums_with_mixed_releases(uid).await.unwrap().is_empty());
 }
 
@@ -3896,7 +3896,7 @@ async fn a_repair_with_nothing_to_change_does_not_wait_for_the_write_lock() {
 
     let held = crate::db::begin_write(&db.pool).await.unwrap();
     let n = tokio::time::timeout(Duration::from_secs(3), async {
-        db.unify_album_release(uid, "Band", "Record", "rel").await.unwrap()
+        db.unify_album_releases(uid, &[("Band", "Record", "rel")]).await.unwrap().1
             + db.rename_artist(uid, "A", "B").await.unwrap()
             + db.fold_artist_credit(uid, "A feat. C", "A").await.unwrap()
             + db.merge_track_attribution(uid, "t", "Record", "A", "B").await.unwrap()

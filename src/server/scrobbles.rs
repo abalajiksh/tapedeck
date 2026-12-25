@@ -760,19 +760,16 @@ async fn sanitize_apply(
 
     // ── albums ──
     if !body.album_edits.is_empty() {
-        for e in &body.album_edits {
-            match state
-                .db
-                .unify_album_release(user.user_id, &e.artist, &e.album, &e.mbid_release)
-                .await
-            {
-                Ok(n) if n > 0 => {
-                    album_rows += n;
-                    albums_fixed += 1;
-                }
-                _ => {}
-            }
-        }
+        let picked: Vec<_> = body
+            .album_edits
+            .iter()
+            .map(|e| (e.artist.as_str(), e.album.as_str(), e.mbid_release.as_str()))
+            .collect();
+        (albums_fixed, album_rows) =
+            match state.db.unify_album_releases(user.user_id, &picked).await {
+                Ok(n) => n,
+                Err(e) => return server_error(e.to_string()),
+            };
     }
 
     // ── featured credits ──
@@ -980,16 +977,15 @@ async fn sanitize_apply(
             Ok(c) => c,
             Err(e) => return server_error(e.to_string()),
         };
-        for c in candidates {
-            let Some(winner) = c.winner.as_deref() else { continue };
-            match state.db.unify_album_release(user.user_id, &c.artist, &c.album, winner).await {
-                Ok(n) if n > 0 => {
-                    album_rows += n;
-                    albums_fixed += 1;
-                }
-                _ => {}
-            }
-        }
+        let every: Vec<_> = candidates
+            .iter()
+            .filter_map(|c| Some((c.artist.as_str(), c.album.as_str(), c.winner.as_deref()?)))
+            .collect();
+        (albums_fixed, album_rows) = match state.db.unify_album_releases(user.user_id, &every).await
+        {
+            Ok(n) => n,
+            Err(e) => return server_error(e.to_string()),
+        };
     }
 
     tracing::info!(
