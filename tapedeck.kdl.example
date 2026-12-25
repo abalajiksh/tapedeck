@@ -377,13 +377,13 @@ oidc {
     // Allowed groups. Only members of one of these get in. Empty lets everybody the
     // provider knows try.
     // Environment: TAPEDECK_OIDC_ALLOWED_GROUPS. Used as soon as it's saved in Settings.
-    // allowed-groups "192.168.178.0/24"
+    // allowed-groups "listeners"
 
     // Admin groups. Members of one of these are admins and nobody else signing in this way
     // is, checked at each sign-in. The last admin stays one. Empty leaves roles to
     // Settings.
     // Environment: TAPEDECK_OIDC_ADMIN_GROUPS. Used as soon as it's saved in Settings.
-    // admin-groups "192.168.178.0/24"
+    // admin-groups "tapedeck-admins"
 
     // Certificate authority. A PEM file with your own authority's certificate, when the
     // provider's isn't publicly trusted.
@@ -461,11 +461,11 @@ ldap {
     // Allowed groups. Only members of one of these get in. A group's short name; its full
     // DN works too, written in the file. Empty lets everybody the filter finds try.
     // Environment: TAPEDECK_LDAP_ALLOWED_GROUPS. Used as soon as it's saved in Settings.
-    // allowed-groups "192.168.178.0/24"
+    // allowed-groups "listeners"
 
     // Admin groups. Members of one of these are admins and nobody else signing in this way
     // is, checked at each sign-in. The last admin stays one. Empty leaves roles to
     // Settings.
     // Environment: TAPEDECK_LDAP_ADMIN_GROUPS. Used as soon as it's saved in Settings.
-    // admin-groups "192.168.178.0/24"
+    // admin-groups "tapedeck-admins"
 }
