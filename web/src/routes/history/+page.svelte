@@ -66,16 +66,20 @@
 	let waitingHours = $state(0);
 	let settleTimer: ReturnType<typeof setTimeout> | undefined;
 	let settleLooks = 0;
+	let sessAsked = 0;
 	async function loadSessions(again = false) {
 		if (!again) settleLooks = 0;
 		sessionsLoading = true;
+		const mine = ++sessAsked;
 		try {
 			const res = await api.getSessions(SESS_PAGE, (sessPage - 1) * SESS_PAGE);
+			if (mine !== sessAsked) return;
 			sessions = res.sessions;
 			sessTotal = res.total;
 			settling = res.settling;
 			waitingHours = res.waiting_hours;
 		} catch (e) { console.warn('sessions', e); }
+		if (mine !== sessAsked) return;
 		sessionsLoading = false;
 		clearTimeout(settleTimer);
 		if (settling && groupBy === 'session' && settleLooks < 40) {
@@ -408,11 +412,16 @@
 
 	/** `reset` is a filter change: back to page 1, since the old page number
 	 *  means nothing under a different filter. */
+	/** The newest request. An answer to an earlier one is dropped: the first page
+	 *  arriving after the one jumped to would replace it. */
+	let asked = 0;
 	async function load(reset = false) {
 		if (reset) { page = 1; syncPlace(); }
 		loading = true;
+		const mine = ++asked;
 		try {
 			const res = await api.getScrobbles({ ...filters(), limit: PAGE, offset: (page - 1) * PAGE });
+			if (mine !== asked) return;
 			scrobbles = res.scrobbles;
 			total = res.total;
 			// Past the end (a stale URL, or deletes): land on the last real page.
@@ -421,7 +430,7 @@
 				return goPage(Math.ceil(total / PAGE));
 			}
 		} catch (e) { console.warn('history', e); }
-		loading = false;
+		if (mine === asked) loading = false;
 	}
 
 	// Decks this person is patched with, so a sitting can be handed over. Loaded
