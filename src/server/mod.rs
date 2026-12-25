@@ -154,6 +154,9 @@ pub struct AppState {
     /// carries a source, a fetch count and an enrichment count, none of which
     /// mean anything here, and a shared struct would be mostly-null for both.
     pub rebuilds: sessions::RebuildRegistry,
+    /// Held while the sanitiser applies. Two at once would each work from a
+    /// preview the other is changing, and read the whole history for it.
+    pub sanitising: tokio::sync::Mutex<()>,
     /// Live "now playing" per user. Shared with the poll engine, which writes
     /// it from Plex sessions; `ingest` writes it from `playing_now` submissions.
     pub now_playing: now_playing::NowPlayingRegistry,

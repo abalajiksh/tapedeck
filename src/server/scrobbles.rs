@@ -717,9 +717,10 @@ pub struct SanitizeRequest {
 /// refused unless both spellings normalise to the same key, so merging
 /// "Burial" into "Aphex Twin" cannot happen.
 ///
-/// **A spelling merge is not reversible.** The `feat.` fold keeps the
-/// original in `artist_credit`; a rename keeps nothing, because both
-/// strings name the same artist.
+/// A spelling merge renames the artist everywhere a listen credits them. Like
+/// a split, it keeps the string the source sent and the credit it replaced.
+///
+/// Applying everything twice changes nothing the second time.
 #[utoipa::path(
     post,
     path = "/api/v1/sanitize",
@@ -736,6 +737,20 @@ async fn sanitize_apply(
     user: AuthUser,
     JsonObject(body): JsonObject<SanitizeRequest>,
 ) -> impl IntoResponse {
+    // `from` and `to` must be two spellings of *one* name. Without that check a
+    // caller could rename any artist to any other, which is a different and much
+    // more destructive operation than the one being offered. Asked before
+    // anything is changed.
+    for e in &body.variant_edits {
+        if crate::db::normalise_artist(&e.from) != crate::db::normalise_artist(&e.to) {
+            return err_response(
+                StatusCode::BAD_REQUEST,
+                format!("\"{}\" and \"{}\" aren't spellings of the same name", e.from, e.to),
+            );
+        }
+    }
+
+    let _turn = state.sanitising.lock().await;
     let mut album_rows = 0u64;
     let mut albums_fixed = 0u64;
     let mut artist_rows = 0u64;
@@ -751,21 +766,6 @@ async fn sanitize_apply(
                 .unify_album_release(user.user_id, &e.artist, &e.album, &e.mbid_release)
                 .await
             {
-                Ok(n) if n > 0 => {
-                    album_rows += n;
-                    albums_fixed += 1;
-                }
-                _ => {}
-            }
-        }
-    } else if body.albums {
-        let candidates = match state.db.albums_with_mixed_releases(user.user_id).await {
-            Ok(c) => c,
-            Err(e) => return server_error(e.to_string()),
-        };
-        for c in candidates {
-            let Some(winner) = c.winner.as_deref() else { continue };
-            match state.db.unify_album_release(user.user_id, &c.artist, &c.album, winner).await {
                 Ok(n) if n > 0 => {
                     album_rows += n;
                     albums_fixed += 1;
@@ -814,18 +814,79 @@ async fn sanitize_apply(
         }
     }
 
+    // ── Joined credits ──
+    //
+    // A derived split is recomputed from the preview, never taken from the
+    // request; a hand split must pass `credit_covers`. Either way the result can
+    // only name artists the stored string already named.
+    let mut joined_rows = 0u64;
+    let mut joined_split = 0u64;
+    if !body.joined_edits.is_empty() || body.joined {
+        let candidates = match state.db.joined_artist_credits(user.user_id).await {
+            Ok(c) => c,
+            Err(e) => return server_error(e.to_string()),
+        };
+        let mut wanted: Vec<(String, Option<String>, Vec<String>)> = Vec::new();
+        if !body.joined_edits.is_empty() {
+            for e in &body.joined_edits {
+                let Some(c) =
+                    candidates.iter().find(|c| c.artist == e.artist && c.credit == e.credit)
+                else {
+                    continue;
+                };
+                let names: Vec<String> = match &e.names {
+                    Some(hand) => {
+                        let hand: Vec<String> = hand
+                            .iter()
+                            .map(|n| n.trim().to_string())
+                            .filter(|n| !n.is_empty())
+                            .collect();
+                        let refs: Vec<&str> = hand.iter().map(String::as_str).collect();
+                        if !crate::db::credit_covers(c.subject(), &refs) {
+                            return err_response(
+                                StatusCode::BAD_REQUEST,
+                                format!(
+                                    "\"{}\" doesn't split into {} — every name must appear in it, \
+                                     with only joining words left over",
+                                    c.subject(),
+                                    hand.join(" + ")
+                                ),
+                            );
+                        }
+                        hand
+                    }
+                    None => c.names.clone(),
+                };
+                wanted.push((c.artist.clone(), c.credit.clone(), names));
+            }
+        } else {
+            wanted = candidates
+                .into_iter()
+                .filter(|c| !c.names.is_empty())
+                .map(|c| (c.artist, c.credit, c.names))
+                .collect();
+        }
+        for (artist, credit, names) in wanted {
+            if names.len() < 2 {
+                continue;
+            }
+            if let Ok(n) =
+                state.db.split_artist_credit(user.user_id, &artist, credit.as_deref(), &names).await
+            {
+                if n > 0 {
+                    joined_rows += n;
+                    joined_split += 1;
+                }
+            }
+        }
+    }
+
     // ── spelling variants ──
-    // `from` and `to` must be two spellings of *one* name. Without that check a
-    // caller could rename any artist to any other, which is a different and much
-    // more destructive operation than the one being offered.
+    // After the joined credits, since a string cut in two brings its own
+    // spelling of the first name, and before the split attributions, which
+    // weigh the names on a record against each other.
     if !body.variant_edits.is_empty() {
         for e in &body.variant_edits {
-            if crate::db::normalise_artist(&e.from) != crate::db::normalise_artist(&e.to) {
-                return err_response(
-                    StatusCode::BAD_REQUEST,
-                    format!("\"{}\" and \"{}\" aren't spellings of the same name", e.from, e.to),
-                );
-            }
             if let Ok(n) = state.db.rename_artist(user.user_id, &e.from, &e.to).await {
                 if n > 0 {
                     variant_rows += n;
@@ -911,69 +972,22 @@ async fn sanitize_apply(
         }
     }
 
-    // ── Joined credits ──
-    //
-    // A derived split is recomputed from the preview, never taken from the
-    // request; a hand split must pass `credit_covers`. Either way the result can
-    // only name artists the stored string already named.
-    let mut joined_rows = 0u64;
-    let mut joined_split = 0u64;
-    if !body.joined_edits.is_empty() || body.joined {
-        let candidates = match state.db.joined_artist_credits(user.user_id).await {
+    // ── every album ──
+    // Last, since an album is filed under an artist whose name may just have
+    // changed. Edits picked from the preview name it as it was, so they go first.
+    if body.album_edits.is_empty() && body.albums {
+        let candidates = match state.db.albums_with_mixed_releases(user.user_id).await {
             Ok(c) => c,
             Err(e) => return server_error(e.to_string()),
         };
-        let mut wanted: Vec<(String, Option<String>, Vec<String>)> = Vec::new();
-        if !body.joined_edits.is_empty() {
-            for e in &body.joined_edits {
-                let Some(c) =
-                    candidates.iter().find(|c| c.artist == e.artist && c.credit == e.credit)
-                else {
-                    continue;
-                };
-                let names: Vec<String> = match &e.names {
-                    Some(hand) => {
-                        let hand: Vec<String> = hand
-                            .iter()
-                            .map(|n| n.trim().to_string())
-                            .filter(|n| !n.is_empty())
-                            .collect();
-                        let refs: Vec<&str> = hand.iter().map(String::as_str).collect();
-                        if !crate::db::credit_covers(c.subject(), &refs) {
-                            return err_response(
-                                StatusCode::BAD_REQUEST,
-                                format!(
-                                    "\"{}\" doesn't split into {} — every name must appear in it, \
-                                     with only joining words left over",
-                                    c.subject(),
-                                    hand.join(" + ")
-                                ),
-                            );
-                        }
-                        hand
-                    }
-                    None => c.names.clone(),
-                };
-                wanted.push((c.artist.clone(), c.credit.clone(), names));
-            }
-        } else {
-            wanted = candidates
-                .into_iter()
-                .filter(|c| !c.names.is_empty())
-                .map(|c| (c.artist, c.credit, c.names))
-                .collect();
-        }
-        for (artist, credit, names) in wanted {
-            if names.len() < 2 {
-                continue;
-            }
-            if let Ok(n) =
-                state.db.split_artist_credit(user.user_id, &artist, credit.as_deref(), &names).await
-            {
-                if n > 0 {
-                    joined_rows += n;
-                    joined_split += 1;
+        for c in candidates {
+            let Some(winner) = c.winner.as_deref() else { continue };
+            match state.db.unify_album_release(user.user_id, &c.artist, &c.album, winner).await {
+                Ok(n) if n > 0 => {
+                    album_rows += n;
+                    albums_fixed += 1;
                 }
+                _ => {}
             }
         }
     }

@@ -3702,4 +3702,15 @@ mod tests {
         let uid = db.setup_admin("tester", None, "x").await.unwrap_or_else(die("setup_admin"));
         crate::db::preprocess::rules_case(&db, uid).await;
     }
+    /// The sanitiser's merges, held to the same case as SQLite.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn the_sanitisers_steps_do_not_undo_each_other() {
+        let url = fresh("sanitise").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let uid = db.setup_admin("tester", None, "x").await.unwrap_or_else(die("setup_admin"));
+        crate::db::sanitise::steps_agree_case(&db, uid).await;
+    }
 }

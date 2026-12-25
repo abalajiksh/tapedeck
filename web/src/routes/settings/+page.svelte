@@ -4213,9 +4213,10 @@
 						{#if sanitize.artist_variants.length}
 							<div class="san-group">One artist spelled several ways</div>
 							<p style="font-size:12.5px;color:var(--td-muted);margin:0 0 10px;">
-								Merging spellings is <strong>not reversible</strong> — unlike the
-								featured-credit fold, nothing is kept, because both strings name the
-								same artist. The ones marked <em>counts split</em> are the ones that
+								Everywhere a listen names the artist, the most played spelling
+								replaces the others. What it was called is kept with the listen, but
+								there is <strong>no undo</strong>. The ones marked
+								<em>counts split</em> are the ones that
 								matter: those spellings are separate artists to every chart. The
 								rest only display inconsistently, since every counting query already
 								lowercases.

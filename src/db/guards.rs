@@ -47,11 +47,36 @@ use std::path::PathBuf;
 /// A reason is mandatory. "It looked fine" is not one — every entry here is a
 /// claim that the query is *not* about how much someone listened.
 const EXEMPT: &[(&str, &str)] = &[
+    // ── The sanitiser (db::sanitise) ──
+    (
+        "update_listens_where",
+        "finds the rows an UPDATE is about to repair, skips included, as the \
+         UPDATE alone did; reads ids, counts nothing",
+    ),
+    (
+        "unify_album_release",
+        "gives every listen of an album one release, a skip included; reads how \
+         its name is stored, counts nothing",
+    ),
+    (
+        "merge_track_attribution",
+        "moves one track's stray listens onto the record's artist, skips included, \
+         as it always has; reads ids and credits, counts nothing",
+    ),
+    (
+        "rename_artist",
+        "respells one artist on every row naming them, a skip included, or the two \
+         spellings stay; reads ids and credits, counts nothing",
+    ),
     // ── Custom scoring (db::scripts, #181) ──
     (
         "script_world",
         "loads a whole history for its owner's script, each listen carrying its \
          `skipped`; the counting there leaves skips out (`luau::world::Index`)",
+    ),
+    (
+        "has_custom_scores",
+        "asks whether a script's score is left on any row, skips included; counts nothing",
     ),
     ("script_has_work", "asks whether any row at all is still to be scored; counts nothing"),
     // ── Artist aliases (db::aliases, #154) ──

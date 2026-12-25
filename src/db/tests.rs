@@ -3877,6 +3877,69 @@ async fn mixed_album_preview_reports_every_candidate_and_the_untagged() {
     assert!(db.albums_with_mixed_releases(uid).await.unwrap().is_empty());
 }
 
+/// The rename changed `artist` alone, and the joined-credit pass, reading the
+/// old spelling in `artist_credit`, put it back on every apply.
+#[tokio::test]
+async fn the_sanitisers_steps_do_not_undo_each_other() {
+    let db = testdb().await;
+    let uid = db.create_user("mira", None, "x", "user").await.unwrap();
+    crate::db::sanitise::steps_agree_case(&db, uid).await;
+}
+
+/// A repair with nothing to change must not ask for the write lock: an apply
+/// runs dozens of them in a row, and each one that did kept everybody else out.
+#[cfg(not(feature = "postgres"))]
+#[tokio::test]
+async fn a_repair_with_nothing_to_change_does_not_wait_for_the_write_lock() {
+    let db = testdb().await;
+    let uid = db.create_user("mira", None, "x", "user").await.unwrap();
+
+    let held = crate::db::begin_write(&db.pool).await.unwrap();
+    let n = tokio::time::timeout(Duration::from_secs(3), async {
+        db.unify_album_release(uid, "Band", "Record", "rel").await.unwrap()
+            + db.rename_artist(uid, "A", "B").await.unwrap()
+            + db.fold_artist_credit(uid, "A feat. C", "A").await.unwrap()
+            + db.merge_track_attribution(uid, "t", "Record", "A", "B").await.unwrap()
+    })
+    .await
+    .expect("nothing matches, so nothing may wait");
+    assert_eq!(n, 0);
+    held.rollback().await.unwrap();
+}
+
+/// Taking a script out clears what it said, also when an earlier removal was
+/// cut short; with nothing to clear it leaves the history alone.
+#[tokio::test]
+async fn removing_a_script_clears_its_scores_and_only_then_writes() {
+    let db = testdb().await;
+    let uid = db.create_user("mira", None, "x", "user").await.unwrap();
+    db.save_scrobble(
+        uid,
+        &play("t", "A", 100),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        ListenDisposition::LIVE,
+    )
+    .await
+    .unwrap();
+    assert!(!db.delete_user_script(uid).await.unwrap());
+
+    // Scores with no script: the removal that stopped half way.
+    sqlx::query("UPDATE scrobbles SET custom_score = 0.5, custom_version = 'v1'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(!db.delete_user_script(uid).await.unwrap(), "there was no script");
+    let left: Option<f64> =
+        sqlx::query_scalar("SELECT custom_score FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(left, None);
+}
+
 /// The duplicate that started this: "A.R. Rahman" and "A. R. Rahman" split
 /// one artist across two rows of the same top-50.
 #[test]

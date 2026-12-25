@@ -3343,9 +3343,10 @@ paths:
         refused unless both spellings normalise to the same key, so merging
         "Burial" into "Aphex Twin" cannot happen.
 
-        **A spelling merge is not reversible.** The `feat.` fold keeps the
-        original in `artist_credit`; a rename keeps nothing, because both
-        strings name the same artist.
+        A spelling merge renames the artist everywhere a listen credits them. Like
+        a split, it keeps the string the source sent and the credit it replaced.
+
+        Applying everything twice changes nothing the second time.
       operationId: sanitize_apply
       requestBody:
         content:
