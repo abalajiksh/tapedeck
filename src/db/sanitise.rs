@@ -777,14 +777,14 @@ pub(crate) async fn steps_agree_case(db: &Database, uid: i64) {
     assert_eq!(sanitise(db, uid).await, 4, "songs 4 to 7");
     assert_eq!(sanitise(db, uid).await, 0, "and nothing is left to do, or undone");
 
-    let stored: Vec<(String, Option<String>, Option<String>, Option<String>)> =
-        sqlx::query_as(&crate::sql!(
-            "SELECT artist, artist_credit, artist_display, previous_artist_credit
+    type Stored = (String, Option<String>, Option<String>, Option<String>);
+    let stored: Vec<Stored> = sqlx::query_as(&crate::sql!(
+        "SELECT artist, artist_credit, artist_display, previous_artist_credit
            FROM scrobbles WHERE skipped = FALSE ORDER BY timestamp"
-        ))
-        .fetch_all(&db.pool)
-        .await
-        .unwrap();
+    ))
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
     assert!(stored.iter().all(|r| r.0 == "A.R. Rahman"), "{stored:?}");
     assert_eq!(stored[4].1.as_deref(), Some("A.R. Rahman; Sid Sriram"));
     assert_eq!(stored[5].1.as_deref(), Some("A.R. Rahman; Sid Sriram"), "named once");
