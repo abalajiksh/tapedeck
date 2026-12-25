@@ -6,14 +6,14 @@
 	import { openAlbum, openArtist } from '#lib/entities.js';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
 
-	let q = '';
-	let results: SearchResults | null = null;
-	let searching = false;
-	let searched = false;
-	let input: HTMLInputElement;
+	let q = $state('');
+	let results = $state<SearchResults | null>(null);
+	let searching = $state(false);
+	let searched = $state(false);
+	let input = $state<HTMLInputElement>();
 
-	$: empty =
-		results && !results.artists.length && !results.albums.length && !results.tracks.length;
+	let empty =
+		$derived(results && !results.artists.length && !results.albums.length && !results.tracks.length);
 
 	let timer: ReturnType<typeof setTimeout>;
 	function onInput() {
@@ -83,7 +83,7 @@
 		class="input"
 		style="width:100%;padding-left:42px;height:48px;font-size:16px;"
 		bind:value={q}
-		on:input={onInput}
+		oninput={onInput}
 		placeholder="An artist, an album, a song…"
 		aria-label="Search your listening history"
 	>
@@ -104,7 +104,7 @@
 		<h3 class="h-display sec">Artists</h3>
 		<div class="panel list">
 			{#each results.artists as a}
-				<button class="hit" on:click={() => openArtist(a.name)}>
+				<button class="hit" onclick={() => openArtist(a.name)}>
 					<span class="name">{a.name}</span>
 					<span class="count">{plays(a.plays)}</span>
 				</button>
@@ -116,7 +116,7 @@
 		<h3 class="h-display sec">Albums</h3>
 		<div class="panel list">
 			{#each results.albums as al}
-				<button class="hit" on:click={() => openAlbum(al.artist, al.name)}>
+				<button class="hit" onclick={() => openAlbum(al.artist, al.name)}>
 					<span class="name">{al.name}<span class="sub">&nbsp;— <ArtistLinks artist={al.artist} names={al.credited} max={4} nested /></span></span>
 					<span class="count">{plays(al.plays)}</span>
 				</button>
@@ -128,7 +128,7 @@
 		<h3 class="h-display sec">Tracks</h3>
 		<div class="panel list">
 			{#each results.tracks as t}
-				<button class="hit" on:click={() => openTrack(t)}>
+				<button class="hit" onclick={() => openTrack(t)}>
 					<span class="name">{t.title}<span class="sub">&nbsp;— <ArtistLinks artist={t.artist} credit={t.artist_credit} max={4} nested />{t.album ? ` · ${t.album}` : ''}</span></span>
 					<span class="count">{plays(t.plays)}</span>
 				</button>

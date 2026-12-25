@@ -17,9 +17,9 @@
 		{ k: 'missing', label: 'No setlist yet' }
 	];
 
-	let data: ConcertList | null = null;
-	let error = '';
-	let show: Show = 'all';
+	let data = $state<ConcertList | null>(null);
+	let error = $state('');
+	let show = $state<Show>('all');
 
 	async function load() {
 		try {
@@ -39,39 +39,40 @@
 		syncUrl(k === 'all' ? '/concerts' : `/concerts?show=${k}`);
 	}
 
-	$: now = data ? Date.now() / 1000 : 0;
-	$: all = data?.concerts ?? [];
-	$: upcoming = all.filter((c) => c.starts_at > now && c.plan !== 'missed').reverse();
-	$: past = all.filter((c) => c.starts_at <= now || c.plan === 'missed');
+	let now = $derived(data ? Date.now() / 1000 : 0);
+	let all = $derived(data?.concerts ?? []);
+	let upcoming = $derived(all.filter((c) => c.starts_at > now && c.plan !== 'missed').reverse());
+	let past = $derived(all.filter((c) => c.starts_at <= now || c.plan === 'missed'));
 	/** Kept as a maybe, and now over: only you know. */
-	$: unsure = past.filter((c) => c.plan === 'interested');
-	$: been = past.filter((c) => c.plan !== 'interested');
+	let unsure = $derived(past.filter((c) => c.plan === 'interested'));
+	let been = $derived(past.filter((c) => c.plan !== 'interested'));
 	/** The latest one seen in the last month that still has no setlist. */
-	$: ask = been.find((c) => c.plan === 'going' && !c.songs && c.starts_at > now - 30 * 86400);
+	let ask = $derived(been.find((c) => c.plan === 'going' && !c.songs && c.starts_at > now - 30 * 86400));
 	const keeps: Record<Show, (c: ConcertSummary) => boolean> = {
 		all: () => true,
 		shows: (c) => c.kind === 'show',
 		festivals: (c) => c.kind === 'festival',
 		missing: (c) => c.plan === 'going' && !c.songs
 	};
-	$: years = Object.entries(
+	let years = $derived(Object.entries(
 		been.filter(keeps[show]).reduce<Record<string, ConcertSummary[]>>((by, c) => {
 			(by[c.date.slice(0, 4)] ??= []).push(c);
 			return by;
 		}, {})
-	).sort((a, b) => b[0].localeCompare(a[0]));
+	).sort((a, b) => b[0].localeCompare(a[0])));
 	const n = (k: number, one: string, many = `${one}s`) => `${k.toLocaleString()} ${k === 1 ? one : many}`;
-	let stats: StatCard[] = [];
-	$: stats = data
-		? [
-				{ k: 'Shows seen', v: String(data.stats.seen), sub: n(data.stats.artists, 'artist'), tone: 'plain' },
-				{ k: 'Concert listens', v: data.stats.listens.toLocaleString(), sub: '', tone: 'plain' },
-				{ k: 'Venues', v: String(data.stats.venues), sub: data.stats.cities ? `in ${n(data.stats.cities, 'city', 'cities')}` : '', tone: 'plain' },
-				upcoming.length
-					? { k: 'Next show', v: countdown(upcoming[0].date, upcoming[0].tz), sub: billing(upcoming[0]), tone: 'dark' }
-					: { k: 'Next show', v: '–', sub: 'none planned', tone: 'dark' }
-			]
-		: [];
+	let stats = $derived<StatCard[]>(
+		data
+			? [
+					{ k: 'Shows seen', v: String(data.stats.seen), sub: n(data.stats.artists, 'artist'), tone: 'plain' },
+					{ k: 'Concert listens', v: data.stats.listens.toLocaleString(), sub: '', tone: 'plain' },
+					{ k: 'Venues', v: String(data.stats.venues), sub: data.stats.cities ? `in ${n(data.stats.cities, 'city', 'cities')}` : '', tone: 'plain' },
+					upcoming.length
+						? { k: 'Next show', v: countdown(upcoming[0].date, upcoming[0].tz), sub: billing(upcoming[0]), tone: 'dark' }
+						: { k: 'Next show', v: '–', sub: 'none planned', tone: 'dark' }
+				]
+			: []
+	);
 
 	async function went(c: ConcertSummary, yes: boolean) {
 		try {
@@ -99,7 +100,7 @@
 </div>
 
 {#if error}
-	<div class="panel empty" role="alert"><p>{error}</p><button class="btn btn-secondary" on:click={load}>Try again</button></div>
+	<div class="panel empty" role="alert"><p>{error}</p><button class="btn btn-secondary" onclick={load}>Try again</button></div>
 {:else if !data}
 	<div style="display:flex;justify-content:center;padding:70px;"><div class="spin"></div></div>
 {:else if !all.length}
@@ -121,8 +122,8 @@
 		<div class="panel note">
 			<span><b>Did you go to {billing(c)}?</b> {showDay(c.date)}{place(c) ? ` · ${place(c)}` : ''}</span>
 			<span class="acts">
-				<button class="btn btn-secondary" on:click={() => went(c, true)}>I went</button>
-				<button class="btn btn-ghost" on:click={() => went(c, false)}>I didn’t</button>
+				<button class="btn btn-secondary" onclick={() => went(c, true)}>I went</button>
+				<button class="btn btn-ghost" onclick={() => went(c, false)}>I didn’t</button>
 			</span>
 		</div>
 	{/each}
@@ -152,7 +153,7 @@
 				<h2 class="h-display">Been there</h2>
 				<div class="segs" role="group" aria-label="Which concerts">
 					{#each SHOWS as s}
-						<button class="seg-btn" class:on={show === s.k} aria-pressed={show === s.k} on:click={() => pick(s.k)}>{s.label}</button>
+						<button class="seg-btn" class:on={show === s.k} aria-pressed={show === s.k} onclick={() => pick(s.k)}>{s.label}</button>
 					{/each}
 				</div>
 			</div>

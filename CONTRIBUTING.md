@@ -504,7 +504,8 @@ often trips on:
 
 ### Frontend
 - A pure SPA (`ssr = false`, no prerendering).
-- **Svelte 4 idiom:** `export let`, `on:click`, `$:`, `<slot />`. Not runes.
+- **Svelte 5 runes:** `$props()`, `$state`, `$derived`, `onclick`, snippets. The build
+  refuses the older syntax; [`web/README.md`](web/README.md) has the traps.
 - All API calls go through `web/src/lib/api.ts`. URL state goes through `syncUrl()`,
   never `history.replaceState`.
 - Colours are the Rosé Pine `rp-*` utilities, never hex. Icons are inline SVG in

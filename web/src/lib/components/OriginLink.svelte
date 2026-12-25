@@ -1,15 +1,20 @@
 <script lang="ts">
 	// The track on the service it was played through (#155), as a client
 	// reported it. Only an http(s) link is offered; the icon is generic, never
-	// the service's logo.
-	export let url: string | null | undefined;
-	$: safe = (() => {
+	
+	interface Props {
+		// the service's logo.
+		url: string | null | undefined;
+	}
+
+	let { url }: Props = $props();
+	let safe = $derived.by(() => {
 		try {
 			const u = new URL(url ?? '');
 			return u.protocol === 'https:' || u.protocol === 'http:' ? u : null;
 		} catch { return null; }
-	})();
-	$: host = safe?.hostname.replace(/^(www|open|music)\./, '') ?? '';
+	});
+	let host = $derived(safe?.hostname.replace(/^(www|open|music)\./, '') ?? '');
 </script>
 
 {#if safe}

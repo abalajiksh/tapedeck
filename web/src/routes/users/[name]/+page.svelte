@@ -14,11 +14,11 @@
 	import { api } from '#lib/api.js';
 	import type { DeckView } from '#lib/api.js';
 
-	let deck: DeckView | null = null;
-	let loading = true;
-	let denied = false;
+	let deck = $state<DeckView | null>(null);
+	let loading = $state(true);
+	let denied = $state(false);
 
-	$: username = $page.params.name ?? '';
+	let username = $derived($page.params.name ?? '');
 
 	onMount(async () => {
 		try {
@@ -39,7 +39,7 @@
 		);
 	}
 
-	let copied = '';
+	let copied = $state('');
 	async function copy(text: string, which: string) {
 		try {
 			await navigator.clipboard.writeText(text);
@@ -93,7 +93,7 @@
 				<div class="urirow">
 					<span class="urilabel">{label}</span>
 					<code>{uri}</code>
-					<button class="btn btn-secondary" on:click={() => copy(uri, label)}>
+					<button class="btn btn-secondary" onclick={() => copy(uri, label)}>
 						{copied === label ? '✓' : 'Copy'}
 					</button>
 				</div>

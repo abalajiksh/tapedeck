@@ -3,16 +3,20 @@
 	// the ticket itself: the bars stand for nothing.
 	import { bars, billing, place, showDay } from '#lib/concerts.js';
 
-	export let concert: {
+	interface Props {
+		concert: {
 		id: number; kind: string; title: string | null; date: string; doors: string | null;
 		venue: string | null; city: string | null; acts: { name: string }[];
 	};
-	export let seat: string | null = null;
-	export let admit: number | null = null;
+		seat?: string | null;
+		admit?: number | null;
+	}
 
-	$: name = billing(concert);
-	$: over = concert.kind === 'festival' ? 'Festival' : concert.title;
-	$: where = place(concert);
+	let { concert, seat = null, admit = null }: Props = $props();
+
+	let name = $derived(billing(concert));
+	let over = $derived(concert.kind === 'festival' ? 'Festival' : concert.title);
+	let where = $derived(place(concert));
 </script>
 
 <div class="stub">

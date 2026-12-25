@@ -1,9 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, type PlaylistTarget, type PlaylistPushTrack, type PlaylistPushResult } from '#lib/api.js';
-	import { playlistTargets, suggestPlaylistName } from '#lib/playlists.js';
+	import {
+		hasLibraryChoice, libraryToSend, playlistTargets, startingLibrary, suggestPlaylistName
+	} from '#lib/playlists.js';
 
-	/**
+	interface Props {
+		/**
 	 * Send a generated list of tracks to a media server as a playlist.
 	 *
 	 * Deliberately generic: Rediscovery's collections use it today and the
@@ -18,28 +21,38 @@
 	 * so and names the three, because a library is not the same set as a
 	 * listening history and the gap is normal rather than an error.
 	 */
+		tracks?: PlaylistPushTrack[];
+		/** What the list is called, used to seed the playlist name. */
+		title?: string;
+		/** The collection's accent, so the button belongs to the card it sits on. */
+		accent?: string;
+		/** Smaller button, for a card footer rather than a page header. */
+		compact?: boolean;
+	}
 
-	export let tracks: PlaylistPushTrack[] = [];
-	/** What the list is called, used to seed the playlist name. */
-	export let title = 'Playlist';
-	/** The collection's accent, so the button belongs to the card it sits on. */
-	export let accent = '';
-	/** Smaller button, for a card footer rather than a page header. */
-	export let compact = false;
+	let {
+		tracks = [],
+		title = 'Playlist',
+		accent = '',
+		compact = false
+	}: Props = $props();
 
-	let targets: PlaylistTarget[] = [];
-	let open = false;
-	let chosen: number | null = null;
-	let name = '';
-	let pushing = false;
-	let result: PlaylistPushResult | null = null;
-	let error = '';
+	let targets = $state<PlaylistTarget[]>([]);
+	let open = $state(false);
+	let chosen = $state<number | null>(null);
+	const target = $derived(targets.find((t) => t.source_id === chosen));
+	/** The library the push is limited to (#213); '' for all of them. */
+	let library = $state('');
+	let name = $state('');
+	let pushing = $state(false);
+	let result = $state<PlaylistPushResult | null>(null);
+	let error = $state('');
 	/** Which misses have been settled by hand this session, keyed
 	 *  `artist\u0000title`. Local rather than re-fetched: the push result is a
 	 *  report of what happened, and re-running it to see one row change would
 	 *  cost the far end another thirty searches. */
-	let pinned = new Set<string>();
-	let pinning = '';
+	let pinned = $state(new Set<string>());
+	let pinning = $state('');
 	const missKey = (m: { artist: string; title: string }) => `${m.artist}\u0000${m.title}`;
 
 	/**
@@ -57,6 +70,7 @@
 		try {
 			await api.setPlaylistMatch({
 				source_id: chosen,
+				library_id: result?.library?.id,
 				artist: m.artist,
 				title: m.title,
 				remote_id: cand.id,
@@ -75,8 +89,21 @@
 		result = null;
 		error = '';
 		name = suggestPlaylistName(title);
-		chosen = targets[0]?.source_id ?? null;
+		choose(targets[0]);
 		open = true;
+	}
+
+	function choose(t: PlaylistTarget | undefined) {
+		chosen = t?.source_id ?? null;
+		library = startingLibrary(t);
+	}
+
+	/** "3 from Music, 1 from Live": worth saying only when it is more than one. */
+	function spread(r: PlaylistPushResult): string {
+		const counts = new Map<string, number>();
+		for (const t of r.landed ?? [])
+			if (t.library) counts.set(t.library.name, (counts.get(t.library.name) ?? 0) + 1);
+		return counts.size > 1 ? [...counts].map(([n, c]) => `${c} from ${n}`).join(', ') : '';
 	}
 
 	function close() {
@@ -89,7 +116,7 @@
 		pushing = true;
 		error = '';
 		try {
-			result = await api.pushPlaylist(chosen, name.trim(), tracks);
+			result = await api.pushPlaylist(chosen, name.trim(), tracks, libraryToSend(target, library));
 		} catch (e) {
 			error = clean(e);
 		}
@@ -107,7 +134,7 @@
 		style={compact
 			? `font-size:13px;padding:8px 15px;${accent ? `color:${accent};` : ''}`
 			: accent ? `color:${accent};` : ''}
-		on:click={start}
+		onclick={start}
 	>
 		<!-- A tray with an arrow going out: this sends the list somewhere else,
 		     rather than playing it here. Drawn in currentColor like every other
@@ -123,8 +150,8 @@
 {/if}
 
 {#if open}
-	<div class="dialog-backdrop" on:click={close} on:keydown={() => {}} role="presentation">
-		<div class="dialog" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+	<div class="dialog-backdrop" onclick={close} onkeydown={() => {}} role="presentation">
+		<div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 			{#if result}
 				<div class="dialog-title">
 					{result.matched === result.requested ? 'Sent' : 'Sent, partly'}
@@ -145,6 +172,11 @@
 							<strong>{result.matched}</strong> of {result.requested}
 							track{result.requested === 1 ? '' : 's'} landed on {result.target.label}
 							as “{result.name}”.
+						{/if}
+						{#if result.library}
+							Only the library <strong>{result.library.name}</strong> was used.
+						{:else if spread(result)}
+							That is {spread(result)}.
 						{/if}
 					</p>
 					<!-- What the resolution cache saved.
@@ -173,8 +205,13 @@
 					{/if}
 					{#if result.missing.length}
 						<p style="margin:0 0 6px;font-size:13px;color:var(--td-muted);">
-							Not in that library — these are in your history but not on this server, or
-							filed under a spelling it doesn't share:
+							{#if result.library}
+								Not in {result.library.name} — these may be in another library on this
+								server, or filed under a spelling it doesn't share:
+							{:else}
+								Not on that server — these are in your history but not in its library, or
+								filed under a spelling it doesn't share:
+							{/if}
 						</p>
 						<ul class="missing">
 							{#each result.missing as m}
@@ -196,7 +233,7 @@
 												{#each m.offered as c}
 													<button class="cand" disabled={!!pinning}
 														title="Use this for {m.title} from now on"
-														on:click={() => pin(m, c)}>
+														onclick={() => pin(m, c)}>
 														{pinning === missKey(m) + c.id ? '…' : c.label}
 													</button>
 												{/each}
@@ -209,7 +246,7 @@
 					{/if}
 				</div>
 				<div class="dialog-actions">
-					<button class="btn btn-primary" on:click={close}>Done</button>
+					<button class="btn btn-primary" onclick={close}>Done</button>
 				</div>
 			{:else}
 				<div class="dialog-title">Send to a server</div>
@@ -232,7 +269,7 @@
 								<button
 									class="target"
 									class:on={chosen === t.source_id}
-									on:click={() => (chosen = t.source_id)}
+									onclick={() => choose(t)}
 								>
 									<span class="t-name">{t.label}</span>
 									<span class="t-proto">
@@ -243,16 +280,33 @@
 						</div>
 					</div>
 
+					{#if hasLibraryChoice(target)}
+						<div class="field" style="margin-top:14px;">
+							<label for="pl-library">Library</label>
+							<select id="pl-library" class="input" bind:value={library}>
+								<option value="">All libraries</option>
+								{#each target?.libraries ?? [] as l (l.id)}
+									<option value={l.id}>{l.name}</option>
+								{/each}
+							</select>
+							{#if library}
+								<p style="margin:6px 0 0;font-size:12px;color:var(--td-muted-2);">
+									A track that is only in another library is reported as missing.
+								</p>
+							{/if}
+						</div>
+					{/if}
+
 					{#if error}
 						<p style="margin:12px 0 0;font-size:13px;color:#b2622d;">{error}</p>
 					{/if}
 				</div>
 				<div class="dialog-actions">
-					<button class="btn btn-secondary" on:click={close}>Cancel</button>
+					<button class="btn btn-secondary" onclick={close}>Cancel</button>
 					<button
 						class="btn btn-primary"
 						disabled={pushing || chosen === null || !name.trim()}
-						on:click={send}
+						onclick={send}
 					>
 						{pushing ? 'Sending…' : 'Send'}
 					</button>

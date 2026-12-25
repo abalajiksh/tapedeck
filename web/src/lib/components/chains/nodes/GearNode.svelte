@@ -10,12 +10,16 @@
 	import { formatHours } from '#lib/utils.js';
 	import type { GearNodeData } from '../layout';
 
-	export let data: GearNodeData;
+	interface Props {
+		data: GearNodeData;
+	}
 
-	$: options = data.options ?? [];
-	$: optionTitle = options.length
+	let { data }: Props = $props();
+
+	let options = $derived(data.options ?? []);
+	let optionTitle = $derived(options.length
 		? `Also on at this step: ${options.map((o) => `${o.name}${o.on ? ' (on now)' : ''}${o.hours > 0 ? ` (${formatHours(o.hours)})` : ''}`).join(', ')}`
-		: '';
+		: '');
 </script>
 
 <div class="gnode" class:builtin={data.builtIn}>

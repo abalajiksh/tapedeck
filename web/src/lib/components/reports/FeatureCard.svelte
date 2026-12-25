@@ -1,13 +1,25 @@
 <script lang="ts">
-	/** "Record of the month" / "Track of the month" — an icon block, a label and
+	
+	interface Props {
+		/** "Record of the month" / "Track of the month" — an icon block, a label and
 	 *  two lines. Clickable when there is somewhere to go; a track has no page
 	 *  of its own, so it opens the record it sits on, per the house rule. */
-	export let kind: 'album' | 'track';
-	export let label: string;
-	export let title: string;
-	export let sub: string;
-	export let onOpen: (() => void) | null = null;
-	export let iconSize = 64;
+		kind: 'album' | 'track';
+		label: string;
+		title: string;
+		sub: string;
+		onOpen?: (() => void) | null;
+		iconSize?: number;
+	}
+
+	let {
+		kind,
+		label,
+		title,
+		sub,
+		onOpen = null,
+		iconSize = 64
+	}: Props = $props();
 </script>
 
 <svelte:element
@@ -15,7 +27,7 @@
 	class="card"
 	class:clickable={!!onOpen}
 	role={onOpen ? 'button' : undefined}
-	on:click={onOpen}
+	onclick={onOpen}
 >
 	<span class="icon" class:track={kind === 'track'} style="width:{iconSize}px;height:{iconSize}px;">
 		{#if kind === 'album'}

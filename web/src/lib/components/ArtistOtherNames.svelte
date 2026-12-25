@@ -1,30 +1,32 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	// The names one artist is counted under, on its own page (#172): what the
 	// Sanitiser's "Artist names" does (#154), for this artist only. Same
 	// endpoints, same rules: a name folded here is undone here or there, and
 	// which name the page shows follows the artist-names setting.
-	import { createEventDispatcher } from 'svelte';
 	import { api, type AliasSuggestion, type ArtistAlias } from '#lib/api.js';
 	import { ApiError } from '#lib/errors.js';
 	import ArtistInput from '#lib/components/ArtistInput.svelte';
 
-	/** The artist the page is about, as the page names it. */
-	export let artist: string;
+	interface Props {
+		/** The artist the page is about, as the page names it. */
+		artist: string;
+		onchanged?: () => void;
+	}
 
-	const dispatch = createEventDispatcher<{ changed: void }>();
+	let { artist, onchanged }: Props = $props();
+
 	const say = (e: unknown) => (e instanceof ApiError && e.reason ? e.reason : String(e));
 	const plays = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'play' : 'plays'}`;
 
-	let aliases: ArtistAlias[] = [];
-	let suggestions: AliasSuggestion[] = [];
-	let loadedFor = '';
-	let adding = false;
-	let typed = '';
-	let busy: Record<string, boolean> = {};
-	let msg = '';
-	let error = '';
-
-	$: if (artist && artist !== loadedFor) load(artist);
+	let aliases = $state<ArtistAlias[]>([]);
+	let suggestions = $state<AliasSuggestion[]>([]);
+	let loadedFor = $state('');
+	let adding = $state(false);
+	let typed = $state('');
+	let busy = $state<Record<string, boolean>>({});
+	let msg = $state('');
+	let error = $state('');
 
 	async function load(name: string) {
 		loadedFor = name;
@@ -47,7 +49,7 @@
 		try {
 			msg = await run();
 			await load(artist);
-			dispatch('changed');
+			onchanged?.();
 		} catch (e) {
 			error = say(e);
 		}
@@ -76,6 +78,9 @@
 		const name = typed.trim();
 		if (name) add(name);
 	}
+	$effect.pre(() => {
+		if (artist && artist !== loadedFor) untrack(() => load(artist));
+	});
 </script>
 
 <div class="names">
@@ -86,7 +91,7 @@
 			<button
 				class="x"
 				disabled={busy[`u:${a.alias}`]}
-				on:click={() => undo(a)}
+				onclick={() => undo(a)}
 				title={`Count “${a.alias}” as its own artist again`}
 				aria-label={`Count “${a.alias}” as its own artist again`}
 			>
@@ -97,7 +102,7 @@
 		<span class="none">no other names</span>
 	{/each}
 	{#if !adding}
-		<button class="add" on:click={() => (adding = true)}>+ Add a name</button>
+		<button class="add" onclick={() => (adding = true)}>+ Add a name</button>
 	{/if}
 </div>
 
@@ -106,15 +111,15 @@
 		{#each suggestions as s (s.alias)}
 			<div class="sug">
 				<span>Maybe also <strong>{s.alias}</strong> <span class="dim">· {plays(s.alias_listens)} · {s.because}</span></span>
-				<button class="btn btn-secondary" disabled={busy[`a:${s.alias}`]} on:click={() => add(s.alias)}>Count it here</button>
-				<button class="btn btn-ghost" disabled={busy[`r:${s.alias}`]} on:click={() => reject(s)}>Not the same</button>
+				<button class="btn btn-secondary" disabled={busy[`a:${s.alias}`]} onclick={() => add(s.alias)}>Count it here</button>
+				<button class="btn btn-ghost" disabled={busy[`r:${s.alias}`]} onclick={() => reject(s)}>Not the same</button>
 			</div>
 		{/each}
 	</div>
 {/if}
 
 {#if adding}
-	<form class="addform" on:submit|preventDefault={submit}>
+	<form class="addform" onsubmit={(e) => { e.preventDefault(); submit(); }}>
 		<ArtistInput
 			label={`A name to count as ${artist}`}
 			placeholder="A name your listens use"
@@ -122,7 +127,7 @@
 			exclude={[artist, ...aliases.map((a) => a.alias)]}
 		/>
 		<button class="btn btn-secondary" type="submit" disabled={!typed.trim() || busy[`a:${typed.trim()}`]}>Count as {artist}</button>
-		<button class="btn btn-ghost" type="button" on:click={() => { adding = false; typed = ''; }}>Cancel</button>
+		<button class="btn btn-ghost" type="button" onclick={() => { adding = false; typed = ''; }}>Cancel</button>
 	</form>
 {/if}
 

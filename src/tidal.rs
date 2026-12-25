@@ -195,7 +195,7 @@ fn first_env(names: &[&str]) -> Option<String> {
 }
 
 fn http() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
+    crate::outbound::builder()
         .timeout(Duration::from_secs(20))
         .user_agent(concat!("tapedeck/", env!("CARGO_PKG_VERSION")))
         .build()
@@ -581,7 +581,13 @@ impl TidalClient {
                 .and_then(|n| n.as_str())
                 .unwrap_or_default()
                 .to_string();
-            out.push(Candidate { id: id.to_string(), title, artist, album: None });
+            out.push(Candidate {
+                id: id.to_string(),
+                title,
+                artist,
+                album: None,
+                library_id: None,
+            });
         }
         Ok(out)
     }
@@ -589,7 +595,11 @@ impl TidalClient {
 
 #[async_trait::async_trait]
 impl PlaylistTarget for TidalClient {
-    async fn search_tracks(&self, want: &PlaylistTrack) -> Result<Vec<Candidate>, String> {
+    async fn search_tracks(
+        &self,
+        want: &PlaylistTrack,
+        _library: Option<&str>,
+    ) -> Result<Vec<Candidate>, String> {
         // **An ISRC is an exact answer, so ask with it first.**
         //
         // Every miss a playlist push produces is ultimately a name that did not
@@ -654,7 +664,13 @@ impl PlaylistTarget for TidalClient {
                 .and_then(|n| n.as_str())
                 .unwrap_or_default()
                 .to_string();
-            out.push(Candidate { id: id.to_string(), title, artist, album: None });
+            out.push(Candidate {
+                id: id.to_string(),
+                title,
+                artist,
+                album: None,
+                library_id: None,
+            });
         }
         debug!("TIDAL search for '{}' returned {} candidates", query, out.len());
         Ok(out)
@@ -755,8 +771,12 @@ impl PlaylistTarget for TidalClient {
 /// handing the trait object to the generic push loop.
 #[async_trait::async_trait]
 impl PlaylistTarget for std::sync::Arc<TidalClient> {
-    async fn search_tracks(&self, want: &PlaylistTrack) -> Result<Vec<Candidate>, String> {
-        (**self).search_tracks(want).await
+    async fn search_tracks(
+        &self,
+        want: &PlaylistTrack,
+        library: Option<&str>,
+    ) -> Result<Vec<Candidate>, String> {
+        (**self).search_tracks(want, library).await
     }
     async fn create_playlist(&self, name: &str, ids: &[String]) -> Result<String, String> {
         (**self).create_playlist(name, ids).await
@@ -1070,13 +1090,15 @@ mod tests {
         };
         let tidal = TidalClient::new(app, creds).unwrap();
         let hits = tidal
-            .search_tracks(&PlaylistTrack {
-                title: "Windowlicker".into(),
-                artist: "Aphex Twin".into(),
-                album: None,
-
-                isrc: None,
-            })
+            .search_tracks(
+                &PlaylistTrack {
+                    title: "Windowlicker".into(),
+                    artist: "Aphex Twin".into(),
+                    album: None,
+                    isrc: None,
+                },
+                None,
+            )
             .await
             .expect("search should succeed");
 

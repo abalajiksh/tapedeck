@@ -1,42 +1,54 @@
 <script lang="ts">
-	import { createEventDispatcher } from 'svelte';
+	interface Props {
+		/** 1-based. */
+		page: number;
+		size: number;
+		total: number;
+		/** What is being counted, for the range label: "listens", "sessions". */
+		noun?: string;
+		busy?: boolean;
+		/** Page sizes to offer beside the page count; none, no choice (#173). */
+		sizes?: readonly number[];
+		ongo?: (value: number) => void;
+		onsize?: (value: number) => void;
+	}
 
-	/** 1-based. */
-	export let page: number;
-	export let size: number;
-	export let total: number;
-	/** What is being counted, for the range label: "listens", "sessions". */
-	export let noun = 'listens';
-	export let busy = false;
-	/** Page sizes to offer beside the page count; none, no choice (#173). */
-	export let sizes: readonly number[] = [];
+	let {
+		page,
+		size,
+		total,
+		noun = 'listens',
+		busy = false,
+		sizes = [],
+		ongo,
+		onsize
+	}: Props = $props();
 
-	const dispatch = createEventDispatcher<{ go: number; size: number }>();
-	$: pages = Math.max(1, Math.ceil(total / size));
-	$: from = total ? (page - 1) * size + 1 : 0;
-	$: to = Math.min(page * size, total);
+	let pages = $derived(Math.max(1, Math.ceil(total / size)));
+	let from = $derived(total ? (page - 1) * size + 1 : 0);
+	let to = $derived(Math.min(page * size, total));
 	const nf = (n: number) => n.toLocaleString();
 	function go(p: number) {
 		p = Math.min(Math.max(1, p), pages);
-		if (p !== page) dispatch('go', p);
+		if (p !== page) ongo?.(p);
 	}
 </script>
 
 <nav class="pager" aria-label="Pages">
 	<span class="range">{nf(from)}–{nf(to)} of {nf(total)} {noun}</span>
 	<span style="flex:1;"></span>
-	<button class="btn btn-secondary" on:click={() => go(1)} disabled={busy || page <= 1} aria-label="First page">«</button>
-	<button class="btn btn-secondary" on:click={() => go(page - 1)} disabled={busy || page <= 1} aria-label="Newer page">‹ Newer</button>
+	<button class="btn btn-secondary" onclick={() => go(1)} disabled={busy || page <= 1} aria-label="First page">«</button>
+	<button class="btn btn-secondary" onclick={() => go(page - 1)} disabled={busy || page <= 1} aria-label="Newer page">‹ Newer</button>
 	<span class="range">Page {nf(page)} of {nf(pages)}</span>
 	{#if sizes.length}
 		<label class="range per">Per page
-			<select class="input" value={String(size)} on:change={(e) => dispatch('size', Number(e.currentTarget.value))}>
+			<select class="input" value={String(size)} onchange={(e) => onsize?.(Number(e.currentTarget.value))}>
 				{#each sizes as n}<option value={String(n)}>{n}</option>{/each}
 			</select>
 		</label>
 	{/if}
-	<button class="btn btn-secondary" on:click={() => go(page + 1)} disabled={busy || page >= pages} aria-label="Older page">Older ›</button>
-	<button class="btn btn-secondary" on:click={() => go(pages)} disabled={busy || page >= pages} aria-label="Last page">»</button>
+	<button class="btn btn-secondary" onclick={() => go(page + 1)} disabled={busy || page >= pages} aria-label="Older page">Older ›</button>
+	<button class="btn btn-secondary" onclick={() => go(pages)} disabled={busy || page >= pages} aria-label="Last page">»</button>
 </nav>
 
 <style>

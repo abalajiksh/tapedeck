@@ -5,32 +5,45 @@
 	// from the bar under the graph, so scanning the list never pops a panel
 	// over what you were looking at. Each row is one button, so the list works
 	// with a keyboard however the graph is drawn.
-	import { createEventDispatcher } from 'svelte';
 	import type { Equipment, Room, SignalChain } from '#lib/api.js';
 	import { isGone, goneLabel } from '#lib/gear.js';
 	import ChainIcon from '#lib/components/ChainIcon.svelte';
 	import { lastUsedLabel, slotPositions } from './format';
 
-	export let chains: SignalChain[] = [];
-	export let equipment: Equipment[] = [];
-	/** chain id → (step position → gear on now), for chains with slots. */
-	export let onNow: Record<string, Record<string, number>> = {};
-	/** The built-in At a friend's chain, which has no steps to list. */
-	export let friendChainId: number | null = null;
-	export let lastUsed: Record<string, number> = {};
-	export let selectedId: number | null = null;
-	export let rooms: Room[] = [];
-	/** The room filter: only that room's chains are listed. */
-	export let roomId: number | null = null;
+	interface Props {
+		chains?: SignalChain[];
+		equipment?: Equipment[];
+		/** chain id → (step position → gear on now), for chains with slots. */
+		onNow?: Record<string, Record<string, number>>;
+		/** The built-in At a friend's chain, which has no steps to list. */
+		friendChainId?: number | null;
+		lastUsed?: Record<string, number>;
+		selectedId?: number | null;
+		rooms?: Room[];
+		/** The room filter: only that room's chains are listed. */
+		roomId?: number | null;
+		onselect?: (value: number) => void;
+	}
 
-	const dispatch = createEventDispatcher<{ select: number }>();
+	let {
+		chains = [],
+		equipment = [],
+		onNow = {},
+		friendChainId = null,
+		lastUsed = {},
+		selectedId = null,
+		rooms = [],
+		roomId = null,
+		onselect
+	}: Props = $props();
+
 
 	// Grouped by room in the rooms' own order, once any chain has a room. A
 	// chain in two rooms is listed under both, because that is where it is;
 	// chains with no room come last, under "No room yet".
-	$: roomed = new Set(rooms.flatMap((r) => r.chain_ids));
-	$: groups =
-		roomed.size === 0
+	let roomed = $derived(new Set(rooms.flatMap((r) => r.chain_ids)));
+	let groups =
+		$derived(roomed.size === 0
 			? [{ key: 'all', title: null as string | null, list: chains }]
 			: [
 					...rooms
@@ -43,7 +56,7 @@
 					...(roomId == null
 						? [{ key: 'none', title: 'No room yet' as string | null, list: chains.filter((c) => !roomed.has(c.id)) }]
 						: [])
-				].filter((g) => g.list.length || roomId != null);
+				].filter((g) => g.list.length || roomId != null));
 </script>
 
 <nav class="clist" aria-label="Your chains">
@@ -57,7 +70,7 @@
 			class="place"
 			class:on={selectedId === c.id}
 			aria-pressed={selectedId === c.id}
-			on:click={() => dispatch('select', c.id)}
+			onclick={() => onselect?.(c.id)}
 		>
 			<span class="pi" aria-hidden="true"><ChainIcon name={c.icon} size={17} title="" /></span>
 			<span class="pbody">

@@ -7,22 +7,26 @@
 	import type { ListeningProfile, SignalChain } from '#lib/api.js';
 	import { ApiError } from '#lib/errors.js';
 
-	export let artist: string;
-	export let title: string;
-	export let chainName: string | null = null;
+	interface Props {
+		artist: string;
+		title: string;
+		chainName?: string | null;
+	}
 
-	let open: '' | 'chain' | 'note' = '';
-	let chains: SignalChain[] = [];
-	let chainId = '';
-	let note = '';
-	let busy = false;
-	let msg = '';
-	let err = '';
+	let { artist, title, chainName = $bindable(null) }: Props = $props();
+
+	let open = $state<'' | 'chain' | 'note'>('');
+	let chains = $state<SignalChain[]>([]);
+	let chainId = $state('');
+	let note = $state('');
+	let busy = $state(false);
+	let msg = $state('');
+	let err = $state('');
 
 	// The listening profile (#155): what the player is sending, when it never
 	// says. Shown once there is one to switch to.
-	let profiles: ListeningProfile[] = [];
-	$: on = profiles.find((p) => p.active_since !== null) ?? null;
+	let profiles = $state<ListeningProfile[]>([]);
+	let on = $derived(profiles.find((p) => p.active_since !== null) ?? null);
 	onMount(() => { api.listeningProfiles().then((r) => (profiles = r.profiles)).catch(() => {}); });
 	async function switchTo(e: Event) {
 		const el = e.currentTarget as HTMLSelectElement;
@@ -40,11 +44,13 @@
 	}
 
 	// A new track starts with nothing open and nothing said.
-	let forKey = '';
-	$: if (`${artist}|${title}` !== forKey) {
-		forKey = `${artist}|${title}`;
-		open = ''; note = ''; msg = ''; err = '';
-	}
+	let forKey = $state('');
+	$effect.pre(() => {
+		if (`${artist}|${title}` !== forKey) {
+			forKey = `${artist}|${title}`;
+			open = ''; note = ''; msg = ''; err = '';
+		}
+	});
 
 	async function show(which: 'chain' | 'note') {
 		err = ''; msg = '';
@@ -88,16 +94,16 @@
 </script>
 
 <div class="deck-actions">
-	<button class="chip" class:on={open === 'chain'} on:click={() => show('chain')} title="File what's playing under another chain">
+	<button class="chip" class:on={open === 'chain'} onclick={() => show('chain')} title="File what's playing under another chain">
 		<svg viewBox="0 0 24 24" width="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
 		{chainName ?? 'Chain'}
 	</button>
-	<button class="chip" class:on={open === 'note'} on:click={() => show('note')} title="Jot a liner note on this track">
+	<button class="chip" class:on={open === 'note'} onclick={() => show('note')} title="Jot a liner note on this track">
 		<svg viewBox="0 0 24 24" width="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
 		Note
 	</button>
 	{#if profiles.length}
-		<select class="chip" class:on={!!on} value={on ? String(on.id) : ''} on:change={switchTo}
+		<select class="chip" class:on={!!on} value={on ? String(on.id) : ''} onchange={switchTo}
 			aria-label="Listening profile" title="The format to declare while your player sends none">
 			<option value="">No profile</option>
 			{#each profiles as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
@@ -112,10 +118,10 @@
 			<option value="">Choose a chain…</option>
 			{#each chains as c}<option value={String(c.id)}>{c.name}</option>{/each}
 		</select>
-		<button class="btn btn-primary" style="font-size:12.5px;padding:6px 14px;" disabled={!chainId || busy} on:click={retag}>File it here</button>
+		<button class="btn btn-primary" style="font-size:12.5px;padding:6px 14px;" disabled={!chainId || busy} onclick={retag}>File it here</button>
 	</div>
 {:else if open === 'note'}
-	<form class="drawer" on:submit|preventDefault={saveNote}>
+	<form class="drawer" onsubmit={(e) => { e.preventDefault(); saveNote(); }}>
 		<input bind:value={note} placeholder="A line about this track…" maxlength="2000" aria-label="Note" />
 		<button class="btn btn-primary" style="font-size:12.5px;padding:6px 14px;" disabled={!note.trim() || busy}>Save</button>
 	</form>

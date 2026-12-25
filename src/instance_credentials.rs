@@ -1,9 +1,10 @@
-//! The instance's own applications and contact (#194): the Discogs and TIDAL
-//! registrations and the genre-map contact.
+//! The instance's own applications, contact and sidecars (#194): the Discogs
+//! and TIDAL registrations, the genre-map contact, AudioMuse-AI and
+//! Vafthrudnir.
 //!
 //! They are settings like any other, so they live in `tapedeck.kdl` and the
-//! environment (`config::fields`). Before v0.141.0 they were rows in
-//! `app_settings`, and that row is still read last: **environment >
+//! environment (`config::fields`). Before v0.141.0 (the two sidecars: v0.143.0)
+//! they were rows in `app_settings`, and that row is still read last: **environment >
 //! `tapedeck.kdl` > the stored row**. At start a stored value is copied into a
 //! `tapedeck.kdl` that already exists, once. The row is never deleted.
 //
@@ -24,6 +25,11 @@ pub const DISCOGS_SECRET: &str = "discogs.secret";
 pub const TIDAL_CLIENT_ID: &str = "tidal.client-id";
 pub const TIDAL_CLIENT_SECRET: &str = "tidal.client-secret";
 pub const EVERYNOISE_CONTACT: &str = "everynoise.contact";
+pub const AMAI_URL: &str = "amai.url";
+pub const AMAI_TOKEN: &str = "amai.token";
+pub const AMAI_SERVER: &str = "amai.server";
+pub const VAFTHRUDNIR_URL: &str = "vafthrudnir.url";
+pub const VAFTHRUDNIR_TOKEN: &str = "vafthrudnir.token";
 
 /// Each setting and the `app_settings` row it used to be.
 pub const ROWS: &[(&str, &str)] = &[
@@ -33,6 +39,11 @@ pub const ROWS: &[(&str, &str)] = &[
     (TIDAL_CLIENT_ID, "tidal_client_id"),
     (TIDAL_CLIENT_SECRET, "tidal_client_secret"),
     (EVERYNOISE_CONTACT, "everynoise_contact"),
+    (AMAI_URL, crate::amai::URL_KEY),
+    (AMAI_TOKEN, "amai_token"),
+    (AMAI_SERVER, crate::amai::SERVER_KEY),
+    (VAFTHRUDNIR_URL, "vafthrudnir_url"),
+    (VAFTHRUDNIR_TOKEN, "vafthrudnir_token"),
 ];
 
 /// Where a value came from.
@@ -295,5 +306,20 @@ mod tests {
         assert_eq!((found.value.as_str(), found.from), ("me@example.com", From::Database));
         put(&db, &s, &[(EVERYNOISE_CONTACT, String::new())]).await.unwrap();
         assert_eq!(at(&db, &s, EVERYNOISE_CONTACT).await, None);
+    }
+
+    /// The sidecars moved in v0.143.0. Their rows are carried like the rest,
+    /// and a variable now beats a stored value.
+    #[tokio::test]
+    async fn the_sidecars_rows_are_carried_and_the_environment_wins() {
+        let (_d, db, mut s) = fixture("sidecars", &[]).await;
+        db.set_app_setting("amai_url", "http://10.0.0.1:8000").await.unwrap();
+        db.set_app_setting("vafthrudnir_token", "v").await.unwrap();
+        std::fs::write(&s.kdl_path, "").unwrap();
+        assert_eq!(carry_over(&db, &s).await, [AMAI_URL, VAFTHRUDNIR_TOKEN]);
+        assert_eq!(at(&db, &s, AMAI_URL).await.as_deref(), Some("http://10.0.0.1:8000"));
+        assert_eq!(at(&db, &s, VAFTHRUDNIR_TOKEN).await.as_deref(), Some("v"));
+        s.env.insert("TAPEDECK_AMAI_URL".into(), "http://10.0.0.2:8000".into());
+        assert_eq!(at(&db, &s, AMAI_URL).await.as_deref(), Some("http://10.0.0.2:8000"));
     }
 }

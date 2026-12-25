@@ -87,7 +87,7 @@ info:
   license:
     name: AGPL-3.0-or-later
     identifier: AGPL-3.0-or-later
-  version: 0.142.1
+  version: 0.143.0
 servers:
 - url: /
   description: The Tapedeck instance serving this document.
@@ -272,7 +272,8 @@ paths:
       - Auth
       summary: Sign in.
       description: |-
-        Sets the `td_session` cookie. Rate limited on repeated failure.
+        Sets the `td_session` cookie. Rate limited on repeated failure. Where an
+        LDAP directory is set up, its names and passwords work here too.
 
         **This is the mobile flow.** Post credentials once, then mint a named
         token and store that — the cookie expires hard at 7 days with no sliding
@@ -299,12 +300,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '403':
+          description: The directory knows them, and they may not use this instance.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '429':
           description: Too many failed attempts from this address, or on this account. `Retry-After` says how long to wait.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The directory can't be asked.
           content:
             application/json:
               schema:
@@ -322,11 +335,11 @@ paths:
       operationId: logout
       responses:
         '200':
-          description: Signed out. `status` is `logged out`.
+          description: Signed out.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Ok'
+                $ref: '#/components/schemas/SignedOut'
       security: []
   /api/v1/auth/me:
     get:
@@ -725,6 +738,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: 'The account has no password: it signs in through a provider or directory.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -808,6 +827,311 @@ paths:
                 $ref: '#/components/schemas/Ok'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/auth/providers:
+    get:
+      tags:
+      - Auth
+      summary: The ways to sign in to this instance.
+      description: |-
+        Open, for a sign-in screen to draw itself. Names no address and no group.
+        Post a password to `/api/v1/auth/login`, the directory's included.
+      operationId: auth_providers
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthProviders'
+      security: []
+  /api/auth/oidc/{provider}/login:
+    get:
+      tags:
+      - Auth
+      summary: Sign in with an OpenID Connect provider.
+      description: |-
+        Open this in a browser: it answers with a redirect to the provider, which
+        sends the person back signed in. A provider that can't be reached sends
+        them to the sign-in page instead.
+      operationId: oidc_login
+      parameters:
+      - name: provider
+        in: path
+        description: An `id` from `/api/auth/providers`.
+        required: true
+        schema:
+          type: string
+          example: navidrome
+      - name: redirect_to
+        in: query
+        description: 'Where to land afterwards: a path on this site. Anything else is `/`.'
+        required: false
+        schema:
+          type: string
+          example: Redirect to
+      responses:
+        '303':
+          description: To the provider, or back to the sign-in page.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          description: Too many sign-ins begun from this address.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /api/auth/oidc/{provider}/callback:
+    get:
+      tags:
+      - Auth
+      summary: Where the provider sends the browser back to.
+      description: |-
+        Not for clients. Always a redirect: signed in, to where the person was
+        going; otherwise to the page they started from, with `sso` saying why.
+      operationId: oidc_callback
+      parameters:
+      - name: provider
+        in: path
+        description: An `id` from `/api/auth/providers`.
+        required: true
+        schema:
+          type: string
+          example: navidrome
+      - name: code
+        in: query
+        required: false
+        schema:
+          type: string
+          example: WDJB-MJHT
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+          example: ok
+      - name: error
+        in: query
+        description: The provider said no, in its words.
+        required: false
+        schema:
+          type: string
+          example: Something went wrong; the server log has the cause.
+      - name: iss
+        in: query
+        description: The provider's issuer, when it sends one (RFC 9207).
+        required: false
+        schema:
+          type: string
+          example: Iss
+      responses:
+        '303':
+          description: Signed in (sets `td_session`), or back with a reason.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+      security:
+      - {}
+      - sessionCookie: []
+  /api/auth/oidc/{provider}/link:
+    post:
+      tags:
+      - Auth
+      summary: Connect an OpenID Connect account to yours.
+      description: |-
+        Session-only. Answers with the provider's address to open in this browser;
+        it comes back to Settings with the account connected.
+      operationId: link_oidc
+      parameters:
+      - name: provider
+        in: path
+        description: An `id` from `/api/auth/providers`.
+        required: true
+        schema:
+          type: string
+          example: navidrome
+      responses:
+        '200':
+          description: Open `url`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoTo'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          description: The provider can't be reached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/auth/oidc/test:
+    post:
+      tags:
+      - Auth
+      summary: Ask the OpenID Connect provider about itself.
+      description: |-
+        Admin, session-only. Uses the saved settings. A test that failed is a
+        **200** with `ok` false and the reason.
+      operationId: test_oidc
+      responses:
+        '200':
+          description: The outcome.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderTest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/auth/ldap/link:
+    post:
+      tags:
+      - Auth
+      summary: Connect a directory (LDAP) account to yours.
+      description: Session-only. Rate limited together with signing in.
+      operationId: link_ldap
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DirectoryLogin'
+        required: true
+      responses:
+        '200':
+          description: Connected. `status` is `connected`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Not that directory's name and password, or not in a group that may use this instance.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No directory is set up here.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Another account has it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          description: Too many failed attempts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: The directory can't be asked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/auth/ldap/test:
+    post:
+      tags:
+      - Auth
+      summary: Ask the LDAP directory.
+      description: |-
+        Admin, session-only. Connects, signs in as the search account and looks for
+        `username`, with the saved settings. No password of theirs is needed. A
+        test that failed is a **200** with `ok` false and the reason.
+      operationId: test_ldap
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LdapTestRequest'
+        required: true
+      responses:
+        '200':
+          description: The outcome.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderTest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /api/auth/identities:
+    get:
+      tags:
+      - Auth
+      summary: How you sign in.
+      description: 'Session-only: your password, and the accounts elsewhere connected to yours.'
+      operationId: list_identities
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Identities'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/auth/identities/{id}:
+    delete:
+      tags:
+      - Auth
+      summary: Disconnect an account elsewhere from yours.
+      description: Session-only. The last way you have to sign in can't go (**409**).
+      operationId: unlink_identity
+      parameters:
+      - name: id
+        in: path
+        description: From `GET /api/auth/identities`.
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 42
+      responses:
+        '200':
+          description: Disconnected. `status` is `disconnected`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: It's the only way you have to sign in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /1/submit-listens:
     post:
       tags:
@@ -3019,9 +3343,10 @@ paths:
         refused unless both spellings normalise to the same key, so merging
         "Burial" into "Aphex Twin" cannot happen.
 
-        **A spelling merge is not reversible.** The `feat.` fold keeps the
-        original in `artist_credit`; a rename keeps nothing, because both
-        strings name the same artist.
+        A spelling merge renames the artist everywhere a listen credits them. Like
+        a split, it keeps the string the source sent and the credit it replaced.
+
+        Applying everything twice changes nothing the second time.
       operationId: sanitize_apply
       requestBody:
         content:
@@ -9336,8 +9661,9 @@ paths:
         Admin, session-only — a token gets 401 and scopes never enter into it,
         the line `/api/v1/sources` already sits on. Server-wide rather than
         per-user: amai is one box the operator runs over one library, and every
-        user here reads the same catalogue. Stored encrypted, and a stored value
-        beats `TAPEDECK_AMAI_URL` / `_TOKEN` / `_SERVER`.
+        user here reads the same catalogue. Saved to `tapedeck.kdl`, or to the
+        database when there is no such file. One that `TAPEDECK_AMAI_URL`,
+        `_TOKEN` or `_SERVER` sets can't be saved here (**409**): the variable wins.
 
         Each field is written only when present, so saving one does not wipe
         another; clearing is an explicit empty string. An address with no
@@ -9373,6 +9699,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: Admin only.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'Can''t be saved: set by the environment, or the file can''t be written.'
           content:
             application/json:
               schema:
@@ -9516,8 +9848,9 @@ paths:
       - Settings
       summary: Point this instance at a Vafthrudnir instance.
       description: |-
-        Admin, session-only. Server-wide; a stored value beats
-        `TAPEDECK_VAFTHRUDNIR_URL` / `_TOKEN`.
+        Admin, session-only. Server-wide. Saved to `tapedeck.kdl`, or to the
+        database when there is no such file. One that `TAPEDECK_VAFTHRUDNIR_URL`
+        or `_TOKEN` sets can't be saved here (**409**): the variable wins.
       operationId: set_vafthrudnir_settings
       requestBody:
         content:
@@ -9542,6 +9875,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: Admin only.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 'Can''t be saved: set by the environment, or the file can''t be written.'
           content:
             application/json:
               schema:
@@ -12595,6 +12934,10 @@ paths:
         are `search3` and `createPlaylist`, which any OpenSubsonic server
         answers. A kind missing from the list is a source that polls and cannot
         be written to, not a bug.
+
+        Each server is asked for its music libraries, for a push to be limited to
+        one of them. A server that does not answer within three seconds is still
+        listed, with `libraries` null.
       operationId: list_targets
       responses:
         '200':
@@ -12839,7 +13182,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PlaylistPushed'
         '400':
-          description: The source cannot receive a playlist.
+          description: The source cannot receive a playlist, or has no such library.
           content:
             application/json:
               schema:
@@ -22133,6 +22476,26 @@ components:
           description: Skips in the first 15 minutes. A pattern, not a reason.
         mean_completion:
           $ref: '#/components/schemas/Stat'
+    AuthProviders:
+      type: object
+      description: The ways to sign in to this instance.
+      required:
+      - password
+      - ldap
+      - oidc
+      properties:
+        password:
+          type: boolean
+          description: Members may use a Tapedeck password. Admins who have one always may.
+          example: true
+        ldap:
+          type: boolean
+          description: The sign-in form also takes a directory's name and password.
+          example: true
+        oidc:
+          type: array
+          items:
+            $ref: '#/components/schemas/OidcButton'
     AuthStatus:
       type: object
       description: Whether anyone is signed in here, and whether the instance has been set up.
@@ -25259,6 +25622,21 @@ components:
           format: int64
           description: No artist took as much as 40%.
           example: 1
+    DirectoryLogin:
+      type: object
+      description: A directory's name and password.
+      required:
+      - username
+      - password
+      properties:
+        username:
+          type: string
+          example: alex
+          minLength: 1
+        password:
+          type: string
+          example: correct horse battery staple
+          minLength: 1
     DirectoryPage:
       type: object
       required:
@@ -28158,6 +28536,15 @@ components:
         centroid_shift_a:
           $ref: '#/components/schemas/Stat'
           description: How far the sitting's centre sat from the user's all-time centre.
+    GoTo:
+      type: object
+      description: Where to send the browser next.
+      required:
+      - url
+      properties:
+        url:
+          type: string
+          example: https://example.org/
     Group:
       type: string
       description: |-
@@ -28508,7 +28895,7 @@ components:
         version:
           type: string
           description: The running binary's version.
-          example: 0.142.1
+          example: 0.143.0
         replica:
           type: boolean
           description: |-
@@ -28936,6 +29323,78 @@ components:
           format: int64
           description: Unix seconds; null while open.
           example: 1765520716
+    Identities:
+      type: object
+      description: How you sign in.
+      required:
+      - has_password
+      - password_usable
+      - identities
+      properties:
+        has_password:
+          type: boolean
+          description: You have a Tapedeck password.
+          example: true
+        password_usable:
+          type: boolean
+          description: And may sign in with it.
+          example: true
+        identities:
+          type: array
+          items:
+            $ref: '#/components/schemas/Identity'
+    Identity:
+      type: object
+      description: An account elsewhere that signs in to this one.
+      required:
+      - id
+      - kind
+      - provider
+      - connected_at
+      - usable
+      - can_disconnect
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        kind:
+          type: string
+          description: '`oidc` or `ldap`.'
+          example: album
+        provider:
+          type: string
+          description: What the sign-in button calls it, or where it was if it's gone.
+          example: navidrome
+        username:
+          type:
+          - string
+          - 'null'
+          example: alex
+        email:
+          type:
+          - string
+          - 'null'
+          example: alex@example.org
+        connected_at:
+          type: integer
+          format: int64
+          description: Unix seconds.
+          example: 1765520716
+        last_login_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          example: 1765520716
+        usable:
+          type: boolean
+          description: The provider is still set up here, so it can be signed in with.
+          example: true
+        can_disconnect:
+          type: boolean
+          description: Without it you could still sign in.
+          example: true
     IdsSet:
       type: object
       description: What a hand fix wrote.
@@ -29884,6 +30343,31 @@ components:
         note:
           type: string
           example: Played this one on the new amp — warmer than I remembered.
+    LandedTrack:
+      type: object
+      required:
+      - title
+      - artist
+      properties:
+        title:
+          type: string
+          example: Feeling Good
+        artist:
+          type: string
+          example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          example: I Put a Spell on You
+        library:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/MusicLibrary'
+            description: |-
+              The library this copy is in. Null when the push was of the whole server
+              and the server does not say; Plex does, Jellyfin, Emby and Subsonic do
+              not.
     LanguageShare:
       type: object
       required:
@@ -30262,6 +30746,18 @@ components:
           example: I Put a Spell on You
         additional_info:
           $ref: '#/components/schemas/LbAdditionalInfo'
+    LdapTestRequest:
+      type: object
+      description: Whom to look for in the test.
+      properties:
+        username:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Somebody the directory should find. Left out, only the search account
+            and the place to look are checked.
+          example: alex
     LeftOut:
       type: object
       required:
@@ -33384,6 +33880,20 @@ components:
           - 'null'
           description: Pass as `after` for the next page; absent on the last.
           example: Next
+    MusicLibrary:
+      type: object
+      description: One music library on a server.
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+          description: What `library_id` takes.
+          example: 4f1c2a9e
+        name:
+          type: string
+          example: Navidrome
     MyGenre:
       type: object
       required:
@@ -34549,6 +35059,21 @@ components:
             What to show. The artist for an artist mismatch, the title for a title
             mismatch — whichever half is the thing that disagreed.
           example: Living room
+    OidcButton:
+      type: object
+      description: An OpenID Connect provider's button.
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+          description: For `/api/auth/oidc/{provider}/login`.
+          example: sso
+        name:
+          type: string
+          description: For "Sign in with …".
+          example: Authelia
     Ok:
       type: object
       description: |-
@@ -34608,7 +35133,7 @@ components:
       properties:
         version:
           type: string
-          example: 0.142.1
+          example: 0.143.0
         uptime_secs:
           type: integer
           format: int64
@@ -35995,6 +36520,15 @@ components:
           format: int64
           description: From `/api/v1/playlist-targets`.
           example: 7
+        library_id:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Limit the push to one of the target's `libraries`. Omitted means the
+            source's default library, or the whole server when it has none; null
+            means the whole server. An id the server does not have is a 400.
+          example: 4f1c2a9e
     PlaylistMade:
       type: object
       required:
@@ -36027,6 +36561,14 @@ components:
           format: int64
           description: The target this resolution is for. `-1` is TIDAL.
           example: 7
+        library_id:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The library the push was limited to, when it was: a match holds for the
+            library it was made in. Omit it for a push of the whole server.
+          example: 4f1c2a9e
         artist:
           type: string
           example: Nina Simone
@@ -36062,6 +36604,16 @@ components:
           format: int64
           description: From `/api/v1/playlist-targets`.
           example: 7
+        library_id:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Limit the push to one of the target's `libraries`: a track that is only
+            in another one is reported missing. Omitted means the source's default
+            library, or the whole server when it has none; null means the whole
+            server whatever the default. An id the server does not have is a 400.
+          example: 4f1c2a9e
         name:
           type: string
           description: Trimmed, and truncated to 120 characters. Not blank.
@@ -36084,6 +36636,7 @@ components:
       - target
       - requested
       - matched
+      - landed
       - from_cache
       - missing
       - updated_existing
@@ -36102,6 +36655,13 @@ components:
           example: https
         target:
           $ref: '#/components/schemas/PushTarget'
+        library:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/MusicLibrary'
+            description: |-
+              The one library this push was limited to; null when it was the whole
+              server.
         requested:
           type: integer
           example: 128
@@ -36110,6 +36670,11 @@ components:
           type: integer
           example: 128
           minimum: 0
+        landed:
+          type: array
+          items:
+            $ref: '#/components/schemas/LandedTrack'
+          description: The tracks that did land, in playlist order.
         from_cache:
           type: integer
           description: |-
@@ -37267,6 +37832,25 @@ components:
         resource_name:
           type: string
           example: Desk setup
+    ProviderTest:
+      type: object
+      description: How a connection test went.
+      required:
+      - ok
+      - message
+      properties:
+        ok:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Something went wrong; the server log has the cause.
+        redirect_uri:
+          type:
+          - string
+          - 'null'
+          description: 'OpenID Connect: the address to register at the provider.'
+          example: https://client.example/callback
     PublicNowPlaying:
       type: object
       description: |-
@@ -37603,6 +38187,24 @@ components:
           - string
           - 'null'
           example: alex
+        libraries:
+          type:
+          - array
+          - 'null'
+          items:
+            $ref: '#/components/schemas/MusicLibrary'
+          description: |-
+            The music libraries a push can be limited to, with `library_id`. Empty
+            where there is no such thing (TIDAL), and null when the server did not
+            answer just now. Filled in by `/api/v1/playlist-targets` only.
+        default_library_id:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The library a push goes to when it names none, set on the source.
+            Null means the whole server.
+          example: 4f1c2a9e
     PushTargets:
       type: object
       required:
@@ -40856,7 +41458,7 @@ components:
         version:
           type: string
           description: The start of its SHA-256.
-          example: 0.142.1
+          example: 0.143.0
         api_version:
           type: integer
           format: int64
@@ -43114,6 +43716,24 @@ components:
         is_admin:
           type: boolean
           example: false
+    SignedOut:
+      type: object
+      description: Signed out here.
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          description: '`logged out`.'
+          example: ok
+        redirect:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Open this to end the session at the provider too. Only after a sign-in
+            through one, and only when this instance is set up to.
+          example: Redirect
     SimilarArtist:
       type: object
       description: One similar artist, for the artist page.
@@ -43601,6 +44221,14 @@ components:
             Plex, Jellyfin and Emby: concerts with named chapters and music videos
             count as listens.
           example: true
+        playlist_library:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Plex, Navidrome, Jellyfin and Emby: the library a playlist sent there is
+            limited to when the push names none. Null means the whole server.
+          example: Playlist library
         players:
           type: array
           items:
@@ -44014,6 +44642,16 @@ components:
             and music videos.
             Omitted keeps what is stored; off on create.
           example: true
+        playlist_library:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Plex, Navidrome, Jellyfin and Emby: the library a playlist sent there is
+            limited to when the push names none, by its id in
+            `/api/v1/playlist-targets`. A new one is checked with the server. Null
+            means the whole server; omitted keeps what is stored.
+          example: Playlist library
         players:
           type:
           - array
@@ -45944,7 +46582,7 @@ components:
       properties:
         version:
           type: string
-          example: 0.142.1
+          example: 0.143.0
         analysis_signature:
           type: string
           example: Analysis signature
@@ -47028,7 +47666,7 @@ components:
             So a client shipped against one version can tell which extensions this
             instance understands without parsing this document to find out. Present
             only when `valid`.
-          example: 0.142.1
+          example: 0.143.0
     TopAlbum:
       type: object
       required:
@@ -48345,7 +48983,7 @@ components:
           example: true
         stored:
           type: boolean
-          description: Something is stored in this instance's settings, which beats the environment.
+          description: Something is saved, in `tapedeck.kdl` or the database.
           example: true
         from_env:
           type: boolean
@@ -49014,7 +49652,7 @@ components:
       type: http
       scheme: bearer
       description: |-
-        `Authorization: Bearer $TAPEDECK_METRICS_TOKEN`, for `GET /metrics`
+        `Authorization: Bearer <metrics.token>`, for `GET /metrics`
         only. An admin session also works. Never open.
     sessionCookie:
       type: apiKey

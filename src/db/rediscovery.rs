@@ -3,33 +3,70 @@
 
 use super::*;
 
+/// What a track resolved to on a server, last time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RememberedMatch {
+    pub remote_id: String,
+    /// The library it is in, where that is known.
+    pub library_id: Option<String>,
+    /// A person chose it.
+    pub manual: bool,
+}
+
 impl Database {
-    /// The far end's id for this track, if a previous push resolved it.
+    /// What this track resolved to, if a previous push found it.
     ///
     /// **A hand-picked match never expires.** Somebody looked at the candidates
     /// and said which one it was; re-asking a search that already got it wrong
     /// once would throw that away on a timer. An automatic one is only a
     /// remembered guess and gets `MATCH_TTL_SECS`.
+    ///
+    /// `library` is the one the push is limited to. What a track resolved to in
+    /// one library is no answer about another, nor about the server as a whole,
+    /// so each is remembered apart (#213).
     pub async fn playlist_match(
         &self,
         user_id: i64,
         source_id: i64,
+        library: Option<&str>,
         artist: &str,
         title: &str,
-    ) -> Result<Option<String>, sqlx::Error> {
-        let row: Option<(String, String, i64)> = sqlx::query_as(&crate::sql!(
-            "SELECT remote_id, origin, resolved_at FROM playlist_matches
-              WHERE user_id = ? AND source_id = ? AND artist_key = ? AND title_key = ?"
-        ))
-        .bind(user_id)
-        .bind(source_id)
-        .bind(normalise_artist(artist))
-        .bind(normalise_artist(title))
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row.and_then(|(id, origin, at)| {
-            let fresh = origin == "manual" || Self::now_secs() - at < Self::MATCH_TTL_SECS;
-            fresh.then_some(id)
+    ) -> Result<Option<RememberedMatch>, sqlx::Error> {
+        type Row = (String, String, i64, Option<String>);
+        let (artist, title) = (normalise_artist(artist), normalise_artist(title));
+        let row: Option<Row> = match library {
+            None => {
+                sqlx::query_as(&crate::sql!(
+                    "SELECT remote_id, origin, resolved_at, library_id FROM playlist_matches
+                      WHERE user_id = ? AND source_id = ? AND artist_key = ? AND title_key = ?"
+                ))
+                .bind(user_id)
+                .bind(source_id)
+                .bind(artist)
+                .bind(title)
+                .fetch_optional(&self.pool)
+                .await?
+            }
+            Some(library) => {
+                sqlx::query_as(&crate::sql!(
+                    "SELECT remote_id, origin, resolved_at, library_id
+                       FROM playlist_library_matches
+                      WHERE user_id = ? AND source_id = ? AND library_id = ?
+                        AND artist_key = ? AND title_key = ?"
+                ))
+                .bind(user_id)
+                .bind(source_id)
+                .bind(library)
+                .bind(artist)
+                .bind(title)
+                .fetch_optional(&self.pool)
+                .await?
+            }
+        };
+        Ok(row.and_then(|(remote_id, origin, at, library_id)| {
+            let manual = origin == "manual";
+            let fresh = manual || Self::now_secs() - at < Self::MATCH_TTL_SECS;
+            fresh.then_some(RememberedMatch { remote_id, library_id, manual })
         }))
     }
     /// The newest listen of each of these titles from one kind of server, as
@@ -71,56 +108,115 @@ impl Database {
         &self,
         user_id: i64,
         source_id: i64,
+        library: Option<&str>,
         artist: &str,
         title: &str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query(&crate::sql!(
-            "DELETE FROM playlist_matches
-              WHERE user_id = ? AND source_id = ? AND artist_key = ? AND title_key = ?"
-        ))
-        .bind(user_id)
-        .bind(source_id)
-        .bind(normalise_artist(artist))
-        .bind(normalise_artist(title))
-        .execute(&self.pool)
-        .await?;
+        let (artist, title) = (normalise_artist(artist), normalise_artist(title));
+        match library {
+            None => {
+                sqlx::query(&crate::sql!(
+                    "DELETE FROM playlist_matches
+                      WHERE user_id = ? AND source_id = ? AND artist_key = ? AND title_key = ?"
+                ))
+                .bind(user_id)
+                .bind(source_id)
+                .bind(artist)
+                .bind(title)
+                .execute(&self.pool)
+                .await?
+            }
+            Some(library) => {
+                sqlx::query(&crate::sql!(
+                    "DELETE FROM playlist_library_matches
+                      WHERE user_id = ? AND source_id = ? AND library_id = ?
+                        AND artist_key = ? AND title_key = ?"
+                ))
+                .bind(user_id)
+                .bind(source_id)
+                .bind(library)
+                .bind(artist)
+                .bind(title)
+                .execute(&self.pool)
+                .await?
+            }
+        };
         Ok(())
     }
     /// Remember what this name resolved to. A manual pick replaces an automatic
     /// one; an automatic one **never** overwrites a manual one, or the next
     /// push would quietly undo the correction somebody just made.
+    ///
+    /// `library` is the one the push was limited to; the match's own
+    /// `library_id` is where it was found, which a push of the whole server
+    /// keeps where the server said.
+    #[allow(clippy::too_many_arguments)]
     pub async fn remember_playlist_match(
         &self,
         user_id: i64,
         source_id: i64,
+        library: Option<&str>,
         artist: &str,
         title: &str,
-        remote_id: &str,
         remote_label: Option<&str>,
-        manual: bool,
+        found: &RememberedMatch,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query(&crate::sql!(
-            "INSERT INTO playlist_matches
-                 (user_id, source_id, artist_key, title_key, remote_id, remote_label,
-                  origin, resolved_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(user_id, source_id, artist_key, title_key) DO UPDATE SET
-                 remote_id    = excluded.remote_id,
-                 remote_label = excluded.remote_label,
-                 origin       = excluded.origin,
-                 resolved_at  = excluded.resolved_at
-             WHERE excluded.origin = 'manual' OR playlist_matches.origin = 'auto'"
-        ))
-        .bind(user_id)
-        .bind(source_id)
-        .bind(normalise_artist(artist))
-        .bind(normalise_artist(title))
-        .bind(remote_id)
-        .bind(remote_label)
-        .bind(if manual { "manual" } else { "auto" })
-        .bind(Self::now_secs())
-        .execute(&self.pool)
-        .await?;
+        let origin = if found.manual { "manual" } else { "auto" };
+        let (artist, title) = (normalise_artist(artist), normalise_artist(title));
+        match library {
+            None => {
+                sqlx::query(&crate::sql!(
+                    "INSERT INTO playlist_matches
+                         (user_id, source_id, artist_key, title_key, remote_id, remote_label,
+                          origin, resolved_at, library_id)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     ON CONFLICT(user_id, source_id, artist_key, title_key) DO UPDATE SET
+                         remote_id    = excluded.remote_id,
+                         remote_label = excluded.remote_label,
+                         origin       = excluded.origin,
+                         resolved_at  = excluded.resolved_at,
+                         library_id   = excluded.library_id
+                     WHERE excluded.origin = 'manual' OR playlist_matches.origin = 'auto'"
+                ))
+                .bind(user_id)
+                .bind(source_id)
+                .bind(artist)
+                .bind(title)
+                .bind(&found.remote_id)
+                .bind(remote_label)
+                .bind(origin)
+                .bind(Self::now_secs())
+                .bind(&found.library_id)
+                .execute(&self.pool)
+                .await?
+            }
+            Some(library) => {
+                sqlx::query(&crate::sql!(
+                    "INSERT INTO playlist_library_matches
+                         (user_id, source_id, library_id, artist_key, title_key, remote_id,
+                          remote_label, origin, resolved_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     ON CONFLICT(user_id, source_id, library_id, artist_key, title_key)
+                     DO UPDATE SET
+                         remote_id    = excluded.remote_id,
+                         remote_label = excluded.remote_label,
+                         origin       = excluded.origin,
+                         resolved_at  = excluded.resolved_at
+                     WHERE excluded.origin = 'manual' OR playlist_library_matches.origin = 'auto'"
+                ))
+                .bind(user_id)
+                .bind(source_id)
+                .bind(library)
+                .bind(artist)
+                .bind(title)
+                .bind(&found.remote_id)
+                .bind(remote_label)
+                .bind(origin)
+                .bind(Self::now_secs())
+                .execute(&self.pool)
+                .await?
+            }
+        };
         Ok(())
     }
     /// The remote playlist a previous push of this name created, if any.

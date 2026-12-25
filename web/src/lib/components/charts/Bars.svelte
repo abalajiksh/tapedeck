@@ -7,17 +7,21 @@
 	 */
 	import { getContext } from 'svelte';
 
-	/** Which field to draw, so one component serves both series. */
-	export let key: 'value' | 'prev' = 'value';
-	export let fill = 'var(--td-accent)';
-	/** 0–1 of the band. The previous series is drawn wider and behind. */
-	export let widthFactor = 0.5;
+	interface Props {
+		/** Which field to draw, so one component serves both series. */
+		key?: 'value' | 'prev';
+		fill?: string;
+		/** 0–1 of the band. The previous series is drawn wider and behind. */
+		widthFactor?: number;
+	}
+
+	let { key = 'value', fill = 'var(--td-accent)', widthFactor = 0.5 }: Props = $props();
 
 	const { data, xGet, yGet, xScale, yScale, height } = getContext<any>('LayerCake');
 
-	$: band = $xScale.bandwidth ? $xScale.bandwidth() : 10;
-	$: w = band * widthFactor;
-	$: inset = (band - w) / 2;
+	let band = $derived($xScale.bandwidth ? $xScale.bandwidth() : 10);
+	let w = $derived(band * widthFactor);
+	let inset = $derived((band - w) / 2);
 </script>
 
 {#each $data as d}

@@ -1,18 +1,22 @@
 <script lang="ts">
 	import type { BioBlock } from '#lib/api.js';
 
-	export let bio: BioBlock;
-	export let heading = 'About this release';
+	interface Props {
+		bio: BioBlock;
+		heading?: string;
+	}
+
+	let { bio, heading = 'About this release' }: Props = $props();
 
 	/** Clamped to a few lines until asked to expand — client-only state, no
 	 *  refetch. */
-	let expanded = false;
+	let expanded = $state(false);
 
 	// Rendered as text, never {@html}: the providers return prose wrapped in
 	// their own markup, which is stripped server-side, and treating third-party
 	// text as HTML would be an injection waiting to happen.
-	$: text = bio?.text ?? null;
-	$: long = (text?.length ?? 0) > 320;
+	let text = $derived(bio?.text ?? null);
+	let long = $derived((text?.length ?? 0) > 320);
 </script>
 
 <div class="bio">
@@ -25,7 +29,7 @@
 		<p class="body" class:clamped={long && !expanded}>{text}</p>
 		<div class="foot">
 			{#if long}
-				<button class="btn btn-ghost more" on:click={() => (expanded = !expanded)}>
+				<button class="btn btn-ghost more" onclick={() => (expanded = !expanded)}>
 					{expanded ? 'Show less' : 'Read more'}
 				</button>
 			{:else}

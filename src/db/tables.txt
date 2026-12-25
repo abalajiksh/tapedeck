@@ -450,6 +450,17 @@ main oauth_codes
   scopes text
   user_id int
 
+main oidc_states
+  browser_hash text
+  created_at int
+  expires_at int
+  link_user_id int
+  nonce text
+  pkce_verifier text
+  redirect_to text
+  redirect_uri text
+  state_hash text
+
 main patches
   created_at int
   follower_actor_id int
@@ -461,8 +472,20 @@ main patches
   updated_at int
   uuid text
 
+main playlist_library_matches
+  artist_key text
+  library_id text
+  origin text
+  remote_id text
+  remote_label text
+  resolved_at int
+  source_id int
+  title_key text
+  user_id int
+
 main playlist_matches
   artist_key text
+  library_id text
   origin text
   remote_id text
   remote_label text
@@ -1082,6 +1105,18 @@ main user_connections
   service text
   user_id int
 
+main user_identities
+  created_at int
+  email_verified int
+  external_email text
+  external_subject text
+  external_username text
+  id int
+  last_login_at int
+  provider_id text
+  provider_type text
+  user_id int
+
 main user_scripts
   api_version int
   done text
@@ -1137,6 +1172,7 @@ main web_sessions
   created_at int
   expires_at int
   id int
+  id_token text
   last_active_at int
   session_hash text
   user_id int

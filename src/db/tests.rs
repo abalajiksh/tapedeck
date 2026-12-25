@@ -1293,7 +1293,7 @@ async fn a_live_skip_is_measured_stored_and_never_forwarded() {
 /// A misspelled key must not be able to wipe an attribution.
 ///
 /// This is the fourth place the same shape has come up (`bulk-chain`,
-/// `default_chain_id`, `unify_album_release`) and the reason is always the
+/// `default_chain_id`, `unify_album_releases`) and the reason is always the
 /// same: a bare `Option` reads *absent* and *null* as the same thing, so a
 /// typo in a body reads as "clear this" and answers 200. On the shelf that
 /// means editing a purchase date silently unassigns the turntable.
@@ -3872,9 +3872,72 @@ async fn mixed_album_preview_reports_every_candidate_and_the_untagged() {
     // Unifying onto the *minority* release is allowed — that's the point of
     // reviewing — and it also stamps the untagged listens.
     let loser = m.candidates[1].mbid.clone();
-    let n = db.unify_album_release(uid, "Band", "Record", &loser).await.unwrap();
-    assert_eq!(n, 6, "everything except the one already on that release");
+    let n = db.unify_album_releases(uid, &[("Band", "Record", &loser)]).await.unwrap();
+    assert_eq!(n, (1, 6), "everything except the one already on that release");
     assert!(db.albums_with_mixed_releases(uid).await.unwrap().is_empty());
+}
+
+/// The rename changed `artist` alone, and the joined-credit pass, reading the
+/// old spelling in `artist_credit`, put it back on every apply.
+#[tokio::test]
+async fn the_sanitisers_steps_do_not_undo_each_other() {
+    let db = testdb().await;
+    let uid = db.create_user("mira", None, "x", "user").await.unwrap();
+    crate::db::sanitise::steps_agree_case(&db, uid).await;
+}
+
+/// A repair with nothing to change must not ask for the write lock: an apply
+/// runs dozens of them in a row, and each one that did kept everybody else out.
+#[cfg(not(feature = "postgres"))]
+#[tokio::test]
+async fn a_repair_with_nothing_to_change_does_not_wait_for_the_write_lock() {
+    let db = testdb().await;
+    let uid = db.create_user("mira", None, "x", "user").await.unwrap();
+
+    let held = crate::db::begin_write(&db.pool).await.unwrap();
+    let n = tokio::time::timeout(Duration::from_secs(3), async {
+        db.unify_album_releases(uid, &[("Band", "Record", "rel")]).await.unwrap().1
+            + db.rename_artist(uid, "A", "B").await.unwrap()
+            + db.fold_artist_credit(uid, "A feat. C", "A").await.unwrap()
+            + db.merge_track_attribution(uid, "t", "Record", "A", "B").await.unwrap()
+    })
+    .await
+    .expect("nothing matches, so nothing may wait");
+    assert_eq!(n, 0);
+    held.rollback().await.unwrap();
+}
+
+/// Taking a script out clears what it said, also when an earlier removal was
+/// cut short; with nothing to clear it leaves the history alone.
+#[tokio::test]
+async fn removing_a_script_clears_its_scores_and_only_then_writes() {
+    let db = testdb().await;
+    let uid = db.create_user("mira", None, "x", "user").await.unwrap();
+    db.save_scrobble(
+        uid,
+        &play("t", "A", 100),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        ListenDisposition::LIVE,
+    )
+    .await
+    .unwrap();
+    assert!(!db.delete_user_script(uid).await.unwrap());
+
+    // Scores with no script: the removal that stopped half way.
+    sqlx::query("UPDATE scrobbles SET custom_score = 0.5, custom_version = 'v1'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(!db.delete_user_script(uid).await.unwrap(), "there was no script");
+    let left: Option<f64> =
+        sqlx::query_scalar("SELECT custom_score FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(left, None);
 }
 
 /// The duplicate that started this: "A.R. Rahman" and "A. R. Rahman" split
@@ -5396,14 +5459,27 @@ async fn the_mbid_queue_asks_once_per_track_and_includes_imports() {
 async fn a_hand_picked_match_outlives_every_guess_after_it() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
-    let get = |a: &'static str, t: &'static str| db.playlist_match(uid, -1, a, t);
+    let get = |a: &'static str, t: &'static str| {
+        let db = &db;
+        async move { db.playlist_match(uid, -1, None, a, t).await.map(|m| m.map(|m| m.remote_id)) }
+    };
+    let found =
+        |id: &str, manual| RememberedMatch { remote_id: id.into(), library_id: None, manual };
 
     assert_eq!(get("SE SO NEON", "A Long Dream").await.unwrap(), None);
 
     // What the matcher found. Remembered, so the next push does not ask.
-    db.remember_playlist_match(uid, -1, "SE SO NEON", "A Long Dream", "t-1", None, false)
-        .await
-        .unwrap();
+    db.remember_playlist_match(
+        uid,
+        -1,
+        None,
+        "SE SO NEON",
+        "A Long Dream",
+        None,
+        &found("t-1", false),
+    )
+    .await
+    .unwrap();
     assert_eq!(get("SE SO NEON", "A Long Dream").await.unwrap().as_deref(), Some("t-1"));
 
     // The same fold `playlists::pick` matches with, so a cache hit and a
@@ -5411,15 +5487,31 @@ async fn a_hand_picked_match_outlives_every_guess_after_it() {
     assert_eq!(get("se so neon", "a  long dream").await.unwrap().as_deref(), Some("t-1"));
 
     // A person corrects it from the offered candidates.
-    db.remember_playlist_match(uid, -1, "SE SO NEON", "A Long Dream", "t-2", Some("x"), true)
-        .await
-        .unwrap();
+    db.remember_playlist_match(
+        uid,
+        -1,
+        None,
+        "SE SO NEON",
+        "A Long Dream",
+        Some("x"),
+        &found("t-2", true),
+    )
+    .await
+    .unwrap();
     assert_eq!(get("SE SO NEON", "A Long Dream").await.unwrap().as_deref(), Some("t-2"));
 
     // …and the next push's guess must not quietly undo it.
-    db.remember_playlist_match(uid, -1, "SE SO NEON", "A Long Dream", "t-3", None, false)
-        .await
-        .unwrap();
+    db.remember_playlist_match(
+        uid,
+        -1,
+        None,
+        "SE SO NEON",
+        "A Long Dream",
+        None,
+        &found("t-3", false),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         get("SE SO NEON", "A Long Dream").await.unwrap().as_deref(),
         Some("t-2"),
@@ -5427,7 +5519,7 @@ async fn a_hand_picked_match_outlives_every_guess_after_it() {
     );
 
     // Forgetting it sends the next push back to searching.
-    db.forget_playlist_match(uid, -1, "SE SO NEON", "A Long Dream").await.unwrap();
+    db.forget_playlist_match(uid, -1, None, "SE SO NEON", "A Long Dream").await.unwrap();
     assert_eq!(get("SE SO NEON", "A Long Dream").await.unwrap(), None);
 }
 
@@ -5460,8 +5552,58 @@ async fn a_guess_goes_stale_and_a_decision_does_not() {
         .unwrap();
     }
 
-    assert_eq!(db.playlist_match(uid, -1, "Guessed", "Song").await.unwrap(), None);
-    assert_eq!(db.playlist_match(uid, -1, "Chosen", "Song").await.unwrap().as_deref(), Some("old"));
+    assert_eq!(db.playlist_match(uid, -1, None, "Guessed", "Song").await.unwrap(), None);
+    let chosen = db.playlist_match(uid, -1, None, "Chosen", "Song").await.unwrap().unwrap();
+    assert_eq!((chosen.remote_id.as_str(), chosen.manual), ("old", true));
+}
+
+/// What a track resolved to in one library answers for no other (#213).
+///
+/// Pushing to A and then to B must ask again for B: the copy in A is a
+/// different file, and one that is only in A is missing from B.
+#[tokio::test]
+async fn a_match_in_one_library_answers_for_no_other() {
+    let db = testdb().await;
+    let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
+    let put = |library: Option<&'static str>, id: &str, manual| {
+        let (db, id) = (&db, id.to_string());
+        async move {
+            let m = RememberedMatch { remote_id: id, library_id: library.map(Into::into), manual };
+            db.remember_playlist_match(uid, 3, library, "Northfield", "Sampler One", None, &m)
+                .await
+                .unwrap();
+        }
+    };
+    let get = |source, library: Option<&'static str>| {
+        let db = &db;
+        async move {
+            db.playlist_match(uid, source, library, "Northfield", "Sampler One")
+                .await
+                .unwrap()
+                .map(|m| (m.remote_id, m.library_id))
+        }
+    };
+
+    put(Some("1"), "in-1", false).await;
+    assert_eq!(get(3, Some("1")).await, Some(("in-1".into(), Some("1".into()))));
+    assert_eq!(get(3, Some("4")).await, None, "another library");
+    assert_eq!(get(3, None).await, None, "the whole server");
+    assert_eq!(get(5, Some("1")).await, None, "a library 1 on another server");
+
+    put(Some("4"), "in-4", false).await;
+    put(None, "anywhere", false).await;
+    assert_eq!(get(3, Some("1")).await.unwrap().0, "in-1");
+    assert_eq!(get(3, Some("4")).await.unwrap().0, "in-4");
+    assert_eq!(get(3, None).await, Some(("anywhere".into(), None)));
+
+    // A choice outranks a guess here as well, in its own library only.
+    put(Some("4"), "chosen", true).await;
+    put(Some("4"), "guess", false).await;
+    assert_eq!(get(3, Some("4")).await.unwrap().0, "chosen");
+    assert_eq!(get(3, Some("1")).await.unwrap().0, "in-1");
+    db.forget_playlist_match(uid, 3, Some("4"), "Northfield", "Sampler One").await.unwrap();
+    assert_eq!(get(3, Some("4")).await, None);
+    assert_eq!(get(3, Some("1")).await.unwrap().0, "in-1");
 }
 
 /// A re-push rewrites the playlist it made last time.
@@ -16724,7 +16866,8 @@ async fn the_old_matchers_misses_are_requeued_once() {
         .await
         .unwrap();
     mb.initialize_schema().await.unwrap();
-    let _lyrics = crate::lyrics::LyricsClient::new(db.pool.clone()).await.unwrap();
+    let _lyrics =
+        crate::lyrics::LyricsClient::new(db.pool.clone(), crate::lyrics::HOME).await.unwrap();
     for (mbid, title) in [(None, "Missed"), (Some("68dfb551-6462-4f77-a2cb-71271f4733d2"), "Found")]
     {
         sqlx::query(

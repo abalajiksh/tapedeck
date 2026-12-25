@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	/**
 	 * Choosing what an artist looks like — **to you**.
 	 *
@@ -16,16 +17,25 @@
 	 * square and goes everywhere an artist is listed; the wide one fills a
 	 * Reports chapter tile.
 	 */
-	import { createEventDispatcher } from 'svelte';
 	import { api, humanError, type PictureCandidate, type PictureChoices, type PictureKind } from '#lib/api.js';
 	import SourceIcon from './SourceIcon.svelte';
 
-	export let open = false;
-	export let artistRowId: number;
-	export let artistName: string;
-	export let tab: PictureKind = 'portrait';
+	interface Props {
+		open?: boolean;
+		artistRowId: number;
+		artistName: string;
+		tab?: PictureKind;
+		onsaved?: (detail: { portrait?: string | null; wide?: string | null }) => void;
+	}
 
-	const dispatch = createEventDispatcher<{ saved: { portrait?: string | null; wide?: string | null } }>();
+	let {
+		open = $bindable(false),
+		artistRowId,
+		artistName,
+		tab = $bindable('portrait'),
+		onsaved
+	}: Props = $props();
+
 
 	type Pick =
 		| { type: 'default' }
@@ -34,18 +44,18 @@
 		| { type: 'file'; file: File; url: string }
 		| { type: 'link'; url: string };
 
-	let choices: Partial<Record<PictureKind, PictureChoices>> = {};
-	let loadErr: Partial<Record<PictureKind, string>> = {};
-	let loadingTab: PictureKind | null = null;
+	let choices = $state<Partial<Record<PictureKind, PictureChoices>>>({});
+	let loadErr = $state<Partial<Record<PictureKind, string>>>({});
+	let loadingTab = $state<PictureKind | null>(null);
 	/** What is selected and not yet saved, per tab. Absent means unchanged. */
-	let pending: Partial<Record<PictureKind, Pick>> = {};
-	let linkOpen = false;
-	let linkText = '';
-	let dragging = false;
-	let saving = false;
-	let saveErr = '';
-	let fileInput: HTMLInputElement;
-	let failed = new Set<string>();
+	let pending = $state<Partial<Record<PictureKind, Pick>>>({});
+	let linkOpen = $state(false);
+	let linkText = $state('');
+	let dragging = $state(false);
+	let saving = $state(false);
+	let saveErr = $state('');
+	let fileInput = $state<HTMLInputElement>();
+	let failed = $state(new Set<string>());
 
 	const LIBRARY = ['plex', 'jellyfin', 'emby', 'navidrome'];
 	const TABS: { kind: PictureKind; label: string }[] = [
@@ -65,10 +75,13 @@
 		if (loadingTab === kind) loadingTab = null;
 	}
 
-	$: if (open) void load(tab);
+	$effect.pre(() => {
+		void [tab];
+		if (open) untrack(() => void load(tab));
+	});
 
-	$: c = choices[tab];
-	$: sel = pending[tab] ?? null;
+	let c = $derived(choices[tab]);
+	let sel = $derived(pending[tab] ?? null);
 
 	/** Is this tile the one that will be in force after saving? */
 	function isOn(p: Pick, sel: Pick | null, c: PictureChoices | undefined): boolean {
@@ -173,12 +186,12 @@
 				delete left[kind];
 				choices = left;
 			}
-			dispatch('saved', out);
+			onsaved?.(out);
 			close();
 		} catch (e) {
 			saveErr = humanError(e);
 			// Whatever did save is already in force; say so to the page.
-			if (Object.keys(out).length) dispatch('saved', out);
+			if (Object.keys(out).length) onsaved?.(out);
 		}
 		saving = false;
 	}
@@ -208,26 +221,26 @@
 
 	function broken(src: string) {
 		failed.add(src);
-		failed = failed;
+		failed = new Set(failed);
 	}
 
-	$: dirty = Object.keys(pending).length > 0;
+	let dirty = $derived(Object.keys(pending).length > 0);
 	// The current choice gets its own tile only when it is not one of the
 	// candidates — an upload, a link, or a library picture the server no
 	// longer lists.
-	$: currentTile = c?.current && !c.candidates.some((x) => x.chosen) ? c.current : null;
+	let currentTile = $derived(c?.current && !c.candidates.some((x) => x.chosen) ? c.current : null);
 </script>
 
-<svelte:window on:keydown={onKey} />
+<svelte:window onkeydown={onKey} />
 
 {#if open}
-	<div class="dialog-backdrop" on:click={close} on:keydown={() => {}} role="presentation">
-		<div class="pics" on:click|stopPropagation on:keydown|stopPropagation role="dialog" aria-modal="true" tabindex="-1"
+	<div class="dialog-backdrop" onclick={close} onkeydown={() => {}} role="presentation">
+		<div class="pics" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1"
 			aria-labelledby="pics-title">
 			<header>
 				<svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
 				<h2 id="pics-title">{artistName}</h2>
-				<button class="x" on:click={close} aria-label="Close">
+				<button class="x" onclick={close} aria-label="Close">
 					<svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
 				</button>
 			</header>
@@ -235,7 +248,7 @@
 			<div class="body">
 				<nav aria-label="Which picture">
 					{#each TABS as t (t.kind)}
-						<button class="tab" class:on={tab === t.kind} on:click={() => (tab = t.kind)}>
+						<button class="tab" class:on={tab === t.kind} onclick={() => (tab = t.kind)}>
 							{#if t.kind === 'portrait'}
 								<svg viewBox="0 0 24 24" width="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="12" cy="10" r="3"/><path d="M6.5 19a6 6 0 0 1 11 0"/></svg>
 							{:else}
@@ -250,22 +263,22 @@
 
 				<section
 					class:dragging
-					on:dragover|preventDefault={() => (dragging = true)}
-					on:dragleave={() => (dragging = false)}
-					on:drop|preventDefault={onDrop}
+					ondragover={(e) => { e.preventDefault(); dragging = true; }}
+					ondragleave={() => (dragging = false)}
+					ondrop={(e) => { e.preventDefault(); onDrop(e); }}
 					aria-label="Pictures"
 				>
 					<div class="ways">
-						<button class="link" on:click={() => fileInput.click()}>choose an image</button>
+						<button class="link" onclick={() => fileInput?.click()}>choose an image</button>
 						<span aria-hidden="true">·</span>
 						<span>drag and drop</span>
 						<span aria-hidden="true">·</span>
-						<button class="link" on:click={() => (linkOpen = !linkOpen)}>enter a url</button>
-						<input bind:this={fileInput} type="file" accept="image/*" hidden on:change={onPick} />
+						<button class="link" onclick={() => (linkOpen = !linkOpen)}>enter a url</button>
+						<input bind:this={fileInput} type="file" accept="image/*" hidden onchange={onPick} />
 					</div>
 					{#if linkOpen}
-						<form class="linkrow" on:submit|preventDefault={useLink}>
-							<!-- svelte-ignore a11y-autofocus -->
+						<form class="linkrow" onsubmit={(e) => { e.preventDefault(); useLink(); }}>
+							<!-- svelte-ignore a11y_autofocus -->
 							<input class="input" bind:value={linkText} placeholder="https://… an image" autofocus />
 							<button class="btn btn-secondary" type="submit">Use it</button>
 						</form>
@@ -290,10 +303,10 @@
 								<!-- The shared picture, so going back to it is a click. -->
 								<button class="tile" class:on={isOn({ type: 'default' }, sel, c)}
 									aria-pressed={isOn({ type: 'default' }, sel, c)}
-									on:click={() => select({ type: 'default' })}>
+									onclick={() => select({ type: 'default' })}>
 									<span class="frame">
 										{#if c.shared_url && !failed.has(c.shared_url)}
-											<img src={c.shared_url} alt="" loading="lazy" referrerpolicy="no-referrer" on:error={() => c?.shared_url && broken(c.shared_url)} />
+											<img src={c.shared_url} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={() => c?.shared_url && broken(c.shared_url)} />
 										{:else}
 											<span class="blank">{artistName.charAt(0).toUpperCase()}</span>
 										{/if}
@@ -304,10 +317,10 @@
 								{#if currentTile}
 									<button class="tile" class:on={isOn({ type: 'current' }, sel, c)}
 										aria-pressed={isOn({ type: 'current' }, sel, c)}
-										on:click={() => select({ type: 'current' })}>
+										onclick={() => select({ type: 'current' })}>
 										<span class="frame">
 											{#if !failed.has(currentTile.url)}
-												<img src={currentTile.url} alt="" loading="lazy" referrerpolicy="no-referrer" on:error={() => currentTile && broken(currentTile.url)} />
+												<img src={currentTile.url} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={() => currentTile && broken(currentTile.url)} />
 											{:else}
 												<span class="blank">?</span>
 											{/if}
@@ -326,8 +339,8 @@
 									{#if !failed.has(cand.preview)}
 										<button class="tile" class:on={isOn({ type: 'candidate', c: cand }, sel, c)}
 											aria-pressed={isOn({ type: 'candidate', c: cand }, sel, c)}
-											on:click={() => select({ type: 'candidate', c: cand })}>
-											<span class="frame"><img src={cand.preview} alt="" loading="lazy" referrerpolicy="no-referrer" on:error={() => broken(cand.preview)} /></span>
+											onclick={() => select({ type: 'candidate', c: cand })}>
+											<span class="frame"><img src={cand.preview} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={() => broken(cand.preview)} /></span>
 											<span class="cap">
 												<strong>
 													{#if LIBRARY.includes(cand.source)}<SourceIcon source={cand.source} size={13} />{/if}
@@ -357,8 +370,8 @@
 
 			<footer>
 				{#if saveErr}<span class="err">{saveErr}</span>{/if}
-				<button class="btn btn-secondary" on:click={close}>Cancel</button>
-				<button class="btn btn-primary" disabled={!dirty || saving} on:click={save}>
+				<button class="btn btn-secondary" onclick={close}>Cancel</button>
+				<button class="btn btn-primary" disabled={!dirty || saving} onclick={save}>
 					{saving ? 'Saving…' : 'Save changes'}
 				</button>
 			</footer>

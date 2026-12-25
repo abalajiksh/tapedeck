@@ -13,13 +13,17 @@
 	import { api, type Anniversary } from '#lib/api.js';
 	import { openAlbum, openArtist } from '#lib/entities.js';
 
-	export let mode: 'card' | 'revisit' | 'year' = 'card';
-	export let year: number | null = null;
-	export let limit = 6;
+	interface Props {
+		mode?: 'card' | 'revisit' | 'year';
+		year?: number | null;
+		limit?: number;
+	}
 
-	let items: Anniversary[] = [];
-	let today: Anniversary[] = [];
-	let shownYear = 0;
+	let { mode = 'card', year = null, limit = 6 }: Props = $props();
+
+	let items = $state<Anniversary[]>([]);
+	let today = $state<Anniversary[]>([]);
+	let shownYear = $state(0);
 
 	async function load(y: number | null) {
 		try {
@@ -48,10 +52,10 @@
 			{#if mode === 'revisit'}<p>Albums you loved that have a birthday this year and haven't been on lately.</p>{/if}
 		</div>
 		{#each today as a}
-			<button class="row today" on:click={() => open(a)}><span class="dot" aria-hidden="true"></span>{a.label}</button>
+			<button class="row today" onclick={() => open(a)}><span class="dot" aria-hidden="true"></span>{a.label}</button>
 		{/each}
 		{#each items as a}
-			<button class="row" on:click={() => open(a)}>
+			<button class="row" onclick={() => open(a)}>
 				<span class="n h-display">{a.years}</span>
 				<span class="label">{a.label}{#if a.artist} <span class="by">· {a.artist}</span>{/if}</span>
 				<span class="plays">{a.plays.toLocaleString()} plays</span>

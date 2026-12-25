@@ -8,12 +8,15 @@
 	 * is drawn hollow, so a guess never passes for a date. Columns take their
 	 * period's colour from the theme's series, not a hand-picked rainbow.
 	 */
-	import { createEventDispatcher } from 'svelte';
 	import type { ClassicalTimeline } from '#lib/api.js';
 
-	export let timeline: ClassicalTimeline;
+	interface Props {
+		timeline: ClassicalTimeline;
+		onpiece?: (detail: { key: string; title: string }) => void;
+	}
 
-	const dispatch = createEventDispatcher<{ piece: { key: string; title: string } }>();
+	let { timeline, onpiece }: Props = $props();
+
 	const COL = 34;
 	const PX_PER_YEAR = 3;
 
@@ -27,14 +30,14 @@
 		return 'var(--td-accent)';
 	}
 
-	$: years = timeline.pieces.map((p) => p.year);
-	$: first = Math.floor((Math.min(...years, 9999) - 10) / 10) * 10;
-	$: last = Math.ceil((Math.max(...years, 0) + 10) / 10) * 10;
-	$: height = Math.max(120, (last - first) * PX_PER_YEAR);
-	$: decades = first < last ? Array.from({ length: (last - first) / 10 + 1 }, (_, i) => first + i * 10) : [];
-	$: col = new Map(timeline.composers.map((c, i) => [c.key, i]));
-	$: maxPlays = Math.max(1, ...timeline.pieces.map((p) => p.plays));
-	$: width = timeline.composers.length * COL;
+	let years = $derived(timeline.pieces.map((p) => p.year));
+	let first = $derived(Math.floor((Math.min(...years, 9999) - 10) / 10) * 10);
+	let last = $derived(Math.ceil((Math.max(...years, 0) + 10) / 10) * 10);
+	let height = $derived(Math.max(120, (last - first) * PX_PER_YEAR));
+	let decades = $derived(first < last ? Array.from({ length: (last - first) / 10 + 1 }, (_, i) => first + i * 10) : []);
+	let col = $derived(new Map(timeline.composers.map((c, i) => [c.key, i])));
+	let maxPlays = $derived(Math.max(1, ...timeline.pieces.map((p) => p.plays)));
+	let width = $derived(timeline.composers.length * COL);
 	const thickness = (plays: number) => 2 + Math.round((plays / maxPlays) * 6);
 </script>
 
@@ -58,7 +61,7 @@
 						<button class="dash" class:hollow={!p.dated}
 							style="left:{52 + i * COL + 4}px;top:{(p.year - first) * PX_PER_YEAR}px;height:{thickness(p.plays)}px;--c:{period(p.year)}"
 							title="{p.title} — {p.dated ? p.year : `undated, placed at ${p.year}`} · {p.plays} {p.plays === 1 ? 'play' : 'plays'}"
-							on:click={() => dispatch('piece', { key: p.key, title: p.title })}></button>
+							onclick={() => onpiece?.({ key: p.key, title: p.title })}></button>
 					{/each}
 				</div>
 			</div>

@@ -5,27 +5,39 @@
 	 * opera's arias, a song's covers), and a row can carry small actions
 	 * ("Not Christmas", "Not classical") that correct the classifier.
 	 */
-	import { createEventDispatcher } from 'svelte';
 	import CoverArt from '#lib/components/CoverArt.svelte';
 	import type { InsightRow } from '#lib/api.js';
 
-	export let rows: InsightRow[] = [];
-	export let metric: 'plays' | 'hours' | 'hearings' = 'plays';
-	/** Rounded tiles for people, square for records. */
-	export let round = false;
-	/** Whether a row can be opened in place; the parent fills `expanded`. */
-	export let expandable: (r: InsightRow) => boolean = () => false;
-	export let expanded: Record<string, InsightRow[] | 'loading'> = {};
-	/** Actions offered on every row, e.g. `[{ id: 'not', label: 'Not Christmas' }]`. */
-	export let actions: { id: string; label: string }[] = [];
-	/** The trailing words after the value: "3 recordings". */
-	export let extra: (r: InsightRow) => string = () => '';
+	interface Props {
+		rows?: InsightRow[];
+		metric?: 'plays' | 'hours' | 'hearings';
+		/** Rounded tiles for people, square for records. */
+		round?: boolean;
+		/** Whether a row can be opened in place; the parent fills `expanded`. */
+		expandable?: (r: InsightRow) => boolean;
+		expanded?: Record<string, InsightRow[] | 'loading'>;
+		/** Actions offered on every row, e.g. `[{ id: 'not', label: 'Not Christmas' }]`. */
+		actions?: { id: string; label: string }[];
+		/** The trailing words after the value: "3 recordings". */
+		extra?: (r: InsightRow) => string;
+		onopen?: (detail: InsightRow) => void;
+		ontoggle?: (detail: InsightRow) => void;
+		onaction?: (detail: { id: string; row: InsightRow }) => void;
+	}
 
-	const dispatch = createEventDispatcher<{
-		open: InsightRow;
-		toggle: InsightRow;
-		action: { id: string; row: InsightRow };
-	}>();
+	let {
+		rows = [],
+		metric = 'plays',
+		round = false,
+		expandable = () => false,
+		expanded = {},
+		actions = [],
+		extra = () => '',
+		onopen,
+		ontoggle,
+		onaction
+	}: Props = $props();
+
 
 	const value = (r: InsightRow) =>
 		metric === 'hours'
@@ -33,8 +45,8 @@
 			: metric === 'hearings'
 				? (r.hearings ?? 0)
 				: r.plays;
-	$: unit = metric === 'hours' ? 'h' : '';
-	$: max = Math.max(1, ...rows.map(value));
+	let unit = $derived(metric === 'hours' ? 'h' : '');
+	let max = $derived(Math.max(1, ...rows.map(value)));
 </script>
 
 <div class="panel list">
@@ -43,7 +55,7 @@
 		<div class="item">
 			<div class="row">
 				<span class="rank h-display">{i + 1}</span>
-				<button class="main" on:click={() => dispatch('open', r)}>
+				<button class="main" onclick={() => onopen?.(r)}>
 					<CoverArt url={r.artwork_url} caaId={r.caa_id ?? null} releaseMbid={r.caa_release_mbid ?? null}
 						seed={r.name} size={38} radius={round ? 999 : 9} />
 					<div class="text">
@@ -58,13 +70,13 @@
 					</div>
 				</button>
 				{#if expandable(r)}
-					<button class="more" aria-expanded={!!expanded[r.key]} title="Open" on:click={() => dispatch('toggle', r)}>
+					<button class="more" aria-expanded={!!expanded[r.key]} title="Open" onclick={() => ontoggle?.(r)}>
 						<svg viewBox="0 0 24 24" width="16" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"
 							style="transform:rotate({expanded[r.key] ? 180 : 0}deg)"><path d="M6 9l6 6 6-6" /></svg>
 					</button>
 				{/if}
 				{#each actions as a}
-					<button class="act" on:click={() => dispatch('action', { id: a.id, row: r })}>{a.label}</button>
+					<button class="act" onclick={() => onaction?.({ id: a.id, row: r })}>{a.label}</button>
 				{/each}
 				<span class="val">{value(r)}{unit}</span>
 			</div>

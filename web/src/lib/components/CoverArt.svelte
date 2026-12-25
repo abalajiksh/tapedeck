@@ -2,24 +2,37 @@
 	import { coverArtUrl, coverStyle } from '#lib/utils.js';
 	import { showArtwork } from '#lib/prefs.js';
 
-	/** Already-resolved image URL from the metadata provider chain. */
-	export let url: string | null | undefined = null;
-	export let caaId: number | null | undefined = null;
-	export let releaseMbid: string | null | undefined = null;
-	/** Drives both the fallback gradient and its initial. */
-	export let seed = '?';
-	export let size = 40;
-	export let radius = 9;
+	interface Props {
+		/** Already-resolved image URL from the metadata provider chain. */
+		url?: string | null | undefined;
+		caaId?: number | null | undefined;
+		releaseMbid?: string | null | undefined;
+		/** Drives both the fallback gradient and its initial. */
+		seed?: string;
+		size?: number;
+		radius?: number;
+	}
+
+	let {
+		url = null,
+		caaId = null,
+		releaseMbid = null,
+		seed = '?',
+		size = 40,
+		radius = 9
+	}: Props = $props();
 
 	// Cover Art Archive can 404 even when we hold an id (release replaced,
 	// artwork removed). Falling back on error means a broken image never shows.
-	let failed = false;
+	let failed = $state(false);
 	// Prefer whatever the provider chain resolved; fall back to deriving a Cover
 	// Art Archive link for rows that predate `artwork_url`.
-	$: src = $showArtwork && !failed ? (url || coverArtUrl(caaId, releaseMbid, 250)) : null;
-	$: initial = (seed || '?').charAt(0).toUpperCase();
+	let src = $derived($showArtwork && !failed ? (url || coverArtUrl(caaId, releaseMbid, 250)) : null);
+	let initial = $derived((seed || '?').charAt(0).toUpperCase());
 	// Re-try when the row is recycled onto a different track.
-	$: if (url || caaId || releaseMbid) failed = false;
+	$effect.pre(() => {
+		if (url || caaId || releaseMbid) failed = false;
+	});
 </script>
 
 {#if src}
@@ -27,7 +40,7 @@
 		src={src}
 		alt=""
 		loading="lazy"
-		on:error={() => (failed = true)}
+		onerror={() => (failed = true)}
 		referrerpolicy="no-referrer"
 		style="width:{size}px;height:{size}px;flex:none;border-radius:{radius}px;object-fit:cover;background:var(--td-track);"
 	/>

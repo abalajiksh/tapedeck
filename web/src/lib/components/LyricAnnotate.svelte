@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	/**
 	 * *Annotate lines* — artboard 1d of `temp/Lyrics Final.dc.html`, and the
 	 * place a **pin** is actually written.
@@ -18,28 +19,39 @@
 	 * instead: it is the *track's* count, and on a line it reads as a count of
 	 * that line.
 	 */
-	import { createEventDispatcher } from 'svelte';
 	import { api } from '#lib/api.js';
 	import type { LyricDoc, LyricLine } from '#lib/api.js';
 	import { gutter, cycleGutter, gutterLabel, gutterTitle } from '#lib/lyricgutter.js';
 
-	export let artist = '';
-	/** The track being annotated. A record's note picks one from its tracklist. */
-	export let track: string | null = null;
-	export let album: string | null = null;
-	/** Open on this line, when something sent us here pointing at one. */
-	export let focus: number | null = null;
+	interface Props {
+		artist?: string;
+		/** The track being annotated. A record's note picks one from its tracklist. */
+		track?: string | null;
+		album?: string | null;
+		/** Open on this line, when something sent us here pointing at one. */
+		focus?: number | null;
+		onchanged?: () => void;
+		onprose?: () => void;
+	}
 
-	const dispatch = createEventDispatcher<{ changed: void; prose: void }>();
+	let {
+		artist = '',
+		track = null,
+		album = null,
+		focus = null,
+		onchanged,
+		onprose
+	}: Props = $props();
 
-	let picked = '';
-	let doc: LyricDoc | null = null;
-	let tracks: string[] = [];
-	let loading = false;
-	let error = '';
-	let editing: number | null = null;
-	let draft = '';
-	let saving = false;
+
+	let picked = $state('');
+	let doc = $state<LyricDoc | null>(null);
+	let tracks = $state<string[]>([]);
+	let loading = $state(false);
+	let error = $state('');
+	let editing = $state<number | null>(null);
+	let draft = $state('');
+	let saving = $state(false);
 
 	const clean = (e: unknown) => String(e).replace(/^API \d+: /, '');
 
@@ -79,16 +91,24 @@
 		loading = false;
 	}
 
-	$: void artist, track, album, loadTracks();
-	$: void picked, loadDoc();
+	$effect.pre(() => {
+		void [artist, track, album];
+		untrack(() => loadTracks());
+	});
+	$effect.pre(() => {
+		void [picked];
+		untrack(() => loadDoc());
+	});
 
 	// Open the editor on the line we were sent to, once, after the lyric is in.
-	let opened = false;
-	$: if (focus != null && doc && !opened) {
-		opened = true;
-		editing = focus;
-		draft = doc.lines.find((l) => l.n === focus)?.pin?.body_md ?? '';
-	}
+	let opened = $state(false);
+	$effect.pre(() => {
+		if (focus != null && doc && !opened) {
+			opened = true;
+			editing = focus;
+			draft = doc.lines.find((l) => l.n === focus)?.pin?.body_md ?? '';
+		}
+	});
 
 	function startPin(l: LyricLine) {
 		editing = l.n;
@@ -113,7 +133,7 @@
 			// The record's own note gathers these as footnotes, so it has to be
 			// re-read — otherwise the footnote you just wrote is missing from
 			// the page you are looking at.
-			dispatch('changed');
+			onchanged?.();
 		} catch (e) {
 			error = clean(e);
 		}
@@ -125,7 +145,7 @@
 		try {
 			await api.deleteNote(l.pin.note_id);
 			await loadDoc();
-			dispatch('changed');
+			onchanged?.();
 		} catch (e) {
 			error = clean(e);
 		}
@@ -142,8 +162,8 @@
 		return `/lyrics?${q}`;
 	}
 
-	$: lines = doc?.lines ?? [];
-	$: pinCount = lines.filter((l) => l.pin).length;
+	let lines = $derived(doc?.lines ?? []);
+	let pinCount = $derived(lines.filter((l) => l.pin).length);
 </script>
 
 <div class="panel ann">
@@ -163,7 +183,7 @@
 			</div>
 		</div>
 		{#if lines.length}
-			<button class="agut" on:click={cycleGutter} title={gutterTitle($gutter)}>
+			<button class="agut" onclick={cycleGutter} title={gutterTitle($gutter)}>
 				{$gutter === 'time' ? '0:00' : $gutter === 'number' ? '#' : '–'}
 			</button>
 		{/if}
@@ -202,14 +222,14 @@
 						<div class="amargin">
 							{#if editing === l.n}
 								<div class="acard editing">
-									<!-- svelte-ignore a11y-autofocus -->
+									<!-- svelte-ignore a11y_autofocus -->
 									<textarea class="input" bind:value={draft} rows="3" autofocus
 										placeholder="The one admission on the whole side."></textarea>
 									<div class="arow">
-										<button class="btn btn-primary" on:click={savePin} disabled={saving || !draft.trim()}>
+										<button class="btn btn-primary" onclick={savePin} disabled={saving || !draft.trim()}>
 											{saving ? '…' : 'Pin it'}
 										</button>
-										<button class="btn btn-secondary" on:click={() => (editing = null)}>Cancel</button>
+										<button class="btn btn-secondary" onclick={() => (editing = null)}>Cancel</button>
 										<span style="flex:1;"></span>
 										<span class="atiny">private</span>
 									</div>
@@ -218,12 +238,12 @@
 								<div class="acard">
 									<div class="atext-pin">{l.pin.excerpt}</div>
 									<div class="arow">
-										<button class="btn btn-ghost atinybtn" on:click={() => startPin(l)}>Edit</button>
-										<button class="btn btn-ghost atinybtn danger" on:click={() => removePin(l)}>Remove</button>
+										<button class="btn btn-ghost atinybtn" onclick={() => startPin(l)}>Edit</button>
+										<button class="btn btn-ghost atinybtn danger" onclick={() => removePin(l)}>Remove</button>
 									</div>
 								</div>
 							{:else}
-								<button class="aadd" on:click={() => startPin(l)} aria-label="Pin a note to line {l.n}">
+								<button class="aadd" onclick={() => startPin(l)} aria-label="Pin a note to line {l.n}">
 									＋ pin a note here
 								</button>
 							{/if}
@@ -239,7 +259,7 @@
 			Pins roll up into the record's own note as footnotes.
 			{#if pinCount}<strong>{pinCount}</strong> on this track.{/if}
 		</span>
-		<button class="btn btn-secondary" on:click={() => dispatch('prose')}>
+		<button class="btn btn-secondary" onclick={() => onprose?.()}>
 			Write about the record instead
 		</button>
 	</div>

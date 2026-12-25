@@ -42,10 +42,6 @@ use crate::db::UserSource;
 /// The breaker key and the label Settings → Operations shows.
 pub const SERVICE: &str = "Vafthrudnir";
 
-/// `app_settings` keys. Server-wide and admin-set, like amai's.
-pub const URL_KEY: &str = "vafthrudnir_url";
-pub const TOKEN_KEY: &str = "vafthrudnir_token";
-
 /// Outside Vafthrudnir's token barrier, as amai's is outside theirs.
 const HEALTH_PATH: &str = "/api/health";
 

@@ -1032,10 +1032,16 @@ impl Database {
 
         let mut by_track: HashMap<(String, String), Vec<(String, i64)>> = HashMap::new();
         for (title, album, artist, plays) in rows {
-            by_track
+            // One artist once: a title or an album stored in two cases comes as
+            // two rows, and was offered as a merge of an artist into itself.
+            let credits = by_track
                 .entry((title.trim().to_lowercase(), album.trim().to_lowercase()))
-                .or_default()
-                .push((artist, plays));
+                .or_default();
+            match credits.iter_mut().find(|(a, _)| Self::artist_key(a) == Self::artist_key(&artist))
+            {
+                Some(c) => c.1 += plays,
+                None => credits.push((artist, plays)),
+            }
         }
 
         let mut out = Vec::new();
@@ -1096,62 +1102,6 @@ impl Database {
         });
         Ok(out)
     }
-    /// Put one track's stray attribution back on the record's own artist.
-    ///
-    /// Matched case-insensitively on title+album+artist because that is how the
-    /// preview grouped them. The folded name is kept in `artist_credit` — this
-    /// is a credit being demoted, not a mistake being erased, and the singers
-    /// are exactly the information the whole change exists to preserve.
-    pub async fn merge_track_attribution(
-        &self,
-        user_id: i64,
-        title: &str,
-        album: &str,
-        from_artist: &str,
-        to_artist: &str,
-    ) -> Result<u64, sqlx::Error> {
-        let res = sqlx::query(&crate::sql!(
-            "UPDATE scrobbles
-                SET artist_credit = COALESCE(artist_credit, ? || '; ' || artist),
-                    artist = ?,
-                    mbid_recording = NULL,
-                    artwork_url = NULL,
-                    caa_id = NULL
-              WHERE user_id = ?
-                AND LOWER(TRIM(title)) = LOWER(TRIM(?))
-                AND LOWER(TRIM(album)) = LOWER(TRIM(?))
-                AND LOWER(TRIM(artist)) = LOWER(TRIM(?))"
-        ))
-        .bind(to_artist)
-        .bind(to_artist)
-        .bind(user_id)
-        .bind(title)
-        .bind(album)
-        .bind(from_artist)
-        .execute(&self.pool)
-        .await?;
-        Ok(res.rows_affected())
-    }
-    /// Merge one spelling of an artist into another.
-    ///
-    /// A plain rename, unlike `fold_artist_credit`: both strings name the same
-    /// artist, so there is no lost credit to preserve in `artist_credit`.
-    pub async fn rename_artist(
-        &self,
-        user_id: i64,
-        from: &str,
-        to: &str,
-    ) -> Result<u64, sqlx::Error> {
-        let res = sqlx::query(&crate::sql!(
-            "UPDATE scrobbles SET artist = ? WHERE user_id = ? AND LOWER(TRIM(artist)) = LOWER(TRIM(?))",
-        ))
-        .bind(to)
-        .bind(user_id)
-        .bind(from)
-        .execute(&self.pool)
-        .await?;
-        Ok(res.rows_affected())
-    }
     /// Rewrite one artist string to another across a user's listens.
     ///
     /// The full credit is kept in `artist_credit` so nothing is lost — the
@@ -1163,17 +1113,14 @@ impl Database {
         from: &str,
         to: &str,
     ) -> Result<u64, sqlx::Error> {
-        let res = sqlx::query(&crate::sql!(
-            "UPDATE scrobbles
-                SET artist_credit = COALESCE(artist_credit, artist), artist = ?
-              WHERE user_id = ? AND LOWER(TRIM(artist)) = LOWER(TRIM(?))"
-        ))
-        .bind(to)
-        .bind(user_id)
-        .bind(from)
-        .execute(&self.pool)
-        .await?;
-        Ok(res.rows_affected())
+        self.update_listens_where(
+            user_id,
+            "artist_credit = COALESCE(artist_credit, artist), artist = ?",
+            &[to],
+            "LOWER(TRIM(artist)) = LOWER(TRIM(?))",
+            &[from],
+        )
+        .await
     }
     /// (total listens, newest listened_at) for a user — the two numbers the
     /// ListenBrainz-compatible endpoints report alongside a listen page.

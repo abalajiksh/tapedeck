@@ -2,7 +2,7 @@
 	// Log a concert, or change one (#178). A headliner and a date are all it
 	// needs; nothing becomes a listen unless the box says so.
 	import { goto } from '$app/navigation';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { api } from '#lib/api.js';
 	import type { ConcertDetail } from '#lib/api.js';
 	import { blank, filled, fromSaved, newAct, newSong, toSave, type ActLines } from '#lib/concertform.js';
@@ -10,33 +10,38 @@
 	import { errorText } from '#lib/errors.js';
 	import ArtistInput from './ArtistInput.svelte';
 
-	export let concert: ConcertDetail | null = null;
-	/** Whether this instance can read setlist.fm. */
-	export let setlistfm = false;
-	export let importOpen = false;
+	interface Props {
+		concert?: ConcertDetail | null;
+		/** Whether this instance can read setlist.fm. */
+		setlistfm?: boolean;
+		importOpen?: boolean;
+	}
 
-	let form = concert ? fromSaved(concert) : blank();
-	let had = new Map(form.acts.flatMap((a) => a.songs.filter((s) => s.listen).map((s) => [s.id, s.title])));
-	let file: File | null = null;
-	let dropping = false;
-	let address = '';
-	let found = '';
-	let paste: Record<number, string> = {};
-	let addListens = false;
-	let forward = false;
-	let saving = false;
-	let error = '';
-	let asking: string[] = [];
+	let { concert = $bindable(null), setlistfm = false, importOpen = $bindable(false) }: Props = $props();
+
+	const start = untrack(() => (concert ? fromSaved(concert) : blank()));
+	let form = $state(start);
+	let had = new Map(start.acts.flatMap((a) => a.songs.filter((s) => s.listen).map((s) => [s.id, s.title])));
+	let file = $state<File | null>(null);
+	let dropping = $state(false);
+	let address = $state('');
+	let found = $state('');
+	let paste = $state<Record<number, string>>({});
+	let addListens = $state(false);
+	let forward = $state(false);
+	let saving = $state(false);
+	let error = $state('');
+	let asking = $state<string[]>([]);
 	const currencies = ['EUR', 'GBP', 'USD', 'CHF', 'INR', 'JPY', 'CAD', 'AUD', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK'];
-	$: moneys = currencies.includes(form.currency) ? currencies : [form.currency, ...currencies];
+	let moneys = $derived(currencies.includes(form.currency) ? currencies : [form.currency, ...currencies]);
 	const zones = Intl.supportedValuesOf('timeZone');
-	$: zoneList = zones.includes(form.tz) ? zones : [form.tz, ...zones];
+	let zoneList = $derived(zones.includes(form.tz) ? zones : [form.tz, ...zones]);
 
-	$: songs = form.acts.flatMap((a) => a.songs).filter((s) => s.title.trim() && !s.tape);
-	$: fresh = songs.filter((s) => !s.listen).length;
+	let songs = $derived(form.acts.flatMap((a) => a.songs).filter((s) => s.title.trim() && !s.tape));
+	let fresh = $derived(songs.filter((s) => !s.listen).length);
 	/** Past by its day; the server has the last word on the hour. */
-	$: past = !!form.date && form.date <= new Date().toLocaleDateString('en-CA', { timeZone: form.tz });
-	$: canListen = past && form.plan === 'going' && fresh > 0;
+	let past = $derived(!!form.date && form.date <= new Date().toLocaleDateString('en-CA', { timeZone: form.tz }));
+	let canListen = $derived(past && form.plan === 'going' && fresh > 0);
 
 	async function readSetlist() {
 		error = found = '';
@@ -53,7 +58,6 @@
 
 	async function addSong(a: ActLines) {
 		a.songs = [...a.songs, newSong()];
-		form = form;
 		await tick();
 		document.querySelector<HTMLInputElement>(`[data-act="${a.key}"] li:last-of-type input`)?.focus();
 	}
@@ -62,17 +66,14 @@
 		const lines = (paste[a.key] ?? '').split('\n').map((l) => l.replace(/^\s*\d{1,2}[.)]\s+/, '').trim()).filter(Boolean);
 		a.songs = [...a.songs.filter((s) => s.title.trim()), ...lines.map((l) => newSong(l.slice(0, 300)))];
 		paste[a.key] = '';
-		form = form;
 	}
 	function move(a: ActLines, i: number, by: number) {
 		const to = i + by;
 		if (to < 0 || to >= a.songs.length) return;
 		[a.songs[i], a.songs[to]] = [a.songs[to], a.songs[i]];
-		form = form;
 	}
 	function drop(a: ActLines, i: number) {
 		a.songs = a.songs.filter((_, n) => n !== i);
-		form = form;
 	}
 	function dropAct(i: number) {
 		form.acts = form.acts.filter((_, n) => n !== i);
@@ -121,15 +122,15 @@
 	}
 </script>
 
-<form on:submit|preventDefault={submit}>
+<form onsubmit={(e) => { e.preventDefault(); submit(); }}>
 	{#if setlistfm}
 		<details class="panel block" bind:open={importOpen}>
 			<summary><h2 class="h-display">Import from setlist.fm</h2></summary>
 			<p class="hint">Paste a setlist’s address. It fills in this form; nothing is saved until you say so.</p>
 			<div class="line">
 				<input class="input" type="url" bind:value={address} aria-label="setlist.fm address" placeholder="https://www.setlist.fm/setlist/…"
-					on:keydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void readSetlist(); } }} />
-				<button type="button" class="btn btn-secondary" disabled={!address.trim()} on:click={readSetlist}>Fill in</button>
+					onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void readSetlist(); } }} />
+				<button type="button" class="btn btn-secondary" disabled={!address.trim()} onclick={readSetlist}>Fill in</button>
 			</div>
 			{#if found}<p class="hint" role="status">{found}</p>{/if}
 		</details>
@@ -170,7 +171,7 @@
 				<div class="line">
 					<div style="flex:3 1 220px;"><ArtistInput bind:value={act.name} label={form.kind === 'festival' ? `Act ${i + 1}` : i === 0 ? 'Headliner' : `Support act ${i}`} placeholder="Artist" /></div>
 					<label class="starts">On at <input class="input" type="time" bind:value={act.starts} /></label>
-					{#if i > 0}<button type="button" class="btn btn-ghost" on:click={() => dropAct(i)} aria-label={`Remove ${act.name || 'this act'}`}>Remove</button>{/if}
+					{#if i > 0}<button type="button" class="btn btn-ghost" onclick={() => dropAct(i)} aria-label={`Remove ${act.name || 'this act'}`}>Remove</button>{/if}
 				</div>
 				{#if act.songs.length}
 					<ol>
@@ -178,40 +179,40 @@
 							<li>
 								<span class="no">{n + 1}</span>
 								<input class="input title" bind:value={s.title} aria-label={`Song ${n + 1}`} maxlength="300"
-									on:keydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addSong(act); } }} />
+									onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addSong(act); } }} />
 								<input class="input cover" bind:value={s.cover_of} aria-label={`Song ${n + 1} is a cover of`} placeholder="Cover of…" maxlength="300" />
 								<label class="tick"><input type="checkbox" bind:checked={s.encore} /> Encore</label>
 								<label class="tick" title="Played from tape, such as an intro. It never becomes a listen."><input type="checkbox" bind:checked={s.tape} /> Tape</label>
 								<span class="moves">
-									<button type="button" class="mv" disabled={n === 0} on:click={() => move(act, n, -1)} aria-label={`Move song ${n + 1} up`}>↑</button>
-									<button type="button" class="mv" disabled={n === act.songs.length - 1} on:click={() => move(act, n, 1)} aria-label={`Move song ${n + 1} down`}>↓</button>
-									<button type="button" class="mv" on:click={() => drop(act, n)} aria-label={`Remove song ${n + 1}`}>×</button>
+									<button type="button" class="mv" disabled={n === 0} onclick={() => move(act, n, -1)} aria-label={`Move song ${n + 1} up`}>↑</button>
+									<button type="button" class="mv" disabled={n === act.songs.length - 1} onclick={() => move(act, n, 1)} aria-label={`Move song ${n + 1} down`}>↓</button>
+									<button type="button" class="mv" onclick={() => drop(act, n)} aria-label={`Remove song ${n + 1}`}>×</button>
 								</span>
 							</li>
 						{/each}
 					</ol>
 				{/if}
 				<div class="line">
-					<button type="button" class="btn btn-secondary" on:click={() => addSong(act)}>Add a song</button>
+					<button type="button" class="btn btn-secondary" onclick={() => addSong(act)}>Add a song</button>
 					<details class="paste">
 						<summary>Paste a list</summary>
 						<textarea class="input area" rows="5" bind:value={paste[act.key]} aria-label="Songs, one a line" placeholder="One song a line"></textarea>
-						<button type="button" class="btn btn-secondary" disabled={!paste[act.key]?.trim()} on:click={() => addPasted(act)}>Add these</button>
+						<button type="button" class="btn btn-secondary" disabled={!paste[act.key]?.trim()} onclick={() => addPasted(act)}>Add these</button>
 					</details>
 				</div>
 			</fieldset>
 		{/each}
-		<div><button type="button" class="btn btn-ghost" on:click={() => (form.acts = [...form.acts, newAct()])}>{form.kind === 'festival' ? 'Add another act' : 'Add a support act'}</button></div>
+		<div><button type="button" class="btn btn-ghost" onclick={() => (form.acts = [...form.acts, newAct()])}>{form.kind === 'festival' ? 'Add another act' : 'Add a support act'}</button></div>
 	</section>
 
 	<section class="panel block">
 		<h2 class="h-display">Ticket</h2>
 		<label class="dropzone" class:over={dropping}
-			on:dragover|preventDefault={() => (dropping = true)} on:dragleave={() => (dropping = false)}
-			on:drop|preventDefault={(e) => { dropping = false; choose(e.dataTransfer?.files[0]); }}>
+			ondragover={(e) => { e.preventDefault(); dropping = true; }} ondragleave={() => (dropping = false)}
+			ondrop={(e) => { e.preventDefault(); dropping = false; choose(e.dataTransfer?.files[0]); }}>
 			<b>{file ? file.name : concert?.ticket_type ? 'Replace the saved ticket' : 'Drop a ticket scan or PDF, or choose one'}</b>
 			<span>PNG, JPEG, WebP or PDF, up to 10 MB. It stays on this server and only you can open it. A photo’s location is removed.</span>
-			<input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" on:change={(e) => choose(e.currentTarget.files?.[0])} />
+			<input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" onchange={(e) => choose(e.currentTarget.files?.[0])} />
 		</label>
 		<div class="grid">
 			<label class="fld">Price <input class="input" inputmode="decimal" bind:value={form.price} /></label>
@@ -221,7 +222,7 @@
 			<label class="fld">Bought on <input class="input" type="date" bind:value={form.bought_on} /></label>
 			<label class="fld">Order number <input class="input" bind:value={form.order_ref} maxlength="200" autocomplete="off" /></label>
 			<label class="fld">Seat or area <input class="input" bind:value={form.seat} maxlength="200" /></label>
-			<label class="fld">Admits <input class="input" type="number" min="1" max="99" value={form.admit} on:input={(e) => (form.admit = e.currentTarget.value)} /></label>
+			<label class="fld">Admits <input class="input" type="number" min="1" max="99" value={form.admit} oninput={(e) => (form.admit = e.currentTarget.value)} /></label>
 		</div>
 	</section>
 
@@ -255,10 +256,10 @@
 			<div class="dialog-title" id="ask-t">{asking.length === 1 ? 'One song you took out is a listen' : `${asking.length} songs you took out are listens`}</div>
 			<div class="dialog-body">{asking.slice(0, 4).join(', ')}{asking.length > 4 ? ` and ${asking.length - 4} more` : ''}. Keep {asking.length === 1 ? 'it' : 'them'} in your history?</div>
 			<div class="dialog-actions">
-				<button class="btn btn-ghost" on:click={() => (asking = [])}>Cancel</button>
-				<button class="btn btn-danger" on:click={() => save('delete')}>Delete {asking.length === 1 ? 'it' : 'them'}</button>
-				<!-- svelte-ignore a11y-autofocus -->
-				<button class="btn btn-primary" autofocus on:click={() => save('keep')}>Keep {asking.length === 1 ? 'it' : 'them'}</button>
+				<button class="btn btn-ghost" onclick={() => (asking = [])}>Cancel</button>
+				<button class="btn btn-danger" onclick={() => save('delete')}>Delete {asking.length === 1 ? 'it' : 'them'}</button>
+				<!-- svelte-ignore a11y_autofocus -->
+				<button class="btn btn-primary" autofocus onclick={() => save('keep')}>Keep {asking.length === 1 ? 'it' : 'them'}</button>
 			</div>
 		</div>
 	</div>

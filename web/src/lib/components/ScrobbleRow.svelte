@@ -6,61 +6,74 @@
 	import ChainIcon from './ChainIcon.svelte';
 	import ArtistLinks from './ArtistLinks.svelte';
 	import ScriptBadge from './ScriptBadge.svelte';
-	import { createEventDispatcher } from 'svelte';
 	import { lovedKeys, isLoved, toggleLove, albumArtistOf, notForMeKeys, isNotForMe, toggleNotForMe } from '#lib/loves.js';
 	import { openAlbum } from '#lib/entities.js';
 	import { creditedNames } from '#lib/credits.js';
 	import { serviceLink } from '#lib/service.js';
 
-	export let scrobble: Scrobble;
-	export let showMenu = false;
-	export let selectable = false;
-	export let selected = false;
-	/** The heart is the point of the row for most people, but selection mode is
+	interface Props {
+		scrobble: Scrobble;
+		showMenu?: boolean;
+		selectable?: boolean;
+		selected?: boolean;
+		/** The heart is the point of the row for most people, but selection mode is
 	 *  about bulk edits — a stray love there is a misclick, so it's hidden. */
-	export let showLove = true;
-	/** Chains by id, so a row can show which setup it came out of. Optional —
+		showLove?: boolean;
+		/** Chains by id, so a row can show which setup it came out of. Optional —
 	 *  a caller that doesn't have them simply shows no chain glyph. */
-	export let chains: Record<number, { name: string; icon?: string | null }> = {};
-	$: chainFor = scrobble.chain_id != null ? chains[scrobble.chain_id] : undefined;
+		chains?: Record<number, { name: string; icon?: string | null }>;
+		onmenu?: (detail: { scrobble: Scrobble; rect: DOMRect }) => void;
+		ontoggle?: (detail: Scrobble) => void;
+	}
+
+	let {
+		scrobble,
+		showMenu = false,
+		selectable = false,
+		selected = false,
+		showLove = true,
+		chains = {},
+		onmenu,
+		ontoggle
+	}: Props = $props();
+	let chainFor = $derived(scrobble.chain_id != null ? chains[scrobble.chain_id] : undefined);
 	/** Off in selection mode, where a click is meant to select the row. */
-	$: linkable = !selectable;
+	let linkable = $derived(!selectable);
 
-	const dispatch = createEventDispatcher<{ menu: { scrobble: Scrobble; rect: DOMRect }; toggle: Scrobble }>();
 
-	$: q = qualityLabel(scrobble);
+	let q = $derived(qualityLabel(scrobble));
 	/** Said by a rule or a profile (#155), so its badge says so. */
-	$: declared = !q.text && scrobble.declared_format ? declaredLabel(scrobble.declared_format) : '';
+	let declared = $derived(!q.text && scrobble.declared_format ? declaredLabel(scrobble.declared_format) : '');
 	// A side of vinyl has no codec, so the fidelity badge is empty for one and the
 	// slot sat blank — a record and an unlabelled import looked the same. The two
 	// never both apply: a listen either came off an object or out of a file.
-	$: medium = mediumLabel(scrobble);
+	let medium = $derived(mediumLabel(scrobble));
 	/** Their own scoring script has been over it (#181). */
-	$: scripted = scrobble.custom_version != null;
-	$: concert = scrobble.medium === 'live';
+	let scripted = $derived(scrobble.custom_version != null);
+	let concert = $derived(scrobble.medium === 'live');
 	/** Where it was, for the way back to the night itself. */
-	$: at = scrobble.concert && ([scrobble.concert.venue, scrobble.concert.city].filter(Boolean).join(', ') || scrobble.concert.title || 'the concert');
-	$: seed = scrobble.artist || scrobble.title || '?';
+	let at = $derived(scrobble.concert && ([scrobble.concert.venue, scrobble.concert.city].filter(Boolean).join(', ') || scrobble.concert.title || 'the concert'));
+	let seed = $derived(scrobble.artist || scrobble.title || '?');
 	// One link per credited artist, primary first; a listen with no credit is
 	// just its artist.
-	$: credited = creditedNames(scrobble.artist, scrobble.artist_credit);
-	$: time = new Date(scrobble.timestamp * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+	let credited = $derived(creditedNames(scrobble.artist, scrobble.artist_credit));
+	let time = $derived(new Date(scrobble.timestamp * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }));
 
 	// The bare heart means the *song*, matching Last.fm and ListenBrainz.
 	// Album and artist stay in the row menu, where the distinction is explicit.
 	// Any form the row can be recognised by — the same song from another player
 	// spells its artist differently, so an exact match alone left the heart empty.
-	$: loved = isLoved($lovedKeys, scrobble, 'track');
+	let loved = $derived(isLoved($lovedKeys, scrobble, 'track'));
 	// The other answer (#171), beside the heart (#184). Exclusive with it, as
 	// on the server: a loved track never shows the mark.
-	$: notForMe = !loved && isNotForMe($notForMeKeys, scrobble, 'track');
+	let notForMe = $derived(!loved && isNotForMe($notForMeKeys, scrobble, 'track'));
 	// Where the client said it played, when it sent a page to open it on.
-	$: service = serviceLink(scrobble);
+	let service = $derived(serviceLink(scrobble));
 </script>
 
 <div class="row" style="border-bottom:1px solid var(--td-border);{selected ? 'background:color-mix(in srgb, var(--td-accent) 8%, transparent);' : ''}">
 	{#if selectable}
-		<input type="checkbox" checked={selected} on:change={() => dispatch('toggle', scrobble)}
+		<input type="checkbox" checked={selected} onchange={() => ontoggle?.(scrobble)}
 			aria-label="Select listen" style="width:18px;height:18px;flex:none;accent-color:var(--td-accent);cursor:pointer;">
 	{/if}
 	<CoverArt url={scrobble.artwork_url} caaId={scrobble.caa_id} releaseMbid={scrobble.caa_release_mbid} {seed} />
@@ -77,7 +90,7 @@
 					<ArtistLinks names={credited} />
 					{#if scrobble.album}
 						<span aria-hidden="true"> — </span>
-						<button class="xref" on:click|stopPropagation={() => scrobble.album && openAlbum(albumArtistOf(scrobble), scrobble.album)}>{scrobble.album}</button>
+						<button class="xref" onclick={(e) => { e.stopPropagation(); scrobble.album && openAlbum(albumArtistOf(scrobble), scrobble.album); }}>{scrobble.album}</button>
 					{/if}
 				{:else}
 					{credited.join(', ')}{scrobble.album ? ` — ${scrobble.album}` : ''}
@@ -110,7 +123,7 @@
 				</span>
 			{/if}
 			{#if scrobble.concert && linkable}
-				<a class="onservice" href={`/concerts/${scrobble.concert.id}`} on:click|stopPropagation>at {at}</a>
+				<a class="onservice" href={`/concerts/${scrobble.concert.id}`} onclick={(e) => e.stopPropagation()}>at {at}</a>
 			{/if}
 			{#if service && linkable}
 				<a
@@ -120,7 +133,7 @@
 					rel="noopener noreferrer"
 					title={`Open on ${service.label}`}
 					aria-label={`Open on ${service.label}`}
-					on:click|stopPropagation
+					onclick={(e) => e.stopPropagation()}
 				>
 					<svg viewBox="0 0 24 24" width="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 						<path d="M14 4h6v6" /><path d="M20 4l-9 9" /><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
@@ -134,7 +147,7 @@
 		<button
 			class="love"
 			class:on={loved}
-			on:click|stopPropagation={() => toggleLove(scrobble, 'track')}
+			onclick={(e) => { e.stopPropagation(); toggleLove(scrobble, 'track'); }}
 			title={loved ? 'Loved — click to remove' : 'Love this track'}
 			aria-label={loved ? 'Remove love' : 'Love this track'}
 			aria-pressed={loved}
@@ -146,7 +159,7 @@
 		<button
 			class="love nfm"
 			class:on={notForMe}
-			on:click|stopPropagation={() => toggleNotForMe(scrobble)}
+			onclick={(e) => { e.stopPropagation(); toggleNotForMe(scrobble); }}
 			title={notForMe ? 'Not for you — click to take back' : 'Not for me'}
 			aria-label={notForMe ? 'Take back “not for me”' : 'Not for me'}
 			aria-pressed={notForMe}
@@ -163,7 +176,7 @@
 	<span class="dur">{formatDuration(scrobble.duration)}</span>
 	<span class="when">{showMenu ? time : timeAgo(scrobble.timestamp)}</span>
 	{#if showMenu && !selectable}
-		<button on:click={(e) => dispatch('menu', { scrobble, rect: e.currentTarget.getBoundingClientRect() })} aria-label="Listen actions" style="border:none;background:transparent;cursor:pointer;color:var(--td-muted-3);padding:5px;border-radius:8px;flex:none;display:flex;">
+		<button onclick={(e) => onmenu?.({ scrobble, rect: e.currentTarget.getBoundingClientRect() })} aria-label="Listen actions" style="border:none;background:transparent;cursor:pointer;color:var(--td-muted-3);padding:5px;border-radius:8px;flex:none;display:flex;">
 			<svg viewBox="0 0 24 24" width="18" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>
 		</button>
 	{/if}

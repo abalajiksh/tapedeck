@@ -77,8 +77,14 @@ fn at<E: std::fmt::Display>(path: &Path) -> impl Fn(E) -> Fail + '_ {
 /// Rows that are nothing but a credential, or are only good for minutes.
 /// Password and token hashes stay: they can't be turned back, and without them
 /// nobody could sign in to the restored instance.
-const SECRET_ROWS: &[&str] =
-    &["user_connections", "actors", "web_sessions", "pairing_requests", "oauth_codes"];
+const SECRET_ROWS: &[&str] = &[
+    "user_connections",
+    "actors",
+    "web_sessions",
+    "pairing_requests",
+    "oauth_codes",
+    "oidc_states",
+];
 /// Credentials beside things worth keeping. Blanked.
 const SECRET_CELLS: &[(&str, &str)] =
     &[("user_sources", "credentials"), ("plex_settings", "token")];

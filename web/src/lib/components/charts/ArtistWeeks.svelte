@@ -7,24 +7,29 @@
 	 * `all`, skip-free, same week), so the stack always adds up to the week.
 	 */
 	import { LayerCake, Svg } from 'layercake';
+	import type { CakeFrame } from './graphs.js';
 	import { scaleLinear } from 'd3-scale';
 	import ChartTip from './ChartTip.svelte';
 	import { dayTicks, fmtDate, nf, parseDay, pointerX, valueTicks } from './graphs';
 
-	export let weeks: { week: string; plays: number; all: number }[] = [];
-	export let name: string;
-	export let height = 220;
+	interface Props {
+		weeks?: { week: string; plays: number; all: number }[];
+		name: string;
+		height?: number;
+	}
+
+	let { weeks = [], name, height = 220 }: Props = $props();
 
 	const pad = { top: 10, right: 8, bottom: 24, left: 40 };
 
-	$: n = weeks.length;
-	$: max = Math.max(1, ...weeks.map((w) => w.all));
-	$: ticks = n ? dayTicks(weeks[0].week, n * 7).map((t) => ({ ...t, i: t.i / 7 })) : [];
-	$: yTicks = valueTicks(max);
+	let n = $derived(weeks.length);
+	let max = $derived(Math.max(1, ...weeks.map((w) => w.all)));
+	let ticks = $derived(n ? dayTicks(weeks[0].week, n * 7).map((t) => ({ ...t, i: t.i / 7 })) : []);
+	let yTicks = $derived(valueTicks(max));
 
-	let hover: number | null = null;
-	let tipX = 0;
-	let wrapWidth = 0;
+	let hover = $state<number | null>(null);
+	let tipX = $state(0);
+	let wrapWidth = $state(0);
 	function move(e: PointerEvent, invert: (px: number) => number) {
 		const x = pointerX(e);
 		const i = Math.floor(invert(x));
@@ -41,32 +46,33 @@
 	</div>
 	<div class="wrap" style="height:{height}px;" bind:clientWidth={wrapWidth}>
 		<LayerCake padding={pad} xScale={scaleLinear()} yScale={scaleLinear()}
-			xDomain={[0, n]} yDomain={[0, max]} data={[]}
-			let:xScale let:yScale let:width let:height={h}>
-			<Svg>
-				{#each yTicks as t}
-					<line x1="0" x2={width} y1={yScale(t)} y2={yScale(t)} class="grid" />
-					<text x="-6" y={yScale(t)} dy="0.32em" text-anchor="end" class="tick">{nf(t)}</text>
-				{/each}
-				{#each weeks as w, i}
-					{@const x0 = xScale(i)}
-					{@const bw = Math.max(1, xScale(i + 1) - x0 - (xScale(1) - xScale(0) > 3 ? 1 : 0))}
-					{#if w.all > 0}
-						<rect x={x0} y={yScale(w.all)} width={bw} height={yScale(w.plays) - yScale(w.all)}
-							fill="var(--td-muted-3)" opacity={hover === null || hover === i ? 0.45 : 0.3} />
-					{/if}
-					{#if w.plays > 0}
-						<rect x={x0} y={yScale(w.plays)} width={bw} height={h - yScale(w.plays)}
-							fill="var(--td-accent)" />
-					{/if}
-				{/each}
-				{#each ticks as t}
-					<text x={xScale(t.i)} y={h + 16} text-anchor="middle" class="tick">{t.label}</text>
-				{/each}
-				<rect x="0" y="0" width={Math.max(width, 0)} height={h} fill="transparent" role="presentation"
-					on:pointermove={(e) => move(e, xScale.invert)} on:pointerleave={() => (hover = null)} />
-			</Svg>
-		</LayerCake>
+			xDomain={[0, n]} yDomain={[0, max]} data={[]}>
+			{#snippet children({ xScale, yScale, width, height: h }: CakeFrame)}
+				<Svg>
+					{#each yTicks as t}
+						<line x1="0" x2={width} y1={yScale(t)} y2={yScale(t)} class="grid" />
+						<text x="-6" y={yScale(t)} dy="0.32em" text-anchor="end" class="tick">{nf(t)}</text>
+					{/each}
+					{#each weeks as w, i}
+						{@const x0 = xScale(i)}
+						{@const bw = Math.max(1, xScale(i + 1) - x0 - (xScale(1) - xScale(0) > 3 ? 1 : 0))}
+						{#if w.all > 0}
+							<rect x={x0} y={yScale(w.all)} width={bw} height={yScale(w.plays) - yScale(w.all)}
+								fill="var(--td-muted-3)" opacity={hover === null || hover === i ? 0.45 : 0.3} />
+						{/if}
+						{#if w.plays > 0}
+							<rect x={x0} y={yScale(w.plays)} width={bw} height={h - yScale(w.plays)}
+								fill="var(--td-accent)" />
+						{/if}
+					{/each}
+					{#each ticks as t}
+						<text x={xScale(t.i)} y={h + 16} text-anchor="middle" class="tick">{t.label}</text>
+					{/each}
+					<rect x="0" y="0" width={Math.max(width, 0)} height={h} fill="transparent" role="presentation"
+						onpointermove={(e) => move(e, xScale.invert)} onpointerleave={() => (hover = null)} />
+				</Svg>
+			{/snippet}
+				</LayerCake>
 		<ChartTip x={tipX} y={8} width={wrapWidth} show={hover !== null}>
 			{#if hover !== null}
 				{@const w = weeks[hover]}

@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { errorNotice } from '#lib/errors.js';
 
-	let showDetail = false;
-	$: if (!$errorNotice) showDetail = false;
+	let showDetail = $state(false);
+	$effect.pre(() => {
+		if (!$errorNotice) showDetail = false;
+	});
 
 	function close() {
 		errorNotice.set(null);
@@ -14,13 +16,13 @@
 
 	// The response is somebody else's page, so it is shown as text, never
 	// rendered, and trimmed: the point is the status and the first lines.
-	$: detail = $errorNotice?.detail ? $errorNotice.detail.slice(0, 6000) : '';
+	let detail = $derived($errorNotice?.detail ? $errorNotice.detail.slice(0, 6000) : '');
 </script>
 
-<svelte:window on:keydown={onKey} />
+<svelte:window onkeydown={onKey} />
 
 {#if $errorNotice}
-	<div class="dialog-backdrop" on:click={close} on:keydown={() => {}} role="presentation">
+	<div class="dialog-backdrop" onclick={close} onkeydown={() => {}} role="presentation">
 		<div
 			class="dialog"
 			role="alertdialog"
@@ -28,8 +30,8 @@
 			aria-labelledby="td-error-title"
 			aria-describedby="td-error-body"
 			tabindex="-1"
-			on:click|stopPropagation
-			on:keydown|stopPropagation={onKey}
+			onclick={(e) => e.stopPropagation()}
+			onkeydown={(e) => { e.stopPropagation(); onKey(e); }}
 		>
 			<div class="head">
 				<span class="mark" aria-hidden="true">
@@ -40,7 +42,7 @@
 			<div class="dialog-body" id="td-error-body">
 				<p class="msg">{$errorNotice.message}</p>
 				{#if detail}
-					<button class="fold" on:click={() => (showDetail = !showDetail)} aria-expanded={showDetail}>
+					<button class="fold" onclick={() => (showDetail = !showDetail)} aria-expanded={showDetail}>
 						{showDetail ? 'Hide details' : 'Details'}{#if $errorNotice.status} · HTTP {$errorNotice.status}{/if}
 					</button>
 					{#if showDetail}
@@ -49,8 +51,8 @@
 				{/if}
 			</div>
 			<div class="dialog-actions">
-				<!-- svelte-ignore a11y-autofocus -->
-				<button class="btn btn-primary" on:click={close} autofocus>OK</button>
+				<!-- svelte-ignore a11y_autofocus -->
+				<button class="btn btn-primary" onclick={close} autofocus>OK</button>
 			</div>
 		</div>
 	</div>

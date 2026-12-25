@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	/**
 	 * Passing a record to somebody — a **dub**.
 	 *
@@ -15,23 +16,31 @@
 	 * enforced by the picker having nobody else in it.
 	 */
 	import { api, humanError, type PatchPeer } from '#lib/api.js';
-	import { createEventDispatcher } from 'svelte';
+	interface Props {
+		open?: boolean;
+		kind: 'artist' | 'album' | 'track';
+		artist: string;
+		/** The album or track title. Absent for an artist dub. */
+		name?: string | null;
+		onsent?: () => void;
+	}
 
-	export let open = false;
-	export let kind: 'artist' | 'album' | 'track';
-	export let artist: string;
-	/** The album or track title. Absent for an artist dub. */
-	export let name: string | null = null;
+	let {
+		open = $bindable(false),
+		kind,
+		artist,
+		name = null,
+		onsent
+	}: Props = $props();
 
-	const dispatch = createEventDispatcher();
 
-	let peers: PatchPeer[] = [];
-	let loaded = false;
-	let to = '';
-	let because = '';
-	let busy = false;
-	let error = '';
-	let done = '';
+	let peers = $state<PatchPeer[]>([]);
+	let loaded = $state(false);
+	let to = $state('');
+	let because = $state('');
+	let busy = $state(false);
+	let error = $state('');
+	let done = $state('');
 
 	async function load() {
 		loaded = true;
@@ -50,7 +59,9 @@
 		}
 	}
 
-	$: if (open && !loaded) void load();
+	$effect.pre(() => {
+		if (open && !loaded) untrack(() => void load());
+	});
 
 	async function send() {
 		if (!to || !because.trim()) return;
@@ -61,7 +72,7 @@
 			done = `Passed to ${peers.find((p) => p.username === to)?.display_name || to}.`;
 			to = '';
 			because = '';
-			dispatch('sent');
+			onsent?.();
 		} catch (e) {
 			// The already-heard refusal names the play count, which is the half
 			// that tells the sender what to do differently — so it is shown, but
@@ -80,8 +91,8 @@
 </script>
 
 {#if open}
-	<div class="dialog-backdrop" on:click={close} on:keydown={() => {}} role="presentation">
-		<div class="dialog" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+	<div class="dialog-backdrop" onclick={close} onkeydown={() => {}} role="presentation">
+		<div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 			<div class="dialog-title">Dub it to a deck</div>
 			<div class="dialog-body">
 				<p style="margin:0 0 6px;">
@@ -133,9 +144,9 @@
 				{#if done}<div class="dubgood">{done}</div>{/if}
 			</div>
 			<div class="dialog-actions">
-				<button class="btn btn-secondary" on:click={close}>{done ? 'Done' : 'Cancel'}</button>
+				<button class="btn btn-secondary" onclick={close}>{done ? 'Done' : 'Cancel'}</button>
 				{#if peers.length && !done}
-					<button class="btn btn-primary" disabled={busy || !to || !because.trim()} on:click={send}>
+					<button class="btn btn-primary" disabled={busy || !to || !because.trim()} onclick={send}>
 						{busy ? 'Passing…' : 'Dub it'}
 					</button>
 				{/if}

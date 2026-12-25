@@ -172,6 +172,23 @@ radio {
     // packs-dir ""
 }
 
+network {
+    // Proxy for outside services. Sends requests to MusicBrainz, Cover Art Archive,
+    // Deezer, Discogs, Last.fm, ListenBrainz and the other services through this address,
+    // such as socks5h://127.0.0.1:1080 or http://user:password@proxy.example.com:3128.
+    // socks5h also looks names up at the proxy. Media servers, players, radio stations and
+    // other Tapedeck instances are always reached directly. While the proxy is down, those
+    // services are not asked.
+    // Environment: TAPEDECK_PROXY. Used as soon as it's saved in Settings.
+    // proxy ""
+
+    // Reach without the proxy. Names or networks to reach directly, such as example.org or
+    // 203.0.113.0/24. A name covers everything under it. Addresses on your own network
+    // never use the proxy.
+    // Environment: TAPEDECK_PROXY_BYPASS. Used as soon as it's saved in Settings.
+    // proxy-bypass "192.168.178.0/24"
+}
+
 scoring {
     // Who may use a scoring script. off, chosen or everyone. A script is a member's own
     // Luau program that scores their own listens. It runs sandboxed, one at a time, with
@@ -179,6 +196,17 @@ scoring {
     // member, on the Users page.
     // Environment: TAPEDECK_SCORING_SCRIPTS. Takes effect after a restart.
     // scripts "chosen"
+}
+
+lyrics {
+    // LRCLIB address. Where lyrics are looked up. Change it for a mirror.
+    // Environment: TAPEDECK_LRCLIB_URL. Takes effect after a restart.
+    // lrclib-url "https://lrclib.net"
+
+    // Stop fetching lyrics in the background. Lyrics already here stay readable, and one
+    // can still be looked up by hand.
+    // Environment: TAPEDECK_DISABLE_LYRICS_BACKFILL. Used as soon as it's saved in Settings.
+    // backfill-disabled #false
 }
 
 artwork {
@@ -246,4 +274,198 @@ everynoise {
     // owner can reach you. The scrape doesn't start without one.
     // Environment: TAPEDECK_EVERYNOISE_CONTACT. Used as soon as it's saved in Settings.
     // contact ""
+}
+
+amai {
+    // AudioMuse-AI address. Such as http://192.168.1.20:8000.
+    // Environment: TAPEDECK_AMAI_URL. Used as soon as it's saved in Settings.
+    // url ""
+
+    // AudioMuse-AI API token.
+    // Environment: TAPEDECK_AMAI_TOKEN. Used as soon as it's saved in Settings.
+    // token ""
+
+    // AudioMuse-AI media server. Which of AudioMuse-AI's media servers your listens come
+    // from, by name. Empty is its default one.
+    // Environment: TAPEDECK_AMAI_SERVER. Used as soon as it's saved in Settings.
+    // server ""
+}
+
+vafthrudnir {
+    // Vafthrudnir address. Such as http://192.168.1.20:8780.
+    // Environment: TAPEDECK_VAFTHRUDNIR_URL. Used as soon as it's saved in Settings.
+    // url ""
+
+    // Vafthrudnir token. Made in Vafthrudnir's Settings → Tapedeck.
+    // Environment: TAPEDECK_VAFTHRUDNIR_TOKEN. Used as soon as it's saved in Settings.
+    // token ""
+}
+
+metrics {
+    // Metrics token. Lets Prometheus read /metrics with this as its bearer token. Without
+    // one, only an admin's session can.
+    // Environment: TAPEDECK_METRICS_TOKEN. Used as soon as it's saved in Settings.
+    // token ""
+}
+
+auth {
+    // No passwords for members. Members sign in through the provider or directory below,
+    // not with a Tapedeck password. Admins who have a password can always use it, so a
+    // provider that is down locks nobody out. Ignored while no provider or directory is
+    // set.
+    // Environment: TAPEDECK_DISABLE_PASSWORD_LOGIN. Used as soon as it's saved in Settings.
+    // disable-password-login #false
+
+    // Make accounts for new people. Somebody the provider or directory knows and Tapedeck
+    // doesn't gets an account on their first sign-in. With a provider open to the public,
+    // set its allowed groups too.
+    // Environment: TAPEDECK_AUTH_ALLOW_SIGNUP. Used as soon as it's saved in Settings.
+    // allow-signup #false
+
+    // Match people by email. Connects a first sign-in to the account that already has the
+    // same address at another provider, or is named after it, when the provider says the
+    // address is verified. Whoever controls addresses at the provider then controls those
+    // accounts. Off, people connect their own from Settings.
+    // Environment: TAPEDECK_AUTH_AUTO_LINK_BY_VERIFIED_EMAIL. Used as soon as it's saved in Settings.
+    // auto-link-by-verified-email #false
+}
+
+oidc {
+    // Issuer. The provider's address exactly as it gives it, such as
+    // https://auth.example.com. http is taken only for an address on your own network.
+    // Environment: TAPEDECK_OIDC_ISSUER. Used as soon as it's saved in Settings.
+    // issuer ""
+
+    // Client id. Register Tapedeck at the provider with the redirect address <public
+    // address>/api/auth/oidc/<id>/callback.
+    // Environment: TAPEDECK_OIDC_CLIENT_ID. Used as soon as it's saved in Settings.
+    // client-id ""
+
+    // Client secret. Empty for a public client.
+    // Environment: TAPEDECK_OIDC_CLIENT_SECRET. Used as soon as it's saved in Settings.
+    // client-secret ""
+
+    // Id in addresses. Lowercase letters, digits and hyphens. Part of the redirect
+    // address.
+    // Environment: TAPEDECK_OIDC_ID. Used as soon as it's saved in Settings.
+    // id "sso"
+
+    // Name on the button. Shown as "Sign in with …".
+    // Environment: TAPEDECK_OIDC_NAME. Used as soon as it's saved in Settings.
+    // name "single sign-on"
+
+    // Scopes. What to ask the provider for. Many need groups added before they send any.
+    // Environment: TAPEDECK_OIDC_SCOPES. Used as soon as it's saved in Settings.
+    // scopes "openid" "profile" "email"
+
+    // Username claim.
+    // Environment: TAPEDECK_OIDC_USERNAME_CLAIM. Used as soon as it's saved in Settings.
+    // username-claim "preferred_username"
+
+    // Display name claim.
+    // Environment: TAPEDECK_OIDC_DISPLAY_NAME_CLAIM. Used as soon as it's saved in Settings.
+    // display-name-claim "name"
+
+    // Email claim.
+    // Environment: TAPEDECK_OIDC_EMAIL_CLAIM. Used as soon as it's saved in Settings.
+    // email-claim "email"
+
+    // Groups claim.
+    // Environment: TAPEDECK_OIDC_GROUPS_CLAIM. Used as soon as it's saved in Settings.
+    // groups-claim "groups"
+
+    // Allowed groups. Only members of one of these get in. Empty lets everybody the
+    // provider knows try.
+    // Environment: TAPEDECK_OIDC_ALLOWED_GROUPS. Used as soon as it's saved in Settings.
+    // allowed-groups "listeners"
+
+    // Admin groups. Members of one of these are admins and nobody else signing in this way
+    // is, checked at each sign-in. The last admin stays one. Empty leaves roles to
+    // Settings.
+    // Environment: TAPEDECK_OIDC_ADMIN_GROUPS. Used as soon as it's saved in Settings.
+    // admin-groups "tapedeck-admins"
+
+    // Certificate authority. A PEM file with your own authority's certificate, when the
+    // provider's isn't publicly trusted.
+    // Environment: TAPEDECK_OIDC_CA_FILE. Used as soon as it's saved in Settings.
+    // ca-file ""
+
+    // Sign out there too. Signing out of Tapedeck also ends the session at the provider,
+    // where it supports that.
+    // Environment: TAPEDECK_OIDC_LOGOUT. Used as soon as it's saved in Settings.
+    // logout #false
+}
+
+ldap {
+    // Directory address. ldaps://directory.example.com, or ldap:// which switches to TLS
+    // (StartTLS) before anything is sent.
+    // Environment: TAPEDECK_LDAP_URL. Used as soon as it's saved in Settings.
+    // url ""
+
+    // Allow ldap:// without TLS. Sends everyone's passwords over the network readable.
+    // Only for a directory on this machine.
+    // Environment: TAPEDECK_LDAP_ALLOW_INSECURE_PLAINTEXT. Used as soon as it's saved in Settings.
+    // allow-insecure-plaintext #false
+
+    // Certificate authority. A PEM file with your own authority's certificate, when the
+    // directory's isn't publicly trusted.
+    // Environment: TAPEDECK_LDAP_CA_FILE. Used as soon as it's saved in Settings.
+    // ca-file ""
+
+    // Search account. The read-only account that looks people up, such as
+    // uid=tapedeck,ou=people,dc=example,dc=com. Empty looks them up anonymously.
+    // Environment: TAPEDECK_LDAP_BIND_DN. Used as soon as it's saved in Settings.
+    // bind-dn ""
+
+    // Search account's password.
+    // Environment: TAPEDECK_LDAP_BIND_PASSWORD. Used as soon as it's saved in Settings.
+    // bind-password ""
+
+    // Where people are. Such as ou=people,dc=example,dc=com.
+    // Environment: TAPEDECK_LDAP_BASE_DN. Used as soon as it's saved in Settings.
+    // base-dn ""
+
+    // Filter for a person. {username} is what was typed. It has to find exactly one entry.
+    // Active Directory: (&(objectClass=user)(sAMAccountName={username}))
+    // Environment: TAPEDECK_LDAP_USER_FILTER. Used as soon as it's saved in Settings.
+    // user-filter "(&(objectClass=person)(|(uid={username})(mail={username})))"
+
+    // Attribute that never changes. What an account is known by when its name or place in
+    // the directory changes: entryUUID, objectGUID (Active Directory) or ipaUniqueID
+    // (FreeIPA). dn uses the entry's full name, and a move then loses the account.
+    // Environment: TAPEDECK_LDAP_UUID_ATTRIBUTE. Used as soon as it's saved in Settings.
+    // uuid-attribute "entryUUID"
+
+    // Username attribute.
+    // Environment: TAPEDECK_LDAP_USERNAME_ATTRIBUTE. Used as soon as it's saved in Settings.
+    // username-attribute "uid"
+
+    // Display name attribute.
+    // Environment: TAPEDECK_LDAP_DISPLAY_NAME_ATTRIBUTE. Used as soon as it's saved in Settings.
+    // display-name-attribute "cn"
+
+    // Email attribute.
+    // Environment: TAPEDECK_LDAP_EMAIL_ATTRIBUTE. Used as soon as it's saved in Settings.
+    // email-attribute "mail"
+
+    // Filter for groups. Such as (&(objectClass=groupOfNames)(member={dn})), where {dn} is
+    // the person's entry and {username} their username. Empty reads their memberOf
+    // attribute.
+    // Environment: TAPEDECK_LDAP_GROUP_FILTER. Used as soon as it's saved in Settings.
+    // group-filter ""
+
+    // Where groups are. Empty looks where people are.
+    // Environment: TAPEDECK_LDAP_GROUP_BASE_DN. Used as soon as it's saved in Settings.
+    // group-base-dn ""
+
+    // Allowed groups. Only members of one of these get in. A group's short name; its full
+    // DN works too, written in the file. Empty lets everybody the filter finds try.
+    // Environment: TAPEDECK_LDAP_ALLOWED_GROUPS. Used as soon as it's saved in Settings.
+    // allowed-groups "listeners"
+
+    // Admin groups. Members of one of these are admins and nobody else signing in this way
+    // is, checked at each sign-in. The last admin stays one. Empty leaves roles to
+    // Settings.
+    // Environment: TAPEDECK_LDAP_ADMIN_GROUPS. Used as soon as it's saved in Settings.
+    // admin-groups "tapedeck-admins"
 }

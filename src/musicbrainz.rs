@@ -85,6 +85,36 @@ pub fn user_agent_for(contact: Option<&str>) -> String {
     format!("{}/{} ( {} )", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"), contact)
 }
 
+/// Which service a URL belongs to, for the breaker's key.
+///
+/// Cover Art Archive is tracked **separately from MusicBrainz** even though
+/// both are MetaBrainz: they are different hosts, and on 2026-08-27 exactly one
+/// address was denied. Folding them together would have taken artwork down for
+/// a fault that never touched it.
+fn service_name(url: &str) -> &'static str {
+    if url.contains("coverartarchive.org") {
+        "Cover Art Archive"
+    } else {
+        "MusicBrainz"
+    }
+}
+
+/// How often a busy service is asked for one answer, and the longest wait it
+/// may ask for in between. Longer than that, the lookup fails and the backfill
+/// comes back to it.
+const BUSY_TRIES: u32 = 4;
+const BUSY_WAIT_MAX: Duration = Duration::from_secs(5);
+
+/// How long a "too busy" answer asks to be left alone, when it says.
+fn busy_for(resp: &reqwest::Response) -> Option<Duration> {
+    let busy = matches!(
+        resp.status(),
+        reqwest::StatusCode::SERVICE_UNAVAILABLE | reqwest::StatusCode::TOO_MANY_REQUESTS
+    );
+    let secs = resp.headers().get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim();
+    busy.then(|| secs.parse().ok().map(Duration::from_secs)).flatten()
+}
+
 /// Does this `User-Agent` name somebody MusicBrainz could actually reach?
 ///
 /// **This is what got the instance blocked** (2026-08-27). The shipped default
@@ -105,20 +135,6 @@ pub fn user_agent_for(contact: Option<&str>) -> String {
 /// Deliberately a check on the *contact*, not on the whole string: an operator
 /// may set any product name they like, but `example.com` in it means nobody is
 /// there.
-/// Which service a URL belongs to, for the breaker's key.
-///
-/// Cover Art Archive is tracked **separately from MusicBrainz** even though
-/// both are MetaBrainz: they are different hosts, and on 2026-08-27 exactly one
-/// address was denied. Folding them together would have taken artwork down for
-/// a fault that never touched it.
-fn service_name(url: &str) -> &'static str {
-    if url.contains("coverartarchive.org") {
-        "Cover Art Archive"
-    } else {
-        "MusicBrainz"
-    }
-}
-
 pub fn contact_is_placeholder(user_agent: &str) -> bool {
     let ua = user_agent.to_ascii_lowercase();
 
@@ -292,7 +308,7 @@ impl MusicBrainzClient {
             // lookup for the full thirty seconds — and these run inside the
             // engine tick, so that is thirty seconds of the deck being stale
             // for one unreachable host.
-            http_client: reqwest::Client::builder()
+            http_client: crate::outbound::builder()
                 .timeout(Duration::from_secs(30))
                 .connect_timeout(Duration::from_secs(10))
                 .build()?,
@@ -352,6 +368,23 @@ impl MusicBrainzClient {
             return Err(anyhow!("{} is being skipped for another {}s", service, left.as_secs()));
         }
 
+        // MusicBrainz sheds load for everybody at once: on 2026-12-25 it turned
+        // away two requests in three, each with `Retry-After: 1`. Asking again
+        // after that long is what it documents, and a lookup needs several
+        // answers in a row, so giving up on the first left nearly every new
+        // listen to a later pass. The rate limiter is paid each time.
+        for _ in 1..BUSY_TRIES {
+            let resp = self.api_ask(service, url).await?;
+            match busy_for(&resp) {
+                Some(wait) if wait <= BUSY_WAIT_MAX => tokio::time::sleep(wait).await,
+                _ => return Ok(resp),
+            }
+        }
+        self.api_ask(service, url).await
+    }
+
+    /// One request, for [`Self::api_get`].
+    async fn api_ask(&self, service: &str, url: &str) -> Result<reqwest::Response> {
         self.rate_limiter.acquire().await;
 
         // Cover Art Archive requests are the cover-art worker's; everything
@@ -1921,6 +1954,7 @@ mod identity_tests {
 #[cfg(all(test, not(feature = "postgres")))]
 mod refusal_tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     async fn client(user_agent: &str, api_base_url: &str) -> MusicBrainzClient {
         let pool: Pool<Db> = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
@@ -1938,6 +1972,49 @@ mod refusal_tests {
         .unwrap();
         c.initialize_schema().await.unwrap();
         c
+    }
+
+    /// Answers each request with the next of `answers`, and counts them.
+    async fn answering(answers: &'static [&'static str]) -> (String, Arc<AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut c, _)) = listener.accept().await {
+                let n = count.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0; 4096];
+                let _ = c.read(&mut buf).await;
+                let head = answers[n.min(answers.len() - 1)];
+                let text =
+                    format!("HTTP/1.1 {head}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                let _ = c.write_all(text.as_bytes()).await;
+            }
+        });
+        (url, asked)
+    }
+
+    const REACHABLE: &str = "tapedeck/1.0 ( https://music.somebody.net )";
+    const BUSY: &str = "503 Service Unavailable\r\nRetry-After: 0";
+
+    #[tokio::test]
+    async fn a_busy_service_is_asked_again_and_then_left_alone() {
+        for (answers, status, times) in [
+            (&[BUSY, BUSY, "200 OK"][..], 200, 3),
+            // Busy throughout: four tries, and its own answer comes back.
+            (&[BUSY][..], 503, 4),
+            // Longer than a lookup waits, or no time given: once.
+            (&["503 Service Unavailable\r\nRetry-After: 600"][..], 503, 1),
+            (&["503 Service Unavailable"][..], 503, 1),
+            (&["404 Not Found\r\nRetry-After: 0"][..], 404, 1),
+        ] {
+            let (url, asked) = answering(answers).await;
+            let c = client(REACHABLE, &url).await;
+            let resp = c.api_get(&format!("{url}/recording")).await.unwrap();
+            assert_eq!(resp.status().as_u16(), status, "{answers:?}");
+            assert_eq!(asked.load(Ordering::SeqCst), times, "{answers:?}");
+        }
     }
 
     /// **The refusal happens before the request, not instead of reading the

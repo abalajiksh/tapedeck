@@ -1002,7 +1002,53 @@ impl Database {
                 session_hash TEXT UNIQUE NOT NULL,
                 created_at INTEGER NOT NULL,
                 expires_at INTEGER NOT NULL,
-                last_active_at INTEGER NOT NULL
+                last_active_at INTEGER NOT NULL,
+                -- The ID token of a sign-in through OpenID Connect, sealed.
+                -- Kept only when signing out here also signs out there.
+                id_token TEXT
+            )",
+        )
+        .await?;
+
+        // ── Accounts at an identity provider (#96) ──
+        // Whom a person is at an OpenID Connect provider or an LDAP directory.
+        // `external_subject` is what the provider promises never changes: `sub`
+        // at one issuer, a directory entry's UUID. Name and email are only
+        // shown, and refreshed at each sign-in.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS user_identities (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                provider_type TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                external_subject TEXT NOT NULL,
+                external_username TEXT,
+                external_email TEXT,
+                -- The provider vouches for the address.
+                email_verified INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                last_login_at INTEGER,
+                UNIQUE(provider_type, provider_id, external_subject)
+            )",
+        )
+        .await?;
+        self.ddl("CREATE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id)")
+            .await?;
+
+        // A sign-in that has gone to the provider and not come back. Single
+        // use, minutes long. `browser_hash` ties it to the browser it began
+        // in, so nobody can be walked into somebody else's account.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS oidc_states (
+                state_hash TEXT PRIMARY KEY,
+                browser_hash TEXT NOT NULL,
+                nonce TEXT NOT NULL,
+                pkce_verifier TEXT NOT NULL,
+                redirect_uri TEXT NOT NULL,
+                redirect_to TEXT NOT NULL,
+                link_user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL
             )",
         )
         .await?;
@@ -2301,7 +2347,29 @@ impl Database {
                 -- offered. The two expire differently; see `playlist_match`.
                 origin TEXT NOT NULL DEFAULT 'auto',
                 resolved_at INTEGER NOT NULL,
+                -- Which library it was found in, where the server said (#213).
+                library_id TEXT,
                 PRIMARY KEY (user_id, source_id, artist_key, title_key)
+            )",
+        )
+        .await?;
+
+        // The same, for a push limited to one library of a server (#213). The
+        // library is part of the key: what a track resolved to in one is not
+        // an answer about another, nor about the server as a whole. A table of
+        // its own because the key above cannot grow without a rebuild.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS playlist_library_matches (
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                source_id INTEGER NOT NULL,
+                library_id TEXT NOT NULL,
+                artist_key TEXT NOT NULL,
+                title_key TEXT NOT NULL,
+                remote_id TEXT NOT NULL,
+                remote_label TEXT,
+                origin TEXT NOT NULL DEFAULT 'auto',
+                resolved_at INTEGER NOT NULL,
+                PRIMARY KEY (user_id, source_id, library_id, artist_key, title_key)
             )",
         )
         .await?;

@@ -15,31 +15,31 @@
 	import { fidelity, fidelityLabel } from '#lib/fidelity.js';
 	import LyricStrip from '#lib/components/LyricStrip.svelte';
 
-	let recent: Scrobble[] = [];
+	let recent = $state<Scrobble[]>([]);
 	/** Their scoring script was paused after failing again and again (#181). */
-	let scriptPaused = false;
-	let loading = true;
-	let connected = false;
-	let today = 0, thisWeek = 0, losslessPct = 0;
+	let scriptPaused = $state(false);
+	let loading = $state(true);
+	let connected = $state(false);
+	let today = $state(0), thisWeek = $state(0), losslessPct = $state(0);
 	// The fidelity card needs both halves: the share, and how much listening it
 	// was computed from. Below a quarter coverage it reports the coverage
 	// instead — see `#lib/fidelity`.
-	let fidelityKnown = 0, totalPlays = 0;
-	let todayHours = 0, weekHours = 0;
+	let fidelityKnown = $state(0), totalPlays = $state(0);
+	let todayHours = $state(0), weekHours = $state(0);
 
 	// The deck shows what's playing when a source is reporting, and falls back
 	// to the most recent listen otherwise.
-	$: fid = fidelity(losslessPct, fidelityKnown, totalPlays, 'lossless');
+	let fid = $derived(fidelity(losslessPct, fidelityKnown, totalPlays, 'lossless'));
 
-	$: live = $deck.playing ? $deck.track : null;
-	$: hero = live ?? recent[0] ?? null;
-	$: heroQ = hero ? qualityLabel(hero) : null;
+	let live = $derived($deck.playing ? $deck.track : null);
+	let hero = $derived(live ?? recent[0] ?? null);
+	let heroQ = $derived(hero ? qualityLabel(hero) : null);
 	// Same rule as the history row: an object gets named, a file gets its codec,
 	// and the two are never both true.
-	$: heroMedium = hero ? mediumLabel(hero) : null;
-	$: progressPct = live?.duration ? Math.min(100, ($deck.position / live.duration) * 100) : 0;
+	let heroMedium = $derived(hero ? mediumLabel(hero) : null);
+	let progressPct = $derived(live?.duration ? Math.min(100, ($deck.position / live.duration) * 100) : 0);
 	// A tape counter is just a position readout — four digits, like the real thing.
-	$: counter = String(Math.floor($deck.position) % 10000).padStart(4, '0');
+	let counter = $derived(String(Math.floor($deck.position) % 10000).padStart(4, '0'));
 
 	// Whether the number under the bar is a measurement or our own arithmetic.
 	// Plex, Jellyfin, Roon and the shelf report a real playhead; a scrobble
@@ -48,7 +48,7 @@
 	// told, and a pause or a seek makes it arbitrarily wrong. It is drawn as an
 	// estimate rather than corrected, because there is nothing to correct it
 	// with: the source genuinely does not know.
-	$: estimated = !!live && live.position_known === false;
+	let estimated = $derived(!!live && live.position_known === false);
 
 	// 14 bars, staggered so the meter doesn't pulse in unison.
 	const vuBars = Array.from({ length: 14 }, (_, i) => ({
@@ -58,7 +58,7 @@
 
 	// Purely cosmetic — digital audio has no sides. It's a nod to the format,
 	// so it only changes the label and which way the reels turn.
-	let side: 'A' | 'B' = 'A';
+	let side = $state<'A' | 'B'>('A');
 	function flip() {
 		side = side === 'A' ? 'B' : 'A';
 	}
@@ -95,7 +95,7 @@
 
 	// `$deck.track` is replaced wholesale by the poll, so compare identity by
 	// name rather than by reference or it fires on every poll.
-	$: nowKey = $deck.track ? `${$deck.track.artist}|${$deck.track.title}` : '';
+	let nowKey = $derived($deck.track ? `${$deck.track.artist}|${$deck.track.title}` : '');
 
 	// The heart on the deck shares `lovedKeys` with the history rows, so loving
 	// what's playing fills the heart on its row too. `hero` may be a real
@@ -112,21 +112,23 @@
 		if (album) void openAlbum(artist, album);
 	}
 
-	$: heroLoved = hero ? isLovedNamed($lovedKeys, 'track', hero.artist, hero.title) : false;
+	let heroLoved = $derived(hero ? isLovedNamed($lovedKeys, 'track', hero.artist, hero.title) : false);
 
 	// A hate (#153): stored and nothing else. Only for what is playing — the
 	// endpoint answers about the deck — and read again when the track changes.
-	let hatedKey = '';
-	let hateBusy = false;
-	$: heroHated = !!live && hatedKey === nowKey && nowKey !== '' && !heroLoved;
-	let feedbackFor = '';
-	$: if (live && nowKey && nowKey !== feedbackFor) {
-		feedbackFor = nowKey;
-		const asked = nowKey;
-		api.deckFeedback()
-			.then((f) => { if (asked === nowKey) hatedKey = f.score === -1 ? asked : ''; })
-			.catch(() => {});
-	}
+	let hatedKey = $state('');
+	let hateBusy = $state(false);
+	let heroHated = $derived(!!live && hatedKey === nowKey && nowKey !== '' && !heroLoved);
+	let feedbackFor = $state('');
+	$effect.pre(() => {
+		if (live && nowKey && nowKey !== feedbackFor) {
+			feedbackFor = nowKey;
+			const asked = nowKey;
+			api.deckFeedback()
+				.then((f) => { if (asked === nowKey) hatedKey = f.score === -1 ? asked : ''; })
+				.catch(() => {});
+		}
+	});
 	async function toggleHate() {
 		if (!live || hateBusy) return;
 		hateBusy = true;
@@ -142,14 +144,16 @@
 		}
 		hateBusy = false;
 	}
-	let lastKey: string | null = null;
-	$: if (!loading && nowKey !== lastKey) {
-		// The scrobble lands when the *previous* track ends, which the source
-		// reports a moment before the new one shows up here.
-		const first = lastKey === null;
-		lastKey = nowKey;
-		if (!first) setTimeout(refreshRecent, 1500);
-	}
+	let lastKey = $state<string | null>(null);
+	$effect.pre(() => {
+		if (!loading && nowKey !== lastKey) {
+			// The scrobble lands when the *previous* track ends, which the source
+			// reports a moment before the new one shows up here.
+			const first = lastKey === null;
+			lastKey = nowKey;
+			if (!first) setTimeout(refreshRecent, 1500);
+		}
+	});
 
 	onMount(() => {
 		const stop = watchNowPlaying();
@@ -237,7 +241,7 @@
 						title={heroLoved ? 'Loved' : 'Love this track'}
 						aria-label={heroLoved ? 'Remove love' : 'Love this track'}
 						aria-pressed={heroLoved}
-						on:click={() => hero && toggleLoveByName('track', hero.artist, hero.title)}
+						onclick={() => hero && toggleLoveByName('track', hero.artist, hero.title)}
 					>
 						<svg viewBox="0 0 24 24" width="21" fill={heroLoved ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>
 					</button>
@@ -249,14 +253,14 @@
 							title={heroHated ? 'Not for you — kept, and nothing else' : 'Not for me'}
 							aria-label={heroHated ? 'Take back “not for me”' : 'Not for me'}
 							aria-pressed={heroHated}
-							on:click={toggleHate}
+							onclick={toggleHate}
 						>
 							<svg viewBox="0 0 24 24" width="20" fill={heroHated ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.7a2 2 0 0 0-2 1.7l-1.4 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h2.7A2.3 2.3 0 0 1 22 4.3v7A2.3 2.3 0 0 1 19.7 13H17"/></svg>
 						</button>
 					{/if}
 				</div>
 				<p style="margin:0 0 14px;color:var(--td-muted);font-size:15.5px;">
-					<ArtistLinks artist={hero.artist} credit={hero.artist_credit} />{#if hero.album} — <button class="deck-link" on:click={() => hero && openAlbumOf(heroAlbumArtist(hero), hero.album)}>{hero.album}</button>{/if}
+					<ArtistLinks artist={hero.artist} credit={hero.artist_credit} />{#if hero.album} — <button class="deck-link" onclick={() => hero && openAlbumOf(heroAlbumArtist(hero), hero.album)}>{hero.album}</button>{/if}
 				</p>
 
 				<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;{live ? 'margin-bottom:16px;' : ''}">
@@ -286,7 +290,7 @@
 							>
 								{estimated ? '≈ ' : ''}{formatDuration(Math.floor($deck.position))}{live.duration ? ` / ${formatDuration(live.duration)}` : ''}
 							</div>
-							<button class="btn btn-secondary" on:click={flip} title="Cosmetic — flips the side label" style="font-size:12.5px;padding:6px 14px;gap:7px;">
+							<button class="btn btn-secondary" onclick={flip} title="Cosmetic — flips the side label" style="font-size:12.5px;padding:6px 14px;gap:7px;">
 								<svg viewBox="0 0 24 24" width="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>Flip · Side {side}
 							</button>
 						</div>

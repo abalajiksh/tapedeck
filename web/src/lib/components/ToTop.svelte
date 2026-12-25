@@ -1,9 +1,14 @@
 <script lang="ts">
 	// Back to top: a long list is thousands of rows deep, and the browser's own
-	// Home key doesn't work once focus is inside the page.
-	export let after = 900;
+	
+	interface Props {
+		// Home key doesn't work once focus is inside the page.
+		after?: number;
+	}
 
-	let scrolled = false;
+	let { after = 900 }: Props = $props();
+
+	let scrolled = $state(false);
 	function onScroll() {
 		scrolled = window.scrollY > after;
 	}
@@ -13,10 +18,10 @@
 	}
 </script>
 
-<svelte:window on:scroll={onScroll} />
+<svelte:window onscroll={onScroll} />
 
 {#if scrolled}
-	<button class="to-top" on:click={toTop} title="Back to top" aria-label="Back to top">
+	<button class="to-top" onclick={toTop} title="Back to top" aria-label="Back to top">
 		<svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
 			<path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>
 		</svg>

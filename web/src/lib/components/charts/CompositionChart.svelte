@@ -10,7 +10,11 @@
 	 */
 	import type { CompositionMonth } from '#lib/api.js';
 
-	export let months: CompositionMonth[] = [];
+	interface Props {
+		months?: CompositionMonth[];
+	}
+
+	let { months = [] }: Props = $props();
 
 	const H = 160;
 	const BANDS = [
@@ -24,11 +28,11 @@
 		{ k: 'easter', label: 'Easter', colour: 'var(--td-series-6)' }
 	] as const;
 
-	$: peak = Math.max(1, ...months.map((m) => m.seconds));
-	$: total = months.reduce((n, m) => n + m.seconds, 0);
-	$: share = (k: 'classical' | 'score') =>
+	let peak = $derived(Math.max(1, ...months.map((m) => m.seconds)));
+	let total = $derived(months.reduce((n, m) => n + m.seconds, 0));
+	const share = (k: 'classical' | 'score') =>
 		total > 0 ? Math.round((months.reduce((n, m) => n + m[k], 0) / total) * 100) : 0;
-	$: seasonal = SEASONS.filter((s) => months.some((m) => m[s.k] > 0));
+	let seasonal = $derived(SEASONS.filter((s) => months.some((m) => m[s.k] > 0)));
 	const h = (s: number) => Math.round(s / 360) / 10;
 	const label = (m: string) => new Date(`${m}-15T12:00:00`).toLocaleDateString(undefined, { month: 'short' });
 	const year = (m: string) => m.slice(0, 4);

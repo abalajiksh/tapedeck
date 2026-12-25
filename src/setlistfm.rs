@@ -144,7 +144,7 @@ pub async fn fetch(id: &str) -> Result<Setlist, String> {
         .ok()
         .and_then(|a| a.clone())
         .ok_or("setlist.fm is not set up on this instance")?;
-    let client = reqwest::Client::builder()
+    let client = crate::outbound::builder()
         .timeout(Duration::from_secs(12))
         // The key goes to the address the admin gave and nowhere else.
         .redirect(reqwest::redirect::Policy::none())

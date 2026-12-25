@@ -47,7 +47,7 @@ impl ListenBrainzSink {
             // unreachable host held the engine tick open on 2026-08-24. Thirty
             // seconds is the figure `lb_get_page` already uses against the same
             // service on the import path; there is no reason for two.
-            client: Client::builder()
+            client: crate::outbound::builder()
                 .timeout(REQUEST_TIMEOUT)
                 .user_agent(concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION")))
                 .build()

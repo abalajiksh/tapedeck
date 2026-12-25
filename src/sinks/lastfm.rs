@@ -168,7 +168,7 @@ impl LastFmSink {
             // A timeout, for the reason ListenBrainz's client grew one: this
             // call is awaited inline on the engine tick, and without one a hung
             // connection is bounded only by the OS.
-            Client::builder()
+            crate::outbound::builder()
                 .timeout(std::time::Duration::from_secs(30))
                 .user_agent(user_agent)
                 .build()

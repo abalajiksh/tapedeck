@@ -3,8 +3,8 @@
 	import { api } from '#lib/api.js';
 	import ConcertEditor from '#lib/components/ConcertEditor.svelte';
 
-	let setlistfm = false;
-	let importOpen = false;
+	let setlistfm = $state(false);
+	let importOpen = $state(false);
 	onMount(async () => {
 		importOpen = new URLSearchParams(location.search).get('from') === 'setlistfm';
 		// Without the answer the form still works, just without the import.

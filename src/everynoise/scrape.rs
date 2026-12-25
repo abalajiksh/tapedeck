@@ -144,7 +144,7 @@ fn user_agent(contact: &str) -> String {
 }
 
 fn client(contact: &str) -> Result<reqwest::Client, reqwest::Error> {
-    reqwest::Client::builder().timeout(TIMEOUT).user_agent(user_agent(contact)).build()
+    crate::outbound::builder().timeout(TIMEOUT).user_agent(user_agent(contact)).build()
 }
 
 /// Fetch one page, retrying on transport errors and 5xx with a widening gap.

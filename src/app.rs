@@ -55,6 +55,11 @@ pub fn init_process(config: &Config) -> Result<LogLevelHandle, Box<dyn std::erro
     }
     // Before anything builds a source client — the engine's first tick does.
     sources::egress::set_networks(&config.source_networks);
+    if let Err(e) = crate::outbound::configure(config.proxy.as_deref(), &config.proxy_bypass) {
+        error!("❌ network.proxy: {e}. No outside service is asked until it's fixed.");
+    } else if let Some(at) = crate::outbound::described() {
+        info!("🧦 Outside services are asked through {at}");
+    }
     crate::metadata::set_lookups_allowed_by_env(config.artwork_lookups);
     crate::sinks::lastfm::set_app_credentials(
         config.lastfm.api_key.clone(),
@@ -261,16 +266,17 @@ pub async fn build(
     //
     // Failing to open it costs the lyric language tier and nothing else, so it
     // is a warning rather than a startup failure.
-    let lyrics = match crate::lyrics::LyricsClient::new(sqlite_pool.clone()).await {
-        Ok(l) => {
-            info!("🎤 Lyrics cache ready (LRCLIB)");
-            Some(Arc::new(l))
-        }
-        Err(e) => {
-            warn!("🎤 Lyrics cache unavailable, language will fall back: {e}");
-            None
-        }
-    };
+    let lyrics =
+        match crate::lyrics::LyricsClient::new(sqlite_pool.clone(), &config.lrclib_url).await {
+            Ok(l) => {
+                info!("🎤 Lyrics cache ready (LRCLIB)");
+                Some(Arc::new(l))
+            }
+            Err(e) => {
+                warn!("🎤 Lyrics cache unavailable, language will fall back: {e}");
+                None
+            }
+        };
 
     // Once, at the first start of v0.139.0: the new matcher retries what the
     // old one gave up on. After the lyrics client, which creates its table.
@@ -304,6 +310,8 @@ pub async fn build(
     if let Some(l) = lyrics {
         engine = engine.with_lyrics(l);
     }
+    crate::engine::set_lyrics_backfill_disabled(config.lyrics_backfill_disabled);
+    crate::server::set_metrics_token(config.metrics_token.clone());
     crate::sources::upnp::discovery::set_enabled(config.upnp_discovery);
     crate::luau::set_policy(crate::luau::Policy::parse(&config.scoring_scripts).unwrap_or_else(
         || {

@@ -43,23 +43,23 @@
 	} from '#lib/components/chains/gear.js';
 	import { pickVariant } from '#lib/components/chains/picks.js';
 
-	$: chainId = Number($page.params.id);
+	let chainId = $derived(Number($page.params.id));
 
-	let chain: SignalChain | null = null;
-	let equipment: Equipment[] = [];
+	let chain = $state<SignalChain | null>(null);
+	let equipment = $state<Equipment[]>([]);
 	let variants: ChainVariant[] = [];
 	let bindings: Binding[] = [];
 	let deviceBindings: DeviceBinding[] = [];
 	let chains: SignalChain[] = [];
 	let whatsOn: WhatsOn | null = null;
-	let loading = true;
-	let error = '';
+	let loading = $state(true);
+	let error = $state('');
 
 	const nodeTypes = { box: RouteNode };
-	let nodes: Node<RouteNodeData>[] = [];
-	let edges: Edge[] = [];
-	let toFlow: (x: number, y: number) => { x: number; y: number };
-	let fit: () => void;
+	let nodes = $state.raw<Node<RouteNodeData>[]>([]);
+	let edges = $state.raw<Edge[]>([]);
+	let toFlow = $state<(x: number, y: number) => { x: number; y: number }>();
+	let fit = $state<() => void>();
 	let seq = 0;
 
 	// ── Loading ──
@@ -130,7 +130,7 @@
 
 	// ── Undo ──
 	type Snapshot = { nodes: Node<RouteNodeData>[]; edges: Edge[]; pending: Pending[] };
-	let history: Snapshot[] = [];
+	let history = $state<Snapshot[]>([]);
 	function remember() {
 		history = [
 			...history,
@@ -182,8 +182,8 @@
 	}
 
 	// ── Selection ──
-	let selectedId: string | null = null;
-	$: selected = nodes.find((n) => n.id === selectedId) ?? null;
+	let selectedId = $state<string | null>(null);
+	let selected = $derived(nodes.find((n) => n.id === selectedId) ?? null);
 	function onselectionchange({ nodes: sel }: { nodes: Node[]; edges: Edge[] }) {
 		selectedId = sel.length === 1 ? sel[0].id : sel.length ? selectedId : null;
 	}
@@ -216,16 +216,16 @@
 	}
 
 	// ── The palette ──
-	$: inRoute = new Set(nodes.flatMap((n) => n.data.options.length ? n.data.options : n.data.equipmentId != null ? [n.data.equipmentId] : []));
-	$: palette = (['heard', 'between', 'from'] as GearGroup[]).map((g) => ({
+	let inRoute = $derived(new Set(nodes.flatMap((n) => n.data.options.length ? n.data.options : n.data.equipmentId != null ? [n.data.equipmentId] : [])));
+	let palette = $derived((['heard', 'between', 'from'] as GearGroup[]).map((g) => ({
 		group: g,
 		// Gear that has left (#165) stays on the boxes that name it, never in
 		// the palette.
 		gear: equipment
 			.filter((e) => groupOf(e.equipment_type) === g && !isGone(e))
 			.sort((a, b) => Number(inRoute.has(b.id)) - Number(inRoute.has(a.id)) || a.name.localeCompare(b.name))
-	}));
-	let dragging: Equipment | null = null;
+	})));
+	let dragging = $state<Equipment | null>(null);
 
 	function placeGear(g: Equipment, at: { x: number; y: number }) {
 		remember();
@@ -279,7 +279,7 @@
 		hoverId = null;
 		nodes = nodes.map((n) => (n.data.dropName ? { ...n, data: { ...n.data, dropName: null } } : n));
 		if (id) addOption(id, g);
-		else placeGear(g, toFlow(e.clientX - 110, e.clientY - 30));
+		else if (toFlow) placeGear(g, toFlow(e.clientX - 110, e.clientY - 30));
 	}
 	function onDragEnd() {
 		dragging = null;
@@ -290,9 +290,9 @@
 	}
 
 	// New gear, made here and placed straight away.
-	let newGroup: GearGroup | null = null;
-	let newName = '';
-	let newType = '';
+	let newGroup = $state<GearGroup | null>(null);
+	let newName = $state('');
+	let newType = $state('');
 	async function makeGear() {
 		if (!newGroup || !newName.trim()) return;
 		try {
@@ -312,7 +312,7 @@
 	type Pending =
 		| { kind: 'send'; identifier: string; equipmentId: number | null; on: boolean }
 		| { kind: 'rule'; identifier: string; equipmentId: number | null; gear: number | null };
-	let pending: Pending[] = [];
+	let pending = $state<Pending[]>([]);
 	function queue(p: Pending) {
 		remember();
 		pending = [...pending.filter((x) => !(x.kind === p.kind && x.identifier === p.identifier && x.equipmentId === p.equipmentId)), p];
@@ -338,11 +338,11 @@
 			return { identifier: b.identifier, box, here, picks, elsewhere, iface: b.interface };
 		});
 	}
-	$: sourceNode = nodes.find((n) => !edges.some((e) => e.target === n.id) && n.data.role === 'source') ?? null;
-	$: selectedOutputs = selected ? outputsFor(sourceNode?.data.equipmentId ?? null, selected.data.options) : [];
+	let sourceNode = $derived(nodes.find((n) => !edges.some((e) => e.target === n.id) && n.data.role === 'source') ?? null);
+	let selectedOutputs = $derived(selected ? outputsFor(sourceNode?.data.equipmentId ?? null, selected.data.options) : []);
 
 	// ── Reading the wires back into a line ──
-	let problem = '';
+	let problem = $state('');
 	function clearProblems() {
 		problem = '';
 		if (nodes.some((n) => n.data.problem)) nodes = nodes.map((n) => (n.data.problem ? { ...n, data: { ...n.data, problem: null } } : n));
@@ -403,7 +403,7 @@
 	}
 
 	// What changed, in words, for the save bar.
-	$: summary = (() => {
+	let summary = $derived.by(() => {
 		if (!chain) return '';
 		const before = chain.components ?? [];
 		const beforeGear = new Set(before.map((c) => c.equipment_id).filter((x) => x != null));
@@ -422,12 +422,12 @@
 			else bits.push(p.gear != null ? `${p.identifier} now picks ${nameOf(p.gear)}` : `${p.identifier} picks nothing by itself`);
 		}
 		return bits.join(' · ');
-	})();
-	$: changes = history.length;
+	});
+	let changes = $derived(history.length);
 
 	// ── Saving ──
-	let past: 'keep' | 'rewrite' = 'keep';
-	let saving = false;
+	let past = $state<'keep' | 'rewrite'>('keep');
+	let saving = $state(false);
 	async function save() {
 		if (!chain) return;
 		const order = readLine();
@@ -468,15 +468,15 @@
 		saving = false;
 	}
 
-	$: scopeLine =
-		past === 'keep'
+	let scopeLine =
+		$derived(past === 'keep'
 			? 'Plays already logged keep the route they had. Nothing in your history moves.'
-			: `Every play ever logged here is re-read with the new route${chain ? `, ${formatHours(chain.total_hours)} of it` : ''}. Use this only to fix a mistake.`;
-	$: hoursHere = (id: number) =>
+			: `Every play ever logged here is re-read with the new route${chain ? `, ${formatHours(chain.total_hours)} of it` : ''}. Use this only to fix a mistake.`);
+	const hoursHere = (id: number) =>
 		(gearOf(id)?.sources ?? []).filter((s) => s.chain_id === chainId).reduce((a, s) => a + s.hours, 0);
 </script>
 
-<svelte:window on:keydown={onKey} />
+<svelte:window onkeydown={onKey} />
 <svelte:head><title>Edit the route{chain ? ` · ${chain.name}` : ''} — Tapedeck</title></svelte:head>
 
 {#if loading}
@@ -491,9 +491,9 @@
 			{#if changes}<span class="tag tag-accent">{changes} {changes === 1 ? 'change' : 'changes'}</span>{/if}
 		</div>
 		<div class="bacts">
-			<button class="btn btn-ghost" disabled={!history.length} on:click={undo} title="⌘Z">Undo</button>
+			<button class="btn btn-ghost" disabled={!history.length} onclick={undo} title="⌘Z">Undo</button>
 			<a class="btn btn-secondary" href="/chains?chain={chain.id}">Cancel</a>
-			<button class="btn btn-primary" disabled={saving} on:click={save}>{saving ? 'Saving…' : 'Save route'}</button>
+			<button class="btn btn-primary" disabled={saving} onclick={save}>{saving ? 'Saving…' : 'Save route'}</button>
 		</div>
 	</header>
 
@@ -505,9 +505,9 @@
 					<div class="kicker">{GROUP_TITLE[p.group]}</div>
 					{#each p.gear as g (g.id)}
 						<button class="pitem" class:in={inRoute.has(g.id)} draggable="true"
-							on:dragstart={(e) => { dragging = g; e.dataTransfer?.setData('text/plain', g.name); }}
-							on:dragend={onDragEnd}
-							on:click={() => addGear(g)} title="Drag onto the canvas, or click to add a box">
+							ondragstart={(e) => { dragging = g; e.dataTransfer?.setData('text/plain', g.name); }}
+							ondragend={onDragEnd}
+							onclick={() => addGear(g)} title="Drag onto the canvas, or click to add a box">
 							<span class="grip" aria-hidden="true">⋮⋮</span>
 							<span class="pname">{g.name}</span>
 							{#if inRoute.has(g.id)}<span class="ptag">in route</span>{:else if g.status === 'lent'}<span class="ptag">lent out</span>{:else if g.status === 'on_loan'}<span class="ptag">on loan</span>{/if}
@@ -520,18 +520,18 @@
 								{#each NEW_GEAR_TYPES[p.group] as t}<option value={t.v}>{t.label}</option>{/each}
 							</select>
 							<div class="ngacts">
-								<button class="btn btn-ghost" on:click={() => (newGroup = null)}>Cancel</button>
-								<button class="btn btn-secondary" disabled={!newName.trim()} on:click={makeGear}>Add</button>
+								<button class="btn btn-ghost" onclick={() => (newGroup = null)}>Cancel</button>
+								<button class="btn btn-secondary" disabled={!newName.trim()} onclick={makeGear}>Add</button>
 							</div>
 						</div>
 					{:else}
-						<button class="padd" on:click={() => { newGroup = p.group; newType = NEW_GEAR_TYPES[p.group][0].v; }}>+ New gear</button>
+						<button class="padd" onclick={() => { newGroup = p.group; newType = NEW_GEAR_TYPES[p.group][0].v; }}>+ New gear</button>
 					{/if}
 				</div>
 			{/each}
 		</aside>
 
-		<section class="canvas" aria-label="The route, as boxes and cables" on:dragover={onDragOver} on:drop={onDrop}>
+		<section class="canvas" aria-label="The route, as boxes and cables" ondragover={onDragOver} ondrop={onDrop}>
 			<SvelteFlow bind:nodes bind:edges {nodeTypes} fitView minZoom={0.3} maxZoom={1.5}
 				{isValidConnection} {onbeforeconnect} {onconnect} {onbeforedelete} {ondelete} {onselectionchange}
 				deleteKey={['Backspace', 'Delete']} proOptions={{ hideAttribution: true }}>
@@ -549,11 +549,11 @@
 				<h2 class="h-display iname">{d.options.length >= 2 ? (d.slotName ?? d.name) : d.name}</h2>
 				{#if d.equipmentId == null}
 					<label class="field"><span>Name</span>
-						<input class="input" value={d.name} on:change={(e) => { const v = e.currentTarget.value; patchSelected((x) => ({ ...x, name: v })); }} />
+						<input class="input" value={d.name} onchange={(e) => { const v = e.currentTarget.value; patchSelected((x) => ({ ...x, name: v })); }} />
 					</label>
 				{/if}
 				<label class="field"><span>Role in the route</span>
-					<select class="input" value={d.role} on:change={(e) => { const v = e.currentTarget.value; patchSelected((x) => ({ ...x, role: v })); }}>
+					<select class="input" value={d.role} onchange={(e) => { const v = e.currentTarget.value; patchSelected((x) => ({ ...x, role: v })); }}>
 						{#each COMP_TYPES as t}<option value={t.v}>{t.label}</option>{/each}
 					</select>
 				</label>
@@ -562,7 +562,7 @@
 					{#if d.options.length >= 2}
 						<label class="field"><span>Slot name</span>
 							<input class="input" value={d.slotName ?? ''} placeholder="On the go"
-								on:change={(e) => { const v = e.currentTarget.value.trim() || null; patchSelected((x) => ({ ...x, slotName: v })); }} />
+								onchange={(e) => { const v = e.currentTarget.value.trim() || null; patchSelected((x) => ({ ...x, slotName: v })); }} />
 						</label>
 					{/if}
 					<div class="field"><span>{d.options.length >= 2 ? 'Options' : 'Gear you swap in here'}</span>
@@ -572,7 +572,7 @@
 								<span class="ohrs">{formatHours(hoursHere(id))} here</span>
 								{#if i > 0}
 									<button class="x" aria-label="Remove {d.optionNames[i]} as an option" title="Remove (its hours stay)"
-										on:click={() => patchSelected((x) => ({ ...x, options: x.options.filter((o) => o !== id), optionNames: x.optionNames.filter((_, j) => j !== i) }))}>✕</button>
+										onclick={() => patchSelected((x) => ({ ...x, options: x.options.filter((o) => o !== id), optionNames: x.optionNames.filter((_, j) => j !== i) }))}>✕</button>
 								{/if}
 							</div>
 						{/each}
@@ -585,7 +585,7 @@
 								<div class="rule">
 									<span class="rname">{o.identifier}{o.box == null ? ' (any device)' : ''}</span>
 									<select class="input rsel" value={o.picks ?? ''} aria-label="What {o.identifier} puts on"
-										on:change={(e) => { const v = e.currentTarget.value; queue({ kind: 'rule', identifier: o.identifier, equipmentId: o.box, gear: v ? Number(v) : null }); }}>
+										onchange={(e) => { const v = e.currentTarget.value; queue({ kind: 'rule', identifier: o.identifier, equipmentId: o.box, gear: v ? Number(v) : null }); }}>
 										<option value="">whatever is on now</option>
 										{#each d.options as id, i (id)}<option value={id}>switches to {d.optionNames[i]}</option>{/each}
 									</select>
@@ -601,7 +601,7 @@
 							{#each outputsFor(d.equipmentId, []).filter((o) => o.box != null) as o (o.identifier)}
 								<div class="rule">
 									<span class="rname">{o.identifier}<small>{o.here ? ' · comes here' : o.elsewhere ? ` · goes to ${o.elsewhere}` : ' · goes nowhere yet'}</small></span>
-									<button class="btn btn-ghost sm" on:click={() => queue({ kind: 'send', identifier: o.identifier, equipmentId: o.box, on: !o.here })}>
+									<button class="btn btn-ghost sm" onclick={() => queue({ kind: 'send', identifier: o.identifier, equipmentId: o.box, on: !o.here })}>
 										{o.here ? 'Stop' : 'Send here'}
 									</button>
 								</div>
@@ -613,8 +613,8 @@
 				{/if}
 
 				<div class="iacts">
-					<button class="btn btn-secondary" on:click={addBetween}>Add a step after it</button>
-					<button class="btn btn-ghost del" on:click={removeSelected}>Remove this box</button>
+					<button class="btn btn-secondary" onclick={addBetween}>Add a step after it</button>
+					<button class="btn btn-ghost del" onclick={removeSelected}>Remove this box</button>
 				</div>
 			{:else}
 				<div class="kicker">Nothing selected</div>
@@ -629,8 +629,8 @@
 			<p class="scope">{scopeLine}</p>
 		</div>
 		<div class="seg" role="group" aria-label="What happens to plays already logged">
-			<button class="seg-btn" class:on={past === 'keep'} aria-pressed={past === 'keep'} on:click={() => (past = 'keep')}>From now on</button>
-			<button class="seg-btn" class:on={past === 'rewrite'} aria-pressed={past === 'rewrite'} on:click={() => (past = 'rewrite')}>Rewrite past plays too</button>
+			<button class="seg-btn" class:on={past === 'keep'} aria-pressed={past === 'keep'} onclick={() => (past = 'keep')}>From now on</button>
+			<button class="seg-btn" class:on={past === 'rewrite'} aria-pressed={past === 'rewrite'} onclick={() => (past = 'rewrite')}>Rewrite past plays too</button>
 		</div>
 	</footer>
 {/if}

@@ -1,3 +1,4 @@
+import type { ScaleLinear } from 'd3-scale';
 /**
  * Shared pieces for the Statistics graphs (`/api/v1/stats/graphs`).
  *
@@ -110,4 +111,12 @@ export function valueTicks(max: number, count = 4): number[] {
 	const out: number[] = [];
 	for (let v = 0; v <= max + 1e-9; v += step) out.push(Math.round(v * 100) / 100);
 	return out;
+}
+
+/** What LayerCake gives its children, which it leaves untyped. */
+export interface CakeFrame<X = ScaleLinear<number, number>> {
+	xScale: X;
+	yScale: ScaleLinear<number, number>;
+	width: number;
+	height: number;
 }

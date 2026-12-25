@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	/**
 	 * The Sessions card on Insights and in reports (item 22): the typical
 	 * session and where the hours go, with the way to the full overview.
@@ -7,13 +8,16 @@
 	import { api, type SessionsOverview } from '#lib/api.js';
 	import HoursChart from './HoursChart.svelte';
 
-	/** `90d`, `1y`, `all`, or a report period's key. */
-	export let range = '1y';
-	let o: SessionsOverview | null = null;
-	let failed = false;
-	let loadedFor = '';
+	interface Props {
+		/** `90d`, `1y`, `all`, or a report period's key. */
+		range?: string;
+	}
 
-	$: if (range !== loadedFor) load(range);
+	let { range = '1y' }: Props = $props();
+	let o = $state<SessionsOverview | null>(null);
+	let failed = $state(false);
+	let loadedFor = $state('');
+
 	async function load(r: string) {
 		loadedFor = r;
 		failed = false;
@@ -24,7 +28,10 @@
 			if (r === range) failed = true;
 		}
 	}
-	$: link = ['90d', '1y', 'all'].includes(range) ? `/sessions?range=${range}` : '/sessions';
+	$effect.pre(() => {
+		if (range !== loadedFor) untrack(() => load(range));
+	});
+	let link = $derived(['90d', '1y', 'all'].includes(range) ? `/sessions?range=${range}` : '/sessions');
 </script>
 
 {#if failed}
@@ -33,7 +40,7 @@
 	{#if o.takeaways.typical}<p class="take">{o.takeaways.typical}</p>{:else if o.empty.typical}<p class="gap">{o.empty.typical}</p>{/if}
 	{#if o.hours}
 		{#if o.takeaways.hours}<p class="take sub">{o.takeaways.hours}</p>{/if}
-		<HoursChart hours={o.hours} compact on:pick={(e) => { if (e.detail.ids[0]) location.href = `/session/${e.detail.ids[0]}`; }} />
+		<HoursChart hours={o.hours} compact onpick={(detail) => { if (detail.ids[0]) location.href = `/session/${detail.ids[0]}`; }} />
 	{/if}
 	<a class="more" href={link}>Rhythm, listening modes, kinds of session and more →</a>
 {:else}

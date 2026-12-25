@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	/**
 	 * *Annotate lines* — the lyrics panel beside the note editor.
 	 *
@@ -27,7 +28,6 @@
 	 *   and `/api/get` returns one record with no version history. A control
 	 *   over data that does not exist is worse than no control.
 	 */
-	import { createEventDispatcher } from 'svelte';
 	import { api } from '#lib/api.js';
 	import type { LyricDoc } from '#lib/api.js';
 	import { gutter, cycleGutter, gutterLabel, gutterTitle } from '#lib/lyricgutter.js';
@@ -35,24 +35,36 @@
 	import RomanLine from '#lib/components/RomanLine.svelte';
 	import { lyricView } from '#lib/lyricview.js';
 
-	/** What the note is about, which is what a picked line is written against. */
-	export let artist = '';
-	/** The track, when the note is about one. */
-	export let track: string | null = null;
-	/** The record, when it is about one — the picker then lists its tracks. */
-	export let album: string | null = null;
-	/** The current note body, so lines already referenced can be marked. */
-	export let body = '';
+	interface Props {
+		/** What the note is about, which is what a picked line is written against. */
+		artist?: string;
+		/** The track, when the note is about one. */
+		track?: string | null;
+		/** The record, when it is about one — the picker then lists its tracks. */
+		album?: string | null;
+		/** The current note body, so lines already referenced can be marked. */
+		body?: string;
+		oninsert?: (value: string) => void;
+		onreplace?: (detail: { was: string; now: string }) => void;
+	}
 
-	const dispatch = createEventDispatcher<{ insert: string; replace: { was: string; now: string } }>();
+	let {
+		artist = '',
+		track = null,
+		album = null,
+		body = '',
+		oninsert,
+		onreplace
+	}: Props = $props();
 
-	let picked = '';
-	let doc: LyricDoc | null = null;
-	let tracks: string[] = [];
-	let loading = false;
-	let error = '';
+
+	let picked = $state('');
+	let doc = $state<LyricDoc | null>(null);
+	let tracks = $state<string[]>([]);
+	let loading = $state(false);
+	let error = $state('');
 	/** The anchor of a ⇧-range. Set by a plain click, consumed by a shift one. */
-	let anchor: number | null = null;
+	let anchor = $state<number | null>(null);
 	/** What that plain click actually wrote.
 	 *
 	 *  A ⇧-range **extends the reference already dropped** rather than adding a
@@ -110,8 +122,14 @@
 
 	// Re-runs when the subject changes, which is what makes the panel follow the
 	// note being edited rather than whichever one it was opened on.
-	$: void artist, track, album, loadTracks();
-	$: void picked, loadDoc();
+	$effect.pre(() => {
+		void [artist, track, album];
+		untrack(() => loadTracks());
+	});
+	$effect.pre(() => {
+		void [picked];
+		untrack(() => loadDoc());
+	});
 
 	/** The shortcode a line becomes.
 	 *
@@ -125,11 +143,11 @@
 
 	/** Lines this note already refers to, so they can be marked. Scanned from
 	 *  the body rather than tracked, so an edit by hand is seen too. */
-	$: referenced = new Set(
+	let referenced = $derived(new Set(
 		[...body.matchAll(/\[\[(?:line|lyric|quote|blockline):\s*(\d+)\s*\]\]/g)].map((m) =>
 			Number(m[1])
 		)
-	);
+	));
 
 	function pick(n: number, shift: boolean) {
 		if (shift && anchor != null) {
@@ -143,14 +161,14 @@
 				.filter((l) => l.n >= lo && l.n <= hi && l.text.trim())
 				.map((l) => code(l.n))
 				.join(' ');
-			if (codes) dispatch('replace', { was: anchorCode, now: codes });
+			if (codes) onreplace?.({ was: anchorCode, now: codes });
 			anchor = null;
 			anchorCode = '';
 			return;
 		}
 		anchor = n;
 		anchorCode = code(n);
-		dispatch('insert', anchorCode);
+		oninsert?.(anchorCode);
 	}
 
 	function mmss(s: number): string {
@@ -166,11 +184,11 @@
 	// a lookup** — which is what settles the collision with *newest fetch wins*:
 	// between two fetches the newer one wins, and between a fetch and a person,
 	// the person does.
-	let fixing = false;
-	let fixPlain = '';
-	let fixSynced = '';
-	let fixNote = '';
-	let saving = false;
+	let fixing = $state(false);
+	let fixPlain = $state('');
+	let fixSynced = $state('');
+	let fixNote = $state('');
+	let saving = $state(false);
 
 	function startFix() {
 		if (!doc) return;
@@ -210,14 +228,12 @@
 	// history, only other records for the same song. The dialog is shared with
 	// the reader (`LyricVersions`), and adopts by record id so the words stay
 	// credited to LRCLIB; this panel only reloads and says what moved.
-	let versions = false;
+	let versions = $state(false);
 
-	async function adopted(
-		e: CustomEvent<{ renumbered: boolean; lines_before: number; lines_after: number; companion?: boolean }>
-	) {
+	async function adopted(detail: { renumbered: boolean; lines_before: number; lines_after: number; companion?: boolean }) {
 		versions = false;
 		await loadDoc();
-		const r = e.detail;
+		const r = detail;
 		fixNote = r.companion
 			? 'Kept beside these words as their original script — romanization is made from it.'
 			: r.renumbered
@@ -275,7 +291,7 @@
 						class="lpline"
 						class:on={referenced.has(l.n)}
 						class:anchor={anchor === l.n}
-						on:click={(e) => pick(l.n, e.shiftKey)}
+						onclick={(e) => pick(l.n, e.shiftKey)}
 						aria-label="Quote line {l.n}: {l.text}"
 					>
 						<span class="lpn" class:empty={$gutter === 'none'}>{gutterLabel($gutter, l.n, l.at, mmss)}</span>
@@ -300,18 +316,18 @@
 			every quote corrects with it.
 		</span>
 		{#if doc?.lines.length}
-			<button class="lpfix" on:click={cycleGutter} title={gutterTitle($gutter)}>
+			<button class="lpfix" onclick={cycleGutter} title={gutterTitle($gutter)}>
 				{$gutter === 'time' ? '0:00' : $gutter === 'number' ? '#' : '–'}
 			</button>
-			<button class="lpfix" on:click={() => (versions = true)}>Other versions</button>
-			<button class="lpfix" on:click={startFix}>Fix the words</button>
+			<button class="lpfix" onclick={() => (versions = true)}>Other versions</button>
+			<button class="lpfix" onclick={startFix}>Fix the words</button>
 		{/if}
 	</div>
 	{#if fixNote}<p class="lpnote">{fixNote}</p>{/if}
 </div>
 
 {#if fixing}
-	<div class="scrim" role="presentation" on:click={() => (fixing = false)}></div>
+	<div class="scrim" role="presentation" onclick={() => (fixing = false)}></div>
 	<div class="dialog" role="dialog" aria-label="Fix the words">
 		<h3 class="h-display" style="font-size:18px;margin:0 0 4px;">Fix the words</h3>
 		<p class="dlgsub">
@@ -324,8 +340,8 @@
 		<label class="fl" for="fx-synced">Timed — <code>[mm:ss.xx] words</code> per line</label>
 		<textarea id="fx-synced" class="input" rows="6" bind:value={fixSynced}></textarea>
 		<div class="dlgrow">
-			<button class="btn btn-primary" on:click={saveFix} disabled={saving}>{saving ? '…' : 'Save the words'}</button>
-			<button class="btn btn-secondary" on:click={() => (fixing = false)}>Close</button>
+			<button class="btn btn-primary" onclick={saveFix} disabled={saving}>{saving ? '…' : 'Save the words'}</button>
+			<button class="btn btn-secondary" onclick={() => (fixing = false)}>Close</button>
 		</div>
 	</div>
 {/if}
@@ -335,8 +351,8 @@
 		artist={doc.artist}
 		title={doc.title}
 		lines={doc.lines.length}
-		on:close={() => (versions = false)}
-		on:adopted={adopted}
+		onclose={() => (versions = false)}
+		onadopted={adopted}
 	/>
 {/if}
 

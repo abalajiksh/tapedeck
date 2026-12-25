@@ -28,6 +28,7 @@ mod loves_pull;
 mod matching;
 pub mod mcp;
 mod metrics;
+pub(crate) use metrics::set_token as set_metrics_token;
 pub mod models;
 pub mod notes;
 pub mod now_playing;
@@ -61,6 +62,7 @@ pub mod reports;
 pub mod scrobbles;
 pub mod sessions;
 mod sources;
+mod sso;
 pub(crate) mod state;
 pub mod tidal;
 mod users;
@@ -152,11 +154,16 @@ pub struct AppState {
     /// carries a source, a fetch count and an enrichment count, none of which
     /// mean anything here, and a shared struct would be mostly-null for both.
     pub rebuilds: sessions::RebuildRegistry,
+    /// Held while the sanitiser applies. Two at once would each work from a
+    /// preview the other is changing, and read the whole history for it.
+    pub sanitising: tokio::sync::Mutex<()>,
     /// Live "now playing" per user. Shared with the poll engine, which writes
     /// it from Plex sessions; `ingest` writes it from `playing_now` submissions.
     pub now_playing: now_playing::NowPlayingRegistry,
     /// Brute-force throttle for the login endpoint, keyed by client IP.
     pub login_limiter: Arc<ratelimit::RateLimiter>,
+    /// Sign-ins begun at a provider, by address. Every one counts.
+    pub sso_limiter: Arc<ratelimit::RateLimiter>,
     /// Anonymous OAuth client registrations per address (`oauth::register`).
     pub oauth_register_limiter: Arc<ratelimit::RateLimiter>,
     /// Asks for a feed, by address. Every one counts, not only failures.
@@ -213,6 +220,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         admin::Api::openapi(),
         metrics::Api::openapi(),
         users::Api::openapi(),
+        sso::Api::openapi(),
         ingest::Api::openapi(),
         lb_api::Api::openapi(),
         pairing::Api::openapi(),
@@ -284,6 +292,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/1/validate-token", get(ingest::validate_token))
         .merge(lb_api::create_lb_api_router())
         .merge(auth_router)
+        .merge(sso::create_sso_router())
         .merge(user_mgmt)
         .merge(gear)
         .merge(scrobbles_router)

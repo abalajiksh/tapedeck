@@ -3,7 +3,11 @@
 	// background the boxes sit on, and clicks pass through it to the canvas.
 	import RoomIcon from '../RoomIcon.svelte';
 
-	export let data: { name: string; chainCount: number; icon: string | null; kind: string };
+	interface Props {
+		data: { name: string; chainCount: number; icon: string | null; kind: string };
+	}
+
+	let { data }: Props = $props();
 </script>
 
 <div class="band" class:none={data.kind === 'none'}>

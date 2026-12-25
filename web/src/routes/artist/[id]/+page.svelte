@@ -1,12 +1,12 @@
 <script lang="ts">
 	import ScriptBadge from '#lib/components/ScriptBadge.svelte';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { page } from '#lib/page.js';
 	import { api } from '#lib/api.js';
 	import DubDialog from '#lib/components/DubDialog.svelte';
 	import ArtistPictures from '#lib/components/ArtistPictures.svelte';
 	import type { ArtistDeck } from '#lib/api.js';
-	let dubOpen = false;
+	let dubOpen = $state(false);
 	import type { ArtistView } from '#lib/api.js';
 	import { formatDuration, qualityLabel, tierTagClass } from '#lib/utils.js';
 	import { openAlbum } from '#lib/entities.js';
@@ -23,16 +23,16 @@
 	import AlbumSpread from '#lib/components/charts/AlbumSpread.svelte';
 	import ArtistNeighbours from '#lib/components/ArtistNeighbours.svelte';
 
-	let artist: ArtistView | null = null;
-	let picsOpen = false;
-	let picMsg = '';
+	let artist = $state<ArtistView | null>(null);
+	let picsOpen = $state(false);
+	let picMsg = $state('');
 	/** A stored URL can rot — a library server goes off, a CDN link expires.
 	 *  Tracked rather than removing the node, so the edit control survives. */
-	let imgFailed = false;
+	let imgFailed = $state(false);
 
-	function picturesSaved(e: CustomEvent<{ portrait?: string | null; wide?: string | null }>) {
+	function picturesSaved(detail: { portrait?: string | null; wide?: string | null }) {
 		if (!artist) return;
-		const { portrait, wide } = e.detail;
+		const { portrait, wide } = detail;
 		if (portrait !== undefined) {
 			artist = { ...artist, image_url: portrait };
 			imgFailed = false;
@@ -41,20 +41,14 @@
 		picMsg = 'Picture updated — only you see it.';
 		setTimeout(() => (picMsg = ''), 2500);
 	}
-	let loading = true;
-	let error = '';
-	let loveBusy = false;
-
-	$: id = Number($page.params.id);
-	$: topPlays = artist?.top_tracks.reduce((m, t) => Math.max(m, t.plays), 0) ?? 0;
-
-	$: loved = artist ? isLovedNamed($lovedKeys, 'artist', artist.name, artist.name) : false;
+	let loading = $state(true);
+	let error = $state('');
+	let loveBusy = $state(false);
 
 	/** Marked "not for me" (#184): kept, and nothing else. */
-	let notForMe = false;
-	let nfmBusy = false;
-	let nfmFor = -1;
-	$: if (artist && artist.id !== nfmFor) readMark(artist.id);
+	let notForMe = $state(false);
+	let nfmBusy = $state(false);
+	let nfmFor = $state(-1);
 	async function readMark(entityId: number) {
 		nfmFor = entityId;
 		notForMe = false;
@@ -92,8 +86,8 @@
 	// hear them on. Loaded after the artist rather than beside it: the name is
 	// what it keys on, and a failure here must not take the page down — an
 	// instance with nobody else on it simply has no panel.
-	let otherDecks: ArtistDeck[] = [];
-	let myChains: { name: string; plays: number }[] = [];
+	let otherDecks = $state<ArtistDeck[]>([]);
+	let myChains = $state<{ name: string; plays: number }[]>([]);
 
 	async function loadPatchContext(name: string) {
 		otherDecks = [];
@@ -112,7 +106,7 @@
 	// Tracked beside the rows rather than folded onto them: `patched` is the
 	// server's answer and stays the server's, and a patch is *pending* until
 	// they say yes — writing `patched: true` here would claim it was accepted.
-	let asked = new Set<string>();
+	let asked = $state(new Set<string>());
 	async function askPatch(username: string) {
 		try {
 			await api.requestPatch(username);
@@ -125,7 +119,7 @@
 	// Your history with them. Loaded after the page rather than with it: it
 	// walks the whole history, and the page should not wait on that to show
 	// the artist's name.
-	let dossier: import('#lib/api.js').ArtistDossier | null = null;
+	let dossier = $state<import('#lib/api.js').ArtistDossier | null>(null);
 	async function loadDossier(forId: number) {
 		try {
 			const d = await api.getArtistDossier(forId);
@@ -146,9 +140,9 @@
 		{ k: 'classical', label: 'Classical' },
 		{ k: 'scores', label: 'Scores & Ambient' }
 	];
-	let routing: Routing = 'auto';
-	let routingBusy = false;
-	let routingNote = '';
+	let routing = $state<Routing>('auto');
+	let routingBusy = $state(false);
+	let routingNote = $state('');
 
 	async function loadRouting(name: string) {
 		try {
@@ -210,14 +204,23 @@
 		loading = false;
 	}
 
-	let lastId: number | null = null;
-	$: if (id && id !== lastId) {
-		lastId = id;
-		load();
-	}
+	let lastId = $state<number | null>(null);
 
 	onMount(() => {
 		import('#lib/loves.js').then((m) => m.loadLoves());
+	});
+	let id = $derived(Number($page.params.id));
+	let topPlays = $derived(artist?.top_tracks.reduce((m, t) => Math.max(m, t.plays), 0) ?? 0);
+	let loved = $derived(artist ? isLovedNamed($lovedKeys, 'artist', artist.name, artist.name) : false);
+	$effect.pre(() => {
+		const shown = artist?.id;
+		if (shown != null && shown !== nfmFor) untrack(() => readMark(shown));
+	});
+	$effect.pre(() => {
+		if (id && id !== lastId) {
+			lastId = id;
+			untrack(() => load());
+		}
 	});
 </script>
 
@@ -232,7 +235,7 @@
 		<a class="btn btn-secondary" href="/history" style="text-decoration:none;">Back to history</a>
 	</div>
 {:else if artist}
-	<button class="back" on:click={() => history.back()}>
+	<button class="back" onclick={() => history.back()}>
 		<svg viewBox="0 0 24 24" width="16" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Back
 	</button>
 
@@ -270,7 +273,7 @@
 			</p>
 			<!-- Its other names (#172): moving one changes what this page
 			     counts, so the page reads itself again. -->
-			<ArtistOtherNames artist={artist.name} on:changed={load} />
+			<ArtistOtherNames artist={artist.name} onchanged={load} />
 			{#if artist.anniversaries?.length}
 				<div class="anniv">
 					{#each artist.anniversaries as a}<span>{a}</span>{/each}
@@ -293,12 +296,12 @@
 					</span>
 				{/if}
 				{#if artist.custom}<ScriptBadge {...artist.custom} full />{/if}
-				<button class="love" class:on={loved} on:click={toggleLove} disabled={loveBusy}
+				<button class="love" class:on={loved} onclick={toggleLove} disabled={loveBusy}
 					aria-pressed={loved} aria-label={loved ? 'Remove love' : 'Love this artist'}>
 					<svg viewBox="0 0 24 24" width="16" fill={loved ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>
 					{loved ? 'Loved' : 'Love'}
 				</button>
-				<button class="love nfm" class:on={notForMe} on:click={toggleNotForMe} disabled={nfmBusy}
+				<button class="love nfm" class:on={notForMe} onclick={toggleNotForMe} disabled={nfmBusy}
 					aria-pressed={notForMe}
 					title={notForMe ? 'Not for you — kept, and nothing else' : 'Not for me'}
 					aria-label={notForMe ? 'Take back “not for me”' : 'Not for me'}>
@@ -311,7 +314,7 @@
 				<!-- Passing a record to somebody. The endpoint has existed since
 				     v0.80.0 with nothing calling it, so dubs could be received and
 				     never sent. -->
-				<button class="btn btn-secondary" style="font-size:12.5px;" on:click={() => (dubOpen = true)}>
+				<button class="btn btn-secondary" style="font-size:12.5px;" onclick={() => (dubOpen = true)}>
 					Dub to a deck
 				</button>
 			</div>
@@ -323,13 +326,13 @@
 		<div class="portrait-slot">
 			{#if artist.image_url && !imgFailed}
 				<img class="portrait" src={artist.image_url} alt="" loading="lazy" referrerpolicy="no-referrer"
-					on:error={() => (imgFailed = true)}>
+					onerror={() => (imgFailed = true)}>
 			{/if}
 			<!-- Tapedeck is a listening journal, so the last word on what an
 			     artist looks like belongs to whoever keeps it — not to whichever
 			     provider answered first. Since v0.124.0 that word is per person. -->
 			{#if artist.artist_row_id}
-				<button class="pic-edit" on:click={() => (picsOpen = true)}>
+				<button class="pic-edit" onclick={() => (picsOpen = true)}>
 					{artist.image_url ? 'Change picture' : 'Add a picture'}
 				</button>
 			{/if}
@@ -338,7 +341,7 @@
 
 	{#if artist.artist_row_id}
 		<ArtistPictures bind:open={picsOpen} artistRowId={artist.artist_row_id} artistName={artist.name}
-			on:saved={picturesSaved} />
+			onsaved={picturesSaved} />
 	{/if}
 	{#if picMsg}
 		<p style="font-size:13px;color:var(--td-good-fg);margin:0 0 12px;">{picMsg}</p>
@@ -400,7 +403,7 @@
 							{:else if asked.has(d.username)}
 								<span class="tag">Asked</span>
 							{:else}
-								<button class="btn btn-secondary pbtn" on:click={() => askPatch(d.username)}>
+								<button class="btn btn-secondary pbtn" onclick={() => askPatch(d.username)}>
 									Ask to patch
 								</button>
 							{/if}
@@ -439,7 +442,7 @@
 		</div>
 		<div class="route-seg">
 			{#each ROUTES as o}
-				<button class="seg-btn" class:on={routing === o.k} disabled={routingBusy} on:click={() => setRouting(o.k)}>{o.label}</button>
+				<button class="seg-btn" class:on={routing === o.k} disabled={routingBusy} onclick={() => setRouting(o.k)}>{o.label}</button>
 			{/each}
 		</div>
 	</div>
@@ -481,7 +484,7 @@
 						{#if t.album}
 							<!-- Opened under the artist it is filed under: a soloist's concerto
 							     lives on the composer's record, not on one of the soloist's. -->
-							<button class="t-album" on:click={() => artist && t.album && openAlbum(t.artist ?? artist.name, t.album)}>{t.album}</button>
+							<button class="t-album" onclick={() => artist && t.album && openAlbum(t.artist ?? artist.name, t.album)}>{t.album}</button>
 						{/if}
 						<div class="bar"><div class="fill" style="width:{topPlays ? (t.plays / topPlays) * 100 : 0}%"></div></div>
 					</div>

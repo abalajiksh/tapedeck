@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	// Similar artists and "Around <artist>" on the artist page (#160). Yours
 	// come first; "New to you" are Every Noise exemplars, styled apart and
 	// offered only to the Crate, never as part of the history.
@@ -7,19 +8,23 @@
 	import { openArtist } from '#lib/entities.js';
 	import ArtistMapCanvas from '#lib/components/ArtistMapCanvas.svelte';
 
-	/** The artist's entity id and name. */
-	export let id: number;
-	export let name: string;
+	interface Props {
+		/** The artist's entity id and name. */
+		id: number;
+		name: string;
+	}
 
-	let similar: SimilarArtist[] = [];
-	let status = '';
-	let exemplarsAvailable = false;
-	let map: ArtistMapData | null = null;
-	let hops: 1 | 2 = 1;
+	let { id, name }: Props = $props();
+
+	let similar = $state<SimilarArtist[]>([]);
+	let status = $state('');
+	let exemplarsAvailable = $state(false);
+	let map = $state<ArtistMapData | null>(null);
+	let hops = $state<1 | 2>(1);
 	/** The embed re-centres on a click without leaving the page. */
-	let centre = '';
-	let crated = new Set<string>();
-	let crateMsg = '';
+	let centre = $state('');
+	let crated = $state(new Set<string>());
+	let crateMsg = $state('');
 
 	async function loadSimilar(forId: number) {
 		try {
@@ -43,20 +48,25 @@
 		}
 	}
 
-	let lastId: number | null = null;
-	$: if (id !== lastId) {
-		lastId = id;
-		centre = name;
-		hops = 1;
-		similar = [];
-		map = null;
-		void loadSimilar(id);
-	}
-	$: if (centre) void loadMap(centre, hops);
+	let lastId = $state<number | null>(null);
+	$effect.pre(() => {
+		if (id !== lastId) {
+			lastId = id;
+			centre = name;
+			hops = 1;
+			similar = [];
+			map = null;
+			untrack(() => void loadSimilar(id));
+		}
+	});
+	$effect.pre(() => {
+		void [hops];
+		if (centre) untrack(() => void loadMap(centre, hops));
+	});
 
-	$: yours = similar.filter((s) => s.in_history);
-	$: fresh = similar.filter((s) => !s.in_history);
-	$: topPlays = Math.max(1, ...yours.map((s) => s.plays));
+	let yours = $derived(similar.filter((s) => s.in_history));
+	let fresh = $derived(similar.filter((s) => !s.in_history));
+	let topPlays = $derived(Math.max(1, ...yours.map((s) => s.plays)));
 	const initials = (n: string) =>
 		n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
@@ -69,8 +79,8 @@
 			crateMsg = e instanceof Error ? e.message.replace(/^API \d+: /, '') : 'Not added';
 		}
 	}
-	function recentre(e: CustomEvent<ArtistMapNode>) {
-		if (e.detail.in_history) centre = e.detail.name;
+	function recentre(detail: ArtistMapNode) {
+		if (detail.in_history) centre = detail.name;
 	}
 </script>
 
@@ -81,7 +91,7 @@
 	</div>
 	<div class="cards">
 		{#each yours as s (s.name)}
-			<button class="card" on:click={() => openArtist(s.name)}>
+			<button class="card" onclick={() => openArtist(s.name)}>
 				{#if s.image_url}
 					<img class="av" src={s.image_url} alt="" loading="lazy" referrerpolicy="no-referrer" />
 				{:else}
@@ -102,7 +112,7 @@
 				{#if crated.has(s.name)}
 					<span class="pl">In your Crate</span>
 				{:else}
-					<button class="linkish" on:click={() => crate(s)}>Add to Crate</button>
+					<button class="linkish" onclick={() => crate(s)}>Add to Crate</button>
 				{/if}
 			</div>
 		{/each}
@@ -117,19 +127,19 @@
 		<h3 class="h-display" style="font-size:20px;margin:0;">Around {centre}</h3>
 		<span class="sub">The artist map, centred here. Click a node to recentre, Shift-click to copy its name.</span>
 		{#if centre !== name}
-			<button class="linkish" on:click={() => (centre = name)}>Back to {name}</button>
+			<button class="linkish" onclick={() => (centre = name)}>Back to {name}</button>
 		{/if}
 	</div>
 	<div class="panel embed">
-		<div class="canvas"><ArtistMapCanvas data={map} layout="radial" selected={map.center} height={440} on:select={recentre} /></div>
+		<div class="canvas"><ArtistMapCanvas data={map} layout="radial" selected={map.center} height={440} onselect={recentre} /></div>
 		<div class="foot">
 			<span><i class="key"></i>You’ve played (size = plays)</span>
 			<span><i class="key new"></i>Bordering, unplayed</span>
 			{#if hops === 2}<span><i class="key far"></i>Further out</span>{/if}
 			<span class="tools">
 				<span class="seg" role="group" aria-label="How far out">
-					<button aria-pressed={hops === 1} on:click={() => (hops = 1)}>1 hop</button>
-					<button aria-pressed={hops === 2} on:click={() => (hops = 2)}>2 hops</button>
+					<button aria-pressed={hops === 1} onclick={() => (hops = 1)}>1 hop</button>
+					<button aria-pressed={hops === 2} onclick={() => (hops = 2)}>2 hops</button>
 				</span>
 				<a href={`/artist-map?center=${encodeURIComponent(centre)}`}>Open full map ›</a>
 			</span>

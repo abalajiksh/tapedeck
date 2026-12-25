@@ -13,10 +13,10 @@
 	import type { CrateEntry } from '#lib/api.js';
 	import { formatDateTime } from '#lib/utils.js';
 
-	let entries: CrateEntry[] = [];
-	let landed = 0;
-	let loading = true;
-	let filter: 'open' | 'landed' | 'all' = 'open';
+	let entries = $state<CrateEntry[]>([]);
+	let landed = $state(0);
+	let loading = $state(true);
+	let filter = $state<'open' | 'landed' | 'all'>('open');
 
 	onMount(async () => {
 		await load();
@@ -33,13 +33,13 @@
 		}
 	}
 
-	$: shown = entries.filter((e) =>
+	let shown = $derived(entries.filter((e) =>
 		filter === 'all' ? true : filter === 'landed' ? e.first_played_at : e.status === 'open'
-	);
+	));
 
 	// Who suggested what, and how often it stuck. A recommendation is a
 	// prediction, and this is the only place it can be scored.
-	$: byOrigin = Object.entries(
+	let byOrigin = $derived(Object.entries(
 		entries.reduce<Record<string, { n: number; hit: number }>>((acc, e) => {
 			const k = e.origin;
 			acc[k] ??= { n: 0, hit: 0 };
@@ -47,7 +47,7 @@
 			if (e.first_played_at) acc[k].hit++;
 			return acc;
 		}, {})
-	).sort((a, b) => b[1].n - a[1].n);
+	).sort((a, b) => b[1].n - a[1].n));
 
 	async function mark(e: CrateEntry, status: 'acquired' | 'dismissed' | 'open') {
 		try {
@@ -130,7 +130,7 @@
 
 	<div class="tabs">
 		{#each [['open', 'Open'], ['landed', `Played (${landed})`], ['all', 'Everything']] as [k, lbl]}
-			<button class="seg-btn" class:on={filter === k} on:click={() => (filter = k as typeof filter)}>
+			<button class="seg-btn" class:on={filter === k} onclick={() => (filter = k as typeof filter)}>
 				{lbl}
 			</button>
 		{/each}
@@ -165,14 +165,14 @@
 
 				<div class="actions">
 					{#if e.status === 'open'}
-						<button class="btn btn-primary" on:click={() => mark(e, 'acquired')}>Got it</button>
-						<button class="btn btn-secondary" on:click={() => mark(e, 'dismissed')}>Not for me</button>
+						<button class="btn btn-primary" onclick={() => mark(e, 'acquired')}>Got it</button>
+						<button class="btn btn-secondary" onclick={() => mark(e, 'dismissed')}>Not for me</button>
 					{:else}
-						<button class="btn btn-secondary" on:click={() => mark(e, 'open')}>Back to open</button>
+						<button class="btn btn-secondary" onclick={() => mark(e, 'open')}>Back to open</button>
 					{/if}
 					<a class="btn btn-secondary" href={musicbrainz(e)} target="_blank" rel="noopener noreferrer">MusicBrainz</a>
 					<a class="btn btn-secondary" href={discogs(e)} target="_blank" rel="noopener noreferrer">Discogs</a>
-					<button class="del" on:click={() => remove(e)}>Remove</button>
+					<button class="del" onclick={() => remove(e)}>Remove</button>
 				</div>
 			</div>
 		{/each}

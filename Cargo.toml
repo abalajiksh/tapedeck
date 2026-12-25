@@ -1,6 +1,6 @@
 [package]
 name = "tapedeck"
-version = "0.142.1"
+version = "0.143.0"
 edition = "2021"
 # Builds the SvelteKit UI into static/ before rustc runs, so `cargo build` is
 # the whole build and a fresh clone compiles. See build.rs.
@@ -46,7 +46,7 @@ tower = "0.4"
 # rustls, not the default native-tls: it drops the OpenSSL dependency entirely
 # (sqlx already pulls rustls, so this is one TLS stack instead of two) and makes
 # cross-compiling for ARM boards a matter of a C toolchain, nothing more.
-reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls", "charset", "http2"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls", "charset", "http2", "socks"] }
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
@@ -159,6 +159,17 @@ libc = "0.2"
 # save from Settings. ~6.5 on purpose: 6.6+ needs Rust 1.95 and a laptop on
 # an older stable would stop building; CI's 1.98 takes either.
 kdl = "~6.5"
+
+# ── Signing in through somebody else (#96) ──
+# The code flow, PKCE and ID token checks are openidconnect's; it is given our
+# own HTTP client (outbound::builder), so its default features stay off. Some
+# providers send `email_verified` as a string, hence accept-string-booleans.
+openidconnect = { version = "4.1.0", default-features = false, features = ["reqwest", "accept-string-booleans", "timing-resistant-secret-traits"] }
+# LDAP on rustls with ring, as reqwest and sqlx have it: no OpenSSL to link.
+ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls-ring"] }
+# Only to hand ldap3 a client configuration that trusts a CA file of one's own.
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
+webpki-roots = "1"
 
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc = { version = "0.1.52", default-features = false }

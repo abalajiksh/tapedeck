@@ -36,20 +36,20 @@
 		{ k: 'all', label: 'All Time', word: 'all time' }
 	];
 
-	let section: Section = 'all';
-	let kind: ChartKind = 'tracks';
-	let range: ChartRange = 'all';
-	let metric: 'plays' | 'hours' = 'plays';
-	let data: ScoresChart | null = null;
-	let loading = true;
-	let error = '';
-	let busy = '';
+	let section = $state<Section>('all');
+	let kind = $state<ChartKind>('tracks');
+	let range = $state<ChartRange>('all');
+	let metric = $state<'plays' | 'hours'>('plays');
+	let data = $state<ScoresChart | null>(null);
+	let loading = $state(true);
+	let error = $state('');
+	let busy = $state('');
 
-	$: rows = data?.rows ?? [];
-	$: rangeWord = timeframes.find((t) => t.k === range)?.word ?? '';
-	$: value = (r: ChartRow) => (metric === 'plays' ? r.plays : Math.round((r.seconds / 3600) * 10) / 10);
-	$: max = Math.max(1, ...rows.map((r) => value(r)));
-	$: unit = metric === 'hours' ? 'h' : '';
+	let rows = $derived(data?.rows ?? []);
+	let rangeWord = $derived(timeframes.find((t) => t.k === range)?.word ?? '');
+	const value = (r: ChartRow) => (metric === 'plays' ? r.plays : Math.round((r.seconds / 3600) * 10) / 10);
+	let max = $derived(Math.max(1, ...rows.map((r) => value(r))));
+	let unit = $derived(metric === 'hours' ? 'h' : '');
 
 	async function load() {
 		loading = true;
@@ -126,15 +126,15 @@
 		</p>
 	</div>
 	<Seg options={[{ k: 'plays', label: 'Plays' }, { k: 'hours', label: 'Hours' }]} value={metric}
-		on:change={(e) => { metric = e.detail === 'hours' ? 'hours' : 'plays'; load(); }} />
+		onchange={(detail) => { metric = detail === 'hours' ? 'hours' : 'plays'; load(); }} />
 </div>
 
 <div class="controls">
-	<Seg options={sections} value={section} on:change={(e) => { section = e.detail as Section; load(); }} />
-	<Seg chips options={kinds} value={kind} on:change={(e) => { kind = e.detail as ChartKind; load(); }} />
+	<Seg options={sections} value={section} onchange={(detail) => { section = detail as Section; load(); }} />
+	<Seg chips options={kinds} value={kind} onchange={(detail) => { kind = detail as ChartKind; load(); }} />
 </div>
 <div style="margin-bottom:22px;">
-	<Seg options={timeframes} value={range} on:change={(e) => { range = e.detail as ChartRange; load(); }} />
+	<Seg options={timeframes} value={range} onchange={(detail) => { range = detail as ChartRange; load(); }} />
 </div>
 
 {#if data?.suggestions.length}
@@ -150,8 +150,8 @@
 					<div class="name">{s.name}</div>
 					<div class="sub">{s.sub} · {s.plays} {s.plays === 1 ? 'play' : 'plays'}</div>
 				</div>
-				<button class="btn primary" disabled={busy === s.key} on:click={() => decide(s, true)}>It's score</button>
-				<button class="btn" disabled={busy === s.key} on:click={() => decide(s, false)}>It's songs</button>
+				<button class="btn primary" disabled={busy === s.key} onclick={() => decide(s, true)}>It's score</button>
+				<button class="btn" disabled={busy === s.key} onclick={() => decide(s, false)}>It's songs</button>
 			</div>
 		{/each}
 	</div>
@@ -171,7 +171,7 @@
 		{#each rows as r, i}
 			<div class="row">
 				<span class="rank h-display">{i + 1}</span>
-				<button class="main" on:click={() => openRow(r)}>
+				<button class="main" onclick={() => openRow(r)}>
 					<CoverArt url={r.artwork_url} caaId={r.caa_id} releaseMbid={r.caa_release_mbid} seed={r.name} size={38} radius={kind === 'artists' ? 999 : 9} />
 					<div style="flex:1;min-width:0;">
 						<div class="name">{r.name}</div>
@@ -180,7 +180,7 @@
 					</div>
 				</button>
 				{#if kind === 'albums'}
-					<button class="btn small" disabled={busy !== ''} on:click={() => notScore(r)}>Not score</button>
+					<button class="btn small" disabled={busy !== ''} onclick={() => notScore(r)}>Not score</button>
 				{/if}
 				<span class="val">{value(r)}{unit}</span>
 			</div>

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.js';
 	import ChainRules from '#lib/components/ChainRules.svelte';
@@ -21,17 +21,15 @@
 	import { lastUsedPhrase } from '#lib/components/chains/format.js';
 	import { syncUrl } from '#lib/url.js';
 
-	let chains: SignalChain[] = [];
-	let variants: ChainVariant[] = [];
-	let equipment: Equipment[] = [];
-	let bindings: Binding[] = [];
+	let chains = $state<SignalChain[]>([]);
+	let variants = $state<ChainVariant[]>([]);
+	let equipment = $state<Equipment[]>([]);
+	let bindings = $state<Binding[]>([]);
 	/** Outputs learned per box, from reporters tied to a piece of gear. */
-	let deviceBindings: DeviceBinding[] = [];
-	let devices: Device[] = [];
-	let loading = true;
-	let error = '';
-
-
+	let deviceBindings = $state<DeviceBinding[]>([]);
+	let devices = $state<Device[]>([]);
+	let loading = $state(true);
+	let error = $state('');
 
 	// ── The role palette ──
 	//
@@ -72,7 +70,7 @@
 	// does, so the two screens cannot drift into disagreeing about what a deck
 	// publishes. The chain object is patched in place rather than re-fetched:
 	// the whole list would otherwise reload under an open drawer.
-	let sharingChain: number | null = null;
+	let sharingChain = $state<number | null>(null);
 
 	async function toggleShared(chain: SignalChain, on: boolean) {
 		sharingChain = chain.id;
@@ -94,19 +92,13 @@
 	// Held as an id rather than the object: `load()` replaces every row, and a
 	// drawer holding a stale object would show the chain as it was before the
 	// variant you just added.
-	let openChainId: number | null = null;
-	$: openChain = chains.find((c) => c.id === openChainId) ?? null;
+	let openChainId = $state<number | null>(null);
 
 	// What's on now at the open chain's slots: fetched when the drawer opens
 	// and after every change made in it.
-	let whatsOn: WhatsOn | null = null;
-	let drawerNotice = '';
-	let whatsOnFor: number | null = null;
-	$: if (openChainId !== whatsOnFor) {
-		whatsOnFor = openChainId;
-		drawerNotice = '';
-		void loadWhatsOn();
-	}
+	let whatsOn = $state<WhatsOn | null>(null);
+	let drawerNotice = $state('');
+	let whatsOnFor = $state<number | null>(null);
 	async function loadWhatsOn() {
 		const id = openChainId;
 		if (id == null) { whatsOn = null; return; }
@@ -122,21 +114,16 @@
 		await load();
 		await loadWhatsOn();
 	}
-	// Sorted by hours: the chain you actually listen through is the one worth
-	// putting at the top, and a page of chains ordered by creation date buries
-	// it under whatever you set up most recently.
-	$: chainRows = [...chains].sort((a, b) => b.total_hours - a.total_hours || a.name.localeCompare(b.name));
-	$: loggingCount = chains.filter((c) => c.total_hours > 0).length;
 
 	// ── Which chain the graph lights ──
 	//
 	// Separate from the drawer: choosing a chain lights its route, and the
 	// drawer opens from the bar under the graph. In the URL (`?chain=`) so a
 	// lit route survives a reload and Back undoes a pick, through `syncUrl`.
-	let selectedChainId: number | null = null;
-	let lastUsed: Record<string, number> = {};
+	let selectedChainId = $state<number | null>(null);
+	let lastUsed = $state<Record<string, number>>({});
 	/** chain id → (step position → gear on now), for chains with slots. */
-	let onNow: Record<string, Record<string, number>> = {};
+	let onNow = $state<Record<string, Record<string, number>>>({});
 
 	// ── Rooms ──
 	// Where chains live. A filter on the list and the graph, in the URL
@@ -147,8 +134,8 @@
 	// Questions about plays that landed in no chain. The first one sits at the
 	// top of the page; the rest are a click away. Like rooms, a failure to load
 	// it leaves the page working rather than showing an error.
-	let inbox: InboxQuestion[] = [];
-	let inboxDone = '';
+	let inbox = $state<InboxQuestion[]>([]);
+	let inboxDone = $state('');
 	async function loadInbox() {
 		try {
 			inbox = (await api.getChainInbox()).questions;
@@ -162,17 +149,9 @@
 		setTimeout(() => (inboxDone = ''), 6000);
 	}
 
-	let rooms: Room[] = [];
-	let roomFilter: number | null = null;
-	let movingRooms = false;
-	$: if (roomFilter != null && rooms.length && !rooms.some((r) => r.id === roomFilter)) roomFilter = null;
-	$: filterRoom = rooms.find((r) => r.id === roomFilter) ?? null;
-	// Picking a room keeps the lit chain when it is in the room, and otherwise
-	// lights the room's busiest, as the design does.
-	$: if (filterRoom && selectedChainId != null && !filterRoom.chain_ids.includes(selectedChainId)) {
-		const first = chainRows.find((c) => filterRoom?.chain_ids.includes(c.id));
-		if (first) selectedChainId = first.id;
-	}
+	let rooms = $state<Room[]>([]);
+	let roomFilter = $state<number | null>(null);
+	let movingRooms = $state(false);
 	async function loadRooms() {
 		try {
 			rooms = (await api.getRooms()).rooms;
@@ -198,25 +177,12 @@
 			movingRooms = false;
 		}
 	}
-	$: if (chains.length && !chains.some((c) => c.id === selectedChainId)) selectedChainId = chainRows[0]?.id ?? null;
-	$: selectedChain = chains.find((c) => c.id === selectedChainId) ?? null;
-	$: usedGear = gearInUse(chains, variants);
-	$: stepGear = gearInUse(chains, []);
-	$: selectedLine = selectedChain
-		? [
-				(selectedChain.components ?? []).filter((s) => s.name.trim()).map((s) => s.name).join(' → ') ||
-					'No steps yet',
-				`${formatHours(selectedChain.total_hours)} on this chain`,
-				lastUsedPhrase(lastUsed[String(selectedChain.id)])
-			].join(' · ')
-		: '';
 	function selectChain(id: number) {
 		selectedChainId = id;
 		const url = new URL(window.location.href);
 		url.searchParams.set('chain', String(id));
 		syncUrl(url.pathname + url.search);
 	}
-	$: totalChainHours = chains.reduce((a, c) => a + c.total_hours, 0);
 
 	function onKey(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
@@ -244,37 +210,16 @@
 	// HD 569, Summer Commute on the Hexa) are one chain with a slot. The inbox
 	// asks once; this is the same thing from the drawer, any time. The other
 	// chain's listening moves across filed with its gear, and it is deleted.
-	let dupes: FoldSuggestion[] = [];
+	let dupes = $state<FoldSuggestion[]>([]);
 
-	let mOpen = false;
-	let mInto: SignalChain | null = null; // the chain kept
-	let mFrom: number | null = null; // the chain that becomes an option
-	let mErr = '';
-	let mBusy = false;
-	let mDone: string | null = null;
+	let mOpen = $state(false);
+	let mInto = $state<SignalChain | null>(null); // the chain kept
+	let mFrom = $state<number | null>(null); // the chain that becomes an option
+	let mErr = $state('');
+	let mBusy = $state(false);
+	let mDone = $state<string | null>(null);
 
 	const PLAYERS = new Set(['source', 'transport']);
-	/** Chains that can merge into this one as an option: one box apart at a
-	 *  step past the player, and carrying no setups of their own. */
-	$: mergeable = (into: SignalChain | null) =>
-		into?.id == null
-			? []
-			: dupes
-					.filter((d) => d.distance === 1 && d.overrides.length === 1 && (d.base_chain_id === into.id || d.fold_chain_id === into.id))
-					.map((d) => {
-						const other = chains.find((c) => c.id === (d.base_chain_id === into.id ? d.fold_chain_id : d.base_chain_id));
-						const pos = d.overrides[0].position;
-						return { other, pos, mine: into.components?.[pos], theirs: other?.components?.[pos] };
-					})
-					.filter(
-						(m) =>
-							m.other &&
-							m.mine?.equipment_id != null &&
-							m.theirs?.equipment_id != null &&
-							!PLAYERS.has(m.mine.type) &&
-							(m.other.components?.length ?? 0) === (into.components?.length ?? 0) &&
-							!variants.some((v) => v.chain_id === m.other?.id)
-					);
 
 	function openMerge(into: SignalChain, from?: number) {
 		mInto = into;
@@ -361,10 +306,6 @@
 		{ v: 'cable', label: 'Cable' },
 		{ v: 'other', label: 'Other' }
 	];
-	// Keep whatever an existing row already has, even if it predates this list.
-	$: gearTypeOptions = gearTypes.some((t) => t.v === gType)
-		? gearTypes
-		: [...gearTypes, { v: gType, label: gType }];
 	// "iem" and "dac-amp" don't survive text-transform:capitalize intact.
 	const gearTypeLabel = (v: string) => gearTypes.find((t) => t.v === v)?.label ?? v;
 
@@ -417,37 +358,37 @@
 	}
 
 	// chain editor
-	let chainOpen = false;
-	let chainId: number | null = null; // null = create
-	let cName = '', cDesc = '', cContext = 'active';
-	let cIcon: string | null = null;
-	let cComps: ChainComponent[] = [];
-	let savingChain = false;
-	let confirmChain: SignalChain | null = null;
+	let chainOpen = $state(false);
+	let chainId = $state<number | null>(null); // null = create
+	let cName = $state(''), cDesc = $state(''), cContext = $state('active');
+	let cIcon = $state<string | null>(null);
+	let cComps = $state<ChainComponent[]>([]);
+	let savingChain = $state(false);
+	let confirmChain = $state<SignalChain | null>(null);
 
 	// equipment editor
-	let gearOpen = false;
-	let gearId: number | null = null;
-	let gName = '', gType = 'headphones', gBrand = '', gModel = '', gNotes = '';
+	let gearOpen = $state(false);
+	let gearId = $state<number | null>(null);
+	let gName = $state(''), gType = $state('headphones'), gBrand = $state(''), gModel = $state(''), gNotes = $state('');
 	/** Carried through the dialog without a field of its own — the tag is set
 	 *  from the gear table, but this dialog writes the whole record, so a value
 	 *  it does not load is a value that editing the brand silently erases. That
 	 *  is exactly what an edit used to do to `notes`. */
-	let gStatus: string | null = null;
+	let gStatus = $state<string | null>(null);
 	/** When it left (gone statuses) and when a loan ends, as `YYYY-MM-DD`. */
-	let gLeft = '';
-	let gDue = '';
+	let gLeft = $state('');
+	let gDue = $state('');
 	/** When it was bought, as `YYYY-MM-DD`. Distinct from `first_used`, which is
 	 *  when Tapedeck first saw it — most gear is owned well before it is
 	 *  catalogued, and burn-in hours are counted from the purchase. */
-	let gBought = '';
+	let gBought = $state('');
 	/** Other names this box reports as, comma-separated in the dialog. */
-	let gAliases = '';
-	let savingGear = false;
-	let confirmGear: Equipment | null = null;
+	let gAliases = $state('');
+	let savingGear = $state(false);
+	let confirmGear = $state<Equipment | null>(null);
 	// Set when the gear dialog was opened from inside a chain component row, so
 	// the new gear drops straight into the slot that asked for it.
-	let gearForComp: number | null = null;
+	let gearForComp = $state<number | null>(null);
 
 	async function load() {
 		try {
@@ -477,7 +418,7 @@
 	// this chain"), the route editor's source box and the inbox, since the
 	// Outputs and Machines tabs went (phase 4). `bindFor` is the output a new
 	// chain was started from; nothing sets it today, the save still honours it.
-	let bindFor: Binding | null = null;
+	let bindFor = $state<Binding | null>(null);
 
 	function closeChainEditor() { chainOpen = false; bindFor = null; }
 	// ── How plays find a chain, changed from its drawer ──
@@ -531,7 +472,7 @@
 	// Quiet by default. Every row carrying a third control is the clutter the
 	// drawer was built to remove, so it is one line of muted text that becomes
 	// a date field when you press it.
-	let sinceOpen: Record<number, boolean> = {};
+	let sinceOpen = $state<Record<number, boolean>>({});
 	const dateValue = (secs?: number | null) =>
 		secs ? new Date(secs * 1000).toISOString().slice(0, 10) : '';
 	const sinceLabel = (secs?: number | null) =>
@@ -544,7 +485,6 @@
 		// timezone they are in.
 		const t = value ? Math.floor(new Date(`${value}T12:00:00`).getTime() / 1000) : null;
 		cComps[i] = { ...cComps[i], since: t };
-		cComps = cComps;
 	}
 	function addComp() { cComps = [...cComps, blankComp('transducer')]; }
 	function rmComp(i: number) { cComps = cComps.filter((_, j) => j !== i); }
@@ -557,7 +497,6 @@
 		if (value === 'all') { showAllGear = { ...showAllGear, [i]: true }; return; }
 		if (value === 'custom') {
 			cComps[i] = { ...cComps[i], equipment_id: null };
-			cComps = cComps;
 			return;
 		}
 		const g = equipment.find((e) => e.id === Number(value.slice(3)));
@@ -568,7 +507,6 @@
 			name: g.name,
 			type: componentTypeForGear[g.equipment_type] ?? cComps[i].type
 		};
-		cComps = cComps;
 	}
 
 	// Gear already in the chain shouldn't be offered again in the other slots —
@@ -583,35 +521,7 @@
 	// Also filtered to gear that fits the slot's component type — picking "DAC"
 	// and being shown every pair of headphones is what made this unusable.
 	// `showAllGear` opts out per row, for gear typed unusually.
-	let showAllGear: Record<number, boolean> = {};
-	$: availableGear = ((_eq: Equipment[], _cc: ChainComponent[], _all: Record<number, boolean>) =>
-		(i: number): Equipment[] => {
-			const taken = new Set(
-				_cc.filter((_, j) => j !== i).map((c) => c.equipment_id).filter((x) => x != null)
-			);
-			const slot = _cc[i]?.type ?? '';
-			// Gear that has left (#165) is offered only to the step that still
-			// names it, so an old chain opens as it was without inviting it back.
-			return _eq.filter(
-				(e) =>
-					(!isGone(e) || _cc[i]?.equipment_id === e.id) &&
-					!blocked(e, taken, slot) &&
-					(_all[i] || gearFitsSlot(e.equipment_type, slot))
-			);
-		})(equipment, cComps, showAllGear);
-
-	/** How much gear the slot filter is hiding, so the escape hatch is honest. */
-	$: hiddenGearCount = ((_eq: Equipment[], _cc: ChainComponent[], _all: Record<number, boolean>) =>
-		(i: number): number => {
-			if (_all[i]) return 0;
-			const taken = new Set(
-				_cc.filter((_, j) => j !== i).map((c) => c.equipment_id).filter((x) => x != null)
-			);
-			const slot = _cc[i]?.type ?? '';
-			return _eq.filter(
-				(e) => !isGone(e) && !blocked(e, taken, slot) && !gearFitsSlot(e.equipment_type, slot)
-			).length;
-		})(equipment, cComps, showAllGear);
+	let showAllGear = $state<Record<number, boolean>>({});
 
 	async function saveChain() {
 		if (!cName.trim()) return;
@@ -733,20 +643,6 @@
 		confirmGear = null;
 	}
 
-	/** Chains that name this gear — shown in the table and before deleting it.
-	 *
-	 *  A variant override counts. A cartridge fitted only as a variant is
-	 *  genuinely in use and logs hours through `equipment_seconds`, so leaving it
-	 *  out of this listed it under "not in a chain yet" while it was visibly
-	 *  accruing time. Reactive for the same reason as `availableGear`. */
-	$: chainsUsing = ((_ch: SignalChain[], _vs: ChainVariant[]) => (e: Equipment) =>
-		_ch.filter(
-			(c) =>
-				c.components?.some((x) => x.equipment_id === e.id) ||
-				_vs.some((v) => v.chain_id === c.id && v.overrides.some((o) => o.equipment_id === e.id))
-		))(chains, variants);
-
-
 	// The secondary panel. Three sections that used to be stacked full-height on
 	// one page — the single biggest source of scrolling on this screen — behind
 	// one control. Not remembered across visits: Equipment is the answer to
@@ -755,16 +651,12 @@
 	// A `[[gear:…]]` shortcode in a liner note links to /chains?gear=<id>. There
 	// is no gear detail page yet, so the link highlights the row it means rather
 	// than dropping you at the top of a long page with nothing to look at.
-	let highlightGear: number | null = null;
-
+	let highlightGear = $state<number | null>(null);
 
 	// Where accepted Shared Spool plays land: At a friend's, unless a chain
 	// was named the old way (the "Rooms you sit in" picker, gone in phase 5).
-	let friendChainId: number | null = null;
-	let spoolChainId: number | null = null;
-	// At a friend's alone is not a start: the first-run screen shows until
-	// the person has a chain of their own.
-	$: ownChains = chains.filter((c) => c.id !== friendChainId);
+	let friendChainId = $state<number | null>(null);
+	let spoolChainId = $state<number | null>(null);
 	async function saveSpoolChain(id: number | null) {
 		try {
 			await api.setSpoolChain(id);
@@ -804,10 +696,117 @@
 				?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 		}
 	});
+	let openChain = $derived(chains.find((c) => c.id === openChainId) ?? null);
+	$effect.pre(() => {
+		if (openChainId !== whatsOnFor) {
+			whatsOnFor = openChainId;
+			drawerNotice = '';
+			untrack(() => void loadWhatsOn());
+		}
+	});
+	// Sorted by hours: the chain you actually listen through is the one worth
+	// putting at the top, and a page of chains ordered by creation date buries
+	// it under whatever you set up most recently.
+	let chainRows = $derived([...chains].sort((a, b) => b.total_hours - a.total_hours || a.name.localeCompare(b.name)));
+	let loggingCount = $derived(chains.filter((c) => c.total_hours > 0).length);
+	$effect.pre(() => {
+		if (roomFilter != null && rooms.length && !rooms.some((r) => r.id === roomFilter)) roomFilter = null;
+	});
+	let filterRoom = $derived(rooms.find((r) => r.id === roomFilter) ?? null);
+	// Picking a room keeps the lit chain when it is in the room, and otherwise
+	// lights the room's busiest, as the design does.
+	$effect.pre(() => {
+		if (filterRoom && selectedChainId != null && !filterRoom.chain_ids.includes(selectedChainId)) {
+			const first = chainRows.find((c) => filterRoom?.chain_ids.includes(c.id));
+			if (first) selectedChainId = first.id;
+		}
+	});
+	$effect.pre(() => {
+		if (chains.length && !chains.some((c) => c.id === selectedChainId)) selectedChainId = chainRows[0]?.id ?? null;
+	});
+	let selectedChain = $derived(chains.find((c) => c.id === selectedChainId) ?? null);
+	let usedGear = $derived(gearInUse(chains, variants));
+	let stepGear = $derived(gearInUse(chains, []));
+	let selectedLine = $derived(selectedChain
+		? [
+				(selectedChain.components ?? []).filter((s) => s.name.trim()).map((s) => s.name).join(' → ') ||
+					'No steps yet',
+				`${formatHours(selectedChain.total_hours)} on this chain`,
+				lastUsedPhrase(lastUsed[String(selectedChain.id)])
+			].join(' · ')
+		: '');
+	let totalChainHours = $derived(chains.reduce((a, c) => a + c.total_hours, 0));
+	/** Chains that can merge into this one as an option: one box apart at a
+	 *  step past the player, and carrying no setups of their own. */
+	const mergeable = (into: SignalChain | null) =>
+		into?.id == null
+			? []
+			: dupes
+					.filter((d) => d.distance === 1 && d.overrides.length === 1 && (d.base_chain_id === into.id || d.fold_chain_id === into.id))
+					.map((d) => {
+						const other = chains.find((c) => c.id === (d.base_chain_id === into.id ? d.fold_chain_id : d.base_chain_id));
+						const pos = d.overrides[0].position;
+						return { other, pos, mine: into.components?.[pos], theirs: other?.components?.[pos] };
+					})
+					.filter(
+						(m) =>
+							m.other &&
+							m.mine?.equipment_id != null &&
+							m.theirs?.equipment_id != null &&
+							!PLAYERS.has(m.mine.type) &&
+							(m.other.components?.length ?? 0) === (into.components?.length ?? 0) &&
+							!variants.some((v) => v.chain_id === m.other?.id)
+					);
+	// Keep whatever an existing row already has, even if it predates this list.
+	let gearTypeOptions = $derived(gearTypes.some((t) => t.v === gType)
+		? gearTypes
+		: [...gearTypes, { v: gType, label: gType }]);
+	let availableGear = $derived(((_eq: Equipment[], _cc: ChainComponent[], _all: Record<number, boolean>) =>
+		(i: number): Equipment[] => {
+			const taken = new Set(
+				_cc.filter((_, j) => j !== i).map((c) => c.equipment_id).filter((x) => x != null)
+			);
+			const slot = _cc[i]?.type ?? '';
+			// Gear that has left (#165) is offered only to the step that still
+			// names it, so an old chain opens as it was without inviting it back.
+			return _eq.filter(
+				(e) =>
+					(!isGone(e) || _cc[i]?.equipment_id === e.id) &&
+					!blocked(e, taken, slot) &&
+					(_all[i] || gearFitsSlot(e.equipment_type, slot))
+			);
+		})(equipment, cComps, showAllGear));
+	/** How much gear the slot filter is hiding, so the escape hatch is honest. */
+	let hiddenGearCount = $derived(((_eq: Equipment[], _cc: ChainComponent[], _all: Record<number, boolean>) =>
+		(i: number): number => {
+			if (_all[i]) return 0;
+			const taken = new Set(
+				_cc.filter((_, j) => j !== i).map((c) => c.equipment_id).filter((x) => x != null)
+			);
+			const slot = _cc[i]?.type ?? '';
+			return _eq.filter(
+				(e) => !isGone(e) && !blocked(e, taken, slot) && !gearFitsSlot(e.equipment_type, slot)
+			).length;
+		})(equipment, cComps, showAllGear));
+	/** Chains that name this gear — shown in the table and before deleting it.
+	 *
+	 *  A variant override counts. A cartridge fitted only as a variant is
+	 *  genuinely in use and logs hours through `equipment_seconds`, so leaving it
+	 *  out of this listed it under "not in a chain yet" while it was visibly
+	 *  accruing time. Reactive for the same reason as `availableGear`. */
+	let chainsUsing = $derived(((_ch: SignalChain[], _vs: ChainVariant[]) => (e: Equipment) =>
+		_ch.filter(
+			(c) =>
+				c.components?.some((x) => x.equipment_id === e.id) ||
+				_vs.some((v) => v.chain_id === c.id && v.overrides.some((o) => o.equipment_id === e.id))
+		))(chains, variants));
+	// At a friend's alone is not a start: the first-run screen shows until
+	// the person has a chain of their own.
+	let ownChains = $derived(chains.filter((c) => c.id !== friendChainId));
 </script>
 
 <svelte:head><title>Signal Chains — Tapedeck</title></svelte:head>
-<svelte:window on:keydown={onKey} />
+<svelte:window onkeydown={onKey} />
 
 <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:22px;flex-wrap:wrap;">
 	<div>
@@ -853,18 +852,18 @@
 		<div class="inbox-top">
 			{#key inbox[0].key}
 				<InboxCard q={inbox[0]} {chains} {equipment} position="1 of {inbox.length}"
-					on:done={(e) => inboxAnswered(e.detail)} />
+					ondone={(detail) => inboxAnswered(detail)} />
 			{/key}
 			{#if inbox.length > 1}<a class="btn btn-ghost inbox-all" href="/chains/inbox">See all {inbox.length} →</a>{/if}
 		</div>
 	{/if}
 	{#if ownChains.length}
-		<RoomSuggest chains={chainRows} {equipment} {rooms} on:done={loadRooms} />
-		<RoomChips {rooms} chainCount={chains.length} roomId={roomFilter} on:pick={(e) => pickRoom(e.detail)} />
+		<RoomSuggest chains={chainRows} {equipment} {rooms} ondone={loadRooms} />
+		<RoomChips {rooms} chainCount={chains.length} roomId={roomFilter} onpick={(detail) => pickRoom(detail)} />
 		<div class="wired">
 			<div class="wlist">
 				<ChainList chains={chainRows} {equipment} {onNow} {friendChainId} {lastUsed} {rooms} roomId={roomFilter}
-					selectedId={selectedChainId} on:select={(e) => selectChain(e.detail)} />
+					selectedId={selectedChainId} onselect={(detail) => selectChain(detail)} />
 			</div>
 			<section class="panel wgraph" aria-label="How it is wired">
 				<div class="whead">
@@ -877,14 +876,14 @@
 					</div>
 				</div>
 				<ChainGraph {chains} {equipment} {onNow} {rooms} roomId={roomFilter}
-					selectedId={selectedChainId} on:select={(e) => selectChain(e.detail)} />
+					selectedId={selectedChainId} onselect={(detail) => selectChain(detail)} />
 				{#if selectedChain}
 					<div class="wsel">
 						<div style="flex:1 1 320px;min-width:0;">
 							<div style="font-weight:700;">{selectedChain.name}</div>
 							<div class="wsub" style="margin:0;">{selectedLine}</div>
 						</div>
-						<button class="btn btn-secondary" on:click={() => (openChainId = selectedChain?.id ?? null)}>
+						<button class="btn btn-secondary" onclick={() => (openChainId = selectedChain?.id ?? null)}>
 							Open {selectedChain.name}
 						</button>
 					</div>
@@ -895,14 +894,14 @@
 		<FirstRun {equipment} {devices} hasFriendChain={friendChainId != null} />
 	{/if}
 
-	<ShelfLine {equipment} inUse={usedGear} onGraph={stepGear} on:edit={(e) => editGear(e.detail)} />
+	<ShelfLine {equipment} inUse={usedGear} onGraph={stepGear} onedit={(detail) => editGear(detail)} />
 
 	<!-- The gear, as a rack (GearRack). Outputs and machines used to be two tabs beside it;
 	     they are set from a chain's drawer, the route editor and the inbox
 	     now (phase 4). -->
 	<div class="sechead">
 		<h2 class="h-display" style="font-size:20px;margin:0;">Gear · {equipment.length}</h2>
-		<button class="btn btn-secondary" on:click={newGear}>+ Add gear</button>
+		<button class="btn btn-secondary" onclick={newGear}>+ Add gear</button>
 	</div>
 
 	{#if equipment.length}
@@ -912,20 +911,20 @@
 			typeLabel={gearTypeLabel}
 			statuses={gearStatuses}
 			highlight={highlightGear}
-			on:edit={(e) => editGear(e.detail)}
-			on:delete={(e) => (confirmGear = e.detail)}
-			on:status={(e) => setGearStatus(e.detail.gear, e.detail.status)}
-			on:chain={(e) => { selectChain(e.detail); document.querySelector('.wired')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
+			onedit={(detail) => editGear(detail)}
+			ondelete={(detail) => (confirmGear = detail)}
+			onstatus={(detail) => setGearStatus(detail.gear, detail.status)}
+			onchain={(detail) => { selectChain(detail); document.querySelector('.wired')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
 		/>
 		{:else}
 			<div class="panel empty">
 				<div class="empty-t">No equipment yet</div>
 				<p>Add the boxes you listen through and they become one-click steps in a chain.</p>
-				<button class="btn btn-ghost" on:click={newGear}>Add your first</button>
+				<button class="btn btn-ghost" onclick={newGear}>Add your first</button>
 			</div>
 	{/if}
 
-	<Machines {devices} {chains} on:change={load} />
+	<Machines {devices} {chains} onchange={load} />
 
 	<ChainRules {chains} />
 
@@ -952,18 +951,18 @@
 		canMerge={mergeable(openChain).length > 0}
 		{rooms}
 		{movingRooms}
-		on:rooms={(e) => openChain && moveChainRooms(openChain, e.detail)}
-		on:close={() => (openChainId = null)}
-		on:share={(e) => openChain && toggleShared(openChain, e.detail)}
-		on:changed={(e) => drawerChanged(e.detail)}
-		on:removeVariant={(e) => removeVariant(e.detail)}
-		on:rule={(e) => changeRule(e.detail)}
-		on:spoolChain={(e) => saveSpoolChain(e.detail)}
-		on:merge={() => openChain && openMerge(openChain)}
-		on:delete={() => (confirmChain = openChain)}
-		on:duplicate={() => openChain && duplicateChain(openChain)}
-		on:edit={() => openChain && goto(`/chains/${openChain.id}/route`)}
-		on:rename={() => openChain && editChain(openChain)}
+		onrooms={(detail) => openChain && moveChainRooms(openChain, detail)}
+		onclose={() => (openChainId = null)}
+		onshare={(detail) => openChain && toggleShared(openChain, detail)}
+		onchanged={(detail) => drawerChanged(detail)}
+		onremoveVariant={(detail) => removeVariant(detail)}
+		onrule={(detail) => changeRule(detail)}
+		onspoolChain={(detail) => saveSpoolChain(detail)}
+		onmerge={() => openChain && openMerge(openChain)}
+		ondelete={() => (confirmChain = openChain)}
+		onduplicate={() => openChain && duplicateChain(openChain)}
+		onedit={() => openChain && goto(`/chains/${openChain.id}/route`)}
+		onrename={() => openChain && editChain(openChain)}
 	/>
 {/if}
 
@@ -974,8 +973,8 @@
      dialog says so rather than burying it. -->
 {#if mOpen && mInto}
 	{@const opts = mergeable(mInto)}
-	<div class="dialog-backdrop" on:click={() => (mOpen = false)} on:keydown={() => {}} role="presentation">
-		<div class="dialog" style="width:min(560px,100%);" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+	<div class="dialog-backdrop" onclick={() => (mOpen = false)} onkeydown={() => {}} role="presentation">
+		<div class="dialog" style="width:min(560px,100%);" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 			<div class="dialog-title">Merge a chain into “{mInto.name}” as an option</div>
 			<div class="dialog-body">
 				{#if mDone}
@@ -1006,11 +1005,11 @@
 			</div>
 			<div class="dialog-actions">
 				<button class="btn btn-secondary"
-					on:click={() => { const keep = mDone ? mInto?.id ?? null : null; mOpen = false; if (keep != null) openChainId = keep; }}>
+					onclick={() => { const keep = mDone ? mInto?.id ?? null : null; mOpen = false; if (keep != null) openChainId = keep; }}>
 					{mDone ? 'Close' : 'Cancel'}
 				</button>
 				{#if !mDone}
-					<button class="btn btn-primary" on:click={doMerge} disabled={mBusy || mFrom == null}>
+					<button class="btn btn-primary" onclick={doMerge} disabled={mBusy || mFrom == null}>
 						{mBusy ? 'Merging…' : 'Merge it in'}
 					</button>
 				{/if}
@@ -1021,8 +1020,8 @@
 
 <!-- Chain editor dialog -->
 {#if chainOpen}
-	<div class="dialog-backdrop" on:click={closeChainEditor} on:keydown={() => {}} role="presentation">
-		<div class="dialog" style="width:min(620px,100%);" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+	<div class="dialog-backdrop" onclick={closeChainEditor} onkeydown={() => {}} role="presentation">
+		<div class="dialog" style="width:min(620px,100%);" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 			<div class="dialog-title">{chainId == null ? 'New signal chain' : 'Rename and describe'}</div>
 			{#if bindFor && chainId == null}
 				<p style="font-size:12.5px;color:var(--td-muted-2);margin:-4px 0 10px;">
@@ -1048,10 +1047,10 @@
 						</div>
 						<div class="icon-grid">
 							<button type="button" class="icon-pick" class:on={!cIcon} title="No icon"
-								on:click={() => (cIcon = null)}><ChainIcon name={null} size={17} /></button>
+								onclick={() => (cIcon = null)}><ChainIcon name={null} size={17} /></button>
 							{#each CHAIN_ICONS as ic}
 								<button type="button" class="icon-pick" class:on={cIcon === ic}
-									title={CHAIN_ICON_LABELS[ic]} on:click={() => (cIcon = ic)}>
+									title={CHAIN_ICON_LABELS[ic]} onclick={() => (cIcon = ic)}>
 									<ChainIcon name={ic} size={17} />
 								</button>
 							{/each}
@@ -1068,7 +1067,7 @@
 									<select class="input" style="width:170px;flex:none;" bind:value={comp.type}>
 										{#each compTypes as ct}<option value={ct.v}>{ct.label}</option>{/each}
 									</select>
-									<select class="input" style="flex:1;min-width:150px;" value={compValue(comp)} on:change={(e) => pickGear(i, e.currentTarget.value)}>
+									<select class="input" style="flex:1;min-width:150px;" value={compValue(comp)} onchange={(e) => pickGear(i, e.currentTarget.value)}>
 										{#if availableGear(i).length}
 											<optgroup label="Your gear">
 												{#each availableGear(i) as g}<option value={`eq:${g.id}`}>{g.name}{g.brand ? ` — ${g.brand}` : ''}</option>{/each}
@@ -1083,7 +1082,7 @@
 									{#if comp.equipment_id == null}
 										<input class="input" style="flex:1;min-width:150px;" bind:value={comp.name} placeholder="e.g. a friend's Bifrost">
 									{/if}
-									<button class="icon-btn danger" on:click={() => rmComp(i)} aria-label="Remove component">✕</button>
+									<button class="icon-btn danger" onclick={() => rmComp(i)} aria-label="Remove component">✕</button>
 								</div>
 								<!-- Empty means "for as long as the chain has existed", which
 								     is what every step written before this field meant. -->
@@ -1095,29 +1094,29 @@
 											style="width:auto;padding:4px 8px;font-size:12.5px;"
 											value={dateValue(comp.since)}
 											aria-label="In the path since"
-											on:change={(e) => setSince(i, e.currentTarget.value)}
+											onchange={(e) => setSince(i, e.currentTarget.value)}
 										>
 										{#if comp.since}
-											<button class="linkish" on:click={() => setSince(i, '')}>from the start instead</button>
+											<button class="linkish" onclick={() => setSince(i, '')}>from the start instead</button>
 										{/if}
 									{:else}
 										<button
 											class="linkish"
-											on:click={() => (sinceOpen = { ...sinceOpen, [i]: true })}
+											onclick={() => (sinceOpen = { ...sinceOpen, [i]: true })}
 											title="Hours are counted from here. A box added to a chain that already has history should not be credited with it."
 										>{sinceLabel(comp.since)}</button>
 									{/if}
 								</div>
 							{/each}
-							<button class="btn btn-ghost" style="align-self:flex-start;" on:click={addComp}>+ Add component</button>
+							<button class="btn btn-ghost" style="align-self:flex-start;" onclick={addComp}>+ Add component</button>
 						</div>
 					</div>
 					{/if}
 				</div>
 			</div>
 			<div class="dialog-actions">
-				<button class="btn btn-secondary" on:click={closeChainEditor}>Cancel</button>
-				<button class="btn btn-primary" on:click={saveChain} disabled={savingChain || !cName.trim()}>{savingChain ? 'Saving…' : 'Save chain'}</button>
+				<button class="btn btn-secondary" onclick={closeChainEditor}>Cancel</button>
+				<button class="btn btn-primary" onclick={saveChain} disabled={savingChain || !cName.trim()}>{savingChain ? 'Saving…' : 'Save chain'}</button>
 			</div>
 		</div>
 	</div>
@@ -1125,8 +1124,8 @@
 
 <!-- Equipment editor dialog -->
 {#if gearOpen}
-	<div class="dialog-backdrop" on:click={closeGear} on:keydown={() => {}} role="presentation">
-		<div class="dialog" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+	<div class="dialog-backdrop" onclick={closeGear} onkeydown={() => {}} role="presentation">
+		<div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 			<div class="dialog-title">{gearId == null ? 'Add equipment' : 'Edit equipment'}</div>
 			<div class="dialog-body">
 				<div style="display:flex;flex-direction:column;gap:13px;">
@@ -1200,8 +1199,8 @@
 				</div>
 			</div>
 			<div class="dialog-actions">
-				<button class="btn btn-secondary" on:click={closeGear}>Cancel</button>
-				<button class="btn btn-primary" on:click={saveGear} disabled={savingGear || !gName.trim()}>{savingGear ? 'Saving…' : gearForComp != null ? 'Save & use' : 'Save'}</button>
+				<button class="btn btn-secondary" onclick={closeGear}>Cancel</button>
+				<button class="btn btn-primary" onclick={saveGear} disabled={savingGear || !gName.trim()}>{savingGear ? 'Saving…' : gearForComp != null ? 'Save & use' : 'Save'}</button>
 			</div>
 		</div>
 	</div>
@@ -1209,20 +1208,20 @@
 
 <!-- Confirm deletes -->
 {#if confirmChain}
-	<div class="dialog-backdrop" on:click={() => (confirmChain = null)} on:keydown={() => {}} role="presentation">
-		<div class="dialog" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+	<div class="dialog-backdrop" onclick={() => (confirmChain = null)} onkeydown={() => {}} role="presentation">
+		<div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 			<div class="dialog-title">Delete “{confirmChain.name}”?</div>
 			<div class="dialog-body" style="color:var(--td-nav-fg);">Listens already tagged with this chain keep their data; the chain definition is removed.</div>
 			<div class="dialog-actions">
-				<button class="btn btn-secondary" on:click={() => (confirmChain = null)}>Cancel</button>
-				<button class="btn btn-primary" style="background:#b2622d;" on:click={() => confirmChain && deleteChain(confirmChain)}>Delete</button>
+				<button class="btn btn-secondary" onclick={() => (confirmChain = null)}>Cancel</button>
+				<button class="btn btn-primary" style="background:#b2622d;" onclick={() => confirmChain && deleteChain(confirmChain)}>Delete</button>
 			</div>
 		</div>
 	</div>
 {/if}
 {#if confirmGear}
-	<div class="dialog-backdrop" on:click={() => (confirmGear = null)} on:keydown={() => {}} role="presentation">
-		<div class="dialog" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+	<div class="dialog-backdrop" onclick={() => (confirmGear = null)} onkeydown={() => {}} role="presentation">
+		<div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 			<div class="dialog-title">Delete “{confirmGear.name}”?</div>
 			<div class="dialog-body" style="color:var(--td-nav-fg);">
 				This removes the equipment record and its logged hours.
@@ -1231,8 +1230,8 @@
 				{/if}
 			</div>
 			<div class="dialog-actions">
-				<button class="btn btn-secondary" on:click={() => (confirmGear = null)}>Cancel</button>
-				<button class="btn btn-primary" style="background:#b2622d;" on:click={() => confirmGear && deleteGear(confirmGear)}>Delete</button>
+				<button class="btn btn-secondary" onclick={() => (confirmGear = null)}>Cancel</button>
+				<button class="btn btn-primary" style="background:#b2622d;" onclick={() => confirmGear && deleteGear(confirmGear)}>Delete</button>
 			</div>
 		</div>
 	</div>

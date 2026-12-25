@@ -31,7 +31,7 @@
 //! one the ISRC work skipped: that shipped a matcher whose ceiling was 43% and
 //! whose ceiling did not cover the tracks that were failing.
 
-use crate::logging::OrWarn;
+use crate::instance_credentials as credentials;
 use crate::server::JsonObject;
 use axum::{
     extract::{Query, State},
@@ -48,7 +48,7 @@ use utoipa::{IntoParams, ToSchema};
 use super::auth::AuthUser;
 use super::models::ErrorResponse;
 use super::AppState;
-use crate::amai::{self, Amai, AmaiServer, Lookup};
+use crate::amai::{Amai, AmaiServer, Lookup};
 use crate::openapi::Unauthorized;
 
 /// Where the AudioMuse-AI sidecar is, and never its token.
@@ -149,43 +149,13 @@ fn err(code: u16, msg: impl Into<String>) -> axum::response::Response {
     (status, Json(ErrorResponse { code, error: msg.into() })).into_response()
 }
 
-fn env_nonempty(name: &str) -> Option<String> {
-    std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
-}
-
-/// Where the instance is, stored first and then the environment.
-///
-/// **Stored wins**, the rule the TIDAL registration already follows: what
-/// somebody typed into this instance's settings screen is a more deliberate
-/// statement than a variable inherited from a shell.
+/// Where the instance is: the environment, then `tapedeck.kdl`, then the row
+/// (`instance_credentials`).
 async fn configured(state: &AppState) -> Option<Amai> {
-    let url = match state.db.get_app_setting(amai::URL_KEY).await {
-        Ok(Some(u)) => Some(u),
-        // A failed read is not an absence. Reporting "amai is not configured"
-        // because the database could not be asked is the `unwrap_or(true)` that
-        // told an instance owner their history was gone.
-        Ok(None) => None,
-        Err(e) => {
-            tracing::warn!("Could not read the AudioMuse-AI address: {e}");
-            return None;
-        }
-    }
-    .or_else(|| env_nonempty("TAPEDECK_AMAI_URL"))?;
-
-    let token = state
-        .db
-        .get_app_setting(amai::TOKEN_KEY)
-        .await
-        .or_warn("configured: get_app_setting")
-        .flatten()
-        .or_else(|| env_nonempty("TAPEDECK_AMAI_TOKEN"));
-    let server = state
-        .db
-        .get_app_setting(amai::SERVER_KEY)
-        .await
-        .or_warn("configured: get_app_setting")
-        .flatten()
-        .or_else(|| env_nonempty("TAPEDECK_AMAI_SERVER"));
+    let read = |key| credentials::value(&state.db, &state.instance_config.sources, key);
+    let url = read(credentials::AMAI_URL).await.filter(|u| !u.is_empty())?;
+    let token = read(credentials::AMAI_TOKEN).await;
+    let server = read(credentials::AMAI_SERVER).await;
 
     match Amai::new(&url, token, server) {
         Ok(a) => Some(a),
@@ -219,14 +189,15 @@ async fn get_settings(State(state): State<Arc<AppState>>, user: AuthUser) -> imp
         return err(403, "Admin only");
     }
     // What is stored is the answer: unread, it would say "nothing stored".
-    let mut stored = false;
-    for key in [amai::URL_KEY, amai::TOKEN_KEY, amai::SERVER_KEY] {
-        match state.db.get_app_setting(key).await {
-            Ok(v) => stored |= v.is_some(),
+    let (mut stored, mut from_env) = (false, false);
+    for key in [credentials::AMAI_URL, credentials::AMAI_TOKEN, credentials::AMAI_SERVER] {
+        match credentials::get(&state.db, &state.instance_config.sources, key).await {
+            Ok(None) => {}
+            Ok(Some(f)) if f.from.is_environment() => from_env |= key == credentials::AMAI_URL,
+            Ok(Some(f)) => stored |= !f.value.is_empty(),
             Err(e) => return super::read_failed("the amai settings", &e).into_response(),
         }
     }
-    let env_url = env_nonempty("TAPEDECK_AMAI_URL");
 
     let client = configured(&state).await;
     (
@@ -239,7 +210,7 @@ async fn get_settings(State(state): State<Arc<AppState>>, user: AuthUser) -> imp
             has_token: client.as_ref().is_some_and(Amai::has_token),
             server: client.as_ref().and_then(|c| c.server().map(str::to_string)),
             stored,
-            from_env: env_url.is_some(),
+            from_env,
         }),
     )
         .into_response()
@@ -268,8 +239,9 @@ pub struct AmaiUpdate {
 /// Admin, session-only — a token gets 401 and scopes never enter into it,
 /// the line `/api/v1/sources` already sits on. Server-wide rather than
 /// per-user: amai is one box the operator runs over one library, and every
-/// user here reads the same catalogue. Stored encrypted, and a stored value
-/// beats `TAPEDECK_AMAI_URL` / `_TOKEN` / `_SERVER`.
+/// user here reads the same catalogue. Saved to `tapedeck.kdl`, or to the
+/// database when there is no such file. One that `TAPEDECK_AMAI_URL`,
+/// `_TOKEN` or `_SERVER` sets can't be saved here (**409**): the variable wins.
 ///
 /// Each field is written only when present, so saving one does not wipe
 /// another; clearing is an explicit empty string. An address with no
@@ -291,6 +263,8 @@ pub struct AmaiUpdate {
         (status = 400, description = "The address is unusable.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 403, description = "Admin only.", body = ErrorResponse),
+        (status = 409, description = "Can't be saved: set by the environment, or the file can't \
+            be written.", body = ErrorResponse),
     )
 )]
 async fn set_settings(
@@ -314,16 +288,18 @@ async fn set_settings(
     // Each field is written only when present, so saving a server name does not
     // wipe a token that was already working, and clearing one is an explicit
     // empty string rather than an omission.
-    for (key, value) in [
-        (amai::URL_KEY, &body.url),
-        (amai::TOKEN_KEY, &body.token),
-        (amai::SERVER_KEY, &body.server),
-    ] {
-        if let Some(v) = value {
-            if let Err(e) = state.db.set_app_setting(key, v.trim()).await {
-                return err(500, e.to_string());
-            }
-        }
+    let values: Vec<(&'static str, String)> = [
+        (credentials::AMAI_URL, body.url),
+        (credentials::AMAI_TOKEN, body.token),
+        (credentials::AMAI_SERVER, body.server),
+    ]
+    .into_iter()
+    .filter_map(|(key, v)| v.map(|v| (key, v)))
+    .collect();
+    match credentials::put(&state.db, &state.instance_config.sources, &values).await {
+        Ok(()) => {}
+        Err(credentials::PutError::Locked(why)) => return err(409, why),
+        Err(credentials::PutError::Failed(why)) => return err(500, why),
     }
     let configured = configured(&state).await.is_some();
     (StatusCode::OK, Json(AmaiConfigured { configured })).into_response()

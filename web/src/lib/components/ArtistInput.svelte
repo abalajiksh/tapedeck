@@ -3,24 +3,35 @@
 	// you go (#172): pick the spelling your listens use instead of typing it
 	// exactly. Suggestions come from /api/v1/search, so they are only ever
 	// names you have played, with their play counts.
-	import { createEventDispatcher, onDestroy } from 'svelte';
+	import { onDestroy } from 'svelte';
 	import { api } from '#lib/api.js';
 
-	export let value = '';
-	export let placeholder = '';
-	export let label = 'Artist';
-	/** Names not to suggest (the artist the page is about), any case. */
-	export let exclude: string[] = [];
-	export let disabled = false;
+	interface Props {
+		value?: string;
+		placeholder?: string;
+		label?: string;
+		/** Names not to suggest (the artist the page is about), any case. */
+		exclude?: string[];
+		disabled?: boolean;
+		onpick?: (value: string) => void;
+	}
 
-	const dispatch = createEventDispatcher<{ pick: string }>();
+	let {
+		value = $bindable(''),
+		placeholder = '',
+		label = 'Artist',
+		exclude = [],
+		disabled = false,
+		onpick
+	}: Props = $props();
+
 	const id = `artist-input-${Math.random().toString(36).slice(2, 9)}`;
 	const plays = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'play' : 'plays'}`;
 
-	let field: HTMLInputElement;
-	let options: { name: string; plays: number }[] = [];
-	let open = false;
-	let active = -1;
+	let field = $state<HTMLInputElement>();
+	let options = $state<{ name: string; plays: number }[]>([]);
+	let open = $state(false);
+	let active = $state(-1);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let asked = 0;
 	/** The text a pick put there: no need to suggest it back. */
@@ -61,7 +72,7 @@
 		picked = name;
 		open = false;
 		options = [];
-		dispatch('pick', name);
+		onpick?.(name);
 	}
 
 	function key(e: KeyboardEvent) {
@@ -98,10 +109,10 @@
 		aria-controls={`${id}-list`}
 		aria-activedescendant={open && active >= 0 ? `${id}-${active}` : undefined}
 		bind:value
-		on:input={typed}
-		on:keydown={key}
-		on:blur={() => (open = false)}
-		on:focus={() => (open = options.length > 0)}
+		oninput={typed}
+		onkeydown={key}
+		onblur={() => (open = false)}
+		onfocus={() => (open = options.length > 0)}
 	/>
 	{#if open}
 		<ul class="list" id={`${id}-list`} role="listbox" aria-label={`${label}: artists you have played`}>
@@ -113,7 +124,7 @@
 					role="option"
 					aria-selected={i === active}
 					class:on={i === active}
-					on:mousedown|preventDefault={() => pick(o.name)}
+					onmousedown={(e) => { e.preventDefault(); pick(o.name); }}
 				>
 					<span class="n">{o.name}</span>
 					<span class="p">{plays(o.plays)}</span>

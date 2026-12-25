@@ -231,8 +231,28 @@ impl Database {
             .bind(user_id)
             .execute(&self.pool)
             .await?;
-        self.clear_custom_scores(user_id).await?;
+        // Clearing rewrites the whole history with the write lock held, so not
+        // for somebody who had nothing of a script's. Asked apart from `gone`:
+        // a removal cut short leaves scores with no script.
+        if gone.rows_affected() > 0 || self.has_custom_scores(user_id).await? {
+            self.clear_custom_scores(user_id).await?;
+        }
         Ok(gone.rows_affected() > 0)
+    }
+
+    /// Whether anything a script said of this member's history is still stored.
+    async fn has_custom_scores(&self, user_id: i64) -> Result<bool, sqlx::Error> {
+        let found: Option<i64> = sqlx::query_scalar(&crate::sql!(
+            "SELECT id FROM scrobbles WHERE user_id = ? AND custom_version IS NOT NULL
+             UNION ALL
+             SELECT user_id FROM custom_scores WHERE user_id = ?
+             LIMIT 1"
+        ))
+        .bind(user_id)
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(found.is_some())
     }
 
     /// Back to the standard score everywhere.

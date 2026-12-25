@@ -1,5 +1,7 @@
 <script lang="ts">
-	/**
+	
+	interface Props {
+		/**
 	 * What you listened to, month by month — the year's genres as stacked bands.
 	 *
 	 * The series are the year's three biggest genres *by name*, fixed across
@@ -11,9 +13,12 @@
 	 * These are shares of **tag mentions**, not of listens — one track carries
 	 * several tags. The caller says so; do not drop that line.
 	 */
-	export let names: string[] = [];
-	export let shares: number[][] = [];
-	export let labels: string[] = [];
+		names?: string[];
+		shares?: number[][];
+		labels?: string[];
+	}
+
+	let { names = [], shares = [], labels = [] }: Props = $props();
 
 	const W = 640;
 	const H = 210;
@@ -24,13 +29,13 @@
 	/** Three accents plus a muted "other", matching the design's four. */
 	const COLOURS = ['var(--td-accent)', 'var(--td-accent-2)', '#b7a318', 'var(--td-muted-3)'];
 
-	$: n = shares.length;
-	$: x = (i: number) => (n > 1 ? PAD_X + (i / (n - 1)) * (W - PAD_X * 2) : W / 2);
-	$: yOf = (frac: number) => BASE - frac * (BASE - TOP);
+	let n = $derived(shares.length);
+	const x = (i: number) => (n > 1 ? PAD_X + (i / (n - 1)) * (W - PAD_X * 2) : W / 2);
+	const yOf = (frac: number) => BASE - frac * (BASE - TOP);
 
 	/** Cumulative stack: each band runs along its own top and back along the
 	 *  one below, so they meet exactly instead of overlapping on a seam. */
-	$: bands = (() => {
+	let bands = $derived.by(() => {
 		if (!n) return [];
 		const seriesCount = shares[0]?.length ?? 0;
 		const cum = new Array(n).fill(0);
@@ -45,7 +50,7 @@
 			for (let i = 0; i < n; i++) cum[i] = top[i];
 		}
 		return out;
-	})();
+	});
 
 	/**
 	 * A name written into the ribbon itself, where the ribbon is thick enough
@@ -68,7 +73,7 @@
 	 * prompted this number.
 	 */
 	const MIN_BAND = 0.12;
-	$: bandLabels = (() => {
+	let bandLabels = $derived.by(() => {
 		if (!n) return [];
 		const seriesCount = shares[0]?.length ?? 0;
 		const cum = new Array(n).fill(0);
@@ -98,13 +103,13 @@
 			});
 		}
 		return out;
-	})();
+	});
 
-	$: legend = [...names, 'other'].map((name, i) => ({
+	let legend = $derived([...names, 'other'].map((name, i) => ({
 		name,
 		color: COLOURS[i] ?? 'var(--td-muted-3)'
-	}));
-	$: empty = !names.length;
+	})));
+	let empty = $derived(!names.length);
 </script>
 
 {#if empty}

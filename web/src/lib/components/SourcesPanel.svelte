@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, type UserSource, type SourceTestResult, type SourcePlayer, type FoundRenderer } from '#lib/api.js';
+	import { api, type UserSource, type SourceTestResult, type SourcePlayer, type FoundRenderer, type MusicLibrary } from '#lib/api.js';
+	import { forgetPlaylistTargets } from '#lib/playlists.js';
 	import { timeAgo } from '#lib/utils.js';
 
 	/**
@@ -76,9 +77,9 @@
 		}
 	];
 
-	let sources: UserSource[] = [];
-	let loading = true;
-	let error = '';
+	let sources = $state<UserSource[]>([]);
+	let loading = $state(true);
+	let error = $state('');
 
 	// The row being edited, or a blank draft when adding. `id: null` = new.
 	type Draft = {
@@ -105,15 +106,19 @@
 		saved: { usePlugin: boolean; lyrics: boolean };
 		/** Whose listens to take: player ids, or MPD partitions. */
 		players: string[];
+		/** The library playlists go to (#213); '' for the whole server. */
+		playlistLibrary: string;
 	};
-	let draft: Draft | null = null;
-	let advanced = false;
-	let busy = false;
-	let message = '';
-	let test: SourceTestResult | null = null;
-	let confirmDelete: UserSource | null = null;
+	/** The edited server's music libraries, once it has said; empty until then. */
+	let libraries = $state<MusicLibrary[]>([]);
+	let draft = $state<Draft | null>(null);
+	let advanced = $state(false);
+	let busy = $state(false);
+	let message = $state('');
+	let test = $state<SourceTestResult | null>(null);
+	let confirmDelete = $state<UserSource | null>(null);
 	/** A plugin token just made. Only a hash is kept, so this is the one chance to copy it. */
-	let newToken: { label: string; token: string } | null = null;
+	let newToken = $state<{ label: string; token: string } | null>(null);
 
 	const blank = (kind: Kind): Draft => ({
 		id: null, kind, label: '', url: '', enabled: true,
@@ -121,8 +126,19 @@
 		filters: { libraries_allow: '', libraries_block: '', devices_allow: '', devices_block: '' },
 		musicVideos: false,
 		usePlugin: false, lyrics: false, saved: { usePlugin: false, lyrics: false },
-		players: []
+		players: [],
+		playlistLibrary: ''
 	});
+
+	/** Only a saved, enabled server that can receive a playlist has any to show. */
+	async function loadLibraries(id: number) {
+		try {
+			const t = (await api.playlistTargets()).targets.find((t) => t.source_id === id);
+			if (draft?.id === id) libraries = t?.libraries ?? [];
+		} catch {
+			/* the choice stays away; the rest of the form works without it */
+		}
+	}
 
 	function edit(s: UserSource) {
 		draft = {
@@ -147,8 +163,11 @@
 			usePlugin: !!s.plugin,
 			lyrics: s.plugin?.lyrics ?? false,
 			saved: { usePlugin: !!s.plugin, lyrics: s.plugin?.lyrics ?? false },
-			players: [...(s.players ?? [])]
+			players: [...(s.players ?? [])],
+			playlistLibrary: s.playlist_library ?? ''
 		};
+		libraries = [];
+		if (s.enabled) void loadLibraries(s.id);
 		found = null;
 		advanced = false;
 		test = null;
@@ -160,12 +179,15 @@
 
 	function add(kind: Kind) {
 		draft = blank(kind);
+		libraries = [];
 		found = null;
 		advanced = false;
 		test = null;
 		message = '';
 		error = '';
 	}
+
+	const showLibrary = (d: Draft) => libraries.length > 1 || (libraries.length > 0 && !!d.playlistLibrary);
 
 	const split = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
 
@@ -178,8 +200,8 @@
 	}
 
 	/** What the last network search found; null before the first. */
-	let found: FoundRenderer[] | null = null;
-	let scanning = false;
+	let found = $state<FoundRenderer[] | null>(null);
+	let scanning = $state(false);
 
 	async function scan() {
 		scanning = true; error = '';
@@ -212,6 +234,8 @@
 	}
 
 	async function load() {
+		// What a "Send to…" button offers may have changed with it.
+		forgetPlaylistTargets();
 		try {
 			sources = (await api.getSources()).sources;
 		} catch (e) {
@@ -239,7 +263,9 @@
 			libraries_block: split(d.filters.libraries_block),
 			devices_allow: split(d.filters.devices_allow),
 			devices_block: split(d.filters.devices_block),
-			...(hasVideos(d.kind) ? { music_videos: d.musicVideos } : {})
+			...(hasVideos(d.kind) ? { music_videos: d.musicVideos } : {}),
+			// Said only where it could be seen: omitted keeps what is stored.
+			...(showLibrary(d) ? { playlist_library: d.playlistLibrary || null } : {})
 		};
 		try {
 			if (d.id == null) {
@@ -349,8 +375,8 @@
 	/** A player that is switched off is not a fault to fix. */
 	const offline = (s: UserSource) => isPlayer(s.kind) && s.enabled && s.live?.state === 'unreachable';
 
-	$: draftKind = draft?.kind;
-	$: draftBlurb = KINDS.find((k) => k.v === draftKind)?.blurb ?? '';
+	let draftKind = $derived(draft?.kind);
+	let draftBlurb = $derived(KINDS.find((k) => k.v === draftKind)?.blurb ?? '');
 
 	onMount(load);
 </script>
@@ -373,9 +399,9 @@
 				make a new one.
 			</p>
 			<div style="display:flex;gap:8px;flex-wrap:wrap;">
-				<input class="input" style="flex:1;min-width:200px;font-family:monospace;" readonly value={newToken.token} aria-label="Plugin token" on:focus={(e) => e.currentTarget.select()}>
-				<button class="btn btn-secondary" on:click={() => newToken && navigator.clipboard?.writeText(newToken.token)}>Copy</button>
-				<button class="btn btn-secondary" on:click={() => (newToken = null)}>Done</button>
+				<input class="input" style="flex:1;min-width:200px;font-family:monospace;" readonly value={newToken.token} aria-label="Plugin token" onfocus={(e) => e.currentTarget.select()}>
+				<button class="btn btn-secondary" onclick={() => newToken && navigator.clipboard?.writeText(newToken.token)}>Copy</button>
+				<button class="btn btn-secondary" onclick={() => (newToken = null)}>Done</button>
 			</div>
 		</div>
 	{/if}
@@ -415,8 +441,8 @@
 						{:else if s.last_polled_at}
 							<span style="font-size:12px;color:var(--td-muted-3);">{timeAgo(s.last_polled_at)}</span>
 						{/if}
-						<button class="btn btn-secondary" style="font-size:12.5px;padding:6px 14px;" on:click={() => edit(s)}>Edit</button>
-						<button class="btn btn-danger" style="font-size:12.5px;padding:6px 14px;" on:click={() => (confirmDelete = s)}>Remove</button>
+						<button class="btn btn-secondary" style="font-size:12.5px;padding:6px 14px;" onclick={() => edit(s)}>Edit</button>
+						<button class="btn btn-danger" style="font-size:12.5px;padding:6px 14px;" onclick={() => (confirmDelete = s)}>Remove</button>
 					</div>
 					{#if s.last_error && !s.plugin}
 						<p style="font-size:12px;color:{offline(s) ? 'var(--td-muted-3)' : '#b2622d'};margin:-4px 0 0 22px;font-family:monospace;word-break:break-word;">{s.last_error}</p>
@@ -433,7 +459,7 @@
 		{#if !draft}
 			<div style="display:flex;gap:10px;flex-wrap:wrap;">
 				{#each KINDS as k}
-					<button class="btn btn-secondary" on:click={() => add(k.v)}>+ Add {k.label}</button>
+					<button class="btn btn-secondary" onclick={() => add(k.v)}>+ Add {k.label}</button>
 				{/each}
 			</div>
 		{/if}
@@ -453,7 +479,7 @@
 
 			{#if draft.kind === 'upnp' && draft.id == null}
 				<div style="margin-bottom:16px;">
-					<button class="btn btn-secondary" on:click={scan} disabled={scanning}>
+					<button class="btn btn-secondary" onclick={scan} disabled={scanning}>
 						{scanning ? 'Searching…' : 'Search the network'}
 					</button>
 					{#if found}
@@ -472,7 +498,7 @@
 										{:else}
 											<button class="btn btn-secondary" style="font-size:12.5px;padding:6px 14px;"
 												aria-label={`Choose ${r.name}`} aria-pressed={draft.url === r.url}
-												on:click={() => pickRenderer(r)}>{draft.url === r.url ? 'Chosen' : 'Choose'}</button>
+												onclick={() => pickRenderer(r)}>{draft.url === r.url ? 'Chosen' : 'Choose'}</button>
 										{/if}
 									</div>
 								{/each}
@@ -554,7 +580,7 @@
 							{#if draft.saved.usePlugin && draft.lyrics !== draft.saved.lyrics}Saving makes a new token.{/if}
 						</p>
 						{#if draft.saved.usePlugin}
-							<button class="btn btn-ghost" style="margin-top:8px;font-size:13px;" on:click={regenerate} disabled={busy}>Make a new token</button>
+							<button class="btn btn-ghost" style="margin-top:8px;font-size:13px;" onclick={regenerate} disabled={busy}>Make a new token</button>
 						{/if}
 					</div>
 				{:else if draft.saved.usePlugin}
@@ -578,8 +604,24 @@
 					</span>
 				</label>
 			{/if}
+			{#if showLibrary(draft)}
+				<div class="field" style="margin-top:14px;max-width:340px;">
+					<label for="f-pl-library">Library for playlists</label>
+					<select id="f-pl-library" class="input" bind:value={draft.playlistLibrary}>
+						<option value="">All libraries</option>
+						{#each libraries as l (l.id)}<option value={l.id}>{l.name}</option>{/each}
+						{#if draft.playlistLibrary && !libraries.some((l) => l.id === draft?.playlistLibrary)}
+							<option value={draft.playlistLibrary}>No longer on this server</option>
+						{/if}
+					</select>
+					<p style="font-size:12px;color:var(--td-muted-2);margin:6px 0 0;">
+						Where Tapedeck looks for the tracks of a playlist you send here. You can choose
+						another one each time you send.
+					</p>
+				</div>
+			{/if}
 			{#if draft.kind === 'plex'}
-				<button class="btn btn-ghost" style="margin-top:12px;font-size:13px;" on:click={() => (advanced = !advanced)}>
+				<button class="btn btn-ghost" style="margin-top:12px;font-size:13px;" onclick={() => (advanced = !advanced)}>
 					{advanced ? '− Hide' : '+ Show'} filters
 				</button>
 				{#if advanced}
@@ -605,7 +647,7 @@
 					</legend>
 					{#each choices(test, draft.players) as p (p.id)}
 						<label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px;padding:4px 0;">
-							<input type="checkbox" checked={draft.players.includes(p.id)} on:change={() => togglePlayer(p.id)}
+							<input type="checkbox" checked={draft.players.includes(p.id)} onchange={() => togglePlayer(p.id)}
 								style="width:16px;height:16px;accent-color:var(--td-accent);cursor:pointer;">
 							{p.name}
 							{#if p.model}<span style="font-size:12px;color:var(--td-muted-3);">{p.model}</span>{/if}
@@ -626,9 +668,9 @@
 			{/if}
 
 			<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px;">
-				<button class="btn btn-primary" on:click={save} disabled={busy}>{busy ? '…' : 'Save'}</button>
-				<button class="btn btn-secondary" on:click={runTest} disabled={busy}>Test connection</button>
-				<button class="btn btn-secondary" on:click={() => (draft = null)} disabled={busy}>Cancel</button>
+				<button class="btn btn-primary" onclick={save} disabled={busy}>{busy ? '…' : 'Save'}</button>
+				<button class="btn btn-secondary" onclick={runTest} disabled={busy}>Test connection</button>
+				<button class="btn btn-secondary" onclick={() => (draft = null)} disabled={busy}>Cancel</button>
 			</div>
 
 			{#if test}
@@ -672,8 +714,8 @@
 </div>
 
 {#if confirmDelete}
-	<div class="dialog-backdrop" on:click={() => (confirmDelete = null)} on:keydown={() => {}} role="presentation">
-		<div class="dialog" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+	<div class="dialog-backdrop" onclick={() => (confirmDelete = null)} onkeydown={() => {}} role="presentation">
+		<div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 			<div class="dialog-title">Remove this source?</div>
 			<div class="dialog-body" style="color:var(--td-nav-fg);">
 				“{confirmDelete.label || kindLabel(confirmDelete.kind)}” will stop being polled and its
@@ -681,8 +723,8 @@
 				already recorded from it are kept.
 			</div>
 			<div class="dialog-actions">
-				<button class="btn btn-secondary" on:click={() => (confirmDelete = null)}>Cancel</button>
-				<button class="btn btn-primary" style="background:#b2622d;" on:click={() => confirmDelete && remove(confirmDelete)}>Remove</button>
+				<button class="btn btn-secondary" onclick={() => (confirmDelete = null)}>Cancel</button>
+				<button class="btn btn-primary" style="background:#b2622d;" onclick={() => confirmDelete && remove(confirmDelete)}>Remove</button>
 			</div>
 		</div>
 	</div>

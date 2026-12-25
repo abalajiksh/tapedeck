@@ -7,9 +7,9 @@
 	import CollectionIcon from '#lib/components/CollectionIcon.svelte';
 	import PushPlaylist from '#lib/components/PushPlaylist.svelte';
 
-	let data: Rediscovery | null = null;
-	let loading = true;
-	let error = '';
+	let data = $state<Rediscovery | null>(null);
+	let loading = $state(true);
+	let error = $state('');
 
 	// "Not lately" is a judgement, not a constant — six months is a long gap for
 	// someone who listens daily and no gap at all for someone who doesn't.
@@ -19,12 +19,12 @@
 		{ days: 365, label: 'a year' },
 		{ days: 730, label: '2 years' }
 	];
-	let quietDays = 180;
+	let quietDays = $state(180);
 
 	/** Which card is expanded. Collections are summaries first — the two sample
 	 *  tracks are the hook, the full list is a click away. */
-	let openKey: string | null = null;
-	let panel: HTMLElement | null = null;
+	let openKey = $state<string | null>(null);
+	let panel = $state<HTMLElement | null>(null);
 
 	/** Open a collection, or close the one that's open.
 	 *
@@ -39,9 +39,9 @@
 		panel?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 	}
 
-	let gearId: number | null = null;
-	let gearRows: RediscoveryRow[] = [];
-	let gearLoading = false;
+	let gearId = $state<number | null>(null);
+	let gearRows = $state<RediscoveryRow[]>([]);
+	let gearLoading = $state(false);
 
 	async function load() {
 		loading = true;
@@ -106,7 +106,7 @@
 	<span style="font-size:12.5px;color:var(--td-muted-2);">Quiet for</span>
 	{#each WINDOWS as w}
 		<button class="chip" class:on={quietDays === w.days}
-			on:click={() => { quietDays = w.days; load(); }}>{w.label}</button>
+			onclick={() => { quietDays = w.days; load(); }}>{w.label}</button>
 	{/each}
 </div>
 
@@ -153,7 +153,7 @@
 				</div>
 				<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
 					<button class="btn btn-primary"
-						on:click={() => data?.featured && toggle(data.featured.key)}>
+						onclick={() => data?.featured && toggle(data.featured.key)}>
 						{openKey === data.featured.key ? 'Hide' : 'See all'}
 					</button>
 					<PushPlaylist tracks={toTracks(data.featured.rows)}
@@ -198,7 +198,7 @@
 					</div>
 					<div style="display:flex;gap:8px;margin-top:auto;flex-wrap:wrap;">
 						<button class="btn btn-secondary" style="font-size:13px;padding:8px 15px;"
-							aria-expanded={openKey === c.key} on:click={() => toggle(c.key)}>
+							aria-expanded={openKey === c.key} onclick={() => toggle(c.key)}>
 							{openKey === c.key ? 'Hide' : `See all ${c.count}`}
 						</button>
 						<PushPlaylist tracks={toTracks(c.rows)} title={c.title} accent={c.accent} compact />
@@ -219,11 +219,11 @@
 				<h3 class="h-display" style="font-size:19px;margin:0;">{c.title}</h3>
 				<span style="display:flex;gap:12px;align-items:center;">
 					<PushPlaylist tracks={toTracks(c.rows)} title={c.title} accent={c.accent} compact />
-					<button class="linkish" on:click={() => (openKey = null)}>Close</button>
+					<button class="linkish" onclick={() => (openKey = null)}>Close</button>
 				</span>
 			</div>
 			{#each c.rows as r, i}
-				<button class="row" on:click={() => openRow(r)}>
+				<button class="row" onclick={() => openRow(r)}>
 					<CoverArt url={r.artwork_url} caaId={r.caa_id} releaseMbid={r.caa_release_mbid}
 						seed={`${r.artist} ${r.name}`} size={38} radius={8} />
 					<span style="flex:1;min-width:0;text-align:left;">
@@ -250,7 +250,7 @@
 		{#if data.gear.length}
 			<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
 				{#each data.gear as g}
-					<button class="chip" class:on={gearId === g.id} on:click={() => loadGear(g.id)}>{g.name}</button>
+					<button class="chip" class:on={gearId === g.id} onclick={() => loadGear(g.id)}>{g.name}</button>
 				{/each}
 			</div>
 			{#if gearLoading}
@@ -263,7 +263,7 @@
 				</div>
 				<div class="panel" style="border-radius:20px;overflow:hidden;">
 					{#each gearRows as r, i}
-						<button class="row" on:click={() => openRow(r)}>
+						<button class="row" onclick={() => openRow(r)}>
 							<CoverArt url={r.artwork_url} caaId={r.caa_id} releaseMbid={r.caa_release_mbid}
 								seed={`${r.artist} ${r.name}`} size={38} radius={8} />
 							<span style="flex:1;min-width:0;text-align:left;">

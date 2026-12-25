@@ -34,7 +34,7 @@ async fn tables_txt_is_the_schema() {
     .await
     .unwrap();
     crate::musicbrainz::create_cache_tables(&cache).await.unwrap();
-    crate::lyrics::LyricsClient::new(cache.clone()).await.unwrap();
+    crate::lyrics::LyricsClient::new(cache.clone(), crate::lyrics::HOME).await.unwrap();
     let genres = crate::everynoise::store::EveryNoiseStore::open(
         &format!("sqlite:{}?mode=rwc", place.genres.display()),
         &place.url,

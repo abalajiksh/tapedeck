@@ -28,16 +28,16 @@
 		muted: 'muted'
 	};
 
-	let radar: Radar | null = null;
-	let artists: RadarArtist[] | null = null;
-	let show: Show = 'all';
-	let error = '';
-	let busy = '';
-	let saving = false;
-	let open: 'settings' | 'artists' | '' = '';
-	let follow = '';
-	let followError = '';
-	let filter = '';
+	let radar = $state<Radar | null>(null);
+	let artists = $state<RadarArtist[] | null>(null);
+	let show = $state<Show>('all');
+	let error = $state('');
+	let busy = $state('');
+	let saving = $state(false);
+	let open = $state<'settings' | 'artists' | ''>('');
+	let follow = $state('');
+	let followError = $state('');
+	let filter = $state('');
 
 	async function load() {
 		try {
@@ -145,16 +145,16 @@
 	const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 	const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
-	$: releases = show === 'concerts' ? [] : (radar?.releases ?? []);
-	$: coming = releases.filter((r) => r.upcoming);
-	$: out = releases.filter((r) => !r.upcoming);
-	$: concerts = show === 'releases' ? [] : (radar?.concerts ?? []);
-	$: waiting = radar ? radar.artists - radar.checked : 0;
-	$: shown = (artists ?? []).filter((a) => a.name.toLowerCase().includes(filter.trim().toLowerCase()));
-	$: groups = [
+	let releases = $derived(show === 'concerts' ? [] : (radar?.releases ?? []));
+	let coming = $derived(releases.filter((r) => r.upcoming));
+	let out = $derived(releases.filter((r) => !r.upcoming));
+	let concerts = $derived(show === 'releases' ? [] : (radar?.concerts ?? []));
+	let waiting = $derived(radar ? radar.artists - radar.checked : 0);
+	let shown = $derived((artists ?? []).filter((a) => a.name.toLowerCase().includes(filter.trim().toLowerCase())));
+	let groups = $derived([
 		{ title: 'Coming out', rows: coming },
 		{ title: 'Out now', rows: out }
-	].filter((g) => g.rows.length);
+	].filter((g) => g.rows.length));
 </script>
 
 <svelte:head><title>Radar · Tapedeck</title></svelte:head>
@@ -166,10 +166,10 @@
 	</div>
 	{#if radar?.settings.enabled}
 		<div class="acts">
-			<button class="btn btn-secondary" aria-expanded={open === 'artists'} on:click={() => toggle('artists')}>
+			<button class="btn btn-secondary" aria-expanded={open === 'artists'} onclick={() => toggle('artists')}>
 				{plural(radar.artists, 'artist', 'artists')}
 			</button>
-			<button class="btn btn-secondary" aria-expanded={open === 'settings'} on:click={() => toggle('settings')}>Settings</button>
+			<button class="btn btn-secondary" aria-expanded={open === 'settings'} onclick={() => toggle('settings')}>Settings</button>
 		</div>
 	{/if}
 </div>
@@ -189,7 +189,7 @@
 		{#if radar.lookups === 'no_contact'}
 			<p class="muted">This instance can’t ask MusicBrainz yet: an admin has to set a contact address in Settings first.</p>
 		{/if}
-		<div><button class="btn btn-primary" disabled={saving} on:click={() => radar && save({ ...radar.settings, enabled: true })}>Turn on the radar</button></div>
+		<div><button class="btn btn-primary" disabled={saving} onclick={() => radar && save({ ...radar.settings, enabled: true })}>Turn on the radar</button></div>
 	</div>
 {:else}
 	{#if radar.lookups === 'no_contact'}
@@ -200,14 +200,14 @@
 
 	{#if open === 'settings'}
 		<div class="panel box">
-			<RadarSettingsForm settings={radar.settings} {saving} on:save={(e) => save(e.detail)} on:cancel={() => (open = '')} />
+			<RadarSettingsForm settings={radar.settings} {saving} onsave={(detail) => save(detail)} oncancel={() => (open = '')} />
 		</div>
 	{:else if open === 'artists'}
 		<div class="panel box">
 			<h2 class="h-display">Who it watches</h2>
 			<div class="addrow">
 				<ArtistInput label="Follow an artist" placeholder="An artist you play, or a MusicBrainz artist link" bind:value={follow} />
-				<button class="btn btn-primary" disabled={!follow.trim()} on:click={() => setArtist(follow, 'follow')}>Follow</button>
+				<button class="btn btn-primary" disabled={!follow.trim()} onclick={() => setArtist(follow, 'follow')}>Follow</button>
 			</div>
 			{#if followError}<p class="bad" role="alert">{followError}</p>{/if}
 			{#if !artists}
@@ -223,16 +223,16 @@
 							<span class="small">{WHY[a.why]}{#if a.why !== 'muted' && !a.checked_at}, not asked about yet{/if}</span>
 							<span class="btns">
 								{#if a.why === 'followed'}
-									<button class="btn btn-ghost small" on:click={() => setArtist(a.mbid, 'auto')}>Unfollow</button>
+									<button class="btn btn-ghost small" onclick={() => setArtist(a.mbid, 'auto')}>Unfollow</button>
 								{:else if a.why === 'muted'}
-									<button class="btn btn-ghost small" on:click={() => setArtist(a.mbid, 'auto')}>Unmute</button>
+									<button class="btn btn-ghost small" onclick={() => setArtist(a.mbid, 'auto')}>Unmute</button>
 								{:else}
-									<button class="btn btn-ghost small" on:click={() => setArtist(a.mbid, 'follow')}>Follow</button>
+									<button class="btn btn-ghost small" onclick={() => setArtist(a.mbid, 'follow')}>Follow</button>
 								{/if}
 								{#if a.why !== 'muted'}
-									<button class="btn btn-ghost small" on:click={() => setArtist(a.mbid, 'mute')}>Mute</button>
+									<button class="btn btn-ghost small" onclick={() => setArtist(a.mbid, 'mute')}>Mute</button>
 									{#if a.checked_at && radar.lookups === 'ok'}
-										<button class="btn btn-ghost small" on:click={() => again(a)}>Ask again</button>
+										<button class="btn btn-ghost small" onclick={() => again(a)}>Ask again</button>
 									{/if}
 								{/if}
 							</span>
@@ -246,7 +246,7 @@
 	<div class="bar">
 		<div class="seg" role="group" aria-label="Show">
 			{#each SHOWS as s}
-				<button class="seg-btn" class:on={show === s.k} aria-pressed={show === s.k} on:click={() => pick(s.k)}>{s.label}</button>
+				<button class="seg-btn" class:on={show === s.k} aria-pressed={show === s.k} onclick={() => pick(s.k)}>{s.label}</button>
 			{/each}
 		</div>
 		{#if waiting > 0 && radar.lookups === 'ok'}
@@ -267,17 +267,17 @@
 						<div class="btns">
 							{#if r.state !== 'open'}
 								<span class="small">{r.state === 'snoozed' && r.until ? `Back on ${partialDay(r.until)}` : 'Dismissed'}</span>
-								<button class="btn btn-ghost small" disabled={busy === r.mbid} on:click={() => put(r.mbid, 'open')}>Bring back</button>
+								<button class="btn btn-ghost small" disabled={busy === r.mbid} onclick={() => put(r.mbid, 'open')}>Bring back</button>
 							{:else}
 								{#if r.in_crate}
 									<a class="tag" href="/crate">In your Crate</a>
 								{:else}
-									<button class="btn btn-ghost small" disabled={busy === r.mbid} on:click={() => crate(r)}>Add to Crate</button>
+									<button class="btn btn-ghost small" disabled={busy === r.mbid} onclick={() => crate(r)}>Add to Crate</button>
 								{/if}
 								{#if r.upcoming}
-									<button class="btn btn-ghost small" disabled={busy === r.mbid} on:click={() => put(r.mbid, 'snoozed')}>Snooze until it’s out</button>
+									<button class="btn btn-ghost small" disabled={busy === r.mbid} onclick={() => put(r.mbid, 'snoozed')}>Snooze until it’s out</button>
 								{/if}
-								<button class="btn btn-ghost small" disabled={busy === r.mbid} on:click={() => put(r.mbid, 'dismissed')}>Dismiss</button>
+								<button class="btn btn-ghost small" disabled={busy === r.mbid} onclick={() => put(r.mbid, 'dismissed')}>Dismiss</button>
 							{/if}
 						</div>
 					</div>
@@ -302,12 +302,12 @@
 								<a class="btn btn-ghost small" href={`/concerts/${c.concert_id}`}>In your concerts</a>
 							{:else if c.state !== 'open'}
 								<span class="small">{c.state === 'snoozed' && c.until ? `Back on ${partialDay(c.until)}` : 'Dismissed'}</span>
-								<button class="btn btn-ghost small" disabled={busy === c.mbid} on:click={() => put(c.mbid, 'open')}>Bring back</button>
+								<button class="btn btn-ghost small" disabled={busy === c.mbid} onclick={() => put(c.mbid, 'open')}>Bring back</button>
 							{:else}
 								{#if c.date.length === 10}
-									<button class="btn btn-ghost small" disabled={busy === c.mbid} on:click={() => bookmark(c)}>Save to Concerts</button>
+									<button class="btn btn-ghost small" disabled={busy === c.mbid} onclick={() => bookmark(c)}>Save to Concerts</button>
 								{/if}
-								<button class="btn btn-ghost small" disabled={busy === c.mbid} on:click={() => put(c.mbid, 'dismissed')}>Dismiss</button>
+								<button class="btn btn-ghost small" disabled={busy === c.mbid} onclick={() => put(c.mbid, 'dismissed')}>Dismiss</button>
 							{/if}
 						</div>
 					</div>

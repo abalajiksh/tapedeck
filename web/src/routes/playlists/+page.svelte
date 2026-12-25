@@ -21,23 +21,23 @@
 	 * them; see `#lib/playlistlab`.
 	 */
 
-	let data: PlaylistLab | null = null;
-	let loading = true;
-	let error = '';
+	let data = $state<PlaylistLab | null>(null);
+	let loading = $state(true);
+	let error = $state('');
 
-	let mode: Mode = 'similar';
-	let params: Params = { ...DEFAULTS };
-	let seeds: number[] = [];
+	let mode = $state<Mode>('similar');
+	let params = $state<Params>({ ...DEFAULTS });
+	let seeds = $state<number[]>([]);
 
-	let axisX = 0;
-	let axisY = 1;
+	let axisX = $state(0);
+	let axisY = $state(1);
 
-	let pickerOpen = false;
-	let pickerQuery = '';
-	let exportOpen = false;
-	let exportName = '';
-	let exportFmt: 'm3u' | 'json' | 'text' = 'm3u';
-	let copied = false;
+	let pickerOpen = $state(false);
+	let pickerQuery = $state('');
+	let exportOpen = $state(false);
+	let exportName = $state('');
+	let exportFmt = $state<'m3u' | 'json' | 'text'>('m3u');
+	let copied = $state(false);
 
 	const clean = (e: unknown) => String(e).replace(/^API \d+: /, '');
 
@@ -59,19 +59,19 @@
 		}
 	];
 
-	$: pool = data?.tracks ?? [];
-	$: dims = data?.dims ?? [];
-	$: result = pool.length ? generate(pool, seeds, mode, params) : ({ steps: [], centre: null, path: false, need: 1 } as Result);
-	$: ready = result.steps.length > 0;
+	let pool = $derived(data?.tracks ?? []);
+	let dims = $derived(data?.dims ?? []);
+	let result = $derived(pool.length ? generate(pool, seeds, mode, params) : ({ steps: [], centre: null, path: false, need: 1 } as Result));
+	let ready = $derived(result.steps.length > 0);
 
 	// A seed list that outlives a mode change is the point — you pick two songs,
 	// then try all three modes on them.
-	$: needMsg =
-		result.need === 0
+	let needMsg =
+		$derived(result.need === 0
 			? ''
 			: mode === 'crawl'
 				? `A crawl needs two seeds to walk between — add ${result.need} more.`
-				: 'Add a seed song to start.';
+				: 'Add a seed song to start.');
 
 	function toggleSeed(i: number) {
 		seeds = seeds.includes(i) ? seeds.filter((s) => s !== i) : [...seeds, i];
@@ -89,7 +89,7 @@
 		exportOpen = true;
 	}
 
-	$: exportText = ready ? buildExport(result.steps, exportName || defaultName(), exportFmt) : '';
+	let exportText = $derived(ready ? buildExport(result.steps, exportName || defaultName(), exportFmt) : '');
 
 	async function copyExport() {
 		try {
@@ -113,45 +113,45 @@
 	}
 
 	/** What the "Send to…" button needs — names only, same as every other push. */
-	$: pushTracks = result.steps.map((s) => ({
+	let pushTracks = $derived(result.steps.map((s) => ({
 		title: s.track.title,
 		artist: s.track.artist,
 		album: s.track.album
-	}));
+	})));
 
 	// ── The plot ──
 	const PX = (v: number) => 11 + v * 110;
 	const PY = (v: number) => 78 - v * 72;
 
-	$: plotDots = pool
+	let plotDots = $derived(pool
 		// The backdrop is a sample, not the whole pool: three thousand dots is a
 		// grey rectangle, and the shape is legible from a few hundred.
 		.filter((_, i) => i % Math.max(1, Math.ceil(pool.length / 320)) === 0)
-		.map((t) => ({ cx: PX(t.vector[axisX]), cy: PY(t.vector[axisY]) }));
+		.map((t) => ({ cx: PX(t.vector[axisX]), cy: PY(t.vector[axisY]) })));
 
-	$: plotNodes = result.steps.map((s, i) => ({
+	let plotNodes = $derived(result.steps.map((s, i) => ({
 		cx: PX(s.track.vector[axisX]),
 		cy: PY(s.track.vector[axisY]),
 		r: s.isSeed ? 3.2 : 2.6,
 		fill: s.isSeed ? '#7a8a5e' : '#c67139',
 		num: i + 1
-	}));
+	})));
 
-	$: pathD = result.path && plotNodes.length > 1
+	let pathD = $derived(result.path && plotNodes.length > 1
 		? plotNodes.map((n, i) => `${i ? 'L' : 'M'}${n.cx.toFixed(2)} ${n.cy.toFixed(2)}`).join(' ')
-		: '';
+		: '');
 
-	$: rings =
-		mode === 'similar' && result.centre
+	let rings =
+		$derived(mode === 'similar' && result.centre
 			? [0.14, 0.26, 0.38].map((r) => ({
 					cx: PX(result.centre![axisX]),
 					cy: PY(result.centre![axisY]),
 					r: r * 70
 				}))
-			: [];
+			: []);
 
 	// ── Seed picker ──
-	$: pickable = (() => {
+	let pickable = $derived.by(() => {
 		const q = pickerQuery.trim().toLowerCase();
 		const lovedSet = new Set(data?.loved ?? []);
 		const rows = pool
@@ -162,7 +162,7 @@
 		// song you forgot to love is exactly the one worth finding.
 		rows.sort((a, b) => Number(b.loved) - Number(a.loved) || b.t.plays - a.t.plays);
 		return rows.slice(0, 60);
-	})();
+	});
 
 	function openRow(t: LabTrack) {
 		if (t.album) return openAlbum(t.artist, t.album);
@@ -203,7 +203,7 @@
 	</div>
 	<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
 		<PushPlaylist tracks={pushTracks} title={defaultName()} />
-		<button class="btn btn-primary" on:click={openExport} disabled={!ready}>
+		<button class="btn btn-primary" onclick={openExport} disabled={!ready}>
 			<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
 				stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 				<path d="M12 3v12" /><path d="M8 11l4 4 4-4" /><path d="M5 21h14" />
@@ -234,7 +234,7 @@
 
 	<div class="modes">
 		{#each MODES as m}
-			<button class="mode" class:on={mode === m.key} on:click={() => (mode = m.key)}>
+			<button class="mode" class:on={mode === m.key} onclick={() => (mode = m.key)}>
 				<span class="mode-top">
 					<span class="mode-icon">
 						{#if m.key === 'similar'}
@@ -275,7 +275,7 @@
 									<div class="seed-t">{t.title}</div>
 									<div class="seed-a">{t.artist}</div>
 								</div>
-								<button class="icon-btn" on:click={() => toggleSeed(si)} aria-label="Remove seed">
+								<button class="icon-btn" onclick={() => toggleSeed(si)} aria-label="Remove seed">
 									<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
 								</button>
 							</div>
@@ -286,7 +286,7 @@
 					{/if}
 				</div>
 
-				<button class="add-seed" on:click={() => { pickerOpen = true; pickerQuery = ''; }}>
+				<button class="add-seed" onclick={() => { pickerOpen = true; pickerQuery = ''; }}>
 					<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
 					Add seed song
 				</button>
@@ -341,7 +341,7 @@
 						</select>
 					</div>
 					<button class="btn btn-secondary" style="width:100%;gap:8px;font-size:13px;"
-						on:click={() => (params = { ...params, seedN: params.seedN + 1 })}>
+						onclick={() => (params = { ...params, seedN: params.seedN + 1 })}>
 						<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5v5h5" /><path d="M4.2 14a8 8 0 1 0 1.3-6.3L3 10" /></svg>
 						New trajectory
 					</button>
@@ -428,7 +428,7 @@
 				<div class="row" class:seed-row={s.isSeed}>
 					<span class="num">{i + 1}</span>
 					<div class="cover">{initial(s.track.title)}</div>
-					<button class="row-main" on:click={() => openRow(s.track)}>
+					<button class="row-main" onclick={() => openRow(s.track)}>
 						<span class="row-t">{s.track.title}</span>
 						<span class="row-a">{s.track.artist}{s.track.album ? ` — ${s.track.album}` : ''}</span>
 					</button>
@@ -443,8 +443,8 @@
 {/if}
 
 {#if pickerOpen}
-	<div class="dialog-backdrop" on:click={() => (pickerOpen = false)} on:keydown={() => {}} role="presentation">
-		<div class="dialog" on:click|stopPropagation on:keydown|stopPropagation role="presentation" style="max-width:520px;">
+	<div class="dialog-backdrop" onclick={() => (pickerOpen = false)} onkeydown={() => {}} role="presentation">
+		<div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation" style="max-width:520px;">
 			<div class="dialog-title">Add a seed song</div>
 			<div class="dialog-body">
 				<input class="input" bind:value={pickerQuery} placeholder="Search everything you've played" aria-label="Search tracks" />
@@ -453,7 +453,7 @@
 				</p>
 				<div class="picklist">
 					{#each pickable as r (r.i)}
-						<button class="pick" class:on={seeds.includes(r.i)} on:click={() => toggleSeed(r.i)}>
+						<button class="pick" class:on={seeds.includes(r.i)} onclick={() => toggleSeed(r.i)}>
 							<span class="cover">{initial(r.t.title)}</span>
 							<span style="flex:1;min-width:0;text-align:left;">
 								<span class="seed-t">{r.t.title}</span>
@@ -468,15 +468,15 @@
 				</div>
 			</div>
 			<div class="dialog-actions">
-				<button class="btn btn-primary" on:click={() => (pickerOpen = false)}>Done</button>
+				<button class="btn btn-primary" onclick={() => (pickerOpen = false)}>Done</button>
 			</div>
 		</div>
 	</div>
 {/if}
 
 {#if exportOpen}
-	<div class="dialog-backdrop" on:click={() => (exportOpen = false)} on:keydown={() => {}} role="presentation">
-		<div class="dialog" on:click|stopPropagation on:keydown|stopPropagation role="presentation" style="max-width:560px;">
+	<div class="dialog-backdrop" onclick={() => (exportOpen = false)} onkeydown={() => {}} role="presentation">
+		<div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation" style="max-width:560px;">
 			<div class="dialog-title">Export playlist</div>
 			<div class="dialog-body">
 				<div class="field" style="margin-bottom:14px;">
@@ -485,7 +485,7 @@
 				</div>
 				<div style="display:flex;gap:6px;margin-bottom:12px;">
 					{#each [['m3u', 'M3U'], ['json', 'JSON'], ['text', 'Text']] as [k, label]}
-						<button class="fmt" class:on={exportFmt === k} on:click={() => (exportFmt = k as typeof exportFmt)}>{label}</button>
+						<button class="fmt" class:on={exportFmt === k} onclick={() => (exportFmt = k as typeof exportFmt)}>{label}</button>
 					{/each}
 				</div>
 				<div style="font-size:12.5px;color:var(--td-muted);margin-bottom:8px;">
@@ -504,9 +504,9 @@
 				<pre class="preview">{exportText.slice(0, 900)}</pre>
 			</div>
 			<div class="dialog-actions">
-				<button class="btn btn-secondary" on:click={() => (exportOpen = false)}>Close</button>
-				<button class="btn btn-secondary" on:click={copyExport}>{copied ? 'Copied' : 'Copy'}</button>
-				<button class="btn btn-primary" on:click={downloadExport}>Download</button>
+				<button class="btn btn-secondary" onclick={() => (exportOpen = false)}>Close</button>
+				<button class="btn btn-secondary" onclick={copyExport}>{copied ? 'Copied' : 'Copy'}</button>
+				<button class="btn btn-primary" onclick={downloadExport}>Download</button>
 			</div>
 		</div>
 	</div>

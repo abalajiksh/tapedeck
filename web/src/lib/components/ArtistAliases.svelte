@@ -11,15 +11,15 @@
 	const say = (e: unknown) => (e instanceof ApiError && e.reason ? e.reason : String(e));
 	const plays = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'play' : 'plays'}`;
 
-	let aliases: ArtistAlias[] = [];
-	let suggestions: AliasSuggestion[] = [];
-	let loaded = false;
-	let busy: Record<string, boolean> = {};
-	let msg = '';
-	let error = '';
-	let alias = '';
-	let canonical = '';
-	let showAll = false;
+	let aliases = $state<ArtistAlias[]>([]);
+	let suggestions = $state<AliasSuggestion[]>([]);
+	let loaded = $state(false);
+	let busy = $state<Record<string, boolean>>({});
+	let msg = $state('');
+	let error = $state('');
+	let alias = $state('');
+	let canonical = $state('');
+	let showAll = $state(false);
 
 	async function load() {
 		try {
@@ -67,7 +67,7 @@
 		if (!error) { alias = ''; canonical = ''; }
 	}
 
-	$: shown = showAll ? aliases : aliases.slice(0, 12);
+	let shown = $derived(showAll ? aliases : aliases.slice(0, 12));
 </script>
 
 <div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
@@ -96,12 +96,12 @@
 						class="btn btn-secondary"
 						disabled={busy[`m:${s.alias}`]}
 						aria-label={`Count ${s.alias} as ${s.canonical}`}
-						on:click={() => merge(s.alias, s.canonical)}>Same artist</button>
+						onclick={() => merge(s.alias, s.canonical)}>Same artist</button>
 					<button
 						class="btn btn-ghost"
 						disabled={busy[`r:${s.alias}`]}
 						aria-label={`${s.alias} and ${s.canonical} are not the same`}
-						on:click={() => reject(s)}>Not the same</button>
+						onclick={() => reject(s)}>Not the same</button>
 				</div>
 			</div>
 		{/each}
@@ -110,7 +110,7 @@
 	{/if}
 
 	<div class="group">Count one name as another</div>
-	<form class="row typed" on:submit|preventDefault={mergeTyped}>
+	<form class="row typed" onsubmit={(e) => { e.preventDefault(); mergeTyped(); }}>
 		<ArtistInput label="The name to fold away" placeholder="Lee Moon Sae" bind:value={alias} />
 		<span class="dim">as</span>
 		<ArtistInput label="The artist to count it as" placeholder="이문세" bind:value={canonical} exclude={[alias]} />
@@ -125,11 +125,11 @@
 					<div class="name">{a.alias} <span class="dim">→</span> {a.canonical}</div>
 					<div class="sub">{a.source === 'musicbrainz' ? 'Same MusicBrainz artist' : 'You said so'}</div>
 				</div>
-				<button class="btn btn-ghost" disabled={busy[`u:${a.alias}`]} on:click={() => undo(a)}>Undo</button>
+				<button class="btn btn-ghost" disabled={busy[`u:${a.alias}`]} onclick={() => undo(a)}>Undo</button>
 			</div>
 		{/each}
 		{#if aliases.length > 12}
-			<button class="btn btn-ghost" on:click={() => (showAll = !showAll)}>{showAll ? 'Show fewer' : `Show all ${aliases.length}`}</button>
+			<button class="btn btn-ghost" onclick={() => (showAll = !showAll)}>{showAll ? 'Show fewer' : `Show all ${aliases.length}`}</button>
 		{/if}
 	{/if}
 </div>

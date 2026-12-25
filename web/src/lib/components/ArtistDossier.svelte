@@ -15,8 +15,12 @@
 	import ArtistNext from './charts/ArtistNext.svelte';
 	import WavesChart from './charts/WavesChart.svelte';
 
-	export let d: ArtistDossier;
-	export let name: string;
+	interface Props {
+		d: ArtistDossier;
+		name: string;
+	}
+
+	let { d, name }: Props = $props();
 
 	const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 	const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -42,7 +46,7 @@
 	}
 
 	// ── The strip ──
-	$: cards = ((): StatCard[] => {
+	let cards = $derived(((): StatCard[] => {
 		const out: StatCard[] = [
 			{
 				k: 'Days',
@@ -81,22 +85,22 @@
 			});
 		}
 		return out;
-	})();
+	})());
 
 	// ── Habit or burst ──
-	$: verdict = !d.habit
+	let verdict = $derived(!d.habit
 		? ''
 		: d.habit.score >= 60
 			? 'A habit'
 			: d.habit.score >= 35
 				? 'Comes and goes'
-				: 'In bursts';
+				: 'In bursts');
 
 	// ── Calendar: one column per week, from their first day to their last ──
-	$: playthroughDays = new Set(d.playthroughs.map((p) => p.date));
-	$: byDate = new Map(d.daily.map((x) => [x.date, x]));
-	$: maxDay = Math.max(1, ...d.daily.map((x) => x.plays));
-	$: calendar = ((): { date: string; plays: number; all: number; col: number; row: number }[] => {
+	let playthroughDays = $derived(new Set(d.playthroughs.map((p) => p.date)));
+	let byDate = $derived(new Map(d.daily.map((x) => [x.date, x])));
+	let maxDay = $derived(Math.max(1, ...d.daily.map((x) => x.plays)));
+	let calendar = $derived(((): { date: string; plays: number; all: number; col: number; row: number }[] => {
 		if (d.daily.length < 2) return [];
 		const a = iso(d.daily[0].date);
 		const b = iso(d.daily[d.daily.length - 1].date);
@@ -111,9 +115,9 @@
 			out.push({ date, plays: hit?.plays ?? 0, all: hit?.all ?? 0, col: Math.floor(i / 7), row: i % 7 });
 		}
 		return out;
-	})();
+	})());
 	/** A month's name over the first week column it begins in. */
-	$: calendarMonths = ((): { col: number; label: string }[] => {
+	let calendarMonths = $derived(((): { col: number; label: string }[] => {
 		const out: { col: number; label: string }[] = [];
 		let last = '';
 		let lastCol = -10;
@@ -128,9 +132,9 @@
 			out.push({ col: c.col, label: m === 1 || !out.length ? `${MONTHS[m - 1]} ${y}` : MONTHS[m - 1] });
 		}
 		return out;
-	})();
-	$: calendarWeeks = calendar.length ? calendar[calendar.length - 1].col + 1 : 0;
-	$: weekRows = Array.from({ length: 7 }, (_, i) => (d.week_start + i) % 7);
+	})());
+	let calendarWeeks = $derived(calendar.length ? calendar[calendar.length - 1].col + 1 : 0);
+	let weekRows = $derived(Array.from({ length: 7 }, (_, i) => (d.week_start + i) % 7));
 
 	function heat(n: number, max: number): string {
 		if (!n) return 'var(--td-surface2)';
@@ -138,8 +142,8 @@
 	}
 
 	// ── Monthly share ──
-	$: monthShares = d.months.map((m) => ({ ...m, share: m.all ? m.plays / m.all : 0 }));
-	$: maxShare = Math.max(0.0001, ...monthShares.map((m) => m.share));
+	let monthShares = $derived(d.months.map((m) => ({ ...m, share: m.all ? m.plays / m.all : 0 })));
+	let maxShare = $derived(Math.max(0.0001, ...monthShares.map((m) => m.share)));
 
 	/** Open a long timeline at its newest end, where the reader starts. The
 	 *  parameter is only there so a change of data re-runs it. */
@@ -152,22 +156,22 @@
 
 	/** Their share over every month shown, from the same pairs as the bars:
 	 *  the line each month is read against. */
-	$: avgShare = (() => {
+	let avgShare = $derived.by(() => {
 		const all = d.months.reduce((n, m) => n + m.all, 0);
 		return all ? d.months.reduce((n, m) => n + m.plays, 0) / all : 0;
-	})();
+	});
 
 	// ── Weeks: the end of the history, and the series to set them against ──
-	$: lastDay = (() => {
+	let lastDay = $derived.by(() => {
 		if (!d.weeks.length) return null;
 		const w = iso(d.weeks[d.weeks.length - 1].week);
 		const end = new Date(Math.min(Date.UTC(w.y, w.m - 1, w.day + 6), Date.now()));
 		return end.toISOString().slice(0, 10);
-	})();
-	$: against = [{ name, plays: d.plays, daily: d.weeks.map((w) => w.plays) }, ...(d.rivals ?? []).map((r) => ({ name: r.name, plays: r.plays, daily: r.weekly }))];
+	});
+	let against = $derived([{ name, plays: d.plays, daily: d.weeks.map((w) => w.plays) }, ...(d.rivals ?? []).map((r) => ({ name: r.name, plays: r.plays, daily: r.weekly }))]);
 
 	// ── Clock ──
-	$: maxClock = Math.max(1, ...d.clock.flat());
+	let maxClock = $derived(Math.max(1, ...d.clock.flat()));
 </script>
 
 <section class="dossier">
@@ -213,9 +217,9 @@
 			<h4 class="h-display">Against your favourites</h4>
 			<p class="muted" style="margin:0 0 12px;">{name} beside the five artists you have played most.</p>
 			<WavesChart start={d.weeks[0].week} waves={against} stepDays={7} smoothWindow={3} emphasise={0} height={240}>
-				<svelte:fragment slot="caption">
+				{#snippet caption()}
 					Listens a week, averaged over three weeks. Click a name to open them.
-				</svelte:fragment>
+				{/snippet}
 			</WavesChart>
 		</div>
 	{/if}

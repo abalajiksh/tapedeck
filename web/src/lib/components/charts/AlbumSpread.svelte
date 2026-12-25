@@ -12,18 +12,21 @@
 	import { nf } from './graphs';
 	import { openAlbum, openArtist } from '#lib/entities.js';
 
-	export let artists: {
+	interface Props {
+		artists?: {
 		name: string;
 		plays: number;
 		album_count: number;
 		albums: { name: string; album_artist: string; plays: number }[];
 		rest_plays: number;
 		no_album: number;
-	}[] = [];
-
-	/** One artist's own page: the name is the page's heading, so the row
+	}[];
+		/** One artist's own page: the name is the page's heading, so the row
 	 *  drops its name column and the bar takes the full width. */
-	export let single = false;
+		single?: boolean;
+	}
+
+	let { artists = [], single = false }: Props = $props();
 
 	const SHADES = [100, 78, 60, 44, 30];
 	const share = (n: number, of: number) => (of > 0 ? (n / of) * 100 : 0);
@@ -36,7 +39,7 @@
 				{#if single}
 					<span class="sub">{nf(a.plays)} plays across {nf(a.album_count)} record{a.album_count === 1 ? '' : 's'}</span>
 				{:else}
-					<button class="who" on:click={() => openArtist(a.name)} title="Open {a.name}">
+					<button class="who" onclick={() => openArtist(a.name)} title="Open {a.name}">
 						<span class="nm">{a.name}</span>
 						<span class="sub">{nf(a.plays)} plays · {nf(a.album_count)} record{a.album_count === 1 ? '' : 's'}</span>
 					</button>
@@ -46,7 +49,7 @@
 						{@const p = share(al.plays, a.plays)}
 						<button class="seg" style="flex:{al.plays};background:color-mix(in srgb, var(--td-accent) {SHADES[i]}%, var(--td-surface));color:{i === 0 ? 'var(--td-on-accent)' : 'var(--td-text)'};"
 							title="{al.name}: {nf(al.plays)} plays ({Math.round(p)}%)"
-							on:click={() => openAlbum(al.album_artist, al.name)}>
+							onclick={() => openAlbum(al.album_artist, al.name)}>
 							{#if p >= 11}<span class="t">{al.name}</span><span class="p">{Math.round(p)}%</span>{/if}
 						</button>
 					{/each}

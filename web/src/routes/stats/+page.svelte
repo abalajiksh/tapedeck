@@ -31,43 +31,43 @@
 		{ v: 'year', label: 'Year' },
 		{ v: 'all', label: 'All' }
 	];
-	let range: StatsRange = 'all';
-	let stats: RangedStats | null = null;
-	let persona: Personality | null = null;
-	let loading = true;
-	let metric: 'plays' | 'hours' = 'plays';
+	let range = $state<StatsRange>('all');
+	let stats = $state<RangedStats | null>(null);
+	let persona = $state<Personality | null>(null);
+	let loading = $state(true);
+	let metric = $state<'plays' | 'hours'>('plays');
 
 	// One service or player (#155): every figure on the page narrows with it,
 	// except the two that say they are about the whole library.
-	let fService = '';
-	let fPlayer = '';
-	let fHeard = '';
-	let facets: HistoryFacets | null = null;
-	$: src = { music_service: fService, media_player: fPlayer, ...heardOn(fHeard) };
-	$: scopeKey = `${range}|${fService}|${fPlayer}|${fHeard}`;
+	let fService = $state('');
+	let fPlayer = $state('');
+	let fHeard = $state('');
+	let facets = $state<HistoryFacets | null>(null);
+	let src = $derived({ music_service: fService, media_player: fPlayer, ...heardOn(fHeard) });
+	let scopeKey = $derived(`${range}|${fService}|${fPlayer}|${fHeard}`);
 	const heardWords: Record<string, string> = {
 		live: 'from concerts', 'not-live': 'not from concerts', digital: 'from files and streams',
 		video: 'from music videos', vinyl: 'on vinyl', cassette: 'on cassette', cd: 'on CD', sacd: 'on SACD'
 	};
-	$: scopedTo = [fService && `through ${fService}`, fPlayer && `on ${fPlayer}`, heardWords[fHeard]].filter(Boolean).join(' ');
+	let scopedTo = $derived([fService && `through ${fService}`, fPlayer && `on ${fPlayer}`, heardWords[fHeard]].filter(Boolean).join(' '));
 
 	/** How many rows a top list shows before "See all". Six is what fits beside
 	 *  its neighbours without the panels growing unequal. */
 	const COLLAPSED = 6;
 	/** Computed once rather than re-tested in every row: inside an `{#each}` the
 	 *  checker narrows `metric` to its initialiser and flags the comparison. */
-	$: unit = metric === 'hours' ? 'h' : '';
+	let unit = $derived(metric === 'hours' ? 'h' : '');
 
 	const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 	/** First day of the week, 0=Sun..6=Sat. The backend builds the heatmap in a
 	 *  fixed Sun..Sat order (it's a grid, not a list), so the rotation happens
 	 *  here — the grid keeps its geometry and only the row order changes. */
-	let weekStart = 1;
-	$: heatOrder = Array.from({ length: 7 }, (_, i) => (weekStart + i) % 7);
+	let weekStart = $state(1);
+	let heatOrder = $derived(Array.from({ length: 7 }, (_, i) => (weekStart + i) % 7));
 
-	$: maxArtist = stats ? Math.max(1, ...stats.top_artists.map((a) => (metric === 'plays' ? a.plays : a.hours))) : 1;
-	$: maxAlbum = stats ? Math.max(1, ...stats.top_albums.map((a) => (metric === 'plays' ? a.plays : a.hours))) : 1;
-	$: maxTrack = stats ? Math.max(1, ...(stats.top_tracks ?? []).map((t) => (metric === 'plays' ? t.plays : t.hours))) : 1;
+	let maxArtist = $derived(stats ? Math.max(1, ...stats.top_artists.map((a) => (metric === 'plays' ? a.plays : a.hours))) : 1);
+	let maxAlbum = $derived(stats ? Math.max(1, ...stats.top_albums.map((a) => (metric === 'plays' ? a.plays : a.hours))) : 1);
+	let maxTrack = $derived(stats ? Math.max(1, ...(stats.top_tracks ?? []).map((t) => (metric === 'plays' ? t.plays : t.hours))) : 1);
 
 	/** There is no track page, so a track opens the record it's on — which is
 	 *  where its play count sits in context. Without an album there's nothing to
@@ -76,7 +76,7 @@
 		if (t.album) return openAlbum(t.album_artist ?? t.artist, t.album);
 		window.location.href = `/history?track=${encodeURIComponent(t.title)}`;
 	}
-	$: maxHeat = stats ? Math.max(1, ...stats.heatmap.flat()) : 1;
+	let maxHeat = $derived(stats ? Math.max(1, ...stats.heatmap.flat()) : 1);
 
 	// ── The four "shape" cards ──
 	//
@@ -111,7 +111,7 @@
 		all: 'in your whole history'
 	};
 	/** Read beside the stats, never blocking them: an optional part of the page. */
-	let compare: StatsCompare | null = null;
+	let compare = $state<StatsCompare | null>(null);
 	function loadCompare(r: StatsRange) {
 		const k = scopeKey;
 		// Cleared first, so a badge never shows the last range's change.
@@ -121,7 +121,7 @@
 			.catch((e) => { if (k === scopeKey) compare = null; console.warn('compare', e); });
 	}
 	/** Streaks, busiest week and repeats (#205). Like `compare`, never blocking. */
-	let rhythm: StatsRhythm | null = null;
+	let rhythm = $state<StatsRhythm | null>(null);
 	function loadRhythm(r: StatsRange) {
 		const k = scopeKey;
 		rhythm = null;
@@ -135,7 +135,7 @@
 	 *  counts (one definition, one moment), or null when there is none.
 	 *  Reactive, not a function declaration, for the reason `chartsHref` gives:
 	 *  the markup would otherwise never see `compare` arrive. */
-	$: delta = (k: keyof WindowTotals): { text: string; up: boolean | null } | null => {
+	let delta = $derived((k: keyof WindowTotals): { text: string; up: boolean | null } | null => {
 		const prev = compare?.previous;
 		if (!compare || !prev) return null;
 		const cur = compare.current[k];
@@ -143,8 +143,8 @@
 		if (!was) return cur ? { text: 'new', up: true } : null;
 		const pct = Math.round(((cur - was) / was) * 100);
 		return { text: `${pct > 0 ? '+' : ''}${pct}%`, up: pct === 0 ? null : pct > 0 };
-	};
-	$: dHours = delta('hours');
+	});
+	let dHours = $derived(delta('hours'));
 	const CARD_KEY: Record<string, keyof WindowTotals> = {
 		'Total Plays': 'plays',
 		Artists: 'artists',
@@ -154,12 +154,12 @@
 
 	/** The hour plays most often fall in, in your own timezone (the heatmap is
 	 *  already local). Null on an empty range. */
-	$: peakHour = (() => {
+	let peakHour = $derived.by(() => {
 		if (!stats) return null;
 		const byHour = Array.from({ length: 24 }, (_, h) => stats!.heatmap.reduce((n, row) => n + (row[h] ?? 0), 0));
 		const best = Math.max(...byHour);
 		return best > 0 ? { hour: byHour.indexOf(best), plays: best } : null;
-	})();
+	});
 	const hourLabel = (h: number) =>
 		new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' });
 	function lengthLabel(secs: number): string {
@@ -174,8 +174,8 @@
 	}
 
 	/** The top artist or album opened in place, for the range shown. */
-	let drill: { kind: 'artist'; name: string } | { kind: 'album'; name: string; artist: string } | null = null;
-	let drillEl: HTMLElement;
+	let drill = $state<{ kind: 'artist'; name: string } | { kind: 'album'; name: string; artist: string } | null>(null);
+	let drillEl = $state<HTMLElement>();
 	async function openDrill(d: NonNullable<typeof drill>) {
 		const same = drill && drill.kind === d.kind && drill.name === d.name;
 		drill = same ? null : d;
@@ -222,9 +222,9 @@
 	/** The eight graphs. Fetched beside the stats, not with them: they are a
 	 *  whole-history fold on the server and can take longer, and the top lists
 	 *  should not wait for them. */
-	let graphs: StatsGraphs | null = null;
-	let graphsFor = '';
-	let graphsError = false;
+	let graphs = $state<StatsGraphs | null>(null);
+	let graphsFor = $state('');
+	let graphsError = $state(false);
 	function loadGraphs(r: StatsRange) {
 		graphsError = false;
 		const k = scopeKey;
@@ -235,11 +235,11 @@
 			})
 			.catch((e) => { if (k === scopeKey) graphsError = true; console.warn('graphs', e); });
 	}
-	$: graphsStale = graphsFor !== scopeKey;
+	let graphsStale = $derived(graphsFor !== scopeKey);
 
 	/** What the listening is made of — classical, score & ambient, the rest.
 	 *  Monthly, so a range shorter than a year shows the last twelve months. */
-	let composition: import('#lib/api.js').CompositionMonth[] = [];
+	let composition = $state<import('#lib/api.js').CompositionMonth[]>([]);
 	let compositionFor = '';
 	function loadComposition(r: StatsRange) {
 		const want = r === 'all' ? 'all' : 'year';
@@ -309,7 +309,7 @@
 	 *  A const closing over `range` and `metric` never changes identity, so the
 	 *  hrefs would silently keep whatever they were built with on first render.
 	 */
-	$: chartsHref = (kind: 'artists' | 'albums' | 'tracks') =>
+	const chartsHref = (kind: 'artists' | 'albums' | 'tracks') =>
 		`/charts?${new URLSearchParams({
 			kind, range: RANGE_TO_CHART[range], metric,
 			...(fService ? { service: fService } : {}),
@@ -348,12 +348,12 @@
 	<div style="display:flex;gap:10px;flex-wrap:wrap;">
 		<div style="display:inline-flex;background:var(--td-sidebar);border-radius:999px;padding:4px;gap:2px;">
 			{#each ranges as r}
-				<button class="seg-btn" class:on={range === r.v} on:click={() => setRange(r.v)}>{r.label}</button>
+				<button class="seg-btn" class:on={range === r.v} onclick={() => setRange(r.v)}>{r.label}</button>
 			{/each}
 		</div>
 		<div style="display:inline-flex;background:var(--td-sidebar);border-radius:999px;padding:4px;gap:2px;">
-			<button class="seg-btn" class:on={metric === 'plays'} on:click={() => setMetric('plays')}>Plays</button>
-			<button class="seg-btn" class:on={metric === 'hours'} on:click={() => setMetric('hours')}>Hours</button>
+			<button class="seg-btn" class:on={metric === 'plays'} onclick={() => setMetric('plays')}>Plays</button>
+			<button class="seg-btn" class:on={metric === 'hours'} onclick={() => setMetric('hours')}>Hours</button>
 		</div>
 	</div>
 </div>
@@ -361,27 +361,27 @@
 {#if facets && (facets.music_service.length || facets.media_player.length) || stats || fService || fPlayer || fHeard}
 	<div class="scope">
 		<label>Service
-			<select class="input" bind:value={fService} on:change={setScope}>
+			<select class="input" bind:value={fService} onchange={setScope}>
 				<option value="">Any</option>
 				{#each facets?.music_service ?? [] as f}<option value={f.value}>{f.value}</option>{/each}
 				{#if fService && !facets?.music_service.some((f) => f.value === fService)}<option value={fService}>{fService}</option>{/if}
 			</select>
 		</label>
 		<label>Player
-			<select class="input" bind:value={fPlayer} on:change={setScope}>
+			<select class="input" bind:value={fPlayer} onchange={setScope}>
 				<option value="">Any</option>
 				{#each facets?.media_player ?? [] as f}<option value={f.value}>{f.value}</option>{/each}
 				{#if fPlayer && !facets?.media_player.some((f) => f.value === fPlayer)}<option value={fPlayer}>{fPlayer}</option>{/if}
 			</select>
 		</label>
 		<label>Heard on
-			<select class="input" bind:value={fHeard} on:change={setScope}>
+			<select class="input" bind:value={fHeard} onchange={setScope}>
 				<option value="">Anything</option>
 				{#each HEARD_ON as h}<option value={h.value}>{h.label}</option>{/each}
 			</select>
 		</label>
 		{#if scopedTo}
-			<button class="btn btn-ghost" style="font-size:12.5px;" on:click={() => { fService = fPlayer = fHeard = ''; setScope(); }}>Clear</button>
+			<button class="btn btn-ghost" style="font-size:12.5px;" onclick={() => { fService = fPlayer = fHeard = ''; setScope(); }}>Clear</button>
 			<p role="status">Only listens {scopedTo}. Loved and Sessions still cover everything.</p>
 		{/if}
 	</div>
@@ -415,7 +415,7 @@
 					<div style="font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#c9a678;margin-bottom:10px;">Most loyal to</div>
 					<div style="display:flex;gap:8px;flex-wrap:wrap;">
 						{#each persona.loyalty.slice(0, 6) as l}
-							<button class="tag loyal-tag" on:click={() => openArtist(l.artist)} title={`Open ${l.artist}`}>{l.artist} · {Math.round(l.loyalty_score)}</button>
+							<button class="tag loyal-tag" onclick={() => openArtist(l.artist)} title={`Open ${l.artist}`}>{l.artist} · {Math.round(l.loyalty_score)}</button>
 						{/each}
 					</div>
 				</div>
@@ -616,7 +616,7 @@
 		</div>
 		{#each [{ k: 'Longest Track', v: compare?.longest, none: 'no listen here reported a length' }, { k: 'Shortest Track', v: compare?.shortest, none: 'nothing of 30 seconds or more with a known length' }] as L}
 			{#if L.v}
-				<button class="panel stat linkcard lenbtn" on:click={() => L.v && openLength(L.v)} title={`Open ${L.v.album ?? L.v.artist}`}>
+				<button class="panel stat linkcard lenbtn" onclick={() => L.v && openLength(L.v)} title={`Open ${L.v.album ?? L.v.artist}`}>
 					<div class="stat-k">{L.k}</div>
 					<div class="h-display stat-v" style="font-size:26px;">{lengthLabel(L.v.seconds)}</div>
 					<div class="fid-sub clip2">{L.v.title} — {L.v.artist}{L.k === 'Shortest Track' ? ' · 30 s and up' : ''}</div>
@@ -648,7 +648,7 @@
 					{#each stats.top_artists.slice(0, COLLAPSED) as a, i}
 						{@const v = metric === 'plays' ? a.plays : a.hours}
 						<button class="rank-row" class:picked={drill?.kind === 'artist' && drill.name === a.name}
-							on:click={() => openDrill({ kind: 'artist', name: a.name })} title={`Tracks by ${a.name} ${WHEN_WORD[range]}`}>
+							onclick={() => openDrill({ kind: 'artist', name: a.name })} title={`Tracks by ${a.name} ${WHEN_WORD[range]}`}>
 							<span class="rank-n">{i + 1}</span>
 							<CoverArt url={a.image_url} seed={a.name} size={30} radius={999} />
 							<div style="flex:1;min-width:0;">
@@ -675,7 +675,7 @@
 					{#each stats.top_albums.slice(0, COLLAPSED) as al, i}
 						{@const v = metric === 'plays' ? al.plays : al.hours}
 						<button class="rank-row block" class:picked={drill?.kind === 'album' && drill.name === al.name && drill.artist === al.artist}
-							on:click={() => openDrill({ kind: 'album', name: al.name, artist: al.artist })} title={`Tracks from ${al.name} ${WHEN_WORD[range]}`}>
+							onclick={() => openDrill({ kind: 'album', name: al.name, artist: al.artist })} title={`Tracks from ${al.name} ${WHEN_WORD[range]}`}>
 							<div class="rank-line">
 								<span class="rank-label"><span class="rank-n inline">{i + 1}</span><span class="rank-name">{al.name}</span><span class="rank-sub"> — {al.artist}</span></span>
 								<span class="rank-val">{v}{unit}</span>
@@ -700,7 +700,7 @@
 				<div class="top-list">
 					{#each stats.top_tracks.slice(0, COLLAPSED) as t, i}
 						{@const v = metric === 'plays' ? t.plays : t.hours}
-						<button class="rank-row block" on:click={() => openTrack(t)} title={t.album ? `Open ${t.album}` : `Listens of ${t.title}`}>
+						<button class="rank-row block" onclick={() => openTrack(t)} title={t.album ? `Open ${t.album}` : `Listens of ${t.title}`}>
 							<div class="rank-line">
 								<span class="rank-label"><span class="rank-n inline">{i + 1}</span><span class="rank-name">{t.title}</span><span class="rank-sub">{' — '}<ArtistLinks artist={t.artist} credit={t.artist_credit} nested /></span></span>
 								<span class="rank-val">{v}{unit}</span>
@@ -718,7 +718,7 @@
 	<!-- #173: a top artist or album opened in place, for this range. -->
 	<div bind:this={drillEl}>
 		{#if drill}
-			<StatsDrill {range} {src} of={drill} when={WHEN_WORD[range]} on:close={() => (drill = null)} />
+			<StatsDrill {range} {src} of={drill} when={WHEN_WORD[range]} onclose={() => (drill = null)} />
 		{/if}
 	</div>
 

@@ -15,9 +15,9 @@
 	import type { AuthorizeInfo } from '#lib/api.js';
 	import { safeRedirect } from '#lib/redirect.js';
 
-	let info: AuthorizeInfo | null = null;
-	let error = '';
-	let working = false;
+	let info = $state<AuthorizeInfo | null>(null);
+	let error = $state('');
+	let working = $state(false);
 	let params: URLSearchParams;
 
 	// What the user has decided to grant. Seeded from what the client asked
@@ -25,12 +25,12 @@
 	// minimal scope, so showing it its own request back made everything else
 	// unreachable through OAuth. The client requests; the person whose
 	// listening it is decides.
-	let chosen = new Set<string>();
+	let chosen = $state(new Set<string>());
 
 	function toggle(scope: string) {
 		if (chosen.has(scope)) chosen.delete(scope);
 		else chosen.add(scope);
-		chosen = chosen;
+		chosen = new Set(chosen);
 	}
 
 	onMount(async () => {
@@ -130,7 +130,7 @@
 				<div class="eyebrow">Choose what it can do</div>
 				{#each info.scopes as s}
 					<label class="grant">
-						<input type="checkbox" checked={chosen.has(s.scope)} on:change={() => toggle(s.scope)}>
+						<input type="checkbox" checked={chosen.has(s.scope)} onchange={() => toggle(s.scope)}>
 						<span>
 							{s.description}
 							{#if s.requested}<em>asked for</em>{/if}
@@ -149,8 +149,8 @@
 			</p>
 
 			<div class="actions">
-				<button class="btn btn-secondary" on:click={deny} disabled={working}>Deny</button>
-				<button class="btn btn-primary" on:click={approve} disabled={working || !chosen.size}>
+				<button class="btn btn-secondary" onclick={deny} disabled={working}>Deny</button>
+				<button class="btn btn-primary" onclick={approve} disabled={working || !chosen.size}>
 					{working ? 'Authorizing…' : 'Approve'}
 				</button>
 			</div>

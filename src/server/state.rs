@@ -36,10 +36,15 @@ pub(crate) fn build(config: &Config, services: Services) -> Arc<AppState> {
         listenbrainz_url: config.listenbrainz_url.clone(),
         imports: Default::default(),
         rebuilds: Default::default(),
+        sanitising: Default::default(),
         now_playing,
         login_limiter: Arc::new(super::ratelimit::RateLimiter::new(
             8,
             std::time::Duration::from_secs(300),
+        )),
+        sso_limiter: Arc::new(super::ratelimit::RateLimiter::new(
+            60,
+            std::time::Duration::from_secs(600),
         )),
         oauth_register_limiter: Arc::new(super::ratelimit::RateLimiter::new(
             super::oauth::REGISTRATIONS_PER_HOUR,

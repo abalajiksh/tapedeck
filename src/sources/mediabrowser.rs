@@ -1142,19 +1142,72 @@ impl MediaBrowserSource {
     pub async fn search_tracks(
         &self,
         query: &str,
+        library: Option<&str>,
     ) -> Result<Vec<crate::playlists::Candidate>, Box<dyn std::error::Error + Send + Sync>> {
-        self.audio_items(&[("searchTerm", query), ("limit", "50")]).await
+        self.audio_items(&[("searchTerm", query), ("limit", "50")], library).await
     }
 
-    /// The tracks behind `ids`. Ids the server no longer has are left out.
+    /// The tracks behind `ids`. Ids the server no longer has, or that are not
+    /// in `library`, are left out.
     pub async fn tracks_by_id(
         &self,
         ids: &[String],
+        library: Option<&str>,
     ) -> Result<Vec<crate::playlists::Candidate>, Box<dyn std::error::Error + Send + Sync>> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        self.audio_items(&[("ids", &ids.join(","))]).await
+        self.audio_items(&[("ids", &ids.join(","))], library).await
+    }
+
+    /// The music libraries this source's account can see, for a playlist push
+    /// to choose between. Asked as the account: a server's owner can hide a
+    /// library from somebody, and theirs is the list that counts.
+    pub async fn music_libraries(
+        &self,
+    ) -> Result<Vec<crate::playlists::Library>, Box<dyn std::error::Error + Send + Sync>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Resp {
+            #[serde(default)]
+            items: Vec<View>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct View {
+            id: String,
+            name: String,
+            /// Absent for a mixed library, which is not a music one.
+            #[serde(default)]
+            collection_type: Option<String>,
+        }
+        let account = self.account_id().await?;
+        let path = match self.flavour {
+            Flavour::Jellyfin => format!("/UserViews?userId={account}"),
+            Flavour::Emby => format!("/Users/{account}/Views"),
+        };
+        let resp = self
+            .client
+            .get(self.endpoint(&path))
+            .mb_auth(self.flavour, &self.api_key)
+            .header("Accept", "application/json")
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            return Err(format!(
+                "{} returned {} listing its libraries",
+                self.flavour.label(),
+                resp.status()
+            )
+            .into());
+        }
+        let body: Resp = resp.json().await?;
+        Ok(body
+            .items
+            .into_iter()
+            .filter(|v| v.collection_type.as_deref() == Some("music"))
+            .map(|v| crate::playlists::Library { id: v.id, name: v.name })
+            .collect())
     }
 
     /// The path that lists items. Emby scopes it to a user
@@ -1171,6 +1224,7 @@ impl MediaBrowserSource {
     async fn audio_items(
         &self,
         query: &[(&str, &str)],
+        library: Option<&str>,
     ) -> Result<Vec<crate::playlists::Candidate>, Box<dyn std::error::Error + Send + Sync>> {
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
@@ -1199,6 +1253,7 @@ impl MediaBrowserSource {
             .get(self.endpoint(&self.items_path().await?))
             .query(query)
             .query(&[("includeItemTypes", "Audio"), ("recursive", "true"), ("fields", "Artists")])
+            .query(&library.map(|l| [("parentId", l)]).unwrap_or_default())
             .mb_auth(self.flavour, &self.api_key)
             .header("Accept", "application/json")
             .send()
@@ -1227,6 +1282,8 @@ impl MediaBrowserSource {
                     .or(i.album_artist)
                     .unwrap_or_default(),
                 album: i.album,
+                // An item does not say which library it is in; it was asked for.
+                library_id: library.map(str::to_string),
             })
             .collect())
     }
@@ -2817,5 +2874,47 @@ mod tests {
             i.name = "Bliss".into();
         });
         assert_eq!(song.unwrap().artist, "Blues Pills");
+    }
+
+    // One library of several (#213). Shapes captured from Jellyfin 12.4 and
+    // Emby 4.10: the views of an account, with the kind of each.
+    #[tokio::test]
+    async fn a_push_can_be_limited_to_one_music_library() {
+        use crate::sources::egress::Egress;
+        use crate::sources::stub::routed_stub;
+        let users = r#"[{"Name":"deck-a","Id":"u1"},{"Name":"deck-b","Id":"u2"}]"#;
+        let views = r#"{"Items":[
+            {"Name":"Music","Id":"m1","CollectionType":"music"},
+            {"Name":"Music Videos","Id":"v1","CollectionType":"musicvideos"},
+            {"Name":"Mixed","Id":"x1"},
+            {"Name":"Second Shelf","Id":"m2","CollectionType":"music"}],"TotalRecordCount":4}"#;
+        let items = r#"{"Items":[{"Name":"Sampler One","Id":"t1","Artists":["Northfield"],
+            "Album":"Lab Sampler Vol. 1","AlbumArtist":"Various Artists"}]}"#;
+        for (emby, views_at) in [(false, "/UserViews?userId=u1"), (true, "/Users/u1/Views")] {
+            let routes = vec![
+                (views_at, views.to_string()),
+                ("/Items?", items.to_string()),
+                ("/Users", users.to_string()),
+            ];
+            let (url, asked) = routed_stub(routes, 6).await;
+            let (key, who) = ("k".to_string(), "deck-a".to_string());
+            let source = if emby {
+                MediaBrowserSource::emby(url, key, who, Egress::Open)
+            } else {
+                MediaBrowserSource::jellyfin(url, key, who, Egress::Open)
+            };
+            let found = source.music_libraries().await.unwrap();
+            let found: Vec<_> = found.iter().map(|l| (l.id.as_str(), l.name.as_str())).collect();
+            assert_eq!(found, [("m1", "Music"), ("m2", "Second Shelf")], "emby: {emby}");
+
+            let there = source.search_tracks("Sampler One", Some("m2")).await.unwrap();
+            assert_eq!(there[0].library_id.as_deref(), Some("m2"));
+            let anywhere = source.search_tracks("Sampler One", None).await.unwrap();
+            assert_eq!(anywhere[0].library_id, None, "an item does not say where it is");
+            let asked = asked.lock().unwrap();
+            let items: Vec<_> = asked.iter().filter(|a| a.contains("/Items?")).collect();
+            assert!(items[0].contains("parentId=m2"), "{}", items[0]);
+            assert!(!items[1].contains("parentId"), "{}", items[1]);
+        }
     }
 }

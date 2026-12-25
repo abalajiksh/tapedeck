@@ -5,17 +5,20 @@
 	// left to show is what sits on the shelf: new, spare, or lent out. One
 	// collapsed line by default, because on most visits it is not what you came
 	// for. Clicking a card opens the gear editor the page already has.
-	import { createEventDispatcher } from 'svelte';
 	import type { Equipment } from '#lib/api.js';
 
-	export let equipment: Equipment[] = [];
-	/** Gear a chain or a slot names: everything not on the shelf. */
-	export let inUse: Set<number> = new Set();
-	/** Gear a chain step names, which is what the graph draws as a box. */
-	export let onGraph: Set<number> = new Set();
+	interface Props {
+		equipment?: Equipment[];
+		/** Gear a chain or a slot names: everything not on the shelf. */
+		inUse?: Set<number>;
+		/** Gear a chain step names, which is what the graph draws as a box. */
+		onGraph?: Set<number>;
+		onedit?: (detail: Equipment) => void;
+	}
 
-	const dispatch = createEventDispatcher<{ edit: Equipment }>();
-	let open = false;
+	let { equipment = [], inUse = new Set(), onGraph = new Set(), onedit }: Props = $props();
+
+	let open = $state(false);
 
 	const STATUS: Record<string, { label: string; cls: string }> = {
 		new: { label: 'New', cls: 'tag-accent-2' },
@@ -27,11 +30,11 @@
 		retired: { label: 'Retired', cls: 'tag-outline' }
 	};
 
-	$: shelf = equipment.filter((e) => !inUse.has(e.id)).sort((a, b) => a.name.localeCompare(b.name));
-	$: lent = shelf.filter((e) => e.status === 'lent').length;
-	$: drawn = equipment.filter((e) => onGraph.has(e.id)).length;
+	let shelf = $derived(equipment.filter((e) => !inUse.has(e.id)).sort((a, b) => a.name.localeCompare(b.name)));
+	let lent = $derived(shelf.filter((e) => e.status === 'lent').length);
+	let drawn = $derived(equipment.filter((e) => onGraph.has(e.id)).length);
 	// In use but not a box of its own: gear only a slot swaps in.
-	$: swappedIn = equipment.length - shelf.length - drawn;
+	let swappedIn = $derived(equipment.length - shelf.length - drawn);
 </script>
 
 <section class="panel shelf" aria-label="Gear on the shelf">
@@ -45,7 +48,7 @@
 			</span>
 		</div>
 		{#if shelf.length}
-			<button class="btn btn-ghost" aria-expanded={open} on:click={() => (open = !open)}>
+			<button class="btn btn-ghost" aria-expanded={open} onclick={() => (open = !open)}>
 				{open ? 'Hide the shelf' : 'Show the shelf'}
 			</button>
 		{/if}
@@ -53,7 +56,7 @@
 	{#if open}
 		<div class="sgrid">
 			{#each shelf as e (e.id)}
-				<button class="scard" on:click={() => dispatch('edit', e)} title="Edit {e.name}">
+				<button class="scard" onclick={() => onedit?.(e)} title="Edit {e.name}">
 					<span class="sbody">
 						<span class="sname">{e.name}</span>
 						<span class="ssub">{[e.brand, e.equipment_type].filter(Boolean).join(' · ')}</span>

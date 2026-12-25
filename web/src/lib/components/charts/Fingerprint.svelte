@@ -1,5 +1,7 @@
 <script lang="ts">
-	/**
+
+	interface Props {
+		/**
 	 * A period's shape, against the reader's own usual.
 	 *
 	 * **The second shape is you, not other people.** The chart this borrows its
@@ -12,12 +14,21 @@
 	 * there is no scale to compute beyond value-to-radius, and the marks are
 	 * ordinary SVG styled with `--td-*` so they follow the theme.
 	 */
-	export let axes: string[] = [];
-	export let you: number[] = [];
-	export let usual: number[] = [];
-	/** How many periods the "usually" shape rests on. One is not a habit. */
-	export let usualPeriods = 0;
-	export let size = 260;
+		axes?: string[];
+		you?: number[];
+		usual?: number[];
+		/** How many periods the "usually" shape rests on. One is not a habit. */
+		usualPeriods?: number;
+		size?: number;
+	}
+
+	let {
+		axes = [],
+		you = [],
+		usual = [],
+		usualPeriods = 0,
+		size = 260
+	}: Props = $props();
 
 	const R = 92;
 	const C = 120;
@@ -32,10 +43,10 @@
 	const poly = (vals: number[]) =>
 		vals.map((v, i) => pt(i, v, vals.length).join(',')).join(' ');
 
-	$: n = axes.length;
+	let n = $derived(axes.length);
 	/** Only draw the comparison when it stands for something. */
-	$: showUsual = usualPeriods >= 2 && usual.length === n;
-	$: label = (i: number) => pt(i, 1.22, n);
+	let showUsual = $derived(usualPeriods >= 2 && usual.length === n);
+	const label = (i: number) => pt(i, 1.22, n);
 </script>
 
 <div class="fp" style="--fp-size:{size}px">

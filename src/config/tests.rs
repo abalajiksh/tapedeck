@@ -278,7 +278,10 @@ fn the_template_parses_and_carries_one_key() {
 #[test]
 fn no_secret_like_setting_escapes_redaction() {
     // Named like a secret, and not one, for a stated reason.
-    const NOT_SECRET: &[(&str, &str)] = &[("secret-key-path", "a file path, not the key")];
+    const NOT_SECRET: &[(&str, &str)] = &[
+        ("secret-key-path", "a file path, not the key"),
+        ("auth.disable-password-login", "a switch"),
+    ];
     for f in FIELDS {
         let name = f.key.rsplit('.').next().unwrap_or(f.key).to_ascii_lowercase();
         if NOT_SECRET.iter().any(|(k, _)| *k == f.key) {
@@ -438,4 +441,33 @@ fn the_example_file_matches_the_settings_table() {
     );
     let (values, notices) = super::layers::flatten_kdl(&parse_kdl(&have).unwrap());
     assert!(values.is_empty() && notices.is_empty(), "{values:?} {notices:?}");
+}
+
+/// The settings that used to be variables only (#183) are read from the file,
+/// and the variable still wins.
+#[test]
+fn the_former_variables_are_read_from_the_file() {
+    let d = Dir::new("former-variables");
+    d.write(
+        "tapedeck.kdl",
+        "network {\n    proxy \"socks5h://u:hunter2@127.0.0.1:1080\"\n    \
+         proxy-bypass \"example.org\" \"203.0.113.0/24\"\n}\n\
+         lyrics {\n    lrclib-url \"https://mirror.example\"\n    backfill-disabled #true\n}\n\
+         metrics {\n    token \"m\"\n}\n",
+    );
+    let load = |env: &[(&str, &str)]| {
+        let s = d.sources(env);
+        let layers = Layers::read(&s).expect("parses");
+        (Config::from_layers(s, &layers), file::redacted_dump(&layers))
+    };
+    let (c, dump) = load(&[]);
+    assert_eq!(c.proxy.as_deref(), Some("socks5h://u:hunter2@127.0.0.1:1080"));
+    assert_eq!(c.proxy_bypass, ["example.org", "203.0.113.0/24"]);
+    assert_eq!(c.lrclib_url, "https://mirror.example");
+    assert!(c.lyrics_backfill_disabled);
+    assert_eq!(c.metrics_token.as_deref(), Some("m"));
+    assert!(dump.contains("127.0.0.1:1080") && !dump.contains("hunter2"), "{dump}");
+
+    let (c, _) = load(&[("TAPEDECK_PROXY", "http://10.0.0.1:3128")]);
+    assert_eq!(c.proxy.as_deref(), Some("http://10.0.0.1:3128"));
 }

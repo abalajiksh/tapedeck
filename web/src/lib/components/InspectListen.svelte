@@ -4,17 +4,22 @@
 	import { ApiError } from '#lib/errors.js';
 	import { groupListen, highlightJson } from '#lib/listen-shape.js';
 	import { serviceLink, serviceName } from '#lib/service.js';
-	import { createEventDispatcher, onMount } from 'svelte';
+	import { onMount } from 'svelte';
 
-	export let scrobble: Scrobble;
+	interface Props {
+		scrobble: Scrobble;
+		onclose?: () => void;
+		onupdated?: (detail: Scrobble) => void;
+	}
 
-	const dispatch = createEventDispatcher<{ close: void; updated: Scrobble }>();
+	let { scrobble = $bindable(), onclose, onupdated }: Props = $props();
+
 
 	// Liner notes for this listen and for the things it's *of*. Read-only: the
 	// entities behind track/album/artist are only created when you write or love
 	// something, so inspecting a row costs nothing.
-	let ann: ListenAnnotations | null = null;
-	let loveBusy = false;
+	let ann = $state<ListenAnnotations | null>(null);
+	let loveBusy = $state(false);
 
 	onMount(async () => {
 		try { ann = await api.listenAnnotations(scrobble.id); } catch { /* notes are optional */ }
@@ -54,42 +59,42 @@
 	// and leaves out what is empty. Stored row is everything the row carries,
 	// nulls included, exactly as the list endpoint returned it — nothing there
 	// is a second guess at what the database holds. Copy copies what is shown.
-	let view: 'grouped' | 'stored' = 'grouped';
-	$: pretty = JSON.stringify(
+	let view = $state<'grouped' | 'stored'>('grouped');
+	let pretty = $derived(JSON.stringify(
 		view === 'grouped' ? groupListen(scrobble as unknown as Record<string, unknown>) : scrobble,
 		null,
 		2
-	);
-	$: highlighted = highlightJson(pretty);
+	));
+	let highlighted = $derived(highlightJson(pretty));
 
 	// What the client said about where this played: the service and player it
 	// named, and the page it sent, checked to be http(s) before it is a link.
-	$: service = serviceLink(scrobble);
-	$: serviceLabel = serviceName(scrobble);
-	$: player = scrobble.media_player
+	let service = $derived(serviceLink(scrobble));
+	let serviceLabel = $derived(serviceName(scrobble));
+	let player = $derived(scrobble.media_player
 		? `${scrobble.media_player}${scrobble.media_player_version ? ` ${scrobble.media_player_version}` : ''}`
-		: null;
+		: null);
 
 	// MBIDs are the thing you actually want to click through on when a listen
 	// looks mismatched.
-	$: links = [
+	let links = $derived([
 		['Recording', scrobble.mbid_recording, 'recording'],
 		['Release', scrobble.mbid_release, 'release'],
 		['Cover art release', scrobble.caa_release_mbid, 'release']
-	].filter(([, id]) => !!id) as [string, string, string][];
+	].filter(([, id]) => !!id) as [string, string, string][]);
 
 	// ── Fixing MBIDs after the fact ──
 	// The cover is what makes a bad release MBID visible (one track showing a
 	// compilation's art), and this dialog is where you land when you go looking.
 	// Saving a release also clears the resolved artwork so the right cover is
 	// fetched — see `update_scrobble` in db.rs.
-	let editing = false;
-	let saving = false;
-	let saveMsg = '';
-	let editRec = '';
-	let editRel = '';
+	let editing = $state(false);
+	let saving = $state(false);
+	let saveMsg = $state('');
+	let editRec = $state('');
+	let editRel = $state('');
 	/** The server's word that the recording id is another song (a 409). */
-	let mismatch = '';
+	let mismatch = $state('');
 
 	function startEdit() {
 		editRec = scrobble.mbid_recording ?? '';
@@ -101,12 +106,16 @@
 
 	// A bare id or a musicbrainz.org link of the right kind (#163).
 	// A pasted link shows as the id it stands for (#173).
-	$: editRec = tidyMbid(editRec, 'recording');
-	$: editRel = tidyMbid(editRel, 'release');
-	$: rec = mbidFromInput(editRec, 'recording');
-	$: rel = mbidFromInput(editRel, 'release');
-	$: recValid = !rec.error;
-	$: relValid = !rel.error;
+	$effect.pre(() => {
+		editRec = tidyMbid(editRec, 'recording');
+	});
+	$effect.pre(() => {
+		editRel = tidyMbid(editRel, 'release');
+	});
+	let rec = $derived(mbidFromInput(editRec, 'recording'));
+	let rel = $derived(mbidFromInput(editRel, 'release'));
+	let recValid = $derived(!rec.error);
+	let relValid = $derived(!rel.error);
 
 	async function saveMbids(confirmMismatch = false) {
 		if (!recValid || !relValid) return;
@@ -125,7 +134,7 @@
 		try {
 			const updated = await api.patchScrobble(scrobble.id, patch);
 			scrobble = updated;
-			dispatch('updated', updated);
+			onupdated?.(updated);
 			saveMsg = patch.mbid_release
 				? 'Saved. The cover will re-resolve in the background.'
 				: 'Saved.';
@@ -139,7 +148,7 @@
 		saving = false;
 	}
 
-	let copied = false;
+	let copied = $state(false);
 	async function copy() {
 		try {
 			await navigator.clipboard.writeText(pretty);
@@ -149,8 +158,8 @@
 	}
 </script>
 
-<div class="dialog-backdrop" on:click={() => dispatch('close')} on:keydown={() => {}} role="presentation">
-	<div class="dialog inspect" style="width:min(680px,100%);" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+<div class="dialog-backdrop" onclick={() => onclose?.()} onkeydown={() => {}} role="presentation">
+	<div class="dialog inspect" style="width:min(680px,100%);" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 		<div class="dialog-title">Inspect listen</div>
 		<div class="dialog-body">
 			<p style="margin:0 0 12px;font-size:12.5px;color:var(--td-muted);">
@@ -167,10 +176,10 @@
 									<span class="notes-kind">{kind}</span>
 									<span class="notes-name">{ann[kind].name}</span>
 									<button class="btn btn-ghost notes-btn" style="color:{ann[kind].loved ? '#b2622d' : ''};"
-										on:click={() => toggleLove(kind)} disabled={loveBusy}>
+										onclick={() => toggleLove(kind)} disabled={loveBusy}>
 										{ann[kind].loved ? '♥' : '♡'}
 									</button>
-									<button class="btn btn-secondary notes-btn" on:click={() => writeAbout(kind)}>
+									<button class="btn btn-secondary notes-btn" onclick={() => writeAbout(kind)}>
 										{ann[kind].note_id ? 'Read note' : 'Write note'}
 									</button>
 								</div>
@@ -205,7 +214,7 @@
 				<div class="notes-head" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
 					<span>MusicBrainz ids</span>
 					{#if !editing}
-						<button class="btn btn-ghost notes-btn" on:click={startEdit}>Fix ids</button>
+						<button class="btn btn-ghost notes-btn" onclick={startEdit}>Fix ids</button>
 					{/if}
 				</div>
 
@@ -234,13 +243,13 @@
 							</div>
 						{/if}
 						<div style="display:flex;gap:8px;">
-							<button class="btn btn-secondary notes-btn" on:click={() => (editing = false)}>Cancel</button>
+							<button class="btn btn-secondary notes-btn" onclick={() => (editing = false)}>Cancel</button>
 							{#if mismatch}
-								<button class="btn btn-danger notes-btn" on:click={() => saveMbids(true)} disabled={saving}>
+								<button class="btn btn-danger notes-btn" onclick={() => saveMbids(true)} disabled={saving}>
 									{saving ? 'Saving…' : 'Keep it anyway'}
 								</button>
 							{:else}
-								<button class="btn btn-primary notes-btn" on:click={() => saveMbids()} disabled={saving || !recValid || !relValid}>
+								<button class="btn btn-primary notes-btn" onclick={() => saveMbids()} disabled={saving || !recValid || !relValid}>
 									{saving ? 'Saving…' : 'Save'}
 								</button>
 							{/if}
@@ -269,9 +278,9 @@
 
 			<div class="view-switch" role="group" aria-label="How to show the listen">
 				<button class="btn notes-btn" class:on={view === 'grouped'} aria-pressed={view === 'grouped'}
-					on:click={() => (view = 'grouped')}>Grouped</button>
+					onclick={() => (view = 'grouped')}>Grouped</button>
 				<button class="btn notes-btn" class:on={view === 'stored'} aria-pressed={view === 'stored'}
-					on:click={() => (view = 'stored')}>Stored row</button>
+					onclick={() => (view = 'stored')}>Stored row</button>
 				<span class="view-hint">
 					{view === 'grouped'
 						? 'Laid out like ListenBrainz: empty fields left out.'
@@ -282,8 +291,8 @@
 			<pre class="inspect-json" data-view={view}>{@html highlighted}</pre>
 		</div>
 		<div class="dialog-actions">
-			<button class="btn btn-secondary" on:click={copy}>{copied ? '✓ Copied' : 'Copy JSON'}</button>
-			<button class="btn btn-primary" on:click={() => dispatch('close')}>Close</button>
+			<button class="btn btn-secondary" onclick={copy}>{copied ? '✓ Copied' : 'Copy JSON'}</button>
+			<button class="btn btn-primary" onclick={() => onclose?.()}>Close</button>
 		</div>
 	</div>
 </div>

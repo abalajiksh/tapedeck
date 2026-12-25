@@ -378,6 +378,8 @@ pub fn template(key: KeyLine) -> Result<String, String> {
         out.push_str(&format!("    // {when}\n"));
         let example = if f.default.is_empty() {
             match f.kind {
+                Kind::List if name == "allowed-groups" => "\"listeners\"".to_string(),
+                Kind::List if name == "admin-groups" => "\"tapedeck-admins\"".to_string(),
                 Kind::List => "\"192.168.178.0/24\"".to_string(),
                 _ => "\"\"".to_string(),
             }

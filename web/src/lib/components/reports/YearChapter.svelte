@@ -16,16 +16,20 @@
 	import { nf, delta, deltaText, ordinal, barPct } from './bits';
 	import Fingerprint from '#lib/components/charts/Fingerprint.svelte';
 
-	export let p: ReportPeriod;
-	export let onShare: (() => void) | null = null;
+	interface Props {
+		p: ReportPeriod;
+		onShare?: (() => void) | null;
+	}
 
-	$: d = delta(p.plays, p.prev?.plays);
-	$: rankText =
-		p.rank === 1
+	let { p, onShare = null }: Props = $props();
+
+	let d = $derived(delta(p.plays, p.prev?.plays));
+	let rankText =
+		$derived(p.rank === 1
 			? 'Your busiest year on record'
 			: p.rank > 0
 				? `Your ${ordinal(p.rank)} busiest year of ${p.rank_of}`
-				: '';
+				: '');
 </script>
 
 <div class="bento">
@@ -68,14 +72,14 @@
 		<div class="k">Top of the year</div>
 		<div class="tops">
 			{#if p.top_artist}
-				<button class="top" on:click={() => openArtist(p.top_artist?.name ?? '')}>
+				<button class="top" onclick={() => openArtist(p.top_artist?.name ?? '')}>
 					<span class="tk">Artist</span>
 					<span class="tn">{p.top_artist.name}</span>
 					<span class="ts">{nf(p.top_artist.plays)} plays</span>
 				</button>
 			{/if}
 			{#if p.top_album}
-				<button class="top" on:click={() => openAlbum(p.top_album?.artist ?? '', p.top_album?.name ?? '')}>
+				<button class="top" onclick={() => openAlbum(p.top_album?.artist ?? '', p.top_album?.name ?? '')}>
 					<span class="tk">Album</span>
 					<span class="tn">{p.top_album.name}</span>
 					<span class="ts">{nf(p.top_album.plays)} plays</span>
@@ -99,7 +103,7 @@
 		{#if p.crush}
 			<div>
 				<div class="k light">Crush of the year</div>
-				<button class="cname h-display" on:click={() => openArtist(p.crush?.name ?? '')}>{p.crush.name}</button>
+				<button class="cname h-display" onclick={() => openArtist(p.crush?.name ?? '')}>{p.crush.name}</button>
 				<p class="cblurb">Your most-played artist you had never heard before.</p>
 			</div>
 			<div class="h-display cn">{nf(p.crush.plays)}</div>
@@ -189,7 +193,7 @@
 
 {#if onShare}
 	<div class="actions">
-		<button class="btn btn-primary" on:click={onShare}>
+		<button class="btn btn-primary" onclick={onShare}>
 			<svg viewBox="0 0 24 24" width="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>Share chapter
 		</button>
 	</div>

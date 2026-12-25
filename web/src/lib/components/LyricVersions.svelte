@@ -19,36 +19,46 @@
 	 * timed or not, the line count against the one held (a reference is an
 	 * index), and the length against the track's.
 	 */
-	import { createEventDispatcher, onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { api } from '#lib/api.js';
 	import type { LyricMatch } from '#lib/api.js';
 
-	/** The track, as it is filed here — what a pick is stored under. */
-	export let artist: string;
-	export let title: string;
-	/** Its length in seconds, when known, to compare each record's against. */
-	export let duration: number | null = null;
-	/** Lines in the words held now, blanks included; 0 when none. */
-	export let lines = 0;
-	/** The words held are in Latin letters with nothing to romanize — so a
+	interface Props {
+		/** The track, as it is filed here — what a pick is stored under. */
+		artist: string;
+		title: string;
+		/** Its length in seconds, when known, to compare each record's against. */
+		duration?: number | null;
+		/** Lines in the words held now, blanks included; 0 when none. */
+		lines?: number;
+		/** The words held are in Latin letters with nothing to romanize — so a
 	 *  version in the original script can be kept *beside* them instead of
 	 *  replacing them (the JISOO 꽃 case: a lyric tagged romanised in your own
 	 *  files). */
-	export let latinHeld = false;
+		latinHeld?: boolean;
+		onclose?: () => void;
+		onadopted?: (detail: { renumbered: boolean; lines_before: number; lines_after: number; companion?: boolean }) => void;
+	}
 
-	const dispatch = createEventDispatcher<{
-		close: void;
-		adopted: { renumbered: boolean; lines_before: number; lines_after: number; companion?: boolean };
-	}>();
+	let {
+		artist,
+		title,
+		duration = null,
+		lines = 0,
+		latinHeld = false,
+		onclose,
+		onadopted
+	}: Props = $props();
 
-	let searchArtist = artist;
-	let searchTitle = title;
-	let matches: LyricMatch[] = [];
-	let searching = false;
-	let saving = false;
-	let why = '';
-	let error = '';
-	let firstField: HTMLInputElement | undefined;
+
+	let searchArtist = $state(untrack(() => artist));
+	let searchTitle = $state(untrack(() => title));
+	let matches = $state<LyricMatch[]>([]);
+	let searching = $state(false);
+	let saving = $state(false);
+	let why = $state('');
+	let error = $state('');
+	let firstField = $state<HTMLInputElement | undefined>();
 
 	const clean = (e: unknown) => String(e).replace(/^API \d+: /, '');
 
@@ -111,9 +121,9 @@
 			if ('unavailable' in r) {
 				error = r.why;
 			} else if (r.status === 'companion') {
-				dispatch('adopted', { renumbered: false, lines_before: lines, lines_after: lines, companion: true });
+				onadopted?.({ renumbered: false, lines_before: lines, lines_after: lines, companion: true });
 			} else {
-				dispatch('adopted', {
+				onadopted?.({
 					renumbered: r.renumbered,
 					lines_before: r.lines_before,
 					lines_after: r.lines_after
@@ -126,7 +136,7 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
-		if (e.key === 'Escape') dispatch('close');
+		if (e.key === 'Escape') onclose?.();
 	}
 
 	onMount(async () => {
@@ -136,9 +146,9 @@
 	});
 </script>
 
-<svelte:window on:keydown={onKey} />
+<svelte:window onkeydown={onKey} />
 
-<div class="scrim" role="presentation" on:click={() => dispatch('close')}></div>
+<div class="scrim" role="presentation" onclick={() => onclose?.()}></div>
 <div class="dialog" role="dialog" aria-modal="true" aria-label="Other versions">
 	<h3 class="h-display" style="font-size:18px;margin:0 0 4px;">Other versions</h3>
 	<p class="dlgsub">
@@ -151,7 +161,7 @@
 		{/if}
 	</p>
 
-	<form class="vsearch" on:submit|preventDefault={search}>
+	<form class="vsearch" onsubmit={(e) => { e.preventDefault(); search(); }}>
 		<label class="vf">
 			<span>Artist</span>
 			<input class="input" bind:this={firstField} bind:value={searchArtist} />
@@ -188,7 +198,7 @@
 							<span class="vbtns">
 								<button
 									class="btn btn-primary vuse"
-									on:click={() => adopt(m, true)}
+									onclick={() => adopt(m, true)}
 									disabled={saving || m.id == null}
 									aria-label="Keep as the original script: {m.title ?? title}{m.album ? `, ${m.album}` : ''}, {m.lines} lines"
 								>
@@ -196,7 +206,7 @@
 								</button>
 								<button
 									class="btn btn-secondary vuse"
-									on:click={() => adopt(m)}
+									onclick={() => adopt(m)}
 									disabled={saving || m.id == null}
 									aria-label="Use instead of your words: {m.title ?? title}{m.album ? `, ${m.album}` : ''}, {m.lines} lines"
 								>
@@ -206,7 +216,7 @@
 						{:else}
 							<button
 								class="btn btn-primary vuse"
-								on:click={() => adopt(m)}
+								onclick={() => adopt(m)}
 								disabled={saving || m.id == null}
 								aria-label="Use this version: {m.title ?? title}{m.album ? `, ${m.album}` : ''}, {m.lines} lines{m.duration ? `, ${mmss(m.duration)}` : ''}"
 							>
@@ -244,7 +254,7 @@
 	{/if}
 
 	<div class="dlgrow">
-		<button class="btn btn-secondary" on:click={() => dispatch('close')}>Close</button>
+		<button class="btn btn-secondary" onclick={() => onclose?.()}>Close</button>
 	</div>
 </div>
 

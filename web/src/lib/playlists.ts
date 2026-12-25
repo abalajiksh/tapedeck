@@ -43,3 +43,23 @@ export function suggestPlaylistName(title: string): string {
 	const when = new Date().toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
 	return `Tapedeck · ${title} · ${when}`;
 }
+
+/** Whether there is a library to choose: one is no choice. */
+export function hasLibraryChoice(t: PlaylistTarget | undefined): boolean {
+	return (t?.libraries?.length ?? 0) > 1;
+}
+
+/** What the picker starts on: the source's default library, '' for all of them. */
+export function startingLibrary(t: PlaylistTarget | undefined): string {
+	const id = t?.default_library_id;
+	return id && t?.libraries?.some((l) => l.id === id) ? id : '';
+}
+
+/**
+ * What a push says about the library. Where there was a picker it says what was
+ * picked, with null for "all of them"; without one it says nothing, and the
+ * server uses the source's default.
+ */
+export function libraryToSend(t: PlaylistTarget | undefined, picked: string): string | null | undefined {
+	return hasLibraryChoice(t) ? picked || null : undefined;
+}

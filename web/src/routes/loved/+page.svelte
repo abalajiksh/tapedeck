@@ -51,22 +51,22 @@
 		{ k: 'notes', label: 'With notes' }
 	];
 
-	let rows: LovedRow[] = [];
-	let loading = true;
-	let error = '';
-	let q = '';
-	let sort: Sort = 'recent';
-	let filter: Filter = 'all';
+	let rows = $state<LovedRow[]>([]);
+	let loading = $state(true);
+	let error = $state('');
+	let q = $state('');
+	let sort = $state<Sort>('recent');
+	let filter = $state<Filter>('all');
 	/** Showing what was marked "not for me" instead of the loves. */
-	let showNfm = false;
+	let showNfm = $state(false);
 	function toggleNfm() {
 		showNfm = !showNfm;
 		// Marks carry no notes, so that chip has nothing to filter there.
 		if (showNfm && filter === 'notes') filter = 'all';
 	}
 	/** Optimistic removals, so un-loving a row doesn't refetch the page. */
-	let removed = new Set<number>();
-	let nfm: NotForMe[] = [];
+	let removed = $state(new Set<number>());
+	let nfm = $state<NotForMe[]>([]);
 
 	const nf = (n: number) => n.toLocaleString();
 
@@ -113,13 +113,13 @@
 		return openArtist(m.artist_name);
 	}
 
-	$: marks = (() => {
+	let marks = $derived.by(() => {
 		const needle = q.trim().toLowerCase();
 		return nfm.filter((m) => {
 			if (filter !== 'all' && filter !== 'notes' && m.kind !== filter) return false;
 			return !needle || `${m.name} ${m.artist_name}`.toLowerCase().includes(needle);
 		});
-	})();
+	});
 
 	/** A love opens the thing itself: a record for a track or an album, the
 	 *  artist otherwise. Mirrors the "a track row always opens the record it's
@@ -156,9 +156,9 @@
 		return String(then.getFullYear());
 	}
 
-	$: live = rows.filter((r) => !removed.has(r.entity.id));
+	let live = $derived(rows.filter((r) => !removed.has(r.entity.id)));
 
-	$: stats = (() => {
+	let stats = $derived.by(() => {
 		const kinds = { recording: 0, release: 0, artist: 0 } as Record<string, number>;
 		const artists: Record<string, number> = {};
 		let withNotes = 0;
@@ -175,9 +175,9 @@
 			{ value: top ? top[0] : '—', label: 'most loved artist' },
 			{ value: nf(withNotes), label: 'with liner notes' }
 		];
-	})();
+	});
 
-	$: items = (() => {
+	let items = $derived.by(() => {
 		const needle = q.trim().toLowerCase();
 		return live.filter((r) => {
 			if (filter === 'notes' && !r.note_excerpt) return false;
@@ -187,11 +187,11 @@
 				.toLowerCase()
 				.includes(needle);
 		});
-	})();
+	});
 
 	/** Sorted *and* grouped — the two go together, since each sort implies the
 	 *  divider it wants: a date bucket, a letter, an artist, or nothing. */
-	$: groups = (() => {
+	let groups = $derived.by(() => {
 		const out: { label: string; items: LovedRow[] }[] = [];
 		const push = (label: string, r: LovedRow) => {
 			const last = out[out.length - 1];
@@ -217,7 +217,7 @@
 		list.sort((a, b) => b.loved_at - a.loved_at);
 		for (const r of list) push(bucket(r.loved_at), r);
 		return out;
-	})();
+	});
 
 	onMount(load);
 </script>
@@ -265,19 +265,19 @@
 
 	<div class="controls">
 		<div class="left">
-			<button class="chip nfm" class:on={showNfm} aria-pressed={showNfm} on:click={toggleNfm}>
+			<button class="chip nfm" class:on={showNfm} aria-pressed={showNfm} onclick={toggleNfm}>
 				<svg viewBox="0 0 24 24" width="14" fill={showNfm ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.7a2 2 0 0 0-2 1.7l-1.4 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h2.7A2.3 2.3 0 0 1 22 4.3v7A2.3 2.3 0 0 1 19.7 13H17"/></svg>
 				Not for me{nfm.length ? ` · ${nf(nfm.length)}` : ''}
 			</button>
 			<div class="seg" class:hide={showNfm}>
 				{#each SORTS as s}
-					<button class="seg-btn" class:on={sort === s.k} on:click={() => (sort = s.k)}>{s.label}</button>
+					<button class="seg-btn" class:on={sort === s.k} onclick={() => (sort = s.k)}>{s.label}</button>
 				{/each}
 			</div>
 		</div>
 		<div class="chips">
 			{#each FILTERS.filter((f) => !(showNfm && f.k === 'notes')) as f}
-				<button class="chip" class:on={filter === f.k} on:click={() => (filter = f.k)}>{f.label}</button>
+				<button class="chip" class:on={filter === f.k} onclick={() => (filter = f.k)}>{f.label}</button>
 			{/each}
 		</div>
 	</div>
@@ -298,14 +298,14 @@
 						<div class="art">
 							<CoverArt url={null} seed={`${m.artist_name} ${m.name}`} size={40} radius={9} />
 						</div>
-						<button class="main" on:click={() => openMark(m)}>
+						<button class="main" onclick={() => openMark(m)}>
 							<span class="t">{m.name}</span>
 							{#if m.kind !== 'artist'}<span class="a">{m.artist_name}</span>{/if}
 						</button>
 						<span class="kind">{KIND_LABEL[m.kind] ?? m.kind}</span>
 						<span class="plays"></span>
 						<span class="when" title={new Date(m.marked_at * 1000).toLocaleString()}>{ago(m.marked_at)}</span>
-						<button class="act unlove" on:click={() => takeBack(m)} title="Take back “not for me”" aria-label="Take back “not for me”">
+						<button class="act unlove" onclick={() => takeBack(m)} title="Take back “not for me”" aria-label="Take back “not for me”">
 							<svg viewBox="0 0 24 24" width="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
 						</button>
 					</div>
@@ -338,7 +338,7 @@
 								radius={r.entity.kind === 'artist' ? 999 : 9}
 							/>
 						</div>
-						<button class="main" on:click={() => open(r)}>
+						<button class="main" onclick={() => open(r)}>
 							<span class="t">{r.entity.name}</span>
 							<span class="a">
 								{#if r.entity.kind === 'artist'}
@@ -366,7 +366,7 @@
 						>
 							<svg viewBox="0 0 24 24" width="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16"/><path d="M4 10h16"/><path d="M4 15h8"/><path d="M15.5 19.5l4.5-4.5-2-2-4.5 4.5-.6 2.6z"/></svg>
 						</a>
-						<button class="act unlove" on:click={() => unlove(r)} title="Remove from loved" aria-label="Remove from loved">
+						<button class="act unlove" onclick={() => unlove(r)} title="Remove from loved" aria-label="Remove from loved">
 							<svg viewBox="0 0 24 24" width="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20l-1.3-1.2C6 14.6 3 12 3 8.9 3 6.4 5 4.4 7.5 4.4c1.4 0 2.8.7 3.6 1.8"/><path d="M14 5.2a4.3 4.3 0 0 1 2.5-.8C19 4.4 21 6.4 21 8.9c0 1.6-.8 3.1-2.2 4.7"/><path d="M3 3l18 18"/></svg>
 						</button>
 					</div>

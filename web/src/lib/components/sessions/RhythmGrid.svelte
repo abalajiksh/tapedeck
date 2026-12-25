@@ -1,23 +1,26 @@
 <script lang="ts">
 	/** Module C: sittings started per weekday and local hour (shade), with
 	 *  their median length (dot size), and the recurring slots as chips. */
-	import { createEventDispatcher } from 'svelte';
 	import type { SessionsOverview } from '#lib/api.js';
 	import { dur } from './fmt.js';
 
-	export let rhythm: NonNullable<SessionsOverview['rhythm']>;
-	const dispatch = createEventDispatcher<{ pick: { title: string; ids: number[] } }>();
+	interface Props {
+		rhythm: NonNullable<SessionsOverview['rhythm']>;
+		onpick?: (detail: { title: string; ids: number[] }) => void;
+	}
+
+	let { rhythm, onpick }: Props = $props();
 	const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 	const DAYS_LONG = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-	$: maxStarts = Math.max(1, ...rhythm.grid.flat().map((c) => c.starts));
-	$: maxWall = Math.max(1, ...rhythm.grid.flat().map((c) => c.median_wall_s ?? 0));
+	let maxStarts = $derived(Math.max(1, ...rhythm.grid.flat().map((c) => c.starts)));
+	let maxWall = $derived(Math.max(1, ...rhythm.grid.flat().map((c) => c.median_wall_s ?? 0)));
 	const hh = (h: number) => String(h).padStart(2, '0');
 </script>
 
 {#if rhythm.rituals.length}
 	<div class="chips">
 		{#each rhythm.rituals as r}
-			<button class="chip" on:click={() => dispatch('pick', { title: r.label, ids: r.session_ids })}>
+			<button class="chip" onclick={() => onpick?.({ title: r.label, ids: r.session_ids })}>
 				<strong>{r.label}</strong> · {r.weeks_hit} of the last {r.weeks} weeks · median {dur(r.median_wall_s)}
 			</button>
 		{/each}
@@ -32,7 +35,7 @@
 			<button class="cell" class:none={!c.starts} disabled={!c.starts}
 				style="--a:{c.starts / maxStarts}"
 				title={c.starts ? `${DAYS_LONG[d]} ${hh(h)}:00 · ${c.starts} sitting${c.starts === 1 ? '' : 's'} · median ${dur(c.median_wall_s ?? 0)}` : ''}
-				on:click={() => dispatch('pick', { title: `${DAYS_LONG[d]}s at ${hh(h)}:00`, ids: rhythm.session_ids[d][h] })}>
+				onclick={() => onpick?.({ title: `${DAYS_LONG[d]}s at ${hh(h)}:00`, ids: rhythm.session_ids[d][h] })}>
 				{#if c.median_wall_s}<i style="--s:{0.25 + 0.55 * Math.sqrt(c.median_wall_s / maxWall)}"></i>{/if}
 			</button>
 		{/each}

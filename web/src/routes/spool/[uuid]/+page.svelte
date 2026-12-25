@@ -20,16 +20,16 @@
 	import ShareChapter from '#lib/components/reports/ShareChapter.svelte';
 	import ToTop from '#lib/components/ToTop.svelte';
 
-	let sitting: SpoolDetail | null = null;
-	let sharing = false;
-	let loading = true;
-	let error = '';
-	let notice = '';
-	let busy = '';
+	let sitting = $state<SpoolDetail | null>(null);
+	let sharing = $state(false);
+	let loading = $state(true);
+	let error = $state('');
+	let notice = $state('');
+	let busy = $state('');
 
 	// The route parameter. Read off the pathname rather than `$page.params`
 	// so it does not depend on generated route types being in step.
-	$: uuid = decodeURIComponent($page.url.pathname.split('/').filter(Boolean).pop() ?? '');
+	let uuid = $derived(decodeURIComponent($page.url.pathname.split('/').filter(Boolean).pop() ?? ''));
 
 	onMount(load);
 
@@ -107,10 +107,10 @@
 	// The running time is a **floor** — a play whose source reported no length
 	// contributes nothing — so it says what it is a total of rather than
 	// presenting itself as the evening's length.
-	$: hoursNote =
-		sitting && sitting.figures.duration_known < sitting.figures.plays
+	let hoursNote =
+		$derived(sitting && sitting.figures.duration_known < sitting.figures.plays
 			? `from ${sitting.figures.duration_known} of ${sitting.figures.plays}`
-			: '';
+			: '');
 
 	// ── The timeline ─────────────────────────────────────────────────────
 	//
@@ -130,7 +130,7 @@
 		return p.from_display_name || p.from_username;
 	}
 
-	$: pending = (sitting?.plays ?? []).filter((p) => p.standing === 'pending');
+	let pending = $derived((sitting?.plays ?? []).filter((p) => p.standing === 'pending'));
 
 	async function settle(ids: number[], accept: boolean) {
 		if (!ids.length) return;
@@ -154,10 +154,10 @@
 	//
 	// The host's, and after the fact on purpose: a sitting is named at the
 	// start, which is the moment you know least about the evening.
-	let editing = false;
-	let draftTitle = '';
-	let draftNotes = '';
-	let draftGuests = '';
+	let editing = $state(false);
+	let draftTitle = $state('');
+	let draftNotes = $state('');
+	let draftGuests = $state('');
 
 	function openEdit() {
 		if (!sitting) return;
@@ -192,7 +192,7 @@
 	//
 	// The dialog itself is `AddToSitting`, shared with the running banner on
 	// Patch — one copy of the consent guard and the "from when" question.
-	let adding = false;
+	let adding = $state(false);
 
 	async function addedSome(added: number) {
 		notice = `${added} invited. Nothing reaches their deck until they say yes.`;
@@ -220,8 +220,8 @@
 		}
 	}
 
-	$: me = (sitting?.members ?? []).find((m) => m.user_id === sitting?.viewer_id);
-	$: arrivedLate = !!me?.present_from && !!sitting && me.present_from > sitting.started_at;
+	let me = $derived((sitting?.members ?? []).find((m) => m.user_id === sitting?.viewer_id));
+	let arrivedLate = $derived(!!me?.present_from && !!sitting && me.present_from > sitting.started_at);
 
 	// ── Handing it over again ────────────────────────────────────────────
 	//
@@ -231,8 +231,8 @@
 	// "not offered". Anybody who was in the room may hand the evening over
 	// again: it offers each person only what they have never been offered, so
 	// a second press does nothing and a decline stays a decline.
-	$: notOffered = (sitting?.plays ?? []).filter((p) => p.standing === 'theirs').length;
-	$: inTheRoom = me?.state === 'joined' || me?.state === 'left';
+	let notOffered = $derived((sitting?.plays ?? []).filter((p) => p.standing === 'theirs').length);
+	let inTheRoom = $derived(me?.state === 'joined' || me?.state === 'left');
 
 	// #164: a late start that was wrong, an evening rebuilt by mistake. The
 	// server refuses once somebody kept a play, and says so.
@@ -290,12 +290,12 @@
 		</div>
 		<div class="acts">
 			{#if sitting.figures.plays}
-				<button class="btn btn-primary" on:click={() => (sharing = true)}>Share</button>
+				<button class="btn btn-primary" onclick={() => (sharing = true)}>Share</button>
 			{/if}
 			{#if sitting.hosting}
-				<button class="btn btn-secondary" on:click={openEdit}>Name it</button>
-				<button class="btn btn-secondary" on:click={() => (adding = true)}>Add somebody</button>
-				<button class="btn btn-danger" disabled={busy === 'undo'} on:click={undo}>Undo this Spool</button>
+				<button class="btn btn-secondary" onclick={openEdit}>Name it</button>
+				<button class="btn btn-secondary" onclick={() => (adding = true)}>Add somebody</button>
+				<button class="btn btn-danger" disabled={busy === 'undo'} onclick={undo}>Undo this Spool</button>
 			{/if}
 		</div>
 	</header>
@@ -357,7 +357,7 @@
 			<p class="hint">
 				You are down as arriving at {clock(me?.present_from ?? 0)}, so you were only
 				offered what played after that.
-				<button class="link" on:click={iWasHereAllAlong} disabled={busy === 'presence'}>
+				<button class="link" onclick={iWasHereAllAlong} disabled={busy === 'presence'}>
 					I was here all along
 				</button>
 			</p>
@@ -372,14 +372,14 @@
 					<button
 						class="btn btn-primary"
 						disabled={busy === 'settle'}
-						on:click={() => settle(pending.map((p) => p.capture_id!).filter(Boolean), true)}
+						onclick={() => settle(pending.map((p) => p.capture_id!).filter(Boolean), true)}
 					>
 						Keep {pending.length}
 					</button>
 					<button
 						class="btn btn-secondary"
 						disabled={busy === 'settle'}
-						on:click={() => settle(pending.map((p) => p.capture_id!).filter(Boolean), false)}
+						onclick={() => settle(pending.map((p) => p.capture_id!).filter(Boolean), false)}
 					>
 						Decline
 					</button>
@@ -392,7 +392,7 @@
 				{notOffered}
 				{notOffered === 1 ? 'play' : 'plays'} here never reached you — before 11 November a sitting
 				handed over only plays through a shared chain.
-				<button class="link" on:click={handOverAgain} disabled={busy === 'reoffer'}>
+				<button class="link" onclick={handOverAgain} disabled={busy === 'reoffer'}>
 					Hand the evening over again
 				</button>
 			</p>
@@ -473,7 +473,7 @@
 {/if}
 
 {#if editing && sitting}
-	<div class="scrim" role="presentation" on:click={() => (editing = false)}></div>
+	<div class="scrim" role="presentation" onclick={() => (editing = false)}></div>
 	<div class="dialog" role="dialog" aria-label="Name this sitting">
 		<h3 class="h-display">Name this sitting</h3>
 		<p class="sub">You name an evening for what it turned out to be.</p>
@@ -494,8 +494,8 @@
 			>
 		</label>
 		<div class="dacts">
-			<button class="btn btn-secondary" on:click={() => (editing = false)}>Close</button>
-			<button class="btn btn-primary" disabled={busy === 'edit'} on:click={saveEdit}>
+			<button class="btn btn-secondary" onclick={() => (editing = false)}>Close</button>
+			<button class="btn btn-primary" disabled={busy === 'edit'} onclick={saveEdit}>
 				Save
 			</button>
 		</div>
@@ -506,8 +506,8 @@
 	<AddToSitting
 		uuid={sitting.uuid}
 		members={sitting.members}
-		on:added={(e) => addedSome(e.detail.added)}
-		on:close={() => (adding = false)}
+		onadded={(detail) => addedSome(detail.added)}
+		onclose={() => (adding = false)}
 	/>
 {/if}
 

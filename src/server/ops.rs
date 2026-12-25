@@ -339,7 +339,7 @@ async fn ops(State(state): State<Arc<AppState>>, user: AuthUser) -> Response {
                 Some("The lyrics cache could not be opened".to_string())
             }
             "lyrics" if crate::engine::lyrics_backfill_disabled() => {
-                Some("Switched off by TAPEDECK_DISABLE_LYRICS_BACKFILL".to_string())
+                Some("Switched off in Configuration".to_string())
             }
             "musicbrainz" | "artwork" if crate::replica::is_replica() => {
                 Some("A replica never asks; the instance it copies does".to_string())

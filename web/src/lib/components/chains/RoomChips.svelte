@@ -1,25 +1,28 @@
 <script lang="ts">
 	// The room filter on Signal Chains: "All rooms" and one chip per room. It
 	// scrolls sideways on a phone rather than wrapping into a wall of chips.
-	import { createEventDispatcher } from 'svelte';
 	import type { Room } from '#lib/api.js';
 	import RoomIcon from './RoomIcon.svelte';
 	import { roomGlyph } from './layout';
 
-	export let rooms: Room[] = [];
-	export let chainCount = 0;
-	export let roomId: number | null = null;
+	interface Props {
+		rooms?: Room[];
+		chainCount?: number;
+		roomId?: number | null;
+		onpick?: (value: number | null) => void;
+	}
 
-	const dispatch = createEventDispatcher<{ pick: number | null }>();
+	let { rooms = [], chainCount = 0, roomId = null, onpick }: Props = $props();
+
 </script>
 
 <div class="rooms" role="group" aria-label="Filter by room">
 	<span class="kicker">Rooms</span>
-	<button class="room" class:on={roomId == null} aria-pressed={roomId == null} on:click={() => dispatch('pick', null)}>
+	<button class="room" class:on={roomId == null} aria-pressed={roomId == null} onclick={() => onpick?.(null)}>
 		All rooms<span class="c">{chainCount}</span>
 	</button>
 	{#each rooms as r (r.id)}
-		<button class="room" class:on={roomId === r.id} aria-pressed={roomId === r.id} on:click={() => dispatch('pick', r.id)}>
+		<button class="room" class:on={roomId === r.id} aria-pressed={roomId === r.id} onclick={() => onpick?.(r.id)}>
 			<RoomIcon name={roomGlyph(r)} size={14} title="" />{r.name}<span class="c">{r.chain_ids.length}</span>
 		</button>
 	{/each}

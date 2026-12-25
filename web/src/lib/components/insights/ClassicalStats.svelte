@@ -7,11 +7,13 @@
 	 * window, and says so when its population is narrower.
 	 */
 	import type { ClassicalStats } from '#lib/api.js';
-	import { createEventDispatcher } from 'svelte';
+	interface Props {
+		stats: ClassicalStats;
+		oncomposer?: (detail: { key: string; name: string }) => void;
+	}
 
-	export let stats: ClassicalStats;
+	let { stats, oncomposer }: Props = $props();
 
-	const dispatch = createEventDispatcher<{ composer: { key: string; name: string } }>();
 	const SERIES = ['var(--td-series-1)', 'var(--td-series-2)', 'var(--td-series-3)', 'var(--td-series-4)', 'var(--td-series-5)'];
 
 	const pct = (n: number, of: number) => (of > 0 ? Math.round((n / of) * 1000) / 10 : 0);
@@ -20,15 +22,15 @@
 	try { regions = new Intl.DisplayNames(undefined, { type: 'region' }); } catch { regions = null; }
 	const country = (c: string) => regions?.of(c) ?? c;
 
-	$: periodMax = Math.max(1, ...stats.periods.map((p) => p.seconds));
-	$: formMax = Math.max(1, ...stats.forms.map((p) => p.seconds));
-	$: years = stats.years.years;
-	$: lineMax = Math.max(1, ...stats.years.composers.flatMap((c) => c.plays));
+	let periodMax = $derived(Math.max(1, ...stats.periods.map((p) => p.seconds)));
+	let formMax = $derived(Math.max(1, ...stats.forms.map((p) => p.seconds)));
+	let years = $derived(stats.years.years);
+	let lineMax = $derived(Math.max(1, ...stats.years.composers.flatMap((c) => c.plays)));
 	const W = 640;
 	const H = 180;
-	$: x = (i: number) => (years.length > 1 ? (i / (years.length - 1)) * (W - 40) + 20 : W / 2);
-	$: y = (v: number) => H - 20 - (v / lineMax) * (H - 40);
-	$: path = (plays: number[]) => plays.map((v, i) => `${i ? 'L' : 'M'}${x(i)},${y(v)}`).join(' ');
+	const x = (i: number) => (years.length > 1 ? (i / (years.length - 1)) * (W - 40) + 20 : W / 2);
+	const y = (v: number) => H - 20 - (v / lineMax) * (H - 40);
+	const path = (plays: number[]) => plays.map((v, i) => `${i ? 'L' : 'M'}${x(i)},${y(v)}`).join(' ');
 </script>
 
 <div class="grid">
@@ -67,7 +69,7 @@
 			</svg>
 			<div class="legend">
 				{#each stats.years.composers as c, ci}
-					<button class="leg" on:click={() => dispatch('composer', { key: c.key, name: c.name })}>
+					<button class="leg" onclick={() => oncomposer?.({ key: c.key, name: c.name })}>
 						<i style="background:{SERIES[ci % SERIES.length]}"></i>{c.name}
 					</button>
 				{/each}

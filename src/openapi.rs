@@ -400,7 +400,7 @@ fn security_schemes(doc: &mut OpenApi) {
                 HttpBuilder::new()
                     .scheme(HttpAuthScheme::Bearer)
                     .description(Some(
-                        "`Authorization: Bearer $TAPEDECK_METRICS_TOKEN`, for `GET /metrics`\n\
+                        "`Authorization: Bearer <metrics.token>`, for `GET /metrics`\n\
                          only. An admin session also works. Never open.",
                     ))
                     .build(),

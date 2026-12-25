@@ -9,8 +9,8 @@
 	import { onMount } from 'svelte';
 	import { api, humanError, type LensList } from '#lib/api.js';
 
-	let data: LensList | null = null;
-	let error = '';
+	let data = $state<LensList | null>(null);
+	let error = $state('');
 
 	const BLURB: Record<string, string> = {
 		christmas: 'Your season, the day it opened, and every version of every carol.',

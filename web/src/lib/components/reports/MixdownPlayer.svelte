@@ -13,7 +13,7 @@
 	 * the SVG namespace, which is the only way the markup becomes shapes
 	 * rather than unknown HTML elements.
 	 */
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import {
 		api,
 		humanError,
@@ -33,16 +33,27 @@
 		thousands
 	} from '#lib/mixdown.js';
 
-	export let unit: 'week' | 'month' | 'year';
-	/** Periods back from the newest, as the Reports stepper counts. */
-	export let offset = 0;
-	export let label = '';
-	export let open = false;
-	/** A season instead of a report period: `christmas`, `halloween` or
+	interface Props {
+		unit: 'week' | 'month' | 'year';
+		/** Periods back from the newest, as the Reports stepper counts. */
+		offset?: number;
+		label?: string;
+		open?: boolean;
+		/** A season instead of a report period: `christmas`, `halloween` or
 	 *  `easter`, with the year the season began. The same player and the same
 	 *  video job — only where the mixdown comes from differs. */
-	export let lens: string | null = null;
-	export let season = 0;
+		lens?: string | null;
+		season?: number;
+	}
+
+	let {
+		unit,
+		offset = 0,
+		label = '',
+		open = $bindable(false),
+		lens = null,
+		season = 0
+	}: Props = $props();
 
 	type Theme = 'dark' | 'light';
 	const THEMES: { k: Theme; label: string }[] = [
@@ -58,22 +69,22 @@
 		{ k: 'pop', label: 'Bold pop' }
 	];
 
-	let theme: Theme = 'dark';
-	let style: MixdownStyle = 'classic';
+	let theme = $state<Theme>('dark');
+	let style = $state<MixdownStyle>('classic');
 	/** Clip ids are document-wide, so each player's carry its own prefix. */
 	const uid = Math.random().toString(36).slice(2, 8);
-	let mixdown: ReportMixdown | null = null;
-	let loading = false;
-	let error = '';
+	let mixdown = $state<ReportMixdown | null>(null);
+	let loading = $state(false);
+	let error = $state('');
 
 	/** Which scene is on, and how far into it, in milliseconds. */
-	let scene = 0;
-	let elapsed = 0;
-	let paused = false;
-	let ended = false;
+	let scene = $state(0);
+	let elapsed = $state(0);
+	let paused = $state(false);
+	let ended = $state(false);
 
-	let ground: SVGGElement;
-	let stage: SVGGElement;
+	let ground = $state<SVGGElement>();
+	let stage = $state<SVGGElement>();
 	let groups: SVGGElement[] = [];
 	/** The inner group a clipped layer's markup goes in, else the layer's own. */
 	let bodies: SVGGElement[] = [];
@@ -84,14 +95,10 @@
 	let raf = 0;
 	let last = 0;
 
-	let video: MixdownVideo | null = null;
-	let videoError = '';
-	let saving = false;
+	let video = $state<MixdownVideo | null>(null);
+	let videoError = $state('');
+	let saving = $state(false);
 	let poll: ReturnType<typeof setTimeout> | null = null;
-
-	// A season's mixdown has the classic look only.
-	$: if (open) void load(unit, offset, theme, lens, season, lens ? 'classic' : style);
-	$: if (!open) stop();
 
 	/**
 	 * The styled mixdowns' faces, declared once per page from the server's own
@@ -171,7 +178,8 @@
 		scene = i;
 		elapsed = 0;
 		ended = false;
-		stage.innerHTML = '';
+		const el = stage;
+		el.innerHTML = '';
 		groups = [];
 		bodies = [];
 		clips = [];
@@ -188,13 +196,13 @@
 				cp.setAttribute('id', `mx-${uid}-clip-${k}`);
 				rect = document.createElementNS(NS, 'rect');
 				cp.appendChild(rect);
-				stage.appendChild(cp);
+				el.appendChild(cp);
 				body = document.createElementNS(NS, 'g');
 				body.setAttribute('clip-path', `url(#mx-${uid}-clip-${k})`);
 				g.appendChild(body);
 			}
 			if (!layer.count && layer.draw_len == null) body.innerHTML = layer.svg;
-			stage.appendChild(g);
+			el.appendChild(g);
 			groups.push(g);
 			bodies.push(body);
 			clips.push(rect);
@@ -206,7 +214,7 @@
 	function draw() {
 		if (!mixdown) return;
 		const s = mixdown.scenes[scene];
-		stage.setAttribute('opacity', String(envelope(s, elapsed)));
+		stage?.setAttribute('opacity', String(envelope(s, elapsed)));
 		s.layers.forEach((layer, k) => {
 			const g = groups[k];
 			if (!g) return;
@@ -342,26 +350,33 @@
 		paused = false;
 	}
 
-	$: busy = video != null && (video.state === 'queued' || video.state === 'rendering');
-	$: pct =
-		video && video.frames_total > 0
-			? Math.round((video.frames_done / video.frames_total) * 100)
-			: 0;
-
 	onDestroy(() => {
 		stop();
 		if (poll) clearTimeout(poll);
 	});
+	// A season's mixdown has the classic look only.
+	$effect.pre(() => {
+		void [unit, offset, theme, lens, season, style];
+		if (open) untrack(() => void load(unit, offset, theme, lens, season, lens ? 'classic' : style));
+	});
+	$effect.pre(() => {
+		if (!open) untrack(() => stop());
+	});
+	let busy = $derived(video != null && (video.state === 'queued' || video.state === 'rendering'));
+	let pct =
+		$derived(video && video.frames_total > 0
+			? Math.round((video.frames_done / video.frames_total) * 100)
+			: 0);
 </script>
 
-<svelte:window on:keydown={onKey} />
+<svelte:window onkeydown={onKey} />
 
 {#if open}
-	<div class="dialog-backdrop" on:click={close} on:keydown={() => {}} role="presentation">
+	<div class="dialog-backdrop" onclick={close} onkeydown={() => {}} role="presentation">
 		<div
 			class="dialog player"
-			on:click|stopPropagation
-			on:keydown|stopPropagation
+			onclick={(e) => e.stopPropagation()}
+			onkeydown={(e) => e.stopPropagation()}
 			role="dialog"
 			aria-modal="true"
 			aria-label="{label} as a Mixdown"
@@ -369,7 +384,7 @@
 		>
 			<div class="top">
 				<div class="dialog-title">{label}</div>
-				<button class="btn btn-secondary x" on:click={close} aria-label="Close the Mixdown">
+				<button class="btn btn-secondary x" onclick={close} aria-label="Close the Mixdown">
 					<svg viewBox="0 0 24 24" width="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
 				</button>
 			</div>
@@ -394,8 +409,8 @@
 				{#if mixdown}
 					<!-- Two halves over the picture, the way a mixdown is driven on a
 					     phone. Real buttons, so a keyboard reaches them too. -->
-					<button class="half left" on:click={() => go(-1)} aria-label="Previous scene"></button>
-					<button class="half right" on:click={() => go(1)} aria-label="Next scene"></button>
+					<button class="half left" onclick={() => go(-1)} aria-label="Previous scene"></button>
+					<button class="half right" onclick={() => go(1)} aria-label="Next scene"></button>
 				{:else if loading}
 					<div class="wait"><div class="spin"></div></div>
 				{/if}
@@ -417,20 +432,20 @@
 				{#if lens || style === 'classic'}
 					<div class="seg" aria-label="Look">
 						{#each THEMES as t (t.k)}
-							<button class="seg-btn" class:on={theme === t.k} on:click={() => setTheme(t.k)}>{t.label}</button>
+							<button class="seg-btn" class:on={theme === t.k} onclick={() => setTheme(t.k)}>{t.label}</button>
 						{/each}
 					</div>
 				{/if}
 				{#if mixdown}
 					{#if ended}
-						<button class="btn btn-secondary" on:click={replay}>Play again</button>
+						<button class="btn btn-secondary" onclick={replay}>Play again</button>
 					{:else}
-						<button class="btn btn-secondary" on:click={() => (paused = !paused)}>
+						<button class="btn btn-secondary" onclick={() => (paused = !paused)}>
 							{paused ? 'Play' : 'Pause'}
 						</button>
 					{/if}
 					{#if mixdown.video_export}
-						<button class="btn btn-primary" on:click={makeVideo} disabled={busy || saving}>
+						<button class="btn btn-primary" onclick={makeVideo} disabled={busy || saving}>
 							{#if video?.state === 'queued'}
 								Waiting for a turn…
 							{:else if video?.state === 'rendering'}

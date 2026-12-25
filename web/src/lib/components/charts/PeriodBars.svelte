@@ -12,21 +12,32 @@
 	import { scaleBand, scaleLinear } from 'd3-scale';
 	import Bars from './Bars.svelte';
 
-	export let values: number[] = [];
-	export let labels: string[] = [];
-	/** The same buckets a period earlier, drawn behind. Omit for one series. */
-	export let previous: number[] | null = null;
-	export let height = 160;
-	export let currentLabel = 'This period';
-	export let previousLabel = 'Previous';
+	interface Props {
+		values?: number[];
+		labels?: string[];
+		/** The same buckets a period earlier, drawn behind. Omit for one series. */
+		previous?: number[] | null;
+		height?: number;
+		currentLabel?: string;
+		previousLabel?: string;
+	}
 
-	$: data = labels.map((label, i) => ({
+	let {
+		values = [],
+		labels = [],
+		previous = null,
+		height = 160,
+		currentLabel = 'This period',
+		previousLabel = 'Previous'
+	}: Props = $props();
+
+	let data = $derived(labels.map((label, i) => ({
 		label,
 		value: values[i] ?? 0,
 		prev: previous?.[i] ?? 0
-	}));
+	})));
 	/** Both series share one domain, or the comparison is a lie. */
-	$: max = Math.max(1, ...data.map((d) => Math.max(d.value, d.prev)));
+	let max = $derived(Math.max(1, ...data.map((d) => Math.max(d.value, d.prev))));
 </script>
 
 {#if data.length}

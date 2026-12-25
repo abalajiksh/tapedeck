@@ -49,7 +49,7 @@
 	const CAPTURE_PREVIEW = 7;
 
 	type Tab = 'reel' | 'artists' | 'decks' | 'sittings' | 'discover' | 'instance' | 'inbox' | 'glossary';
-	let tab: Tab = 'reel';
+	let tab = $state<Tab>('reel');
 	const TABS: Tab[] = [
 		'reel',
 		'artists',
@@ -71,18 +71,18 @@
 		glossary: 'Glossary'
 	};
 
-	let decks: PatchPeer[] = [];
-	let following: PatchPeer[] = [];
-	let followers: PatchPeer[] = [];
-	let listens: ReelListen[] = [];
-	let next: number | null = null;
-	let loading = true;
-	let reelLoading = false;
+	let decks = $state<PatchPeer[]>([]);
+	let following = $state<PatchPeer[]>([]);
+	let followers = $state<PatchPeer[]>([]);
+	let listens = $state<ReelListen[]>([]);
+	let next = $state<number | null>(null);
+	let loading = $state(true);
+	let reelLoading = $state(false);
 	// Both server-side — the Reel is keyset-paged, so filtering the loaded page
 	// would silently search only what has been scrolled to and say nothing
 	// about it, which looks exactly like a search that found nothing.
-	let reelQ = '';
-	let reelDeck: string | null = null;
+	let reelQ = $state('');
+	let reelDeck = $state<string | null>(null);
 	let reelTimer: ReturnType<typeof setTimeout>;
 	/**
 	 * Which Reel request is the current one.
@@ -98,20 +98,20 @@
 	 * happen is it being *applied*.
 	 */
 	let reelSeq = 0;
-	let busy: string | null = null;
-	let error = '';
+	let busy = $state<string | null>(null);
+	let error = $state('');
 	/** Something that worked and left nothing on screen to show for it. */
-	let notice = '';
+	let notice = $state('');
 
 	// Loaded when their tab is first opened rather than on mount: six tabs, and
 	// most visits never leave the first one. The same call the Settings screen
 	// makes about its dozen sections.
-	let artists: PatchArtist[] = [];
+	let artists = $state<PatchArtist[]>([]);
 	let artistsLoaded = false;
 	type ArtistSort = 'plays' | 'az' | 'new' | 'cold' | 'common';
-	let artistSort: ArtistSort = 'plays';
+	let artistSort = $state<ArtistSort>('plays');
 	/** Null is all time. */
-	let artistDays: number | null = 30;
+	let artistDays = $state<number | null>(30);
 	const SORTS: { key: ArtistSort; label: string }[] = [
 		{ key: 'plays', label: 'Most played' },
 		{ key: 'az', label: 'A – Z' },
@@ -132,28 +132,6 @@
 		0: 'Ranked by plays, all time.'
 	};
 
-	// Reordering a set already in hand — see the note in the markup for why the
-	// range is a server parameter and this is not.
-	$: sortedArtists = (() => {
-		const a = [...artists];
-		switch (artistSort) {
-			case 'az':
-				return a.sort((x, y) => x.name.localeCompare(y.name));
-			case 'new':
-				return a.sort((x, y) => (y.first_played ?? 0) - (x.first_played ?? 0));
-			// Longest since anybody played them. Nulls sort as "never", which is
-			// the coldest thing there is.
-			case 'cold':
-				return a.sort((x, y) => (x.last_played ?? 0) - (y.last_played ?? 0));
-			// Artists you both play, the ones you don't dropped rather than
-			// merely sorted down — "in common" is a filter, not an ordering.
-			case 'common':
-				return a.filter((x) => x.mine > 0).sort((x, y) => y.mine - x.mine);
-			default:
-				return a.sort((x, y) => y.plays - x.plays);
-		}
-	})();
-
 	async function setArtistDays(days: number | null) {
 		artistDays = days;
 		await loadArtists();
@@ -167,72 +145,29 @@
 		for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
 		return solid ? `hsl(${h} 42% 52%)` : `hsl(${h} 34% 26%)`;
 	}
-	let discoverDecks: DiscoverDeck[] = [];
+	let discoverDecks = $state<DiscoverDeck[]>([]);
 	let discoverLoaded = false;
-	let pulse: InstancePulse | null = null;
-	let pulseDays = 7;
-	let ops: FederationOps | null = null;
-	let vocab: { verb: string; object: string; namespace: string; frozen: boolean } | null = null;
-	let instanceLoaded = false;
+	let pulse = $state<InstancePulse | null>(null);
+	let pulseDays = $state(7);
+	let ops = $state<FederationOps | null>(null);
+	let vocab = $state<{ verb: string; object: string; namespace: string; frozen: boolean } | null>(null);
+	let instanceLoaded = $state(false);
 
-	/**
-	 * The daily series, bucketed into the **reader's** days.
-	 *
-	 * The server sends raw `(timestamp, hours)` pairs precisely because the day
-	 * boundary is not something it can know — the trap the genre-map trajectory
-	 * already documents. A listen at 00:30 CET belongs to the new day, and only
-	 * the browser is holding that answer.
-	 *
-	 * Days with nothing in them are kept rather than dropped: a bar chart with
-	 * the quiet days missing reads as continuous listening.
-	 */
-	$: dayBars = (() => {
-		if (!pulse) return [];
-		const byDay = new Map<string, number>();
-		const dayKey = (d: Date) =>
-			`${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-		const today = new Date();
-		today.setHours(0, 0, 0, 0);
-		for (let i = pulseDays - 1; i >= 0; i--) {
-			const d = new Date(today);
-			d.setDate(d.getDate() - i);
-			byDay.set(dayKey(d), 0);
-		}
-		for (const p of pulse.daily) {
-			const k = dayKey(new Date(p.at * 1000));
-			if (byDay.has(k)) byDay.set(k, (byDay.get(k) ?? 0) + p.hours);
-		}
-		return [...byDay.entries()].map(([key, hours]) => {
-			const [y, m, d] = key.split('-').map(Number);
-			const date = new Date(y, m - 1, d);
-			return {
-				key,
-				hours,
-				// A weekday reads at seven days and becomes a repeating smear at
-				// thirty, where the date is what tells the bars apart.
-				label:
-					pulseDays <= 7
-						? date.toLocaleDateString(undefined, { weekday: 'short' })
-						: date.toLocaleDateString(undefined, { day: 'numeric' })
-			};
-		});
-	})();
-	$: peakHours = dayBars.reduce((m, b) => Math.max(m, b.hours), 0);
-	let isAdmin = false;
+	let isAdmin = $state(false);
 
 	// The sitting, and what it has offered. Polled while one is running, because
 	// captures arrive from *someone else's* deck and nothing else on this page
 	// would learn about them.
-	let spool: SpoolView | null = null;
-	let captures: SpoolCapture[] = [];
-	let dubs: Dub[] = [];
+	let spool = $state<SpoolView | null>(null);
+	let captures = $state<SpoolCapture[]>([]);
+	let dubs = $state<Dub[]>([]);
 	// Decks playing right now. Read from the in-memory registry rather than the
 	// history, so it costs no scan — and gated on the same shared chain the Reel
 	// is, which is what `NowPlaying.chain_id` was added for.
-	let live: LiveDeck[] = [];
+	let live = $state<LiveDeck[]>([]);
 	// Sittings somebody passed on. Loaded with the rest rather than on the tab,
 	// because the inbox count on the tab strip has to include them.
-	let sittings: HandedSitting[] = [];
+	let sittings = $state<HandedSitting[]>([]);
 	/**
 	 * What you have handed over.
 	 *
@@ -242,83 +177,37 @@
 	 *
 	 * Kept out of the inbox badge on purpose — these are not waiting on you.
 	 */
-	let sentSittings: SentSitting[] = [];
-	let openedSitting: HandedSittingDetail | null = null;
-	let spoolPicked: Record<string, boolean> = {};
-	let spoolTitle = '';
+	let sentSittings = $state<SentSitting[]>([]);
+	let openedSitting = $state<HandedSittingDetail | null>(null);
+	let spoolPicked = $state<Record<string, boolean>>({});
+	let spoolTitle = $state('');
 	// #164: start it in the past, at one of your plays from the last 12 hours.
-	let spoolSince = 0;
-	let spoolRecent: { ts: number; label: string }[] = [];
+	let spoolSince = $state(0);
+	let spoolRecent = $state<{ ts: number; label: string }[]>([]);
 	// The people in the room with no deck here. They get no captures and no
 	// inbox — there is nobody to offer anything to — and they are named in the
 	// company of every play the sitting fans out, which is the whole reason a
 	// sitting that could only name account holders would miss the common case.
-	let spoolGuests = '';
-	let showSpoolDialog = false;
+	let spoolGuests = $state('');
+	let showSpoolDialog = $state(false);
 
 	// Ticks the elapsed clock on the running banner. Assigned only while a
 	// sitting is open, and the assignment is what re-renders — so an idle page
 	// pays for a timer callback and nothing else.
-	let nowSec = Math.floor(Date.now() / 1000);
-
-	// Who you can sit with: a deck you are patched with, **in either
-	// direction** — the rule a dub follows, for the reason a dub follows it
-	// (an invitation puts a banner on somebody's screen). `start_spool`
-	// enforces it, so a list built any wider here would only produce a 403 at
-	// the moment of asking.
-	$: spoolCandidates = (() => {
-		const out = new Map<string, PatchPeer>();
-		for (const p of [...following, ...followers]) {
-			if (p.state === 'accepted') out.set(p.username, p);
-		}
-		return [...out.values()].sort((a, b) =>
-			(a.display_name || a.username).localeCompare(b.display_name || b.username)
-		);
-	})();
-	$: spoolPickedCount = Object.values(spoolPicked).filter(Boolean).length;
-	// Names `nowSec`, which is what makes it tick.
-	// A sitting that has ended does not have a running clock, and drawing a
-	// ticking one would say it is still going. It gets the **date** instead:
-	// the question about an invitation you never answered is *which evening was
-	// this*, and a span answers a question nobody asked — it also reads 0:00
-	// for a room that was closed straight after it opened. How long it ran
-	// moves to the subline, where it is a detail rather than the headline.
-	//
-	// `nowSec` is still *named* in the expression for a live sitting, which is
-	// what makes it tick; see the note above `clock`.
-	$: spoolClock = spool
-		? spool.ended_at
-			? new Date(spool.started_at * 1000).toLocaleDateString(undefined, {
-					day: 'numeric',
-					month: 'short'
-				})
-			: clock(spool.started_at, nowSec)
-		: '';
-	/** A sitting nobody closed. Twelve hours is longer than any evening and
-	 *  shorter than a forgotten one, and the cost of being wrong either way is
-	 *  a sentence rather than an action. */
-	$: forgotten =
-		!!spool && !spool.ended_at && spool.hosting && nowSec - spool.started_at > 12 * 3600;
-
-	$: spoolRan =
-		spool && spool.ended_at
-			? spool.ended_at - spool.started_at < 60
-				? 'it ran briefly'
-				: `it ran for ${clock(spool.started_at, spool.ended_at)}`
-			: '';
+	let nowSec = $state(Math.floor(Date.now() / 1000));
 
 	// Your own handle and how open your deck is. Two switches, and the pill has
 	// to be honest about both — see `deckState` for why it is not just
 	// "private".
-	let myHandle = '';
-	let federating = false;
-	let npPublic = false;
+	let myHandle = $state('');
+	let federating = $state(false);
+	let npPublic = $state(false);
 	// The third switch, and the one this page is actually about: what a deck
 	// you have already let in may see. `null` while unread — the nudge below
 	// must not accuse you of being closed before anybody has asked.
-	let myShareAll: boolean | null = null;
-	let openingUp = false;
-	let hideOpenUp = false;
+	let myShareAll = $state<boolean | null>(null);
+	let openingUp = $state(false);
+	let hideOpenUp = $state(false);
 
 	async function setShareAll(on: boolean) {
 		if (myShareAll === on) return;
@@ -361,33 +250,16 @@
 		}
 	}
 
-	/**
-	 * What the pill says.
-	 *
-	 * The design has a static "Deck is private", which is true of a fresh
-	 * instance and quietly wrong the moment either switch is on. They answer
-	 * different questions — being *findable* and being *readable* — and both
-	 * are off by default, so the honest pill names whichever is on rather than
-	 * asserting privacy the instance may no longer have.
-	 */
-	$: deckState = !federating && !npPublic
-		? { label: 'Deck is private', open: false }
-		: federating && npPublic
-			? { label: 'Discoverable · deck readable', open: true }
-			: federating
-				? { label: 'Discoverable', open: true }
-				: { label: 'Now playing is public', open: true };
-
 	// How many of your chains reach the Reel. A sitting no longer consults
 	// this (since 2026-11-11 it hands over every play, whatever chain it ran
 	// through); the Decks tab still shows it.
-	let mySharedChains = 0;
+	let mySharedChains = $state(0);
 	// The full list, so the Decks tab can offer the switch. **One state, two
 	// places** is real rather than aspirational because this and the Signal
 	// Chains drawer both call `PUT /api/v1/patch/chains/:id/shared` — flipping
 	// it here and reloading that page shows the same answer.
-	let myChains: SignalChain[] = [];
-	let sharingChain: number | null = null;
+	let myChains = $state<SignalChain[]>([]);
+	let sharingChain = $state<number | null>(null);
 
 	async function setShared(chain: SignalChain, on: boolean) {
 		if (chain.shared === on) return;
@@ -414,39 +286,6 @@
 		}
 	}
 
-	$: pendingCaptures = captures.filter((c) => c.state === 'pending');
-
-	// Grouped by the sitting they came from, newest evening first. A capture on
-	// its own is a track with no context; what makes it answerable is *which
-	// evening* and *whose deck*.
-	$: captureSittings = (() => {
-		const by = new Map<string, { uuid: string; title: string; from: string; when: string; rows: SpoolCapture[] }>();
-		for (const c of pendingCaptures) {
-			let g = by.get(c.spool_uuid);
-			if (!g) {
-				g = {
-					uuid: c.spool_uuid,
-					title: c.spool_title || 'A sitting',
-					from: c.from_display_name || c.from_username,
-					when: '',
-					rows: []
-				};
-				by.set(c.spool_uuid, g);
-			}
-			g.rows.push(c);
-		}
-		for (const g of by.values()) {
-			g.rows.sort((a, b) => a.played_at - b.played_at);
-			const first = g.rows[0]?.played_at;
-			const last = g.rows[g.rows.length - 1]?.played_at;
-			const d = new Date(first * 1000);
-			const t = (x: number) =>
-				new Date(x * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-			g.when = `${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · ${t(first)} – ${t(last)} · from ${g.from}`;
-		}
-		return [...by.values()].sort((a, b) => b.rows[0].played_at - a.rows[0].played_at);
-	})();
-
 	// Everything starts ticked: the common answer to "you were in the room for
 	// these" is yes, so the work should be un-ticking the odd one rather than
 	// ticking all twelve.
@@ -458,8 +297,7 @@
 	// un-ticking a row re-ticked itself on the next run. Storing what was
 	// removed has no such cycle, and it also survives the 15s capture poll
 	// without the reader's choices being reset under them.
-	let unpicked = new Set<number>();
-	$: picked = new Set(pendingCaptures.map((c) => c.id).filter((id) => !unpicked.has(id)));
+	let unpicked = $state(new Set<number>());
 
 	function togglePick(id: number) {
 		const next = new Set(unpicked);
@@ -486,10 +324,10 @@
 	 * envelope, so it is unwrapped — showing somebody our plumbing is not
 	 * showing them the reason.
 	 */
-	let crating: number | null = null;
+	let crating = $state<number | null>(null);
 	/** Filed this visit — the row goes to its "in your crate" state at once
 	 *  rather than waiting for a re-read. */
-	let crated = new Set<number>();
+	let crated = $state(new Set<number>());
 	/**
 	 * What is *already* in the crate, so the button is honest after a reload
 	 * rather than offering a record you filed last week.
@@ -502,12 +340,11 @@
 	 * lowercased. If the two drift the button silently stops filling, exactly
 	 * as a drifted `loveKey` stops filling hearts, and nothing errors.
 	 */
-	let crateKeys = new Set<string>();
+	let crateKeys = $state(new Set<string>());
 	const crateKey = (kind: string, artist: string, name: string) =>
 		`${kind}|${artist.trim().toLowerCase()}|${name.trim().toLowerCase()}`;
 	const listenCrateKey = (l: ReelListen) =>
 		crateKey(l.album ? 'album' : 'track', l.artist, l.album || l.title);
-	$: inCrate = (l: ReelListen) => crated.has(l.id) || crateKeys.has(listenCrateKey(l));
 
 	async function loadCrateKeys() {
 		try {
@@ -544,44 +381,7 @@
 		}
 	}
 
-	// **Named, not called through.** `pickedIn(sit)` was a plain function reading
-	// `picked` out of the closure, and `Accept {pickedIn(sit).length} plays` is a
-	// template expression naming `pickedIn` and `sit` — never `picked` — so it
-	// did not re-run when a row was un-ticked. The button went on saying "Accept
-	// 44 plays" over 42 ticks and then correctly accepted 42, because the click
-	// handler reads the set at click time. A label that misreports an
-	// irreversible action by two rows.
-	//
-	// Fifth instance of the trap already recorded for `clock`, `noteCurrentTrack`
-	// and `sideTotals`: a reactive statement depends on what it *names*, so the
-	// filter is inlined here where `picked` is written down.
-	$: pickedBySitting = new Map(
-		captureSittings.map((sit) => [
-			sit.uuid,
-			sit.rows.filter((c) => picked.has(c.id)).map((c) => c.id)
-		])
-	);
 	const pickedIn = (uuid: string): number[] => pickedBySitting.get(uuid) ?? [];
-	$: openDubs = dubs.filter((d) => d.status === 'open');
-	$: unseenSittings = sittings.filter((h) => !h.seen_at);
-	// One number on the tab. Three kinds of thing wait in that inbox and a
-	// person does not care which until they open it.
-	$: inboxCount =
-		pending.length + pendingCaptures.length + openDubs.length + unseenSittings.length;
-
-	// Waiting on *you*. The inbox count is the one number that should pull
-	// someone to a tab they were not going to open.
-	$: pending = followers.filter((f) => f.state === 'pending');
-	$: accepted = following.filter((f) => f.state === 'accepted');
-	// A patch into a deck that publishes nothing is accepted and reads empty.
-	// That is correct, and saying so is the difference between an honest empty
-	// state and one that looks like a bug.
-	//
-	// **Both gates, not just the chain.** A deck that shares no chains but has
-	// opened up to its patched decks publishes everything it plays, so counting
-	// it as silent would explain an empty Reel with a reason that is not the
-	// reason.
-	$: silent = accepted.filter((f) => f.shared_chains === 0 && !f.shares_everything);
 
 	async function loadDecks() {
 		try {
@@ -606,14 +406,14 @@
 	// Every sitting you were in. **Membership is the gate, not the patch** —
 	// see the endpoint's own note on why that widening is deliberate and what
 	// it does not widen.
-	let spoolHistory: SpoolSummary[] = [];
+	let spoolHistory = $state<SpoolSummary[]>([]);
 	let spoolHistoryLoaded = false;
 	// Correcting a capture's clock. `retimeAt` is a wall-clock time on the day
 	// the play is already recorded on — a capture is minutes or hours out, not
 	// days, and asking for a full date to fix an hour's drift is a worse
 	// control than the one that is wrong.
-	let retiming: number | null = null;
-	let retimeAt = '';
+	let retiming = $state<number | null>(null);
+	let retimeAt = $state('');
 
 	function openRetime(c: SpoolCapture) {
 		retiming = c.id;
@@ -680,8 +480,8 @@
 	 *  here because the inbox states it in words right above the Accept button,
 	 *  and a claim that is hardcoded is one that goes quietly false the moment
 	 *  somebody flips the switch. */
-	let forwardSpool = false;
-	let forwardWindowDays = 14;
+	let forwardSpool = $state(false);
+	let forwardWindowDays = $state(14);
 
 	async function loadForwarding() {
 		try {
@@ -899,7 +699,7 @@
 	});
 
 	const LIVE_POLL_MS = 10_000;
-	let livesSec = Math.floor(Date.now() / 1000);
+	let livesSec = $state(Math.floor(Date.now() / 1000));
 	const life = lifetime();
 
 	/**
@@ -915,8 +715,7 @@
 		const at = l.position + Math.max(0, now - liveReadAt);
 		return l.duration ? Math.min(at, l.duration) : at;
 	}
-	let liveReadAt = Math.floor(Date.now() / 1000);
-	$: if (live) liveReadAt = Math.floor(Date.now() / 1000);
+	let liveReadAt = $state(Math.floor(Date.now() / 1000));
 
 	function go(t: Tab) {
 		tab = t;
@@ -1099,7 +898,7 @@
 	// while the banner is in front of you, was the moment it was furthest away.
 	// The dialog is shared with that page rather than copied, so the consent
 	// guard and the "from when" question have one home.
-	let addingToSpool = false;
+	let addingToSpool = $state(false);
 
 	async function addedToSpool(added: number) {
 		addingToSpool = false;
@@ -1198,20 +997,6 @@
 		return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
 	}
 
-	// Grouped by day the way the design draws it, and by the *browser's* day —
-	// the Reel is a live feed rather than an analytic, so there is no ranged
-	// query behind it whose buckets would have to honour the user's timezone
-	// preference.
-	$: days = (() => {
-		const out: { label: string; rows: ReelListen[] }[] = [];
-		for (const l of listens) {
-			const label = dayLabel(l.timestamp);
-			if (out.length && out[out.length - 1].label === label) out[out.length - 1].rows.push(l);
-			else out.push({ label, rows: [l] });
-		}
-		return out;
-	})();
-
 	function onReelQ() {
 		clearTimeout(reelTimer);
 		reelTimer = setTimeout(() => loadReel(), 300);
@@ -1280,6 +1065,215 @@
 		if (f.is_transcoded) return 'Transcoded on the way';
 		return undefined;
 	}
+	// Reordering a set already in hand — see the note in the markup for why the
+	// range is a server parameter and this is not.
+	let sortedArtists = $derived.by(() => {
+		const a = [...artists];
+		switch (artistSort) {
+			case 'az':
+				return a.sort((x, y) => x.name.localeCompare(y.name));
+			case 'new':
+				return a.sort((x, y) => (y.first_played ?? 0) - (x.first_played ?? 0));
+			// Longest since anybody played them. Nulls sort as "never", which is
+			// the coldest thing there is.
+			case 'cold':
+				return a.sort((x, y) => (x.last_played ?? 0) - (y.last_played ?? 0));
+			// Artists you both play, the ones you don't dropped rather than
+			// merely sorted down — "in common" is a filter, not an ordering.
+			case 'common':
+				return a.filter((x) => x.mine > 0).sort((x, y) => y.mine - x.mine);
+			default:
+				return a.sort((x, y) => y.plays - x.plays);
+		}
+	});
+	/**
+	 * The daily series, bucketed into the **reader's** days.
+	 *
+	 * The server sends raw `(timestamp, hours)` pairs precisely because the day
+	 * boundary is not something it can know — the trap the genre-map trajectory
+	 * already documents. A listen at 00:30 CET belongs to the new day, and only
+	 * the browser is holding that answer.
+	 *
+	 * Days with nothing in them are kept rather than dropped: a bar chart with
+	 * the quiet days missing reads as continuous listening.
+	 */
+	let dayBars = $derived.by(() => {
+		if (!pulse) return [];
+		const byDay = new Map<string, number>();
+		const dayKey = (d: Date) =>
+			`${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+		const today = new Date();
+		today.setHours(0, 0, 0, 0);
+		for (let i = pulseDays - 1; i >= 0; i--) {
+			const d = new Date(today);
+			d.setDate(d.getDate() - i);
+			byDay.set(dayKey(d), 0);
+		}
+		for (const p of pulse.daily) {
+			const k = dayKey(new Date(p.at * 1000));
+			if (byDay.has(k)) byDay.set(k, (byDay.get(k) ?? 0) + p.hours);
+		}
+		return [...byDay.entries()].map(([key, hours]) => {
+			const [y, m, d] = key.split('-').map(Number);
+			const date = new Date(y, m - 1, d);
+			return {
+				key,
+				hours,
+				// A weekday reads at seven days and becomes a repeating smear at
+				// thirty, where the date is what tells the bars apart.
+				label:
+					pulseDays <= 7
+						? date.toLocaleDateString(undefined, { weekday: 'short' })
+						: date.toLocaleDateString(undefined, { day: 'numeric' })
+			};
+		});
+	});
+	let peakHours = $derived(dayBars.reduce((m, b) => Math.max(m, b.hours), 0));
+	// Who you can sit with: a deck you are patched with, **in either
+	// direction** — the rule a dub follows, for the reason a dub follows it
+	// (an invitation puts a banner on somebody's screen). `start_spool`
+	// enforces it, so a list built any wider here would only produce a 403 at
+	// the moment of asking.
+	let spoolCandidates = $derived.by(() => {
+		const out = new Map<string, PatchPeer>();
+		for (const p of [...following, ...followers]) {
+			if (p.state === 'accepted') out.set(p.username, p);
+		}
+		return [...out.values()].sort((a, b) =>
+			(a.display_name || a.username).localeCompare(b.display_name || b.username)
+		);
+	});
+	let spoolPickedCount = $derived(Object.values(spoolPicked).filter(Boolean).length);
+	// Names `nowSec`, which is what makes it tick.
+	// A sitting that has ended does not have a running clock, and drawing a
+	// ticking one would say it is still going. It gets the **date** instead:
+	// the question about an invitation you never answered is *which evening was
+	// this*, and a span answers a question nobody asked — it also reads 0:00
+	// for a room that was closed straight after it opened. How long it ran
+	// moves to the subline, where it is a detail rather than the headline.
+	//
+	// `nowSec` is still *named* in the expression for a live sitting, which is
+	// what makes it tick; see the note above `clock`.
+	let spoolClock = $derived(spool
+		? spool.ended_at
+			? new Date(spool.started_at * 1000).toLocaleDateString(undefined, {
+					day: 'numeric',
+					month: 'short'
+				})
+			: clock(spool.started_at, nowSec)
+		: '');
+	/** A sitting nobody closed. Twelve hours is longer than any evening and
+	 *  shorter than a forgotten one, and the cost of being wrong either way is
+	 *  a sentence rather than an action. */
+	let forgotten =
+		$derived(!!spool && !spool.ended_at && spool.hosting && nowSec - spool.started_at > 12 * 3600);
+	let spoolRan =
+		$derived(spool && spool.ended_at
+			? spool.ended_at - spool.started_at < 60
+				? 'it ran briefly'
+				: `it ran for ${clock(spool.started_at, spool.ended_at)}`
+			: '');
+	/**
+	 * What the pill says.
+	 *
+	 * The design has a static "Deck is private", which is true of a fresh
+	 * instance and quietly wrong the moment either switch is on. They answer
+	 * different questions — being *findable* and being *readable* — and both
+	 * are off by default, so the honest pill names whichever is on rather than
+	 * asserting privacy the instance may no longer have.
+	 */
+	let deckState = $derived(!federating && !npPublic
+		? { label: 'Deck is private', open: false }
+		: federating && npPublic
+			? { label: 'Discoverable · deck readable', open: true }
+			: federating
+				? { label: 'Discoverable', open: true }
+				: { label: 'Now playing is public', open: true });
+	let pendingCaptures = $derived(captures.filter((c) => c.state === 'pending'));
+	// Grouped by the sitting they came from, newest evening first. A capture on
+	// its own is a track with no context; what makes it answerable is *which
+	// evening* and *whose deck*.
+	let captureSittings = $derived.by(() => {
+		const by = new Map<string, { uuid: string; title: string; from: string; when: string; rows: SpoolCapture[] }>();
+		for (const c of pendingCaptures) {
+			let g = by.get(c.spool_uuid);
+			if (!g) {
+				g = {
+					uuid: c.spool_uuid,
+					title: c.spool_title || 'A sitting',
+					from: c.from_display_name || c.from_username,
+					when: '',
+					rows: []
+				};
+				by.set(c.spool_uuid, g);
+			}
+			g.rows.push(c);
+		}
+		for (const g of by.values()) {
+			g.rows.sort((a, b) => a.played_at - b.played_at);
+			const first = g.rows[0]?.played_at;
+			const last = g.rows[g.rows.length - 1]?.played_at;
+			const d = new Date(first * 1000);
+			const t = (x: number) =>
+				new Date(x * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+			g.when = `${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · ${t(first)} – ${t(last)} · from ${g.from}`;
+		}
+		return [...by.values()].sort((a, b) => b.rows[0].played_at - a.rows[0].played_at);
+	});
+	let picked = $derived(new Set(pendingCaptures.map((c) => c.id).filter((id) => !unpicked.has(id))));
+	const inCrate = (l: ReelListen) => crated.has(l.id) || crateKeys.has(listenCrateKey(l));
+	// **Named, not called through.** `pickedIn(sit)` was a plain function reading
+	// `picked` out of the closure, and `Accept {pickedIn(sit).length} plays` is a
+	// template expression naming `pickedIn` and `sit` — never `picked` — so it
+	// did not re-run when a row was un-ticked. The button went on saying "Accept
+	// 44 plays" over 42 ticks and then correctly accepted 42, because the click
+	// handler reads the set at click time. A label that misreports an
+	// irreversible action by two rows.
+	//
+	// Fifth instance of the trap already recorded for `clock`, `noteCurrentTrack`
+	// and `sideTotals`: a reactive statement depends on what it *names*, so the
+	// filter is inlined here where `picked` is written down.
+	let pickedBySitting = $derived(new Map(
+		captureSittings.map((sit) => [
+			sit.uuid,
+			sit.rows.filter((c) => picked.has(c.id)).map((c) => c.id)
+		])
+	));
+	let openDubs = $derived(dubs.filter((d) => d.status === 'open'));
+	let unseenSittings = $derived(sittings.filter((h) => !h.seen_at));
+	// Waiting on *you*. The inbox count is the one number that should pull
+	// someone to a tab they were not going to open.
+	let pending = $derived(followers.filter((f) => f.state === 'pending'));
+	// One number on the tab. Three kinds of thing wait in that inbox and a
+	// person does not care which until they open it.
+	let inboxCount =
+		$derived(pending.length + pendingCaptures.length + openDubs.length + unseenSittings.length);
+	let accepted = $derived(following.filter((f) => f.state === 'accepted'));
+	// A patch into a deck that publishes nothing is accepted and reads empty.
+	// That is correct, and saying so is the difference between an honest empty
+	// state and one that looks like a bug.
+	//
+	// **Both gates, not just the chain.** A deck that shares no chains but has
+	// opened up to its patched decks publishes everything it plays, so counting
+	// it as silent would explain an empty Reel with a reason that is not the
+	// reason.
+	let silent = $derived(accepted.filter((f) => f.shared_chains === 0 && !f.shares_everything));
+	$effect.pre(() => {
+		if (live) liveReadAt = Math.floor(Date.now() / 1000);
+	});
+	// Grouped by day the way the design draws it, and by the *browser's* day —
+	// the Reel is a live feed rather than an analytic, so there is no ranged
+	// query behind it whose buckets would have to honour the user's timezone
+	// preference.
+	let days = $derived.by(() => {
+		const out: { label: string; rows: ReelListen[] }[] = [];
+		for (const l of listens) {
+			const label = dayLabel(l.timestamp);
+			if (out.length && out[out.length - 1].label === label) out[out.length - 1].rows.push(l);
+			else out.push({ label, rows: [l] });
+		}
+		return out;
+	});
 </script>
 
 <svelte:head><title>Patch — Tapedeck</title></svelte:head>
@@ -1289,7 +1283,7 @@
 		<h1 class="h-display">Patch</h1>
 		<p class="sub">
 			Patch into another deck and hear what it's running.
-			<button class="linkish" on:click={() => go('glossary')}>What the words mean</button>
+			<button class="linkish" onclick={() => go('glossary')}>What the words mean</button>
 		</p>
 	</div>
 	<div class="headright">
@@ -1308,7 +1302,7 @@
 		is nobody the server would let you invite.
 	-->
 	{#if !loading && !spool && spoolCandidates.length}
-		<button class="btn btn-secondary start-spool" on:click={openSpool}>
+		<button class="btn btn-secondary start-spool" onclick={openSpool}>
 			<svg viewBox="0 0 24 24" width="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
 				<circle cx="8" cy="12" r="4.4" /><circle cx="16" cy="12" r="4.4" />
 			</svg>
@@ -1320,7 +1314,7 @@
 
 <div class="seg">
 	{#each TABS as t}
-		<button class="seg-btn" class:on={tab === t} on:click={() => go(t)}>
+		<button class="seg-btn" class:on={tab === t} onclick={() => go(t)}>
 			{TAB_LABELS[t]}{#if t === 'inbox' && inboxCount}<span class="count">{inboxCount}</span>{/if}
 		</button>
 	{/each}
@@ -1408,21 +1402,21 @@
 		</div>
 		<div class="sacts">
 			{#if spool.my_state === 'invited'}
-				<button class="btn btn-primary" disabled={busy === 'spool'} on:click={() => answerSpool(true)}>Join</button>
-				<button class="btn btn-secondary" disabled={busy === 'spool'} on:click={() => answerSpool(false)}>No thanks</button>
+				<button class="btn btn-primary" disabled={busy === 'spool'} onclick={() => answerSpool(true)}>Join</button>
+				<button class="btn btn-secondary" disabled={busy === 'spool'} onclick={() => answerSpool(false)}>No thanks</button>
 			{:else}
 				{#if pendingCaptures.length}
-					<button class="btn btn-secondary" on:click={() => go('inbox')}>
+					<button class="btn btn-secondary" onclick={() => go('inbox')}>
 						Review {pendingCaptures.length}
 					</button>
 				{/if}
 				{#if spool.hosting}
-					<button class="btn btn-secondary" on:click={() => (addingToSpool = true)}>
+					<button class="btn btn-secondary" onclick={() => (addingToSpool = true)}>
 						Add somebody
 					</button>
-					<button class="btn btn-primary" disabled={busy === 'spool'} on:click={endSpool}>End spool</button>
+					<button class="btn btn-primary" disabled={busy === 'spool'} onclick={endSpool}>End spool</button>
 				{:else}
-					<button class="btn btn-secondary" disabled={busy === 'spool'} on:click={() => answerSpool(false)}>Leave</button>
+					<button class="btn btn-secondary" disabled={busy === 'spool'} onclick={() => answerSpool(false)}>Leave</button>
 				{/if}
 			{/if}
 		</div>
@@ -1433,8 +1427,8 @@
 	<AddToSitting
 		uuid={spool.uuid}
 		members={spool.members}
-		on:added={(e) => addedToSpool(e.detail.added)}
-		on:close={() => (addingToSpool = false)}
+		onadded={(detail) => addedToSpool(detail.added)}
+		onclose={() => (addingToSpool = false)}
 	/>
 {/if}
 
@@ -1445,7 +1439,7 @@
 {#if notice}
 	<div class="panel note said">
 		{notice}
-		<button class="linkish" on:click={() => (notice = '')}>Dismiss</button>
+		<button class="linkish" onclick={() => (notice = '')}>Dismiss</button>
 	</div>
 {/if}
 
@@ -1529,10 +1523,10 @@
 				</div>
 			</div>
 			<div class="nudgeacts">
-				<button class="btn btn-primary" disabled={openingUp} on:click={() => setShareAll(true)}>
+				<button class="btn btn-primary" disabled={openingUp} onclick={() => setShareAll(true)}>
 					{openingUp ? 'Saving…' : 'Show them everything'}
 				</button>
-				<button class="linkish" on:click={() => (hideOpenUp = true)}>Not now</button>
+				<button class="linkish" onclick={() => (hideOpenUp = true)}>Not now</button>
 			</div>
 		</div>
 	{/if}
@@ -1540,7 +1534,7 @@
 	{#if !accepted.length}
 		<div class="panel empty">
 			<div class="h-display" style="font-size:19px;margin-bottom:6px;">Nothing on the Reel yet</div>
-			<div class="esub">You haven't patched into anyone. Find a deck under <button class="linkish" on:click={() => go('decks')}>Decks</button>.</div>
+			<div class="esub">You haven't patched into anyone. Find a deck under <button class="linkish" onclick={() => go('decks')}>Decks</button>.</div>
 		</div>
 	{:else if !listens.length}
 		<div class="panel empty">
@@ -1570,20 +1564,20 @@
 				<input
 					class="input"
 					bind:value={reelQ}
-					on:input={onReelQ}
+					oninput={onReelQ}
 					placeholder="Search track, artist, album or deck"
 					aria-label="Search the Reel"
 				/>
 			</div>
 			{#if accepted.length > 1}
 				<div class="deckchips">
-					<button class="chip" class:on={!reelDeck} on:click={() => pickDeck(null)}>All</button>
+					<button class="chip" class:on={!reelDeck} onclick={() => pickDeck(null)}>All</button>
 					{#each accepted as p (p.username)}
 						<button
 							class="chip"
 							class:on={reelDeck === p.username}
 							title={p.display_name || p.username}
-							on:click={() => pickDeck(p.username)}
+							onclick={() => pickDeck(p.username)}
 						>{(p.display_name || p.username).slice(0, 2).toUpperCase()}</button>
 					{/each}
 				</div>
@@ -1624,7 +1618,7 @@
 								<div class="lmain">
 									<div class="ltop">
 										<span class="ltitle">{l.title}</span>
-										<button class="xref lartist" on:click={() => openArtist(l.artist)}>{l.artist}</button>
+										<button class="xref lartist" onclick={() => openArtist(l.artist)}>{l.artist}</button>
 									</div>
 									<div class="lsub">
 										<a class="lwho" href="/users/{l.username}">{l.display_name || l.username}</a>
@@ -1645,7 +1639,7 @@
 									title={isLovedNamed($lovedKeys, 'track', l.artist, l.title)
 										? 'Loved — click to remove'
 										: 'Love this track'}
-									on:click={() => toggleLoveByName('track', l.artist, l.title)}
+									onclick={() => toggleLoveByName('track', l.artist, l.title)}
 								>
 									<svg viewBox="0 0 24 24" width="15" fill={isLovedNamed($lovedKeys, 'track', l.artist, l.title) ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.3l-1.35-1.2C5.9 14.85 3 12.2 3 8.9 3 6.3 5 4.3 7.5 4.3c1.6 0 3.2.8 4.5 2.6 1.3-1.8 2.9-2.6 4.5-2.6C19 4.3 21 6.3 21 8.9c0 3.3-2.9 5.95-7.65 10.2z"/></svg>
 								</button>
@@ -1663,7 +1657,7 @@
 										? `${l.album || l.title} is in your crate`
 										: `Put ${l.album || l.title} in your crate`}
 									title={inCrate(l) ? 'In your crate' : 'Into my crate'}
-									on:click={() => toCrate(l)}
+									onclick={() => toCrate(l)}
 								>
 									<svg viewBox="0 0 24 24" width="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
 										<path d="M3 8.5h18v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>
@@ -1679,7 +1673,7 @@
 		</div>
 		{#if next}
 			<div class="more">
-				<button class="btn btn-secondary" disabled={reelLoading} on:click={() => loadReel(true)}>
+				<button class="btn btn-secondary" disabled={reelLoading} onclick={() => loadReel(true)}>
 					{reelLoading ? 'Loading…' : 'Older'}
 				</button>
 			</div>
@@ -1690,7 +1684,7 @@
 		A listen reaches the Reel when its owner has an accepted patch with you and has either
 		opened their deck to the decks they let in, or played it through a chain they share. A
 		shared chain adds the format the listen arrived in; nobody's chain is ever named here.
-		<button class="linkish" on:click={() => go('decks')}
+		<button class="linkish" onclick={() => go('decks')}
 		>Choose what your own deck publishes</button>.
 	</p>
 {:else if tab === 'artists'}
@@ -1714,14 +1708,14 @@
 	-->
 	<div class="chiprow">
 		{#each SORTS as srt}
-			<button class="chip" class:on={artistSort === srt.key} on:click={() => (artistSort = srt.key)}>
+			<button class="chip" class:on={artistSort === srt.key} onclick={() => (artistSort = srt.key)}>
 				{srt.label}
 			</button>
 		{/each}
 	</div>
 	<div class="seg rangeseg">
 		{#each RANGES as r}
-			<button class="seg-btn" class:on={artistDays === r.days} on:click={() => setArtistDays(r.days)}>
+			<button class="seg-btn" class:on={artistDays === r.days} onclick={() => setArtistDays(r.days)}>
 				{r.label}
 			</button>
 		{/each}
@@ -1739,7 +1733,7 @@
 				<button
 					class="acard"
 					class:both={a.mine > 0}
-					on:click={() => openArtist(a.name)}
+					onclick={() => openArtist(a.name)}
 					aria-label="Open {a.name}"
 				>
 					<div class="atop">
@@ -1854,7 +1848,7 @@
 						<span class="statepill">Waiting</span>
 					{:else}
 						<button class="btn btn-primary" disabled={busy === d.username}
-							on:click={() => patch(d.username)}>Patch in</button>
+							onclick={() => patch(d.username)}>Patch in</button>
 					{/if}
 					<span class="dchains">
 						{d.shared_chains} shared {d.shared_chains === 1 ? 'chain' : 'chains'}
@@ -1889,7 +1883,7 @@
 			<div class="seg small">
 				{#each [7, 30, 90] as d}
 					<button class="seg-btn" class:on={pulseDays === d}
-						on:click={() => { pulseDays = d; instanceLoaded = false; loadInstance(); }}>{d}d</button>
+						onclick={() => { pulseDays = d; instanceLoaded = false; loadInstance(); }}>{d}d</button>
 				{/each}
 			</div>
 		</div>
@@ -2059,14 +2053,14 @@
 					class:on={myShareAll === false}
 					aria-pressed={myShareAll === false}
 					disabled={openingUp || myShareAll === null}
-					on:click={() => setShareAll(false)}
+					onclick={() => setShareAll(false)}
 				>Shared chains</button>
 				<button
 					class="seg-btn"
 					class:on={myShareAll === true}
 					aria-pressed={myShareAll === true}
 					disabled={openingUp || myShareAll === null}
-					on:click={() => setShareAll(true)}
+					onclick={() => setShareAll(true)}
 				>Everything</button>
 			</div>
 		</div>
@@ -2076,7 +2070,7 @@
 			hours to anybody: it shares the <em>format</em> of what ran through it (codec, rate,
 			depth, and what it was transcoded to). It also decides, whatever the switch above
 			says, whether these listens reach
-			the <button class="linkish" on:click={() => go('instance')}>Instance</button> figures
+			the <button class="linkish" onclick={() => go('instance')}>Instance</button> figures
 			and Discover — where there is no patch behind the number — and whether a Shared Spool
 			may capture a play into somebody else's history. The same switch sits in each chain's
 			drawer on <a href="/chains">Signal Chains</a> — one state, two places.
@@ -2107,14 +2101,14 @@
 								class:on={!c.shared}
 								aria-pressed={!c.shared}
 								disabled={sharingChain === c.id}
-								on:click={() => setShared(c, false)}
+								onclick={() => setShared(c, false)}
 							>Private</button>
 							<button
 								class="seg-btn"
 								class:on={c.shared}
 								aria-pressed={c.shared}
 								disabled={sharingChain === c.id}
-								on:click={() => setShared(c, true)}
+								onclick={() => setShared(c, true)}
 							>Shared</button>
 						</div>
 					</div>
@@ -2154,7 +2148,7 @@
 							</div>
 						</div>
 						<button class="btn btn-secondary" disabled={busy === p.username}
-							on:click={() => withdraw(p.username)}>
+							onclick={() => withdraw(p.username)}>
 							{p.state === 'pending' ? 'Cancel' : 'Unpatch'}
 						</button>
 					</div>
@@ -2187,7 +2181,7 @@
 							<span class="statepill">Waiting</span>
 						{:else}
 							<button class="btn btn-primary" disabled={busy === p.username}
-								on:click={() => patch(p.username)}>Patch in</button>
+								onclick={() => patch(p.username)}>Patch in</button>
 						{/if}
 					</div>
 				{:else}
@@ -2196,7 +2190,7 @@
 			</div>
 			<p class="footnote">
 				Your deck is private, so a patch is a request either way — theirs waits in
-				<button class="linkish" on:click={() => go('inbox')}>your inbox</button>,
+				<button class="linkish" onclick={() => go('inbox')}>your inbox</button>,
 				and yours waits in theirs.
 			</p>
 		</div>
@@ -2230,8 +2224,8 @@
 						{#if h.note}<div class="dbecause">“{h.note}”</div>{/if}
 					</div>
 					<div class="pacts">
-						<button class="btn btn-primary" on:click={() => openSitting(h)}>Open</button>
-						<button class="btn btn-secondary" disabled={busy === h.uuid} on:click={() => dismissSitting(h)}>
+						<button class="btn btn-primary" onclick={() => openSitting(h)}>Open</button>
+						<button class="btn btn-secondary" disabled={busy === h.uuid} onclick={() => dismissSitting(h)}>
 							Dismiss
 						</button>
 					</div>
@@ -2270,11 +2264,11 @@
 					</div>
 					<div class="pacts">
 						<button class="btn btn-secondary" disabled={busy === h.uuid}
-							on:click={() => viewSentSitting(h)}>
+							onclick={() => viewSentSitting(h)}>
 							View
 						</button>
 						<button class="btn btn-danger" disabled={busy === h.uuid}
-							on:click={() => withdrawSitting(h)}>
+							onclick={() => withdrawSitting(h)}>
 							{busy === h.uuid ? '…' : 'Withdraw'}
 						</button>
 					</div>
@@ -2327,7 +2321,7 @@
 							<input
 								type="checkbox"
 								checked={picked.has(c.id)}
-								on:change={() => togglePick(c.id)}
+								onchange={() => togglePick(c.id)}
 								aria-label="Keep {c.title}"
 							/>
 							<div style="flex:1;min-width:0;">
@@ -2350,23 +2344,23 @@
 									type="time"
 									bind:value={retimeAt}
 									aria-label="When {c.title} played"
-									on:click|preventDefault|stopPropagation
+									onclick={(e) => { e.stopPropagation(); e.preventDefault(); }}
 								/>
 								<button
 									class="btn btn-secondary tiny"
-									on:click|preventDefault|stopPropagation={() => saveRetime(c)}
+									onclick={(e) => { e.stopPropagation(); e.preventDefault(); saveRetime(c); }}
 									disabled={busy === 'retime'}>Save</button
 								>
 								<button
 									class="btn btn-secondary tiny"
-									on:click|preventDefault|stopPropagation={() => (retiming = null)}
+									onclick={(e) => { e.stopPropagation(); e.preventDefault(); retiming = null; }}
 									>Close</button
 								>
 							{:else}
 								<button
 									class="sitat linky"
 									title="Fix when this played"
-									on:click|preventDefault|stopPropagation={() => openRetime(c)}
+									onclick={(e) => { e.stopPropagation(); e.preventDefault(); openRetime(c); }}
 									>{new Date(c.played_at * 1000).toLocaleTimeString(undefined, {
 										hour: '2-digit',
 										minute: '2-digit'
@@ -2381,7 +2375,7 @@
 					<button
 						class="btn btn-primary"
 						disabled={busy === 'captures' || !(pickedBySitting.get(sit.uuid)?.length ?? 0)}
-						on:click={() => settleCaptures(pickedIn(sit.uuid), true)}
+						onclick={() => settleCaptures(pickedIn(sit.uuid), true)}
 					>
 						Accept {pickedBySitting.get(sit.uuid)?.length ?? 0} play{(pickedBySitting.get(
 							sit.uuid
@@ -2396,7 +2390,7 @@
 					     an already-settled capture is never re-offered, and "the rest"
 					     alone reads as though it spares what you ticked. -->
 					<button class="btn btn-secondary" disabled={busy === 'captures'}
-						on:click={() => settleCaptures(sit.rows.map((c) => c.id), false)}>
+						onclick={() => settleCaptures(sit.rows.map((c) => c.id), false)}>
 						Decline all {sit.rows.length}
 					</button>
 					<span class="esub" style="margin:0;">
@@ -2452,14 +2446,14 @@
 				</div>
 				<div class="pacts">
 					<button class="btn btn-primary" disabled={busy === p.username}
-						on:click={() => settle(p, true)}>Approve</button>
+						onclick={() => settle(p, true)}>Approve</button>
 					<!-- Secondary, not ghost: `btn-ghost` renders in the accent, which
 					     put two equally-loud actions side by side where one of them is
 					     "no". Not `btn-danger` either — declining destroys nothing and
 					     the person can ask again; it is the lesser action, not the
 					     dangerous one. -->
 					<button class="btn btn-secondary" disabled={busy === p.username}
-						on:click={() => settle(p, false)}>Decline</button>
+						onclick={() => settle(p, false)}>Decline</button>
 				</div>
 			</div>
 		{:else}
@@ -2501,14 +2495,14 @@
 {#if openedSitting}
 	<div
 		class="dialog-backdrop"
-		on:click={() => (openedSitting = null)}
-		on:keydown={() => {}}
+		onclick={() => (openedSitting = null)}
+		onkeydown={() => {}}
 		role="presentation"
 	>
 		<div
 			class="dialog sitting-doc"
-			on:click|stopPropagation
-			on:keydown|stopPropagation
+			onclick={(e) => e.stopPropagation()}
+			onkeydown={(e) => e.stopPropagation()}
 			role="presentation"
 		>
 			<div class="dialog-title">{openedSitting.title || 'A sitting'}</div>
@@ -2580,7 +2574,7 @@
 				{/if}
 			</div>
 			<div class="dialog-actions">
-				<button class="btn btn-secondary" on:click={() => (openedSitting = null)}>Close</button>
+				<button class="btn btn-secondary" onclick={() => (openedSitting = null)}>Close</button>
 			</div>
 		</div>
 	</div>
@@ -2600,11 +2594,11 @@
 {#if showSpoolDialog}
 	<div
 		class="dialog-backdrop"
-		on:click={() => (showSpoolDialog = false)}
-		on:keydown={() => {}}
+		onclick={() => (showSpoolDialog = false)}
+		onkeydown={() => {}}
 		role="presentation"
 	>
-		<div class="dialog" on:click|stopPropagation on:keydown|stopPropagation role="presentation">
+		<div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
 			<div class="dialog-title">Start a Shared Spool</div>
 			<div class="dialog-body">
 				<p style="margin:0 0 15px;text-wrap:pretty;">
@@ -2687,11 +2681,11 @@
 				</div>
 			</div>
 			<div class="dialog-actions">
-				<button class="btn btn-secondary" on:click={() => (showSpoolDialog = false)}>Cancel</button>
+				<button class="btn btn-secondary" onclick={() => (showSpoolDialog = false)}>Cancel</button>
 				<button
 					class="btn btn-primary"
 					disabled={busy === 'spool' || spoolPickedCount === 0}
-					on:click={startSpool}
+					onclick={startSpool}
 				>
 					{busy === 'spool' ? 'Sending…' : 'Send invitation'}
 				</button>
@@ -3708,7 +3702,6 @@
 		}
 	}
 
-
 	.fhint {
 		margin: 6px 0 0;
 		font-size: 11px;
@@ -3738,7 +3731,6 @@
 		padding: 3px 6px;
 		font-size: 12px;
 	}
-
 
 	.sforgot {
 		margin-top: 6px;

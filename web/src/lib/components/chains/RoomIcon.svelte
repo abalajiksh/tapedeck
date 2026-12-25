@@ -1,4 +1,4 @@
-<script context="module" lang="ts">
+<script module lang="ts">
 	/** The room glyphs, in picker order. The UI owns this vocabulary, as it
 	 *  does `ChainIcon`'s: the server stores the name and never checks it. */
 	export const ROOM_ICONS = ['desk', 'sofa', 'bed', 'pot', 'tv', 'car', 'plant'] as const;
@@ -18,12 +18,17 @@
 <script lang="ts">
 	// A room's glyph: inline SVG in `currentColor`, on the same 16-unit grid
 	// and stroke as `ChainIcon`, so the two sit side by side without one
-	// looking heavier. Unknown or missing names draw a plain door.
-	export let name: string | null | undefined = null;
-	export let size = 16;
-	export let title: string | null = null;
+	
+	interface Props {
+		// looking heavier. Unknown or missing names draw a plain door.
+		name?: string | null | undefined;
+		size?: number;
+		title?: string | null;
+	}
 
-	$: label = title ?? ROOM_ICON_LABELS[name ?? ''] ?? 'Room';
+	let { name = null, size = 16, title = null }: Props = $props();
+
+	let label = $derived(title ?? ROOM_ICON_LABELS[name ?? ''] ?? 'Room');
 </script>
 
 <span class="ri" title={label || undefined} aria-label={label || undefined} role={label ? 'img' : undefined}

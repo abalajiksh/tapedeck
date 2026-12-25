@@ -53,7 +53,7 @@ pub struct PullReport {
 }
 
 fn client() -> reqwest::Client {
-    reqwest::Client::builder()
+    crate::outbound::builder()
         .user_agent(format!("{}/{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(20))
         .build()

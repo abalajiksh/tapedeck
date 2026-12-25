@@ -1,4 +1,4 @@
-<script lang="ts" context="module">
+<script lang="ts" module>
 	/**
 	 * The fixed set a chain's icon can be. Exported so the picker and the
 	 * renderer cannot drift — the picker offers exactly what this draws.
@@ -88,13 +88,18 @@
 </script>
 
 <script lang="ts">
-	/** Unknown or absent falls back to the generic mark — never an error, and
+	
+	interface Props {
+		/** Unknown or absent falls back to the generic mark — never an error, and
 	 *  never anything the value itself can influence beyond picking a branch. */
-	export let name: string | null | undefined = null;
-	export let size = 15;
-	export let title: string | null = null;
+		name?: string | null | undefined;
+		size?: number;
+		title?: string | null;
+	}
 
-	$: label = title ?? CHAIN_ICON_LABELS[name ?? ''] ?? 'Signal chain';
+	let { name = null, size = 15, title = null }: Props = $props();
+
+	let label = $derived(title ?? CHAIN_ICON_LABELS[name ?? ''] ?? 'Signal chain');
 </script>
 
 <span class="ci" title={label} aria-label={label} role="img" style="width:{size}px;height:{size}px;">

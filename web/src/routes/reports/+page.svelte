@@ -32,12 +32,12 @@
 		{ k: 'year', label: 'Year' }
 	];
 
-	let unit: 'week' | 'month' | 'year' = 'month';
+	let unit = $state<'week' | 'month' | 'year'>('month');
 	/** Which period is on screen, counting back from the newest. */
-	let idx = 0;
-	let data: Reports | null = null;
-	let loading = true;
-	let error = '';
+	let idx = $state(0);
+	let data = $state<Reports | null>(null);
+	let loading = $state(true);
+	let error = $state('');
 
 	/** One chapter at a time, so stepping back and forth doesn't refetch. Keyed
 	 *  by unit and offset; cleared when the unit changes since the buckets are
@@ -46,17 +46,17 @@
 
 	/** The export dialog. The image itself is drawn on the server — see
 	 *  `ShareChapter` — so nothing here lays anything out. */
-	let sharing = false;
+	let sharing = $state(false);
 
 	/** The chapter played as a Mixdown. Drawn on the server too — see
 	 *  `MixdownPlayer` — and offered beside the stepper so one button serves all
 	 *  three units. */
-	let playing = false;
+	let playing = $state(false);
 
-	$: total = data?.total_periods ?? 0;
-	$: canOlder = idx + 1 < total;
-	$: canNewer = idx > 0;
-	$: period = data?.periods[0] ?? null;
+	let total = $derived(data?.total_periods ?? 0);
+	let canOlder = $derived(idx + 1 < total);
+	let canNewer = $derived(idx > 0);
+	let period = $derived(data?.periods[0] ?? null);
 
 	async function load() {
 		const key = `${unit}:${idx}`;
@@ -127,7 +127,7 @@
 	 * sentence claiming a "loud, loyal month" from a play count is the kind of
 	 * thing that reads well once and wrong every time after.
 	 */
-	function blurb(p: ReportPeriod): string {
+	function blurbOf(p: ReportPeriod): string {
 		const parts: string[] = [];
 		if (p.top_artist) parts.push(`Mostly ${p.top_artist.name}`);
 		if (p.crush) parts.push(`and you found ${p.crush.name}`);
@@ -140,7 +140,7 @@
 
 	/** The one line of provenance the design's footer carries. Kept because it
 	 *  is true and load-bearing: nothing on this page is a new subsystem. */
-	$: footNote = `Folded from one pass over your history, bucketed in ${data?.timezone?.replace(/_/g, ' ') ?? 'your zone'}.`;
+	let footNote = $derived(`Folded from one pass over your history, bucketed in ${data?.timezone?.replace(/_/g, ' ') ?? 'your zone'}.`);
 
 	onMount(() => {
 		const qs = new URLSearchParams(window.location.search);
@@ -153,7 +153,7 @@
 </script>
 
 <svelte:head><title>Reports — Tapedeck</title></svelte:head>
-<svelte:window on:keydown={onKey} />
+<svelte:window onkeydown={onKey} />
 
 <div class="page-head">
 	<div style="min-width:0;">
@@ -167,7 +167,7 @@
 	</div>
 	<div class="seg">
 		{#each UNITS as u}
-			<button class="seg-btn" class:on={unit === u.k} on:click={() => setUnit(u.k)}>{u.label}</button>
+			<button class="seg-btn" class:on={unit === u.k} onclick={() => setUnit(u.k)}>{u.label}</button>
 		{/each}
 	</div>
 </div>
@@ -177,18 +177,18 @@
      chapters nobody asked for. -->
 {#if total > 0}
 	<div class="stepper">
-		<button class="step" disabled={!canOlder} on:click={() => step(1)} aria-label="Older period">
+		<button class="step" disabled={!canOlder} onclick={() => step(1)} aria-label="Older period">
 			<svg viewBox="0 0 24 24" width="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
 		</button>
 		<span class="h-display step-label">{period?.label ?? '—'}</span>
-		<button class="step" disabled={!canNewer} on:click={() => step(-1)} aria-label="Newer period">
+		<button class="step" disabled={!canNewer} onclick={() => step(-1)} aria-label="Newer period">
 			<svg viewBox="0 0 24 24" width="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
 		</button>
 	</div>
 	<p class="step-of">{idx + 1} of {total} {unit === 'week' ? 'weeks' : unit === 'month' ? 'months' : 'years'}</p>
 	{#if period}
 		<div class="play-row">
-			<button class="btn btn-secondary play" on:click={() => (playing = true)}>
+			<button class="btn btn-secondary play" onclick={() => (playing = true)}>
 				<svg viewBox="0 0 24 24" width="14" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>Play the Mixdown
 			</button>
 		</div>
@@ -223,17 +223,21 @@
 				{/if}
 			{:else if unit === 'week'}
 				<WeekChapter p={period} onShare={() => (sharing = true)}>
-					<svelte:fragment slot="blurb">{blurb(period)}</svelte:fragment>
-					<svelte:fragment slot="footer">
+					{#snippet blurb()}
+						{blurbOf(period)}
+					{/snippet}
+					{#snippet footer()}
 						<div class="chapter-foot"><p class="foot-note">{footNote}</p></div>
-					</svelte:fragment>
+					{/snippet}
 				</WeekChapter>
 			{:else}
 				<MonthChapter p={period} onShare={() => (sharing = true)}>
-					<svelte:fragment slot="blurb">{blurb(period)}</svelte:fragment>
-					<svelte:fragment slot="footer">
+					{#snippet blurb()}
+						{blurbOf(period)}
+					{/snippet}
+					{#snippet footer()}
 						<div class="chapter-foot"><p class="foot-note">{footNote}</p></div>
-					</svelte:fragment>
+					{/snippet}
 				</MonthChapter>
 			{/if}
 		{/key}

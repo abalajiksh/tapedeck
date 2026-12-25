@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	/**
 	 * One season — Christmas, Halloween or Easter — as a lens: everything in
 	 * it is also still in Top Charts.
@@ -20,24 +21,19 @@
 	type Rank = 'songs' | 'artists' | 'albums';
 	type Range = 'season' | 'year' | 'all';
 
-	let data: LensDetail | null = null;
-	let loading = true;
-	let error = '';
-	let season: number | null = null;
-	let rank: Rank = 'songs';
-	let range: Range = 'season';
-	let metric: 'plays' | 'hours' = 'plays';
-	let expanded: Record<string, InsightRow[] | 'loading'> = {};
-	let sharing = false;
-	let playing = false;
-	let playlist: { id: number; created: boolean; tracks: number } | null = null;
-	let playlistBusy = false;
-	let notice = '';
-
-	$: id = $page.params.id ?? '';
-	$: label = data?.label ?? '';
-	$: lowerLabel = label.toLowerCase();
-	$: if (id) firstLoad(id);
+	let data = $state<LensDetail | null>(null);
+	let loading = $state(true);
+	let error = $state('');
+	let season = $state<number | null>(null);
+	let rank = $state<Rank>('songs');
+	let range = $state<Range>('season');
+	let metric = $state<'plays' | 'hours'>('plays');
+	let expanded = $state<Record<string, InsightRow[] | 'loading'>>({});
+	let sharing = $state(false);
+	let playing = $state(false);
+	let playlist = $state<{ id: number; created: boolean; tracks: number } | null>(null);
+	let playlistBusy = $state(false);
+	let notice = $state('');
 
 	let loadedFor = '';
 	function firstLoad(lens: string) {
@@ -70,15 +66,15 @@
 		syncUrl(`/b-sides/${id}?season=${season ?? ''}&rank=${rank}&range=${range}&metric=${metric}`);
 	}
 
-	function open(e: CustomEvent<InsightRow>) {
-		const r = e.detail;
+	function open(detail: InsightRow) {
+		const r = detail;
 		if (rank === 'artists') return openArtist(r.name);
 		if (rank === 'albums' && r.sub) return openAlbum(r.sub, r.name);
 		if (r.album) return openAlbum(r.album_artist ?? r.sub ?? '', r.album);
 	}
 
-	async function toggle(e: CustomEvent<InsightRow>) {
-		const r = e.detail;
+	async function toggle(detail: InsightRow) {
+		const r = detail;
 		if (expanded[r.key]) {
 			const { [r.key]: _, ...rest } = expanded;
 			expanded = rest;
@@ -93,11 +89,11 @@
 		}
 	}
 
-	async function action(e: CustomEvent<{ id: string; row: InsightRow }>) {
-		if (e.detail.id !== 'not') return;
+	async function action(detail: { id: string; row: InsightRow }) {
+		if (detail.id !== 'not') return;
 		try {
-			await api.setFacetOverride('work', e.detail.row.key, id as 'christmas' | 'halloween' | 'easter', false);
-			notice = `“${e.detail.row.name}” is no longer counted as ${lowerLabel}. Every version of it moved.`;
+			await api.setFacetOverride('work', detail.row.key, id as 'christmas' | 'halloween' | 'easter', false);
+			notice = `“${detail.row.name}” is no longer counted as ${lowerLabel}. Every version of it moved.`;
 			await load();
 		} catch (err) {
 			error = humanError(err, 'That could not be changed');
@@ -121,12 +117,18 @@
 	// The curve, drawn as one bar per day.
 	const W = 720;
 	const H = 150;
-	$: curve = data?.curve ?? [];
-	$: peak = Math.max(0.01, ...curve.map((c) => c.share));
-	$: step = curve.length ? W / curve.length : 0;
-	$: startIdx = data ? curve.findIndex((c) => c.date === data!.starts) : -1;
-	$: openedIdx = data?.opened ? curve.findIndex((c) => c.date === data!.opened) : -1;
-	$: hours = data ? Math.round(data.seconds / 360) / 10 : 0;
+	let id = $derived($page.params.id ?? '');
+	let label = $derived(data?.label ?? '');
+	let lowerLabel = $derived(label.toLowerCase());
+	$effect.pre(() => {
+		if (id) untrack(() => firstLoad(id));
+	});
+	let curve = $derived(data?.curve ?? []);
+	let peak = $derived(Math.max(0.01, ...curve.map((c) => c.share)));
+	let step = $derived(curve.length ? W / curve.length : 0);
+	let startIdx = $derived(data ? curve.findIndex((c) => c.date === data!.starts) : -1);
+	let openedIdx = $derived(data?.opened ? curve.findIndex((c) => c.date === data!.opened) : -1);
+	let hours = $derived(data ? Math.round(data.seconds / 360) / 10 : 0);
 </script>
 
 <svelte:head><title>{label || 'Season'} — Tapedeck</title></svelte:head>
@@ -143,15 +145,15 @@
 			<p class="lede">{fmt(data.starts)} – {fmt(data.ends)}. Everything here is still in Top Charts too.</p>
 		</div>
 		<div class="actions">
-			<button class="btn" disabled={!data.plays} on:click={() => (sharing = true)}>Share card</button>
-			<button class="btn" disabled={!data.plays} on:click={() => (playing = true)}>
+			<button class="btn" disabled={!data.plays} onclick={() => (sharing = true)}>Share card</button>
+			<button class="btn" disabled={!data.plays} onclick={() => (playing = true)}>
 				<svg viewBox="0 0 24 24" width="13" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>
 				Play the Mixdown
 			</button>
 			{#if playlist}
 				<a class="btn primary" href="/playlists/saved">{playlist.created ? 'Saved' : 'Already saved'} · {playlist.tracks} songs →</a>
 			{:else}
-				<button class="btn primary" disabled={!data.plays || playlistBusy} on:click={savePlaylist}>Save as playlist</button>
+				<button class="btn primary" disabled={!data.plays || playlistBusy} onclick={savePlaylist}>Save as playlist</button>
 			{/if}
 		</div>
 	</div>
@@ -159,7 +161,7 @@
 	{#if data.seasons.length > 1}
 		<div style="margin-bottom:16px;">
 			<Seg chips small value={String(data.season)} options={data.seasons.map((s) => ({ k: String(s), label: String(s) }))}
-				on:change={(e) => { season = Number(e.detail); load(); }} />
+				onchange={(detail) => { season = Number(detail); load(); }} />
 		</div>
 	{/if}
 
@@ -200,11 +202,11 @@
 
 	<div class="controls">
 		<Seg chips value={rank} options={[{ k: 'songs', label: 'Songs' }, { k: 'artists', label: 'Artists' }, { k: 'albums', label: 'Albums' }]}
-			on:change={(e) => { rank = e.detail as Rank; load(); }} />
+			onchange={(detail) => { rank = detail as Rank; load(); }} />
 		<Seg value={range} options={[{ k: 'season', label: 'This season' }, { k: 'year', label: 'Last 12 months' }, { k: 'all', label: 'All time' }]}
-			on:change={(e) => { range = e.detail as Range; load(); }} />
+			onchange={(detail) => { range = detail as Range; load(); }} />
 		<Seg value={metric} options={[{ k: 'plays', label: 'Plays' }, { k: 'hours', label: 'Hours' }]}
-			on:change={(e) => { metric = e.detail === 'hours' ? 'hours' : 'plays'; load(); }} />
+			onchange={(detail) => { metric = detail === 'hours' ? 'hours' : 'plays'; load(); }} />
 	</div>
 
 	{#if !data.rows.length}
@@ -217,7 +219,7 @@
 			extra={(r) => (rank === 'songs' && r.versions && r.versions > 1 ? `${r.versions} versions` : '')}
 			expandable={(r) => rank === 'songs' && (r.versions ?? 0) > 1}
 			actions={rank === 'songs' ? [{ id: 'not', label: `Not ${lowerLabel}` }] : []}
-			on:open={open} on:toggle={toggle} on:action={action} />
+			onopen={open} ontoggle={toggle} onaction={action} />
 		<ToTop />
 	{/if}
 

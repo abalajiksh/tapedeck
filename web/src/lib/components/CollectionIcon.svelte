@@ -1,5 +1,7 @@
 <script lang="ts">
-	/**
+	
+	interface Props {
+		/**
 	 * The glyph on a Rediscovery card.
 	 *
 	 * Every card used to carry the same circular-arrow mark, which reads as
@@ -13,8 +15,11 @@
 	 * falls back to a note rather than erroring — same rule the chain icons
 	 * follow, since the server is free to add a collection the UI hasn't met.
 	 */
-	export let name: string;
-	export let size = 22;
+		name: string;
+		size?: number;
+	}
+
+	let { name, size = 22 }: Props = $props();
 </script>
 
 <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"

@@ -713,6 +713,64 @@ pub struct Library {
     pub collection_type: String,
 }
 
+// ==================== Playlist push ====================
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct MetadataResponse<T> {
+    media_container: MetadataContainer<T>,
+}
+
+#[derive(Deserialize)]
+struct MetadataContainer<T> {
+    #[serde(rename = "Metadata", default = "Vec::new")]
+    metadata: Vec<T>,
+}
+
+/// A track as a search, a section listing and `/library/metadata` each give it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PushTrack {
+    #[serde(rename = "type", default)]
+    kind: Option<String>,
+    #[serde(default)]
+    rating_key: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    /// A track's artist. `originalTitle` is the per-track credit and wins where
+    /// it exists, for the same reason the ingest path keeps it: on a
+    /// compilation `grandparentTitle` is "Various Artists".
+    #[serde(default)]
+    grandparent_title: Option<String>,
+    #[serde(default)]
+    original_title: Option<String>,
+    #[serde(default)]
+    parent_title: Option<String>,
+    /// A number here, though `/library/sections` spells the same key a string.
+    #[serde(rename = "librarySectionID", default)]
+    library_section_id: Option<serde_json::Value>,
+}
+
+impl PushTrack {
+    fn candidate(self) -> Option<crate::playlists::Candidate> {
+        Some(crate::playlists::Candidate {
+            id: self.rating_key?,
+            title: self.title?,
+            artist: self
+                .original_title
+                .filter(|s| !s.trim().is_empty())
+                .or(self.grandparent_title)
+                .unwrap_or_default(),
+            album: self.parent_title,
+            library_id: match self.library_section_id {
+                Some(serde_json::Value::Number(n)) => Some(n.to_string()),
+                Some(serde_json::Value::String(s)) => Some(s),
+                _ => None,
+            },
+        })
+    }
+}
+
 // ==================== History Track ====================
 
 #[derive(Debug)]
@@ -1255,7 +1313,7 @@ impl PlexSource {
 
         // plex.tv, a fixed public host — not the server URL anyone stored, which
         // is what Egress guards.
-        let client = Client::builder() // nosemgrep: source-client-outside-egress
+        let client = crate::outbound::builder()
             .timeout(Duration::from_secs(10))
             .user_agent(format!("{}/{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")))
             .build()?;
@@ -1556,9 +1614,81 @@ impl PlexSource {
     /// Same endpoint and the same caution as `find_artist`: `/hubs/search` ranks
     /// across the whole server and will happily return something else entirely,
     /// so these are suggestions. `crate::playlists::pick` decides.
+    ///
+    /// With a `library` (a section key) the server is asked twice (#213).
+    /// `sectionId` on `/hubs/search` only puts that section first, so what came
+    /// from another is dropped here; and the section's own listing filtered by
+    /// title makes sure fifty hits from elsewhere cannot crowd the right one
+    /// out. The listing is not enough by itself: it compares the title as
+    /// written, and does not find "Livin’ on a Prayer" for "Livin' on a Prayer"
+    /// (Plex 1.43.5).
     pub async fn search_tracks(
         &self,
         query: &str,
+        library: Option<&str>,
+    ) -> Result<Vec<crate::playlists::Candidate>, Box<dyn std::error::Error + Send + Sync>> {
+        let Some(section) = library else {
+            return self.search_hubs(&[("query", query), ("limit", "50")]).await;
+        };
+        let mut found =
+            self.search_hubs(&[("query", query), ("limit", "50"), ("sectionId", section)]).await?;
+        found.retain(|c| c.library_id.as_deref() == Some(section));
+        for c in self.section_tracks_titled(section, query).await? {
+            if !found.iter().any(|f| f.id == c.id) {
+                found.push(c);
+            }
+        }
+        Ok(found)
+    }
+
+    /// The tracks in one section whose title holds `title`.
+    async fn section_tracks_titled(
+        &self,
+        section: &str,
+        title: &str,
+    ) -> Result<Vec<crate::playlists::Candidate>, Box<dyn std::error::Error + Send + Sync>> {
+        let resp = self
+            .client
+            .get(format!("{}/library/sections/{section}/all", self.url))
+            .query(&[
+                ("type", "10"),
+                ("title", title),
+                ("X-Plex-Container-Start", "0"),
+                ("X-Plex-Container-Size", "50"),
+            ])
+            .header("X-Plex-Token", &self.token)
+            .header("Accept", "application/json")
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            return Err(format!("Plex returned {} listing a library", resp.status()).into());
+        }
+        let body: MetadataResponse<PushTrack> = resp.json().await?;
+        // A listing names its section once, on the container, not per track.
+        Ok(body
+            .media_container
+            .metadata
+            .into_iter()
+            .filter_map(PushTrack::candidate)
+            .map(|c| crate::playlists::Candidate { library_id: Some(section.to_string()), ..c })
+            .collect())
+    }
+
+    /// The server's music libraries, for a playlist push to choose between.
+    pub async fn music_libraries(
+        &self,
+    ) -> Result<Vec<crate::playlists::Library>, Box<dyn std::error::Error + Send + Sync>> {
+        let all = self.fetch_libraries().await.map_err(|e| e.to_string())?;
+        Ok(all
+            .into_iter()
+            .filter(|l| l.collection_type == "artist" && !l.key.is_empty())
+            .map(|l| crate::playlists::Library { id: l.key, name: l.title })
+            .collect())
+    }
+
+    async fn search_hubs(
+        &self,
+        query: &[(&str, &str)],
     ) -> Result<Vec<crate::playlists::Candidate>, Box<dyn std::error::Error + Send + Sync>> {
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
@@ -1575,30 +1705,13 @@ impl PlexSource {
             #[serde(rename = "type", default)]
             kind: Option<String>,
             #[serde(rename = "Metadata", default)]
-            metadata: Vec<Hit>,
-        }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Hit {
-            #[serde(default)]
-            title: Option<String>,
-            #[serde(default)]
-            rating_key: Option<String>,
-            /// A track's artist. `originalTitle` is the per-track credit and
-            /// wins where it exists, for the same reason the ingest path keeps
-            /// it: on a compilation `grandparentTitle` is "Various Artists".
-            #[serde(default)]
-            grandparent_title: Option<String>,
-            #[serde(default)]
-            original_title: Option<String>,
-            #[serde(default)]
-            parent_title: Option<String>,
+            metadata: Vec<PushTrack>,
         }
 
         let resp = self
             .client
             .get(format!("{}/hubs/search", self.url))
-            .query(&[("query", query), ("limit", "50")])
+            .query(query)
             .header("X-Plex-Token", &self.token)
             .header("Accept", "application/json")
             .send()
@@ -1614,61 +1727,30 @@ impl PlexSource {
             .into_iter()
             .filter(|h| h.kind.as_deref() == Some("track"))
             .flat_map(|h| h.metadata)
-            .filter_map(|m| {
-                Some(crate::playlists::Candidate {
-                    id: m.rating_key?,
-                    title: m.title?,
-                    artist: m
-                        .original_title
-                        .filter(|s| !s.trim().is_empty())
-                        .or(m.grandparent_title)
-                        .unwrap_or_default(),
-                    album: m.parent_title,
-                })
-            })
+            .filter_map(PushTrack::candidate)
             .collect())
     }
 
     /// The tracks behind `rating_keys`. Plex leaves out keys it no longer has,
-    /// and answers 404 when it has none of them.
+    /// and answers 404 when it has none of them. Each says which section it is
+    /// in, so one outside `library` is dropped.
     pub async fn tracks_by_id(
         &self,
         rating_keys: &[String],
+        library: Option<&str>,
     ) -> Result<Vec<crate::playlists::Candidate>, Box<dyn std::error::Error + Send + Sync>> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Track {
-            #[serde(rename = "type", default)]
-            kind: Option<String>,
-            rating_key: String,
-            title: String,
-            #[serde(default)]
-            grandparent_title: Option<String>,
-            #[serde(default)]
-            original_title: Option<String>,
-            #[serde(default)]
-            parent_title: Option<String>,
-        }
         if rating_keys.is_empty() {
             return Ok(Vec::new());
         }
         let path = format!("/library/metadata/{}", rating_keys.join(","));
         Ok(self
-            .metadata_at::<Track>(&path)
+            .metadata_at::<PushTrack>(&path)
             .await?
             .unwrap_or_default()
             .into_iter()
             .filter(|t| t.kind.as_deref() == Some("track"))
-            .map(|t| crate::playlists::Candidate {
-                id: t.rating_key,
-                title: t.title,
-                artist: t
-                    .original_title
-                    .filter(|s| !s.trim().is_empty())
-                    .or(t.grandparent_title)
-                    .unwrap_or_default(),
-                album: t.parent_title,
-            })
+            .filter_map(PushTrack::candidate)
+            .filter(|c| library.is_none() || c.library_id.as_deref() == library)
             .collect())
     }
 
@@ -1677,16 +1759,6 @@ impl PlexSource {
         &self,
         path: &str,
     ) -> Result<Option<Vec<T>>, Box<dyn std::error::Error + Send + Sync>> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "PascalCase")]
-        struct Resp<T> {
-            media_container: Container<T>,
-        }
-        #[derive(Deserialize)]
-        struct Container<T> {
-            #[serde(rename = "Metadata", default = "Vec::new")]
-            metadata: Vec<T>,
-        }
         let resp = self
             .client
             .get(format!("{}{path}", self.url))
@@ -1700,7 +1772,7 @@ impl PlexSource {
         if !resp.status().is_success() {
             return Err(format!("Plex returned {} for {path}", resp.status()).into());
         }
-        let body: Resp<T> = resp.json().await?;
+        let body: MetadataResponse<T> = resp.json().await?;
         Ok(Some(body.media_container.metadata))
     }
 
@@ -4280,49 +4352,7 @@ mod tests {
         format!("http://{}", addr)
     }
 
-    fn body(status: &str, payload: &str) -> String {
-        format!(
-            "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            status,
-            payload.len(),
-            payload
-        )
-    }
-
-    /// A stub that answers several requests, choosing a body by request path,
-    /// and records what it was asked.
-    ///
-    /// The single-shot `stub` above cannot cover a walk: the ratings pass makes
-    /// one request per library section per entity kind, and the thing most
-    /// worth asserting is *what was asked for*.
-    async fn routed_stub(
-        routes: Vec<(&'static str, String)>,
-        serve: usize,
-    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        let seen = asked.clone();
-        tokio::spawn(async move {
-            for _ in 0..serve {
-                let Ok((mut sock, _)) = listener.accept().await else { break };
-                let mut buf = [0u8; 8192];
-                let n = sock.read(&mut buf).await.unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]).to_string();
-                let line = req.lines().next().unwrap_or("").to_string();
-                seen.lock().unwrap().push(line.clone());
-                let payload = routes
-                    .iter()
-                    .find(|(pat, _)| line.contains(*pat))
-                    .map(|(_, b)| b.clone())
-                    .unwrap_or_else(|| "{\"MediaContainer\":{}}".to_string());
-                let _ = sock.write_all(body("200 OK", &payload).as_bytes()).await;
-                let _ = sock.flush().await;
-            }
-        });
-        (format!("http://{addr}"), asked)
-    }
+    use crate::sources::stub::{body, routed_stub};
 
     /// Plex rates out of **ten**, and the ten is what is stored.
     ///
@@ -4461,5 +4491,92 @@ mod tests {
         let msg = r.trouble().unwrap();
         assert!(msg.contains("401"), "lost the live half: {msg}");
         assert!(msg.contains("history walk"), "lost the history half: {msg}");
+    }
+
+    // ── One library of several (#213) ──
+    //
+    // Shapes captured from Plex 1.43.5: a hit in `/hubs/search` numbers its
+    // section, a section listing names it once on the container, and
+    // `/library/sections` spells the same key as a string.
+
+    fn plex_at(url: &str) -> PlexSource {
+        PlexSource::with_filters(
+            url.to_string(),
+            "t".into(),
+            PlexFilters::default(),
+            crate::sources::egress::Egress::Open,
+        )
+    }
+
+    const TWO_COPIES: &str = r#"{"MediaContainer":{"size":2,"Hub":[
+        {"type":"album","Metadata":[{"ratingKey":"268","title":"Sampler One","librarySectionID":1}]},
+        {"type":"track","Metadata":[
+          {"librarySectionTitle":"Music","ratingKey":"269","type":"track","title":"Sampler One",
+           "librarySectionID":1,"librarySectionKey":"/library/sections/1",
+           "grandparentTitle":"Various Artists","parentTitle":"Lab Sampler Vol. 1",
+           "originalTitle":"Northfield"},
+          {"librarySectionTitle":"Second Shelf","ratingKey":"901","type":"track","title":"Sampler One",
+           "librarySectionID":4,"librarySectionKey":"/library/sections/4",
+           "grandparentTitle":"Northfield","parentTitle":"Lab Sampler Vol. 1"}]}]}}"#;
+
+    #[tokio::test]
+    async fn a_plex_search_limited_to_a_library_drops_the_copy_in_another() {
+        let listing = r#"{"MediaContainer":{"size":2,"librarySectionID":4,"Metadata":[
+            {"ratingKey":"901","type":"track","title":"Sampler One","grandparentTitle":"Northfield"},
+            {"ratingKey":"902","type":"track","title":"Sampler One (Live)",
+             "grandparentTitle":"Northfield"}]}}"#;
+        let (url, asked) = routed_stub(
+            vec![("/hubs/search", TWO_COPIES.into()), ("/library/sections/4/all", listing.into())],
+            3,
+        )
+        .await;
+        let plex = plex_at(&url);
+
+        let all = plex.search_tracks("Sampler One", None).await.unwrap();
+        let at = |c: &[crate::playlists::Candidate]| {
+            c.iter().map(|c| (c.id.clone(), c.library_id.clone())).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            at(&all),
+            [("269".into(), Some("1".into())), ("901".into(), Some("4".into()))],
+            "the whole server: both copies, each with its section"
+        );
+        assert_eq!(all[0].artist, "Northfield", "the track's own credit");
+
+        let one = plex.search_tracks("Sampler One", Some("4")).await.unwrap();
+        assert_eq!(
+            at(&one),
+            [("901".into(), Some("4".into())), ("902".into(), Some("4".into()))],
+            "one library: nothing from the other, and what only its listing had"
+        );
+        let asked = asked.lock().unwrap();
+        assert!(!asked[0].contains("sectionId"), "unlimited, the question is as it was");
+        assert!(asked[1].contains("sectionId=4"), "{}", asked[1]);
+        assert!(asked[2].contains("type=10") && asked[2].contains("title=Sampler+One"));
+    }
+
+    #[tokio::test]
+    async fn a_plex_id_from_the_history_counts_only_in_its_own_library() {
+        let meta = r#"{"MediaContainer":{"size":1,"librarySectionID":1,"Metadata":[
+            {"ratingKey":"269","type":"track","title":"Sampler One","librarySectionID":1,
+             "grandparentTitle":"Various Artists","originalTitle":"Northfield"}]}}"#;
+        let (url, _) = routed_stub(vec![("/library/metadata/269", meta.into())], 3).await;
+        let plex = plex_at(&url);
+        let ids = ["269".to_string()];
+        assert_eq!(plex.tracks_by_id(&ids, None).await.unwrap().len(), 1);
+        assert_eq!(plex.tracks_by_id(&ids, Some("1")).await.unwrap().len(), 1);
+        assert!(plex.tracks_by_id(&ids, Some("4")).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn plex_offers_its_music_libraries_and_no_others() {
+        let sections = r#"{"MediaContainer":{"size":3,"Directory":[
+            {"key":"1","title":"Music","type":"artist"},
+            {"key":"2","title":"Films","type":"movie"},
+            {"key":"4","title":"Second Shelf","type":"artist"}]}}"#;
+        let (url, _) = routed_stub(vec![("/library/sections", sections.into())], 1).await;
+        let found = plex_at(&url).music_libraries().await.unwrap();
+        let found: Vec<_> = found.iter().map(|l| (l.id.as_str(), l.name.as_str())).collect();
+        assert_eq!(found, [("1", "Music"), ("4", "Second Shelf")]);
     }
 }

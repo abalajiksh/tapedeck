@@ -40,6 +40,7 @@ pub(crate) const USER_ROWS: &[(&str, &str)] = &[
     ("inbox_activities", "user_id = ?"),
     ("actors", "user_id = ?"),
     ("playlist_matches", "user_id = ?"),
+    ("playlist_library_matches", "user_id = ?"),
     ("pushed_playlists", "user_id = ?"),
     // Points at the server it was read from.
     ("library_ratings", "user_id = ?"),
@@ -107,6 +108,8 @@ pub(crate) const USER_ROWS: &[(&str, &str)] = &[
     ("import_jobs", "user_id = ?"),
     ("import_unnamed", "user_id = ?"),
     ("web_sessions", "user_id = ?"),
+    ("user_identities", "user_id = ?"),
+    ("oidc_states", "link_user_id = ?"),
     ("user_connections", "user_id = ?"),
     ("artist_pictures", "user_id = ?"),
     // Which artists the radar watches, and what was put away.

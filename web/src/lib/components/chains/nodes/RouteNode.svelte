@@ -1,4 +1,4 @@
-<script lang="ts" context="module">
+<script lang="ts" module>
 	/** One box in the route editor. The editor owns these fields; the node
 	 *  only draws them. */
 	export interface RouteNodeData {
@@ -36,10 +36,14 @@
 	import ChainIcon from '#lib/components/ChainIcon.svelte';
 	import { compTypeLabel } from '../gear';
 
-	export let data: RouteNodeData;
-	export let selected = false;
+	interface Props {
+		data: RouteNodeData;
+		selected?: boolean;
+	}
 
-	$: slot = data.options.length >= 2;
+	let { data, selected = false }: Props = $props();
+
+	let slot = $derived(data.options.length >= 2);
 </script>
 
 <div class="rnode" class:slot class:builtin={data.builtIn} class:sel={selected} class:bad={!!data.problem}

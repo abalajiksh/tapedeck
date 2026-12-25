@@ -14,7 +14,8 @@
 	 */
 	import { onDestroy } from 'svelte';
 
-	/**
+	interface Props {
+		/**
 	 * Which image, as an endpoint carrying whatever fixed parameters it needs.
 	 *
 	 * A path rather than a chapter, so the one dialog serves a report chapter
@@ -23,10 +24,13 @@
 	 * about it — a second copy of this would be a second place for "which look"
 	 * to drift.
 	 */
-	export let endpoint: string;
-	/** Names the dialog and the saved file. */
-	export let label = '';
-	export let open = false;
+		endpoint: string;
+		/** Names the dialog and the saved file. */
+		label?: string;
+		open?: boolean;
+	}
+
+	let { endpoint, label = '', open = $bindable(false) }: Props = $props();
 
 	type Size = 'story' | 'square' | 'wide';
 	type Theme = 'dark' | 'light';
@@ -41,15 +45,15 @@
 		{ k: 'light', label: 'Light' }
 	];
 
-	let size: Size = 'story';
-	let theme: Theme = 'dark';
-	let saving = false;
-	let error = '';
+	let size = $state<Size>('story');
+	let theme = $state<Theme>('dark');
+	let saving = $state(false);
+	let error = $state('');
 	/** Whether the server could promise every character on the card. */
-	let coverage: string | null = null;
+	let coverage = $state<string | null>(null);
 
-	$: src = `${endpoint}${endpoint.includes('?') ? '&' : '?'}size=${size}&theme=${theme}`;
-	$: filename = `tapedeck-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${size}.png`;
+	let src = $derived(`${endpoint}${endpoint.includes('?') ? '&' : '?'}size=${size}&theme=${theme}`);
+	let filename = $derived(`tapedeck-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${size}.png`);
 
 	/**
 	 * Saved from a fetched blob rather than by pointing an `<a download>` at the
@@ -94,12 +98,12 @@
 </script>
 
 {#if open}
-	<div class="dialog-backdrop" on:click={close} on:keydown={() => {}} role="presentation">
+	<div class="dialog-backdrop" onclick={close} onkeydown={() => {}} role="presentation">
 		<div
 			class="dialog"
 			style="width:min(560px,100%);"
-			on:click|stopPropagation
-			on:keydown|stopPropagation
+			onclick={(e) => e.stopPropagation()}
+			onkeydown={(e) => e.stopPropagation()}
 			role="presentation"
 		>
 			<div class="dialog-title">Share {label}</div>
@@ -111,7 +115,7 @@
 							<button
 								class="seg-btn"
 								class:on={size === s.k}
-								on:click={() => (size = s.k)}>{s.label}</button
+								onclick={() => (size = s.k)}>{s.label}</button
 							>
 						{/each}
 					</div>
@@ -129,7 +133,7 @@
 							<button
 								class="seg-btn"
 								class:on={theme === t.k}
-								on:click={() => (theme = t.k)}>{t.label}</button
+								onclick={() => (theme = t.k)}>{t.label}</button
 							>
 						{/each}
 					</div>
@@ -157,11 +161,11 @@
 				{#if error}<p class="bad">{error}</p>{/if}
 
 				<div class="acts">
-					<button class="btn btn-secondary" on:click={close}>Close</button>
+					<button class="btn btn-secondary" onclick={close}>Close</button>
 					<a class="btn btn-secondary" href="{src}&format=svg" target="_blank" rel="noreferrer">
 						Open the SVG
 					</a>
-					<button class="btn btn-primary" on:click={save} disabled={saving}>
+					<button class="btn btn-primary" onclick={save} disabled={saving}>
 						{saving ? 'Drawing…' : 'Save the PNG'}
 					</button>
 				</div>

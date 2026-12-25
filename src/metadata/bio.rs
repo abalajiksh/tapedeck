@@ -121,7 +121,7 @@ fn strip_lastfm_tail(s: &str) -> String {
 }
 
 fn client() -> reqwest::Client {
-    reqwest::Client::builder()
+    crate::outbound::builder()
         .user_agent(format!("{}/{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(10))
         .build()

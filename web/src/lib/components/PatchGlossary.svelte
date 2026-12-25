@@ -176,9 +176,9 @@
 		}
 	];
 
-	let q = '';
-	$: needle = q.trim().toLowerCase();
-	$: shown = GROUPS.map((g) => ({
+	let q = $state('');
+	let needle = $derived(q.trim().toLowerCase());
+	let shown = $derived(GROUPS.map((g) => ({
 		title: g.title,
 		terms: needle
 			? g.terms.filter((t) =>
@@ -187,7 +187,7 @@
 						.some((x) => (x as string).toLowerCase().includes(needle))
 				)
 			: g.terms
-	})).filter((g) => g.terms.length);
+	})).filter((g) => g.terms.length));
 </script>
 
 <div class="panel gloss">

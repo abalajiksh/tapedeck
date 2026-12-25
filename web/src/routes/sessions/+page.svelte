@@ -17,13 +17,13 @@
 	import { day, dur, pct } from '#lib/components/sessions/fmt.js';
 
 	const RANGES = [{ v: '90d', label: '90 days' }, { v: '1y', label: 'Year' }, { v: 'all', label: 'All time' }];
-	let range = '1y';
-	let o: SessionsOverview | null = null;
-	let loading = true;
-	let error = '';
-	let picked: { title: string; ids: number[] } | null = null;
+	let range = $state('1y');
+	let o = $state<SessionsOverview | null>(null);
+	let loading = $state(true);
+	let error = $state('');
+	let picked = $state<{ title: string; ids: number[] } | null>(null);
 	type Tab = keyof SessionsOverview['remember'];
-	let tab: Tab = 'unusual';
+	let tab = $state<Tab>('unusual');
 	const TABS: { k: Tab; label: string }[] = [
 		{ k: 'unusual', label: 'Most unusual' }, { k: 'longest', label: 'Longest' },
 		{ k: 'discoveries', label: 'Discoveries' }, { k: 'on_repeat', label: 'On repeat' },
@@ -52,23 +52,25 @@
 		syncUrl(`/sessions?range=${r}`);
 		load();
 	}
-	function pick(e: CustomEvent<{ title: string; ids: number[] }>) {
-		picked = e.detail;
+	function pick(detail: { title: string; ids: number[] }) {
+		picked = detail;
 		setTimeout(() => document.getElementById('picked')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 0);
 	}
-	$: byId = new Map((o?.index ?? []).map((s) => [s.session_id, s]));
-	$: hour = (h: number | null) => (h == null ? '—' : `${String(Math.round(h) % 24).padStart(2, '0')}:00`);
-	$: tiles = (o?.typical ? [
+	let byId = $derived(new Map((o?.index ?? []).map((s) => [s.session_id, s])));
+	const hour = (h: number | null) => (h == null ? '—' : `${String(Math.round(h) % 24).padStart(2, '0')}:00`);
+	let tiles = $derived((o?.typical ? [
 		{ k: 'Typical length', v: dur(o.typical.median_wall_s), sub: `middle half ${dur(o.typical.iqr_wall_s[0])} – ${dur(o.typical.iqr_wall_s[1])}`, tone: 'plain' },
 		{ k: 'Typical size', v: `${Math.round(o.typical.median_n)} tracks`, sub: `middle half ${Math.round(o.typical.iqr_n[0])}–${Math.round(o.typical.iqr_n[1])}`, tone: 'plain' },
 		{ k: 'Usual start', v: o.typical.start_hour_mean != null ? hour(o.typical.start_hour_mean) : 'Any time',
 			sub: o.typical.usual_weekday ? `most often on ${o.typical.usual_weekday}` : '', tone: 'plain' },
 		{ k: 'Sessions a week', v: o.typical.per_week.toFixed(1), sub: 'over the last 12 weeks', tone: 'dark' }
-	] : []) as StatCard[];
-	$: spark = o?.typical?.sparkline ?? [];
-	$: sparkMax = Math.max(1, ...spark);
-	$: hasRemember = o ? TABS.some((t) => o!.remember[t.k].length) : false;
-	$: if (o && !o.remember[tab].length) tab = TABS.find((t) => o!.remember[t.k].length)?.k ?? 'unusual';
+	] : []) as StatCard[]);
+	let spark = $derived(o?.typical?.sparkline ?? []);
+	let sparkMax = $derived(Math.max(1, ...spark));
+	let hasRemember = $derived(o ? TABS.some((t) => o!.remember[t.k].length) : false);
+	$effect.pre(() => {
+		if (o && !o.remember[tab].length) tab = TABS.find((t) => o!.remember[t.k].length)?.k ?? 'unusual';
+	});
 </script>
 
 <svelte:head><title>Sessions — Tapedeck</title></svelte:head>
@@ -80,7 +82,7 @@
 		<p class="lede">How your sittings go: their length, their hours, their habits.</p>
 	</div>
 	<div class="seg">
-		{#each RANGES as r}<button class="seg-btn" class:on={range === r.v} on:click={() => setRange(r.v)}>{r.label}</button>{/each}
+		{#each RANGES as r}<button class="seg-btn" class:on={range === r.v} onclick={() => setRange(r.v)}>{r.label}</button>{/each}
 	</div>
 </div>
 
@@ -111,7 +113,7 @@
 		<h2 class="h-display">Where your hours go</h2>
 		{#if o.hours}
 			{#if o.takeaways.hours}<p class="take">{o.takeaways.hours}</p>{/if}
-			<HoursChart hours={o.hours} on:pick={pick} />
+			<HoursChart hours={o.hours} onpick={pick} />
 		{:else}<p class="gap">{o.empty.hours}</p>{/if}
 	</section>
 
@@ -120,7 +122,7 @@
 		<h2 class="h-display">When sessions happen</h2>
 		{#if o.rhythm}
 			<p class="take">{o.takeaways.rhythm}</p>
-			<RhythmGrid rhythm={o.rhythm} on:pick={pick} />
+			<RhythmGrid rhythm={o.rhythm} onpick={pick} />
 		{:else}<p class="gap">{o.empty.rhythm}</p>{/if}
 	</section>
 
@@ -130,7 +132,7 @@
 			<h2 class="h-display">How you listen</h2>
 			{#if o.modes}
 				<p class="take">{o.takeaways.modes}</p>
-				<ModesBar modes={o.modes} on:pick={pick} />
+				<ModesBar modes={o.modes} onpick={pick} />
 				<p class="foot">From the order tracks were played in, sittings of 5 or more: a soundtrack played in order is an album whoever is credited.</p>
 			{:else}<p class="gap">{o.empty.modes}</p>{/if}
 		</section>
@@ -149,7 +151,7 @@
 		<section id="picked" class="panel card">
 			<div class="pick-head">
 				<h2 class="h-display">{picked.title}</h2>
-				<button class="btn btn-ghost" on:click={() => (picked = null)}>Close</button>
+				<button class="btn btn-ghost" onclick={() => (picked = null)}>Close</button>
 			</div>
 			<p class="foot" style="margin-bottom:8px;">{picked.ids.length} sitting{picked.ids.length === 1 ? '' : 's'}</p>
 			<ul class="list">
@@ -171,7 +173,7 @@
 				{#each o.kinds as k (k.cluster_id)}
 					{@const ex = k.exemplar_session_id != null ? byId.get(k.exemplar_session_id) : undefined}
 					{@const km = Math.max(1, ...k.sparkline)}
-					<button class="kind panel" on:click={() => pick(new CustomEvent('pick', { detail: { title: k.label, ids: k.session_ids } }))}>
+					<button class="kind panel" onclick={() => pick({ title: k.label, ids: k.session_ids })}>
 						<div class="kl">{k.label}</div>
 						<div class="km">{k.sessions} sittings · {k.hours.toFixed(0)} h · {pct(k.share)}</div>
 						<div class="km">typical: {dur(k.typical_wall_s)}</div>
@@ -190,7 +192,7 @@
 			<h2 class="h-display">Sessions worth remembering</h2>
 			<div class="tabs">
 				{#each TABS as t}
-					{#if o.remember[t.k].length}<button class="seg-btn" class:on={tab === t.k} on:click={() => (tab = t.k)}>{t.label}</button>{/if}
+					{#if o.remember[t.k].length}<button class="seg-btn" class:on={tab === t.k} onclick={() => (tab = t.k)}>{t.label}</button>{/if}
 				{/each}
 			</div>
 			<ul class="mem">

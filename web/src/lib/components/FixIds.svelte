@@ -4,30 +4,35 @@
 	// Paste an MBID or a musicbrainz.org link, or Look up and pick one; the
 	// preview says, title by title, what each listen would get; Apply writes
 	// it to your listens only; Undo puts every one back exactly.
-	import { createEventDispatcher } from 'svelte';
 	import { api, type AlbumIdsPreview, type LookupStage, type MatchCandidate, type TrackPair } from '#lib/api.js';
 	import { ApiError } from '#lib/errors.js';
 
-	/** The album as the Sanitiser lists it. */
-	export let artist: string;
-	export let album: string;
+	interface Props {
+		/** The album as the Sanitiser lists it. */
+		artist: string;
+		album: string;
+		onapplied?: (detail: { batch: string; set: number }) => void;
+	}
 
-	const dispatch = createEventDispatcher<{ applied: { batch: string; set: number } }>();
+	let { artist, album, onapplied }: Props = $props();
 
-	let release = '';
+
+	let release = $state('');
 	// A pasted link shows as the id it stands for (#173).
-	$: release = tidyMbid(release, 'release');
-	let candidates: MatchCandidate[] | null = null;
-	let looking = false;
-	let preview: AlbumIdsPreview | null = null;
-	let previewing = false;
-	let applying = false;
-	let done: { batch: string; set: number; left: number } | null = null;
-	let undone = '';
-	let error = '';
+	$effect.pre(() => {
+		release = tidyMbid(release, 'release');
+	});
+	let candidates = $state<MatchCandidate[] | null>(null);
+	let looking = $state(false);
+	let preview = $state<AlbumIdsPreview | null>(null);
+	let previewing = $state(false);
+	let applying = $state(false);
+	let done = $state<{ batch: string; set: number; left: number } | null>(null);
+	let undone = $state('');
+	let error = $state('');
 	// Titles paired with a release track by hand (#174), for the ones the
 	// title match can't place: kept across re-previews of the same release.
-	let pairs: TrackPair[] = [];
+	let pairs = $state<TrackPair[]>([]);
 
 	const say = (e: unknown) => (e instanceof ApiError && e.reason ? e.reason : String(e));
 	const pct = (n: number) => `${Math.round(n * 100)}%`;
@@ -35,8 +40,8 @@
 	// Each stage is one MusicBrainz search, run only when picked (#163): a
 	// wider one finds other editions and other credits, which may hold other
 	// tracks, so nothing it finds is offered until someone asks.
-	let stage: LookupStage = 'as_sent';
-	let nextStages: LookupStage[] = [];
+	let stage = $state<LookupStage>('as_sent');
+	let nextStages = $state<LookupStage[]>([]);
 	const STAGE_LABEL: Record<LookupStage, string> = {
 		as_sent: 'as named',
 		no_edition: 'Try without the edition',
@@ -84,7 +89,7 @@
 		error = '';
 		try {
 			done = await api.setAlbumIds(artist, album, preview.release.mbid, pairs);
-			dispatch('applied', { batch: done.batch, set: done.set });
+			onapplied?.({ batch: done.batch, set: done.set });
 		} catch (e) {
 			error = say(e);
 		}
@@ -109,11 +114,11 @@
 		<input class="input" style="flex:1;min-width:16rem;" bind:value={release}
 			placeholder="Release MBID or musicbrainz.org/release/… link"
 			aria-label={`MusicBrainz release for ${album}`}
-			on:keydown={(e) => e.key === 'Enter' && showPreview()}>
-		<button class="btn btn-secondary" on:click={() => showPreview()} disabled={!release.trim() || previewing}>
+			onkeydown={(e) => e.key === 'Enter' && showPreview()}>
+		<button class="btn btn-secondary" onclick={() => showPreview()} disabled={!release.trim() || previewing}>
 			{previewing ? 'Reading…' : 'Preview'}
 		</button>
-		<button class="btn btn-ghost" on:click={() => lookUp('as_sent')} disabled={looking}>{looking ? 'Looking…' : 'Look up'}</button>
+		<button class="btn btn-ghost" onclick={() => lookUp('as_sent')} disabled={looking}>{looking ? 'Looking…' : 'Look up'}</button>
 	</div>
 
 	{#if candidates}
@@ -121,7 +126,7 @@
 			<ul class="cands" aria-label="Releases on MusicBrainz">
 				{#each candidates as c (c.mbid)}
 					<li>
-						<button class="cand" class:on={release === c.mbid} on:click={() => pick(c)}>
+						<button class="cand" class:on={release === c.mbid} onclick={() => pick(c)}>
 							<span class="t">{c.title}</span>
 							<span class="s">
 								{c.artist}{#if c.date} · {c.date}{/if}{#if c.country} · {c.country}{/if}{#if c.format} · {c.format}{/if}{#if c.track_count} · {c.track_count} tracks{/if}
@@ -141,7 +146,7 @@
 			<div class="stages">
 				<span class="s">Search wider — one search each; other editions can have other tracks:</span>
 				{#each nextStages as s (s)}
-					<button class="btn btn-ghost" on:click={() => lookUp(s)} disabled={looking}>{STAGE_LABEL[s]}</button>
+					<button class="btn btn-ghost" onclick={() => lookUp(s)} disabled={looking}>{STAGE_LABEL[s]}</button>
 				{/each}
 			</div>
 		{/if}
@@ -170,7 +175,7 @@
 						{#if !t.recording || t.paired}
 							<select class="input pairsel" aria-label={`The track on this release that “${t.title}” is`}
 								value={pairs.find((p) => p.title === t.title)?.recording ?? ''}
-								on:change={(e) => pair(t.title, e.currentTarget.value)} disabled={previewing}>
+								onchange={(e) => pair(t.title, e.currentTarget.value)} disabled={previewing}>
 								<option value="">{t.paired ? 'Unpair' : 'It’s this track…'}</option>
 								{#each preview.release_tracks as rt, i (rt.recording + i)}
 									<option value={rt.recording}>{i + 1}. {rt.title}</option>
@@ -184,10 +189,10 @@
 				<p class="ok">
 					Set on {done.set} listen{done.set === 1 ? '' : 's'}{#if done.left}, {done.left} left as they were{/if}.
 					Credits follow on the next pass.
-					<button class="btn btn-ghost" on:click={undo}>Undo</button>
+					<button class="btn btn-ghost" onclick={undo}>Undo</button>
 				</p>
 			{:else}
-				<button class="btn btn-primary" on:click={apply} disabled={applying || !preview.would_set}>
+				<button class="btn btn-primary" onclick={apply} disabled={applying || !preview.would_set}>
 					{applying ? 'Writing…' : `Apply to ${preview.would_set} listen${preview.would_set === 1 ? '' : 's'}`}
 				</button>
 			{/if}

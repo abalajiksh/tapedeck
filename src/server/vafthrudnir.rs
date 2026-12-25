@@ -27,7 +27,7 @@ use utoipa::{IntoParams, ToSchema};
 use super::auth::AuthUser;
 use super::models::ErrorResponse;
 use super::AppState;
-use crate::logging::OrWarn;
+use crate::instance_credentials as credentials;
 use crate::openapi::Unauthorized;
 use crate::server::JsonObject;
 use crate::vafthrudnir::{self, Lookup, Summary, Vafthrudnir};
@@ -38,7 +38,7 @@ pub struct VafthrudnirSettings {
     pub configured: bool,
     pub url: Option<String>,
     pub has_token: bool,
-    /// Something is stored in this instance's settings, which beats the environment.
+    /// Something is saved, in `tapedeck.kdl` or the database.
     pub stored: bool,
     /// `TAPEDECK_VAFTHRUDNIR_URL` is set.
     pub from_env: bool,
@@ -110,27 +110,11 @@ fn err(code: u16, msg: impl Into<String>) -> axum::response::Response {
     (status, Json(ErrorResponse { code, error: msg.into() })).into_response()
 }
 
-fn env_nonempty(name: &str) -> Option<String> {
-    std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
-}
-
-/// Stored first, then the environment, as amai's.
+/// The environment, then `tapedeck.kdl`, then the row, as amai's.
 async fn configured(state: &AppState) -> Option<Vafthrudnir> {
-    let url = match state.db.get_app_setting(vafthrudnir::URL_KEY).await {
-        Ok(u) => u,
-        Err(e) => {
-            tracing::warn!("Could not read the Vafthrudnir address: {e}");
-            return None;
-        }
-    }
-    .or_else(|| env_nonempty("TAPEDECK_VAFTHRUDNIR_URL"))?;
-    let token = state
-        .db
-        .get_app_setting(vafthrudnir::TOKEN_KEY)
-        .await
-        .or_warn("configured: get_app_setting")
-        .flatten()
-        .or_else(|| env_nonempty("TAPEDECK_VAFTHRUDNIR_TOKEN"));
+    let read = |key| credentials::value(&state.db, &state.instance_config.sources, key);
+    let url = read(credentials::VAFTHRUDNIR_URL).await.filter(|u| !u.is_empty())?;
+    let token = read(credentials::VAFTHRUDNIR_TOKEN).await;
     match Vafthrudnir::new(&url, token) {
         Ok(v) => Some(v),
         Err(e) => {
@@ -164,10 +148,14 @@ async fn get_vafthrudnir_settings(
     if !user.is_admin {
         return err(403, "Admin only");
     }
-    let mut stored = false;
-    for key in [vafthrudnir::URL_KEY, vafthrudnir::TOKEN_KEY] {
-        match state.db.get_app_setting(key).await {
-            Ok(v) => stored |= v.is_some(),
+    let (mut stored, mut from_env) = (false, false);
+    for key in [credentials::VAFTHRUDNIR_URL, credentials::VAFTHRUDNIR_TOKEN] {
+        match credentials::get(&state.db, &state.instance_config.sources, key).await {
+            Ok(None) => {}
+            Ok(Some(f)) if f.from.is_environment() => {
+                from_env |= key == credentials::VAFTHRUDNIR_URL
+            }
+            Ok(Some(f)) => stored |= !f.value.is_empty(),
             Err(e) => return super::read_failed("the Vafthrudnir settings", &e).into_response(),
         }
     }
@@ -187,7 +175,7 @@ async fn get_vafthrudnir_settings(
             url: client.as_ref().map(|c| c.base_url().to_string()),
             has_token: client.as_ref().is_some_and(Vafthrudnir::has_token),
             stored,
-            from_env: env_nonempty("TAPEDECK_VAFTHRUDNIR_URL").is_some(),
+            from_env,
             server_names,
         }),
     )
@@ -208,8 +196,9 @@ pub struct VafthrudnirUpdate {
 
 /// Point this instance at a Vafthrudnir instance.
 ///
-/// Admin, session-only. Server-wide; a stored value beats
-/// `TAPEDECK_VAFTHRUDNIR_URL` / `_TOKEN`.
+/// Admin, session-only. Server-wide. Saved to `tapedeck.kdl`, or to the
+/// database when there is no such file. One that `TAPEDECK_VAFTHRUDNIR_URL`
+/// or `_TOKEN` sets can't be saved here (**409**): the variable wins.
 #[utoipa::path(
     put,
     path = "/api/v1/vafthrudnir/settings",
@@ -220,6 +209,8 @@ pub struct VafthrudnirUpdate {
         (status = 400, description = "The address is unusable.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 403, description = "Admin only.", body = ErrorResponse),
+        (status = 409, description = "Can't be saved: set by the environment, or the file can't \
+            be written.", body = ErrorResponse),
     )
 )]
 async fn set_vafthrudnir_settings(
@@ -237,12 +228,15 @@ async fn set_vafthrudnir_settings(
             }
         }
     }
-    for (key, value) in [(vafthrudnir::URL_KEY, &body.url), (vafthrudnir::TOKEN_KEY, &body.token)] {
-        if let Some(v) = value {
-            if let Err(e) = state.db.set_app_setting(key, v.trim()).await {
-                return err(500, e.to_string());
-            }
-        }
+    let values: Vec<(&'static str, String)> =
+        [(credentials::VAFTHRUDNIR_URL, body.url), (credentials::VAFTHRUDNIR_TOKEN, body.token)]
+            .into_iter()
+            .filter_map(|(key, v)| v.map(|v| (key, v)))
+            .collect();
+    match credentials::put(&state.db, &state.instance_config.sources, &values).await {
+        Ok(()) => {}
+        Err(credentials::PutError::Locked(why)) => return err(409, why),
+        Err(credentials::PutError::Failed(why)) => return err(500, why),
     }
     let configured = configured(&state).await.is_some();
     (StatusCode::OK, Json(VafthrudnirConfigured { configured })).into_response()

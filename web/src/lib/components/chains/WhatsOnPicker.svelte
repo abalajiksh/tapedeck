@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	// "What's on now" at one slot of a chain, and the "since when?" step.
 	//
 	// A slot is a step with options (HD 569, Hexa, S08). Switching never
@@ -9,45 +10,43 @@
 	//
 	// It saves on its own (the switch, and options added or removed) and tells
 	// the page with `changed`, which reloads.
-	import { createEventDispatcher } from 'svelte';
 	import { api, type ChainComponent, type Equipment, type FitOutcome, type SignalChain, type Slot } from '#lib/api.js';
 	import { formatHours } from '#lib/utils.js';
 	import { isGone } from '#lib/gear.js';
 
-	export let chain: SignalChain;
-	export let position: number;
-	/** The slot as the server describes it; null while the step is not a slot. */
-	export let slot: Slot | null = null;
-	export let equipment: Equipment[] = [];
-	/** Hours of an option through this chain, from the gear breakdown. */
-	export let hoursOf: (equipmentId: number) => number = () => 0;
-	export let lastPlayEnd: number | null = null;
+	interface Props {
+		chain: SignalChain;
+		position: number;
+		/** The slot as the server describes it; null while the step is not a slot. */
+		slot?: Slot | null;
+		equipment?: Equipment[];
+		/** Hours of an option through this chain, from the gear breakdown. */
+		hoursOf?: (equipmentId: number) => number;
+		lastPlayEnd?: number | null;
+		onchanged?: (value: string) => void;
+		onclose?: () => void;
+	}
 
-	const dispatch = createEventDispatcher<{ changed: string; close: void }>();
+	let {
+		chain,
+		position,
+		slot = null,
+		equipment = [],
+		hoursOf = () => 0,
+		lastPlayEnd = null,
+		onchanged,
+		onclose
+	}: Props = $props();
 
-	$: step = (chain.components ?? [])[position] as ChainComponent | undefined;
-	$: current = slot?.options.find((o) => o.equipment_id === slot?.on) ?? null;
-	$: wiredGear = equipment.find((e) => e.id === step?.equipment_id);
-	// Offered for adding: your gear of the same kind as what is wired here
-	// first, then everything else, minus what is already an option.
-	$: taken = new Set(slot ? slot.options.map((o) => o.equipment_id) : step?.equipment_id != null ? [step.equipment_id] : []);
-	// Never gear that has left (#165).
-	$: addable = equipment
-		.filter((e) => !taken.has(e.id) && !isGone(e))
-		.sort(
-			(a, b) =>
-				Number(b.equipment_type === wiredGear?.equipment_type) - Number(a.equipment_type === wiredGear?.equipment_type) ||
-				a.name.localeCompare(b.name)
-		);
 
-	let pending: number | null = null;
-	let when: 'now' | 'last' | 'pick' = 'now';
-	let picked = '';
-	let preview: FitOutcome | null = null;
-	let lastPreview: FitOutcome | null = null;
-	let busy = false;
-	let error = '';
-	let adding = '';
+	let pending = $state<number | null>(null);
+	let when = $state<'now' | 'last' | 'pick'>('now');
+	let picked = $state('');
+	let preview = $state<FitOutcome | null>(null);
+	let lastPreview = $state<FitOutcome | null>(null);
+	let busy = $state(false);
+	let error = $state('');
+	let adding = $state('');
 
 	const day = (ts: number) =>
 		new Date(ts * 1000).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
@@ -66,15 +65,6 @@
 		if (o.picked_by.length) bits.push(`picked by itself on ${o.picked_by.join(', ')}`);
 		return bits.filter(Boolean).join(' · ');
 	}
-
-	$: pendingName = nameOf(pending);
-	$: sinceTs =
-		when === 'now' ? null : when === 'last' ? lastPlayEnd : picked ? Math.floor(new Date(picked).getTime() / 1000) : null;
-	$: nowLocal = (() => {
-		const d = new Date();
-		d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-		return d.toISOString().slice(0, 16);
-	})();
 
 	async function choose(id: number) {
 		error = '';
@@ -99,7 +89,6 @@
 	// The count for whichever moment is chosen, from the same rule the switch
 	// uses, so the number on the button is the number that moves.
 	let previewKey = '';
-	$: void refreshPreview(pending, when, sinceTs);
 	async function refreshPreview(p: number | null, w: string, s: number | null) {
 		const key = `${p}:${w}:${s}`;
 		previewKey = key;
@@ -125,9 +114,7 @@
 		try {
 			const out = await api.fitSlot(chain.id, { position, equipment_id: pending, since: sinceTs, dry_run: false });
 			const moved = out.moved ? ` ${out.moved} ${out.moved === 1 ? 'play' : 'plays'} moved to it.` : '';
-			dispatch(
-				'changed',
-				out.now_on
+			onchanged?.(out.now_on
 					? `${pendingName} is on now.${moved}`
 					: `${pendingName} filed from ${moment(out.since)} to ${moment(out.until!)}.${moved}`
 			);
@@ -154,7 +141,7 @@
 				listening_context: chain.listening_context,
 				icon: chain.icon ?? null
 			});
-			dispatch('changed', note);
+			onchanged?.(note);
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'That did not save';
 		} finally {
@@ -173,6 +160,32 @@
 		const rest = slot.options.map((o) => o.equipment_id).filter((x) => x !== id);
 		saveOptions(rest.length >= 2 ? rest : [], `${nameOf(id)} is no longer offered here. Its hours stay.`);
 	}
+	let step = $derived((chain.components ?? [])[position] as ChainComponent | undefined);
+	let current = $derived(slot?.options.find((o) => o.equipment_id === slot?.on) ?? null);
+	let wiredGear = $derived(equipment.find((e) => e.id === step?.equipment_id));
+	// Offered for adding: your gear of the same kind as what is wired here
+	// first, then everything else, minus what is already an option.
+	let taken = $derived(new Set(slot ? slot.options.map((o) => o.equipment_id) : step?.equipment_id != null ? [step.equipment_id] : []));
+	// Never gear that has left (#165).
+	let addable = $derived(equipment
+		.filter((e) => !taken.has(e.id) && !isGone(e))
+		.sort(
+			(a, b) =>
+				Number(b.equipment_type === wiredGear?.equipment_type) - Number(a.equipment_type === wiredGear?.equipment_type) ||
+				a.name.localeCompare(b.name)
+		));
+	let pendingName = $derived(nameOf(pending));
+	let sinceTs =
+		$derived(when === 'now' ? null : when === 'last' ? lastPlayEnd : picked ? Math.floor(new Date(picked).getTime() / 1000) : null);
+	let nowLocal = $derived.by(() => {
+		const d = new Date();
+		d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+		return d.toISOString().slice(0, 16);
+	});
+	$effect.pre(() => {
+		void [pending, when, sinceTs];
+		untrack(() => void refreshPreview(pending, when, sinceTs));
+	});
 </script>
 
 <div class="picker">
@@ -191,14 +204,14 @@
 				{#each slot.options as o (o.equipment_id)}
 					<div class="optrow">
 						<button class="opt" class:on={o.equipment_id === slot.on} role="radio" aria-checked={o.equipment_id === slot.on}
-							disabled={busy} on:click={() => choose(o.equipment_id)}>
+							disabled={busy} onclick={() => choose(o.equipment_id)}>
 							<span class="radio"></span>
 							<span class="ct"><b>{o.name}</b><small>{sub(o)}</small></span>
 							<span class="hrs">{hoursOf(o.equipment_id) > 0 ? `${formatHours(hoursOf(o.equipment_id))} here` : '0h'}</span>
 						</button>
 						{#if o.equipment_id !== slot.wired && o.equipment_id !== slot.on}
 							<button class="x" title="Stop offering {o.name} here (its hours stay)" aria-label="Stop offering {o.name} here"
-								disabled={busy} on:click={() => removeOption(o.equipment_id)}>✕</button>
+								disabled={busy} onclick={() => removeOption(o.equipment_id)}>✕</button>
 						{/if}
 					</div>
 				{/each}
@@ -211,11 +224,11 @@
 					and so does any switch you recorded after it.
 				</p>
 				<div class="opts" role="radiogroup" aria-label="Since when">
-					<button class="opt" class:on={when === 'now'} role="radio" aria-checked={when === 'now'} on:click={() => (when = 'now')}>
+					<button class="opt" class:on={when === 'now'} role="radio" aria-checked={when === 'now'} onclick={() => (when = 'now')}>
 						<span class="radio"></span><span class="ct"><b>Just now</b><small>Nothing earlier changes</small></span>
 					</button>
 					{#if lastPlayEnd != null}
-						<button class="opt" class:on={when === 'last'} role="radio" aria-checked={when === 'last'} on:click={() => (when = 'last')}>
+						<button class="opt" class:on={when === 'last'} role="radio" aria-checked={when === 'last'} onclick={() => (when = 'last')}>
 							<span class="radio"></span>
 							<span class="ct">
 								<b>Right after the last play here</b>
@@ -223,7 +236,7 @@
 							</span>
 						</button>
 					{/if}
-					<button class="opt" class:on={when === 'pick'} role="radio" aria-checked={when === 'pick'} on:click={() => (when = 'pick')}>
+					<button class="opt" class:on={when === 'pick'} role="radio" aria-checked={when === 'pick'} onclick={() => (when = 'pick')}>
 						<span class="radio"></span><span class="ct"><b>Pick a time…</b><small>For when you forgot to switch</small></span>
 					</button>
 				</div>
@@ -247,8 +260,8 @@
 					</p>
 				{/if}
 				<div class="acts">
-					<button class="btn btn-secondary" disabled={busy} on:click={() => (pending = null)}>Cancel</button>
-					<button class="btn btn-primary" disabled={busy || (when === 'pick' && sinceTs == null)} on:click={confirmSwitch}>
+					<button class="btn btn-secondary" disabled={busy} onclick={() => (pending = null)}>Cancel</button>
+					<button class="btn btn-primary" disabled={busy || (when === 'pick' && sinceTs == null)} onclick={confirmSwitch}>
 						{preview?.until ? `File as ${pendingName}` : `Switch to ${pendingName}`}
 					</button>
 				</div>
@@ -264,7 +277,7 @@
 					<option value={String(e.id)}>{e.name}{e.brand ? ` · ${e.brand}` : ''}</option>
 				{/each}
 			</select>
-			{#if adding}<button class="btn btn-secondary" disabled={busy} on:click={addOption}>Add</button>{/if}
+			{#if adding}<button class="btn btn-secondary" disabled={busy} onclick={addOption}>Add</button>{/if}
 		</div>
 		{#if !slot}
 			<p class="muted hint">

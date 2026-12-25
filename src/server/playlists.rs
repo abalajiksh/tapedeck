@@ -42,9 +42,9 @@ use utoipa::ToSchema;
 use super::auth::{AuthUser, ReadAuth};
 use super::models::ErrorResponse;
 use super::AppState;
-use crate::db::{PlaylistTrackView, SavedPlaylistRecord, UserSource};
+use crate::db::{PlaylistTrackView, RememberedMatch, SavedPlaylistRecord, UserSource};
 use crate::openapi::{BadRequest, Unauthorized};
-use crate::playlists::{self, Miss, PlaylistTarget, PlaylistTrack};
+use crate::playlists::{self, Library, Miss, PlaylistTarget, PlaylistTrack};
 use crate::sources::{MediaBrowserSource, NavidromeSource, PlexFilters, PlexSource};
 
 /// How many tracks one push may carry.
@@ -54,6 +54,12 @@ use crate::sources::{MediaBrowserSource, NavidromeSource, PlexFilters, PlexSourc
 /// past any reverse proxy's gateway timeout and come back as a 502 with the
 /// playlist half made.
 const MAX_TRACKS: usize = 100;
+
+/// How long one server gets to name its libraries for the list of targets.
+///
+/// The list is what the "Send to…" button waits for, so a server that is off
+/// must not hold up the ones that are on.
+const LIBRARIES_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// A server this user can push a playlist to.
 #[derive(Clone, Serialize, ToSchema)]
@@ -69,6 +75,13 @@ pub struct TargetView {
     /// Falls back to the protocol name when the source has none.
     pub label: String,
     pub account: Option<String>,
+    /// The music libraries a push can be limited to, with `library_id`. Empty
+    /// where there is no such thing (TIDAL), and null when the server did not
+    /// answer just now. Filled in by `/api/v1/playlist-targets` only.
+    pub libraries: Option<Vec<Library>>,
+    /// The library a push goes to when it names none, set on the source.
+    /// Null means the whole server.
+    pub default_library_id: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -87,8 +100,13 @@ pub struct PlaylistPushed {
     pub name: String,
     pub protocol: &'static str,
     pub target: TargetView,
+    /// The one library this push was limited to; null when it was the whole
+    /// server.
+    pub library: Option<Library>,
     pub requested: usize,
     pub matched: usize,
+    /// The tracks that did land, in playlist order.
+    pub landed: Vec<LandedTrack>,
     /// How many were answered from remembered matches without asking the far
     /// end. Nearly everything on a re-push.
     pub from_cache: usize,
@@ -98,6 +116,17 @@ pub struct PlaylistPushed {
     /// A playlist of this name was pushed here before and was rewritten in
     /// place rather than made again.
     pub updated_existing: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LandedTrack {
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    /// The library this copy is in. Null when the push was of the whole server
+    /// and the server does not say; Plex does, Jellyfin, Emby and Subsonic do
+    /// not.
+    pub library: Option<Library>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -164,7 +193,7 @@ fn protocol_for(kind: &str) -> Option<&'static str> {
 /// same kinds. Kept separate rather than shared because the artwork proxy
 /// answers 404 for every failure (the UI falls back to a lettered tile) while a
 /// push has to report *why* it could not go.
-fn build_target(source: &UserSource) -> Result<Box<dyn PlaylistTarget>, String> {
+pub(crate) fn build_target(source: &UserSource) -> Result<Box<dyn PlaylistTarget>, String> {
     let egress = source.egress();
     egress.check_url(&source.url).map_err(|e| e.to_string())?;
     match source.kind.as_str() {
@@ -225,7 +254,43 @@ fn target_view(s: &UserSource, protocol: &'static str) -> TargetView {
         // protocol name is a better button than a blank.
         label: if s.label.trim().is_empty() { protocol.to_string() } else { s.label.clone() },
         account: s.remote_account.clone(),
+        libraries: None,
+        default_library_id: s.option_text(DEFAULT_LIBRARY),
     }
+}
+
+/// The source option holding the library a push goes to when it names none.
+pub(crate) const DEFAULT_LIBRARY: &str = "playlist_library";
+
+/// Whether a source of this kind has libraries a push can be limited to.
+pub(crate) fn has_libraries(kind: &str) -> bool {
+    protocol_for(kind).is_some()
+}
+
+/// The library `id` names on this target, or what to say instead.
+///
+/// Asked of the server each time rather than remembered: a library that has
+/// been removed must be refused, never quietly widened to the whole server
+/// (#213).
+pub(crate) async fn library_named(
+    target: &dyn PlaylistTarget,
+    protocol: &str,
+    id: &str,
+) -> Result<Library, PushError> {
+    let all = target.libraries().await.map_err(|e| PushError {
+        code: 502,
+        message: format!("{protocol} could not say which libraries it has: {e}"),
+    })?;
+    if let Some(l) = all.iter().find(|l| l.id == id) {
+        return Ok(l.clone());
+    }
+    let message = if all.is_empty() {
+        format!("This {protocol} has no music libraries to choose between")
+    } else {
+        let names: Vec<String> = all.iter().map(|l| format!("{} ({})", l.id, l.name)).collect();
+        format!("This {protocol} has no music library {id:?}. It has: {}", names.join(", "))
+    };
+    Err(PushError { code: 400, message })
 }
 
 fn tidal_target() -> TargetView {
@@ -235,6 +300,8 @@ fn tidal_target() -> TargetView {
         protocol: "TIDAL",
         label: "TIDAL".into(),
         account: None,
+        libraries: Some(Vec::new()),
+        default_library_id: None,
     }
 }
 
@@ -255,6 +322,10 @@ fn tidal_target() -> TargetView {
 /// are `search3` and `createPlaylist`, which any OpenSubsonic server
 /// answers. A kind missing from the list is a source that polls and cannot
 /// be written to, not a bug.
+///
+/// Each server is asked for its music libraries, for a push to be limited to
+/// one of them. A server that does not answer within three seconds is still
+/// listed, with `libraries` null.
 #[utoipa::path(
     get,
     path = "/api/v1/playlist-targets",
@@ -277,11 +348,16 @@ async fn list_targets(State(state): State<Arc<AppState>>, user: AuthUser) -> imp
 /// tool that cannot work.
 pub async fn targets_for(state: &AppState, user_id: i64) -> Vec<TargetView> {
     let mut targets: Vec<TargetView> = match state.db.list_sources_for_user(user_id).await {
-        Ok(rows) => rows
-            .iter()
-            .filter(|s| s.enabled)
-            .filter_map(|s| protocol_for(&s.kind).map(|p| target_view(s, p)))
-            .collect(),
+        Ok(rows) => {
+            let asked = rows
+                .iter()
+                .filter(|s| s.enabled)
+                .filter_map(|s| protocol_for(&s.kind).map(|p| (s, p)))
+                .map(|(s, p)| async move {
+                    TargetView { libraries: libraries_of(s).await, ..target_view(s, p) }
+                });
+            futures_util::future::join_all(asked).await
+        }
         Err(e) => {
             warn!("Listing playlist targets failed: {e}");
             Vec::new()
@@ -298,11 +374,43 @@ pub async fn targets_for(state: &AppState, user_id: i64) -> Vec<TargetView> {
     targets
 }
 
+/// One server's libraries, or `None` when it did not say in time.
+async fn libraries_of(source: &UserSource) -> Option<Vec<Library>> {
+    let target = build_target(source).ok()?;
+    match tokio::time::timeout(LIBRARIES_WAIT, target.libraries()).await {
+        Ok(Ok(all)) => Some(all),
+        Ok(Err(e)) => {
+            debug!("Playlist targets: {} did not list its libraries: {e}", source.kind);
+            None
+        }
+        Err(_) => {
+            debug!("Playlist targets: {} took too long to list its libraries", source.kind);
+            None
+        }
+    }
+}
+
+/// Absent is not the same as null here: absent is the source's own default, and
+/// null is the whole server.
+fn double_option_str<'de, D>(de: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(de).map(Some)
+}
+
 #[derive(Deserialize, ToSchema)]
 #[schema(as = PlaylistPush)]
 struct PushRequest {
     /// From `/api/v1/playlist-targets`.
     source_id: i64,
+    /// Limit the push to one of the target's `libraries`: a track that is only
+    /// in another one is reported missing. Omitted means the source's default
+    /// library, or the whole server when it has none; null means the whole
+    /// server whatever the default. An id the server does not have is a 400.
+    #[serde(default, deserialize_with = "double_option_str")]
+    #[schema(value_type = Option<String>)]
+    library_id: Option<Option<String>>,
     /// Trimmed, and truncated to 120 characters. Not blank.
     #[schema(pattern = "\\S")]
     name: String,
@@ -353,7 +461,16 @@ async fn push(
     user: AuthUser,
     JsonObject(body): JsonObject<PushRequest>,
 ) -> impl IntoResponse {
-    match push_tracks(&state, user.user_id, body.source_id, &body.name, &body.tracks).await {
+    let pushed = push_tracks(
+        &state,
+        user.user_id,
+        body.source_id,
+        body.library_id,
+        &body.name,
+        &body.tracks,
+    )
+    .await;
+    match pushed {
         Ok(pushed) => (StatusCode::OK, Json(pushed)).into_response(),
         Err(PushError { code, message }) => err(code, message),
     }
@@ -365,6 +482,7 @@ async fn push(
 /// library" and `502` is "your server stopped answering". They need completely
 /// different things from the user, and collapsing them into one failure is what
 /// makes a push feel broken when it merely found nothing.
+#[derive(Debug)]
 pub struct PushError {
     pub code: u16,
     pub message: String,
@@ -380,27 +498,54 @@ fn want_key(t: &PlaylistTrack) -> (String, String) {
     (t.title.trim().to_lowercase(), t.artist.trim().to_lowercase())
 }
 
+/// A track's id on the server, and the library it is in where that is known.
+#[derive(Clone)]
+struct Found {
+    id: String,
+    library_id: Option<String>,
+}
+
 /// The server's own ids for the tracks somebody has played from it, each checked
-/// against what the server says that id is now.
+/// against what the server says that id is now, and that it is in `library` when
+/// the push is limited to one.
+///
+/// A track somebody matched by hand while pushing to the whole server counts
+/// too: choosing a library must not throw that choice away, as long as the
+/// chosen copy is in it.
 ///
 /// Never an error: anything that goes wrong here leaves the track to the search.
 async fn known_ids(
-    state: &AppState,
+    db: &crate::db::Database,
     user_id: i64,
+    source_id: i64,
     kind: Option<&str>,
     target: &dyn playlists::PlaylistTarget,
+    library: Option<&str>,
     tracks: &[PlaylistTrack],
-) -> std::collections::HashMap<(String, String), String> {
+) -> std::collections::HashMap<(String, String), Found> {
     let mut known = std::collections::HashMap::new();
     let Some(kind) = kind else { return known };
+    // (the track, the id, whether a person chose it)
+    let mut guesses: Vec<(&PlaylistTrack, String, bool)> = Vec::new();
+    if library.is_some() {
+        for t in tracks {
+            let chosen = db
+                .playlist_match(user_id, source_id, None, &t.artist, &t.title)
+                .await
+                .or_warn("push_tracks: playlist_match")
+                .flatten()
+                .filter(|m| m.manual);
+            if let Some(m) = chosen {
+                guesses.push((t, m.remote_id, true));
+            }
+        }
+    }
     let titles: Vec<String> = tracks.iter().map(|t| t.title.clone()).collect();
-    let listens = state
-        .db
+    let listens = db
         .listens_by_title(user_id, kind, &titles)
         .await
         .or_warn("push_tracks: listens_by_title")
         .unwrap_or_default();
-    let mut guesses: Vec<(&PlaylistTrack, String)> = Vec::new();
     for t in tracks {
         let heard = listens.iter().find(|(title, artist, ..)| {
             playlists::same_title(title, &t.title) && crate::db::artist_matches(artist, &t.artist)
@@ -409,22 +554,27 @@ async fn known_ids(
             crate::server::artwork::remote_item_id(&name.to_lowercase(), id)
         });
         if let Some(id) = id {
-            guesses.push((t, id));
+            guesses.push((t, id, false));
         }
     }
-    let mut ask: Vec<String> = guesses.iter().map(|(_, id)| id.clone()).collect();
+    let mut ask: Vec<String> = guesses.iter().map(|(_, id, _)| id.clone()).collect();
     ask.sort();
     ask.dedup();
-    let there = match target.tracks_by_id(&ask).await {
+    let there = match target.tracks_by_id(&ask, library).await {
         Ok(found) => found,
         Err(e) => {
             debug!("Playlist push: could not check the ids in the history: {e}");
             return known;
         }
     };
-    for (t, id) in guesses {
-        if there.iter().any(|c| c.id == id && playlists::same_title(&c.title, &t.title)) {
-            known.insert(want_key(t), id);
+    // The hand-picked ones are first, and a later guess does not replace them.
+    // Their title is not compared: that it differs is why somebody had to pick.
+    for (t, id, chosen) in guesses {
+        let hit = there
+            .iter()
+            .find(|c| c.id == id && (chosen || playlists::same_title(&c.title, &t.title)));
+        if let Some(c) = hit {
+            known.entry(want_key(t)).or_insert(Found { id, library_id: c.library_id.clone() });
         }
     }
     known
@@ -438,10 +588,16 @@ async fn known_ids(
 /// the same set as any one library, so `matched < requested` is the normal case
 /// and **every track that did not land is named**. Sending nine of twelve and
 /// calling it done is the failure this codebase keeps finding in other forms.
+///
+/// `library_id` limits it to one library of the server: `None` is the source's
+/// default (or everything, without one), `Some(None)` everything regardless. A
+/// track found only elsewhere is missing, and an id the server does not have is
+/// refused (#213).
 pub async fn push_tracks(
     state: &AppState,
     user_id: i64,
     source_id: i64,
+    library_id: Option<Option<String>>,
     name: &str,
     tracks: &[PlaylistTrack],
 ) -> Result<PlaylistPushed, PushError> {
@@ -510,6 +666,20 @@ pub async fn push_tracks(
         source_kind = Some(source.kind.clone());
         (protocol, target)
     };
+    let by_default = library_id.is_none();
+    let library_id = library_id.unwrap_or_else(|| target_desc.default_library_id.clone());
+    let library: Option<Library> = match library_id.as_deref().map(str::trim) {
+        None => None,
+        Some(id) => Some(library_named(target.as_ref(), protocol, id).await.map_err(|mut e| {
+            // Nobody named it in this request, so say where it came from.
+            if by_default && e.code == 400 {
+                e.message.push_str(". It is set as this source's library for playlists");
+            }
+            e
+        })?),
+    };
+    let in_library = library.as_ref().map(|l| l.id.as_str());
+
     // The ISRCs the history holds for these tracks, in one bounded pass. Every
     // miss below is ultimately a name that did not agree, and an ISRC is the
     // one key that sidesteps names entirely — so it is worth resolving even
@@ -541,56 +711,68 @@ pub async fn push_tracks(
     // this is someone's Raspberry Pi, and firing a hundred searches at it at
     // once is how a push turns into a timeout. It also keeps the order the
     // caller asked for, which is the order the playlist ends up in.
-    let mut ids: Vec<String> = Vec::with_capacity(tracks.len());
+    let mut found: Vec<(&PlaylistTrack, Found)> = Vec::with_capacity(tracks.len());
     let mut missing: Vec<(&PlaylistTrack, playlists::Miss)> = Vec::new();
     let mut search_error: Option<String> = None;
 
     let mut from_cache = 0usize;
-    let known = known_ids(state, user_id, source_kind.as_deref(), target.as_ref(), tracks).await;
+    let known = known_ids(
+        &state.db,
+        user_id,
+        source_id,
+        source_kind.as_deref(),
+        target.as_ref(),
+        in_library,
+        tracks,
+    )
+    .await;
 
     for want in tracks {
         // **The cheapest search is the one not made.** A re-push of a list
         // where most tracks already resolved should cost almost nothing, which
         // is the difference between the second push of an evening working and
         // being throttled into reporting real tracks as absent.
-        if let Ok(Some(id)) =
-            state.db.playlist_match(user_id, source_id, &want.artist, &want.title).await
+        if let Ok(Some(m)) =
+            state.db.playlist_match(user_id, source_id, in_library, &want.artist, &want.title).await
         {
-            ids.push(id);
+            found.push((want, Found { id: m.remote_id, library_id: m.library_id }));
             from_cache += 1;
             continue;
         }
         // Then the id the listen itself came with, checked against the server.
-        if let Some(id) = known.get(&want_key(want)) {
-            ids.push(id.clone());
+        if let Some(k) = known.get(&want_key(want)) {
+            found.push((want, k.clone()));
             continue;
         }
-        match target.search_tracks(want).await {
+        match target.search_tracks(want, in_library).await {
             Ok(candidates) => match playlists::pick(want, &candidates) {
                 Some(id) => {
                     // Remembered as a guess: `manual` is reserved for a person
                     // choosing from the candidates, and must not be overwritten
                     // by whatever the matcher decides next time.
-                    let label = candidates
-                        .iter()
-                        .find(|c| c.id == id)
-                        .map(|c| format!("{} — {}", c.title, c.artist));
+                    let hit = candidates.iter().find(|c| c.id == id);
+                    let label = hit.map(|c| format!("{} — {}", c.title, c.artist));
+                    let library_id = hit.and_then(|c| c.library_id.clone());
                     if let Err(e) = state
                         .db
                         .remember_playlist_match(
                             user_id,
                             source_id,
+                            in_library,
                             &want.artist,
                             &want.title,
-                            &id,
                             label.as_deref(),
-                            false,
+                            &RememberedMatch {
+                                remote_id: id.clone(),
+                                library_id: library_id.clone(),
+                                manual: false,
+                            },
                         )
                         .await
                     {
                         debug!("Could not remember a playlist match: {e}");
                     }
-                    ids.push(id);
+                    found.push((want, Found { id, library_id }));
                 }
                 // **Why** it missed, not just that it did. A server that
                 // returned nothing has a search problem; one that returned the
@@ -620,13 +802,18 @@ pub async fn push_tracks(
         })
         .collect();
 
+    let ids: Vec<String> = found.iter().map(|(_, f)| f.id.clone()).collect();
     if ids.is_empty() {
         // Distinguish "your server said no" from "none of this is in your
         // library" — they need completely different things from the user.
         return Err(match search_error {
             Some(e) => fail(502, format!("{protocol} could not be reached: {e}")),
             None => {
-                fail(404, format!("None of those {} tracks are on this {protocol}", tracks.len()))
+                let place = match &library {
+                    Some(l) => format!("in {} on this {protocol}", l.name),
+                    None => format!("on this {protocol}"),
+                };
+                fail(404, format!("None of those {} tracks are {place}", tracks.len()))
             }
         });
     }
@@ -700,13 +887,41 @@ pub async fn push_tracks(
             {
                 warn!("Could not remember the pushed playlist: {e}");
             }
+            // Without a chosen library only Plex says where a track is, and
+            // only by number: the names are asked for once, and a server that
+            // will not give them costs the names and not the push.
+            let libraries: Vec<Library> = match &library {
+                Some(l) => vec![l.clone()],
+                None if found.iter().any(|(_, f)| f.library_id.is_some()) => {
+                    tokio::time::timeout(LIBRARIES_WAIT, target.libraries())
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .unwrap_or_default()
+                }
+                None => Vec::new(),
+            };
+            let landed = found
+                .iter()
+                .map(|(t, f)| LandedTrack {
+                    title: t.title.clone(),
+                    artist: t.artist.clone(),
+                    album: t.album.clone(),
+                    library: libraries
+                        .iter()
+                        .find(|l| Some(l.id.as_str()) == f.library_id.as_deref())
+                        .cloned(),
+                })
+                .collect();
             Ok(PlaylistPushed {
                 playlist_id,
                 name,
                 protocol,
                 target: target_desc,
+                library,
                 requested: tracks.len(),
                 matched: ids.len(),
+                landed,
                 // How much of that was answered without asking the far end.
                 // Worth reporting rather than hiding: on a re-push it should be
                 // nearly everything, and if it is not, the cache is not working.
@@ -884,6 +1099,12 @@ async fn delete_saved(
 struct PushSavedRequest {
     /// From `/api/v1/playlist-targets`.
     source_id: i64,
+    /// Limit the push to one of the target's `libraries`. Omitted means the
+    /// source's default library, or the whole server when it has none; null
+    /// means the whole server. An id the server does not have is a 400.
+    #[serde(default, deserialize_with = "double_option_str")]
+    #[schema(value_type = Option<String>)]
+    library_id: Option<Option<String>>,
 }
 
 // POST /api/v1/saved-playlists/:id/push — send a stored playlist onward.
@@ -912,7 +1133,7 @@ struct PushSavedRequest {
     request_body = PushSavedRequest,
     responses(
         (status = 200, description = "Sent, wholly or partly.", body = PlaylistPushed),
-        (status = 400, description = "The source cannot receive a playlist.", body = ErrorResponse),
+        (status = 400, description = "The source cannot receive a playlist, or has no such library.", body = ErrorResponse),
         (status = 401, response = Unauthorized),
         (status = 404, description = "No such playlist, or none of the tracks are on that server.", body = ErrorResponse),
         (status = 409, description = "That source is switched off.", body = ErrorResponse),
@@ -948,7 +1169,10 @@ async fn push_saved(
         })
         .collect();
 
-    match push_tracks(&state, user.user_id, body.source_id, &meta.name, &wanted).await {
+    let pushed =
+        push_tracks(&state, user.user_id, body.source_id, body.library_id, &meta.name, &wanted)
+            .await;
+    match pushed {
         Ok(pushed) => {
             let _ = state.db.mark_playlist_pushed(user.user_id, id, pushed.protocol).await;
             (StatusCode::OK, Json(pushed)).into_response()
@@ -987,6 +1211,10 @@ pub fn create_playlists_router() -> Router<Arc<AppState>> {
 pub struct MatchRequest {
     /// The target this resolution is for. `-1` is TIDAL.
     pub source_id: i64,
+    /// The library the push was limited to, when it was: a match holds for the
+    /// library it was made in. Omit it for a push of the whole server.
+    #[serde(default)]
+    pub library_id: Option<String>,
     pub artist: String,
     pub title: String,
     /// An `id` from a miss's `offered` list. Required to record a match;
@@ -1047,16 +1275,17 @@ async fn set_match(
     if body.artist.trim().is_empty() || body.title.trim().is_empty() {
         return err(400, "A match needs the artist and title it is a match for");
     }
+    let library = body.library_id.as_deref().map(str::trim).filter(|l| !l.is_empty());
     match state
         .db
         .remember_playlist_match(
             user.user_id,
             body.source_id,
+            library,
             &body.artist,
             &body.title,
-            remote_id,
             body.remote_label.as_deref(),
-            true,
+            &RememberedMatch { remote_id: remote_id.to_string(), library_id: None, manual: true },
         )
         .await
     {
@@ -1087,12 +1316,184 @@ async fn clear_match(
     user: AuthUser,
     JsonObject(body): JsonObject<MatchRequest>,
 ) -> impl IntoResponse {
+    let library = body.library_id.as_deref().map(str::trim).filter(|l| !l.is_empty());
     match state
         .db
-        .forget_playlist_match(user.user_id, body.source_id, &body.artist, &body.title)
+        .forget_playlist_match(user.user_id, body.source_id, library, &body.artist, &body.title)
         .await
     {
         Ok(()) => Json(MatchSet { status: "cleared" }).into_response(),
         Err(e) => err(500, e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::playlists::Candidate;
+
+    /// A server with these libraries, and nothing else.
+    struct Shelves(Result<Vec<Library>, String>);
+
+    #[async_trait::async_trait]
+    impl PlaylistTarget for Shelves {
+        async fn search_tracks(
+            &self,
+            _: &PlaylistTrack,
+            _: Option<&str>,
+        ) -> Result<Vec<Candidate>, String> {
+            Ok(Vec::new())
+        }
+        async fn create_playlist(&self, _: &str, _: &[String]) -> Result<String, String> {
+            Err("not in this test".into())
+        }
+        async fn libraries(&self) -> Result<Vec<Library>, String> {
+            self.0.clone()
+        }
+    }
+
+    /// An id the server does not have is refused, and the refusal says what it
+    /// does have — never widened to the whole server (#213).
+    #[tokio::test]
+    async fn an_unknown_library_is_refused_by_name() {
+        let two = Shelves(Ok(vec![
+            Library { id: "1".into(), name: "Music".into() },
+            Library { id: "4".into(), name: "Second Shelf".into() },
+        ]));
+        assert_eq!(library_named(&two, "Plex", "4").await.unwrap().name, "Second Shelf");
+
+        let e = library_named(&two, "Plex", "9").await.unwrap_err();
+        assert_eq!(e.code, 400);
+        assert!(e.message.contains("1 (Music), 4 (Second Shelf)"), "{}", e.message);
+        // A name is not an id: two libraries can share one.
+        assert_eq!(library_named(&two, "Plex", "Music").await.unwrap_err().code, 400);
+        assert_eq!(library_named(&two, "Plex", "").await.unwrap_err().code, 400);
+
+        let e = library_named(&Shelves(Ok(Vec::new())), "TIDAL", "1").await.unwrap_err();
+        assert_eq!(e.code, 400);
+        let e = library_named(&Shelves(Err("refused".into())), "Plex", "1").await.unwrap_err();
+        assert_eq!(e.code, 502, "a server that is off is not a wrong id");
+    }
+
+    /// Absent, null and an id are three different requests.
+    #[test]
+    fn an_absent_library_is_not_a_null_one() {
+        let read =
+            |json: &str| serde_json::from_str::<PushSavedRequest>(json).expect("a push").library_id;
+        assert_eq!(read(r#"{"source_id":1}"#), None);
+        assert_eq!(read(r#"{"source_id":1,"library_id":null}"#), Some(None));
+        assert_eq!(read(r#"{"source_id":1,"library_id":"4"}"#), Some(Some("4".into())));
+    }
+
+    /// Three copies on a server with two libraries, answering only by id.
+    #[cfg(not(feature = "postgres"))]
+    struct ByIds;
+
+    #[cfg(not(feature = "postgres"))]
+    #[async_trait::async_trait]
+    impl PlaylistTarget for ByIds {
+        async fn search_tracks(
+            &self,
+            _: &PlaylistTrack,
+            _: Option<&str>,
+        ) -> Result<Vec<Candidate>, String> {
+            panic!("known_ids does not search")
+        }
+        async fn create_playlist(&self, _: &str, _: &[String]) -> Result<String, String> {
+            panic!("known_ids does not write")
+        }
+        async fn tracks_by_id(
+            &self,
+            ids: &[String],
+            library: Option<&str>,
+        ) -> Result<Vec<Candidate>, String> {
+            let all = [("269", "1", "Sampler One"), ("901", "4", "Sampler One"), ("270", "1", "B")];
+            Ok(all
+                .iter()
+                .filter(|(id, l, _)| ids.iter().any(|i| i == id) && library.is_none_or(|w| w == *l))
+                .map(|(id, l, title)| Candidate {
+                    id: (*id).into(),
+                    title: (*title).into(),
+                    artist: "Northfield".into(),
+                    album: None,
+                    library_id: Some((*l).into()),
+                })
+                .collect())
+        }
+    }
+
+    /// A track played from the server is known by the id its listen carries,
+    /// and that copy is in one library: a push limited to the other must search
+    /// there, not take it (#213). A copy chosen by hand is held to the same.
+    #[cfg(not(feature = "postgres"))]
+    #[tokio::test]
+    async fn an_id_from_the_history_counts_only_in_its_own_library() {
+        use crate::db::{Database, RememberedMatch};
+        use crate::models::{ListenDisposition, Play};
+
+        let path = std::env::temp_dir().join(format!(
+            "td-known-{}-{}.db",
+            std::process::id(),
+            rand::random::<u32>()
+        ));
+        let db = Database::new(
+            &format!("sqlite:{}", path.display()),
+            Arc::new(crate::crypto::SecretBox::test_key()),
+        )
+        .await
+        .unwrap();
+        let me = db.create_user("mara", None, "x", "user").await.unwrap();
+        let heard = Play::new(
+            "Sampler One".into(),
+            "Northfield".into(),
+            1_760_000_000,
+            "plex-269-1760000000".into(),
+            "Plex".into(),
+        );
+        db.save_scrobble(
+            me,
+            &heard,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            ListenDisposition::LIVE,
+        )
+        .await
+        .unwrap();
+
+        let source = db
+            .create_source(me, "plex", "Den", true, "http://plex.invalid", "", None, None, "{}")
+            .await
+            .unwrap();
+
+        let want = [PlaylistTrack {
+            title: "Sampler One".into(),
+            artist: "Northfield".into(),
+            album: None,
+            isrc: None,
+        }];
+        let ids = async |library: Option<&str>| {
+            known_ids(&db, me, source, Some("plex"), &ByIds, library, &want)
+                .await
+                .into_values()
+                .map(|f| (f.id, f.library_id.unwrap()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(None).await, [("269".to_string(), "1".to_string())]);
+        assert_eq!(ids(Some("1")).await, [("269".to_string(), "1".to_string())]);
+        assert!(ids(Some("4")).await.is_empty(), "the copy that was played is in the other one");
+
+        // Chosen by hand for the whole server: it beats the history, in the
+        // library it is in.
+        let pick = RememberedMatch { remote_id: "901".into(), library_id: None, manual: true };
+        db.remember_playlist_match(me, source, None, "Northfield", "Sampler One", None, &pick)
+            .await
+            .unwrap();
+        assert_eq!(ids(Some("4")).await, [("901".to_string(), "4".to_string())]);
+        assert_eq!(ids(Some("1")).await, [("269".to_string(), "1".to_string())]);
     }
 }

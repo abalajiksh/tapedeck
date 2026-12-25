@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	/**
 	 * The liner note for a week, a month or a year.
 	 *
@@ -14,30 +15,27 @@
 	 */
 	import { api, type Note } from '#lib/api.js';
 
-	/** `week` / `month` / `year`, and the key exactly as Reports names it. */
-	export let unit: 'week' | 'month' | 'year';
-	export let periodKey: string;
-	/** "August 2026", "24 Jul – 30 Jul" — what the stepper calls this period. */
-	export let label: string;
+	interface Props {
+		/** `week` / `month` / `year`, and the key exactly as Reports names it. */
+		unit: 'week' | 'month' | 'year';
+		periodKey: string;
+		/** "August 2026", "24 Jul – 30 Jul" — what the stepper calls this period. */
+		label: string;
+	}
 
-	let note: Note | null = null;
-	let loading = true;
-	let editing = false;
-	let draft = '';
-	let saving = false;
-	let error = '';
+	let { unit, periodKey, label }: Props = $props();
+
+	let note = $state<Note | null>(null);
+	let loading = $state(true);
+	let editing = $state(false);
+	let draft = $state('');
+	let saving = $state(false);
+	let error = $state('');
 
 	// Stepping to another period must not leave the previous one's note on
 	// screen, and must not carry an open editor across — that draft belongs to
 	// the period it was started in.
-	let lastKey = '';
-	$: if (periodKey && `${unit}:${periodKey}` !== lastKey) {
-		lastKey = `${unit}:${periodKey}`;
-		editing = false;
-		draft = '';
-		error = '';
-		void load();
-	}
+	let lastKey = $state('');
 
 	async function load() {
 		loading = true;
@@ -87,6 +85,15 @@
 		}
 		saving = false;
 	}
+	$effect.pre(() => {
+		if (periodKey && `${unit}:${periodKey}` !== lastKey) {
+			lastKey = `${unit}:${periodKey}`;
+			editing = false;
+			draft = '';
+			error = '';
+			untrack(() => void load());
+		}
+	});
 </script>
 
 <div class="panel note-panel">
@@ -97,11 +104,11 @@
 		</div>
 		{#if !editing}
 			<div style="display:flex;gap:8px;">
-				<button class="btn btn-secondary" on:click={startEdit} disabled={loading}>
+				<button class="btn btn-secondary" onclick={startEdit} disabled={loading}>
 					{note ? 'Edit' : 'Write one'}
 				</button>
 				{#if note}
-					<button class="btn btn-secondary" on:click={remove} disabled={saving}>Delete</button>
+					<button class="btn btn-secondary" onclick={remove} disabled={saving}>Delete</button>
 				{/if}
 			</div>
 		{/if}
@@ -117,10 +124,10 @@
 			placeholder="What this {unit} sounded like. Markdown, and [[album:…]] / [[artist:…]] / [[gear:…]] all work."
 		></textarea>
 		<div class="row">
-			<button class="btn btn-primary" on:click={save} disabled={saving || !draft.trim()}>
+			<button class="btn btn-primary" onclick={save} disabled={saving || !draft.trim()}>
 				{saving ? 'Saving…' : 'Save'}
 			</button>
-			<button class="btn btn-secondary" on:click={() => (editing = false)} disabled={saving}>
+			<button class="btn btn-secondary" onclick={() => (editing = false)} disabled={saving}>
 				Cancel
 			</button>
 			<span class="hint">

@@ -15,8 +15,12 @@
 	 */
 	import type { RomanLine } from '#lib/api.js';
 
-	export let line: RomanLine;
-	export let mode: 'romanized' | 'both' = 'romanized';
+	interface Props {
+		line: RomanLine;
+		mode?: 'romanized' | 'both';
+	}
+
+	let { line, mode = 'romanized' }: Props = $props();
 </script>
 
 {#if mode === 'both'}

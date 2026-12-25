@@ -48,11 +48,11 @@ fn forbidden(action: &str) -> axum::response::Response {
 /// the header directly. With it off we leave `Secure` unset, which keeps a
 /// plain-HTTP LAN deployment working — setting it there would make the cookie
 /// unusable and lock everyone out.
-fn cookie_is_secure(headers: &HeaderMap, proxy: super::forwarded::ProxyTrust) -> bool {
+pub(super) fn cookie_is_secure(headers: &HeaderMap, proxy: super::forwarded::ProxyTrust) -> bool {
     proxy.scheme(headers).is_some_and(|s| s == "https")
 }
 
-fn session_set_cookie(token: &str, secure: bool) -> HeaderValue {
+pub(super) fn session_set_cookie(token: &str, secure: bool) -> HeaderValue {
     format!(
         "td_session={}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800{}",
         token,
@@ -299,7 +299,7 @@ struct LoginRequest {
 /// `X-Forwarded-For` (`server::forwarded`) — never the client's own left-most
 /// entry, which made every guess a fresh key (#72). The account key stops a
 /// guesser who does rotate addresses from working on one account forever.
-fn login_keys(
+pub(super) fn login_keys(
     headers: &HeaderMap,
     addr: SocketAddr,
     proxy: super::forwarded::ProxyTrust,
@@ -310,7 +310,8 @@ fn login_keys(
 
 /// Sign in.
 ///
-/// Sets the `td_session` cookie. Rate limited on repeated failure.
+/// Sets the `td_session` cookie. Rate limited on repeated failure. Where an
+/// LDAP directory is set up, its names and passwords work here too.
 ///
 /// **This is the mobile flow.** Post credentials once, then mint a named
 /// token and store that — the cookie expires hard at 7 days with no sliding
@@ -325,8 +326,11 @@ fn login_keys(
         (status = 200, description = "Signed in. Sets `td_session`.", body = SignedIn),
         (status = 401, description = "Bad credentials, or the account is disabled.",
             body = ErrorResponse),
+        (status = 403, description = "The directory knows them, and they may not use this \
+            instance.", body = ErrorResponse),
         (status = 429, description = "Too many failed attempts from this address, or \
             on this account. `Retry-After` says how long to wait.", body = ErrorResponse),
+        (status = 503, description = "The directory can't be asked.", body = ErrorResponse),
     )
 )]
 async fn login(
@@ -349,24 +353,16 @@ async fn login(
             .into_response();
     }
 
-    let user = match state.db.authenticate(&body.username, &body.password).await {
-        Ok(Some(u)) => u,
-        Ok(None) => {
+    let settings = super::sso::settings(&state);
+    let user = match sign_in(&state, &settings, &body).await {
+        Ok(u) => u,
+        Err(no) => {
+            // Each counts, a directory that is down included: this address has
+            // not shown that it knows a password.
             for k in &keys {
                 state.login_limiter.record_failure(k);
             }
-            return (
-                StatusCode::UNAUTHORIZED,
-                Json(ErrorResponse { code: 401, error: "Invalid username or password".into() }),
-            )
-                .into_response();
-        }
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(ErrorResponse { code: 500, error: e.to_string() }),
-            )
-                .into_response()
+            return no;
         }
     };
     for k in &keys {
@@ -397,12 +393,70 @@ async fn login(
         .into_response()
 }
 
+/// Who a name and password belong to: an account here, or one in the directory.
+///
+/// The Tapedeck password first, so a directory that is down keeps nobody out
+/// who has one. A directory account of the same name is somebody else until it
+/// is connected (`auth::admit`).
+async fn sign_in(
+    state: &AppState,
+    settings: &crate::auth::Settings,
+    body: &LoginRequest,
+) -> Result<AuthUser, axum::response::Response> {
+    use crate::auth::{ldap::Fail, Refused};
+    let no = |status: StatusCode, error: &str| {
+        (status, Json(ErrorResponse { code: status.as_u16(), error: error.into() })).into_response()
+    };
+    let broken = |e: sqlx::Error| no(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string());
+    let here = state.db.authenticate(&body.username, &body.password).await.map_err(broken)?;
+    let members = settings.members_use_passwords();
+    if let Some(u) = here.filter(|u| u.is_admin || members) {
+        return Ok(u);
+    }
+    // The same words whether or not the password was right, so this doesn't
+    // tell anybody that it was.
+    let wrong = if members || settings.ldap.is_some() {
+        "Invalid username or password"
+    } else {
+        "Invalid username or password. Members sign in through the provider here, not with a \
+         Tapedeck password"
+    };
+    let Some(c) = &settings.ldap else { return Err(no(StatusCode::UNAUTHORIZED, wrong)) };
+    let person = match c.sign_in(&body.username, &body.password).await {
+        Ok(p) => p,
+        Err(Fail::Credentials) => return Err(no(StatusCode::UNAUTHORIZED, wrong)),
+        Err(Fail::Directory(e)) => {
+            warn!("🔑 LDAP: {e}");
+            return Err(no(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "That isn't a Tapedeck password, and the directory can't be asked right now",
+            ));
+        }
+    };
+    match crate::auth::admit(&state.db, settings, &c.groups, &person, None).await {
+        Ok(u) => Ok(u),
+        Err(Refused::Db(e)) => Err(broken(e)),
+        Err(e) => Err(no(StatusCode::FORBIDDEN, e.message())),
+    }
+}
+
 /// Who is signed in.
 #[derive(Serialize, ToSchema)]
 pub struct SignedIn {
     pub user_id: i64,
     pub username: String,
     pub is_admin: bool,
+}
+
+/// Signed out here.
+#[derive(Serialize, ToSchema)]
+pub struct SignedOut {
+    /// `logged out`.
+    pub status: &'static str,
+    /// Open this to end the session at the provider too. Only after a sign-in
+    /// through one, and only when this instance is set up to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redirect: Option<String>,
 }
 
 // POST /api/v1/auth/logout — reads cookie, no AuthUser required
@@ -417,21 +471,33 @@ pub struct SignedIn {
     tag = "Auth",
     // Open: with no session it only clears the cookie (#92).
     security(),
-    responses((status = 200, description = "Signed out. `status` is `logged out`.", body = OkResponse))
+    responses((status = 200, description = "Signed out.", body = SignedOut))
 )]
 async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
+    let mut redirect = None;
     // Try to delete the session from DB
     if let Some(session_token) = headers.get("cookie").and_then(|v| v.to_str().ok()).and_then(|c| {
         c.split(';').find_map(|s| s.trim().strip_prefix("td_session=").map(|v| v.to_string()))
     }) {
-        let _ = state.db.delete_web_session(&session_token).await;
+        // `Some` only for a session that began at a provider and is to end
+        // there too.
+        let id_token = state
+            .db
+            .delete_web_session(&session_token)
+            .await
+            .or_warn("Could not end a session on sign-out")
+            .flatten();
+        if let (Some(t), Some(c)) = (id_token, super::sso::settings(&state).oidc) {
+            let back = format!("{}/login", super::mcp::public_origin(&state, &headers));
+            redirect = c.logout_url(Some(&t), &back).await;
+        }
     }
 
     let mut resp_headers = HeaderMap::new();
     resp_headers
         .insert(header::SET_COOKIE, session_clear_cookie(cookie_is_secure(&headers, state.proxy)));
 
-    (StatusCode::OK, resp_headers, OkResponse::new("logged out"))
+    (StatusCode::OK, resp_headers, Json(SignedOut { status: "logged out", redirect }))
 }
 
 // GET /api/v1/auth/me — requires auth
@@ -519,7 +585,7 @@ async fn create_user(
             }
         }
     } else {
-        "not-used-yet".to_string()
+        crate::db::identities::NO_PASSWORD.to_string()
     };
 
     let user_id = match state
@@ -1536,6 +1602,8 @@ pub struct ChangePasswordRequest {
         (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 403, description = "The current password is wrong.", body = ErrorResponse),
+        (status = 409, description = "The account has no password: it signs in through a \
+            provider or directory.", body = ErrorResponse),
     )
 )]
 async fn change_password(
@@ -1553,6 +1621,30 @@ async fn change_password(
             }),
         )
             .into_response();
+    }
+
+    // An account from a provider or directory has none to change. Setting a
+    // first one takes an admin: a borrowed browser would otherwise be enough to
+    // keep a way in.
+    match state.db.has_password(user.user_id).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(ErrorResponse {
+                    code: 409,
+                    error: "This account has no Tapedeck password. An admin can set one".into(),
+                }),
+            )
+                .into_response()
+        }
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ErrorResponse { code: 500, error: e.to_string() }),
+            )
+                .into_response()
+        }
     }
 
     if !state.db.check_user_password(user.user_id, &body.current_password).await {

@@ -18,14 +18,14 @@
 	const mins = (s?: number) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '');
 
 	// ── Matches waiting for you ──
-	let reviews: MatchReview[] = [];
-	let reviewNext: number | undefined;
+	let reviews = $state<MatchReview[]>([]);
+	let reviewNext = $state<number | undefined>();
 	let reviewAfter = 0;
 	/** The `after` each earlier page was read with, so Previous can go back. */
-	let reviewTrail: number[] = [];
-	let reviewMsg: Record<number, string> = {};
-	let reviewBusy: Record<number, boolean> = {};
-	let reviewError = '';
+	let reviewTrail = $state<number[]>([]);
+	let reviewMsg = $state<Record<number, string>>({});
+	let reviewBusy = $state<Record<number, boolean>>({});
+	let reviewError = $state('');
 
 	async function loadReviews(after = 0) {
 		try {
@@ -45,7 +45,6 @@
 	}
 	async function prevReviews() {
 		const back = reviewTrail.pop() ?? 0;
-		reviewTrail = reviewTrail;
 		await loadReviews(back);
 	}
 	async function accept(r: MatchReview, mbid: string) {
@@ -72,14 +71,14 @@
 	}
 
 	// ── Not on MusicBrainz ──
-	let misses: MusicBrainzMiss[] = [];
-	let missTotal = 0;
+	let misses = $state<MusicBrainzMiss[]>([]);
+	let missTotal = $state(0);
 	let missAfter: string | undefined;
-	let missNext: string | undefined;
-	let missTrail: (string | undefined)[] = [];
-	let retried: Record<string, boolean> = {};
-	let fixing: Record<string, boolean> = {};
-	let retryingPage = false;
+	let missNext = $state<string | undefined>();
+	let missTrail = $state<(string | undefined)[]>([]);
+	let retried = $state<Record<string, boolean>>({});
+	let fixing = $state<Record<string, boolean>>({});
+	let retryingPage = $state(false);
 	const missKey = (m: { artist: string; album: string }) => `${m.artist}\u0000${m.album}`;
 	const mbSearchUrl = (m: { artist: string; album: string }) =>
 		`https://musicbrainz.org/search?type=release&method=indexed&query=${encodeURIComponent(`release:"${m.album}" AND artist:"${m.artist}"`)}`;
@@ -102,7 +101,6 @@
 	}
 	async function prevMisses() {
 		const back = missTrail.pop();
-		missTrail = missTrail;
 		await loadMisses(back);
 	}
 	async function retry(m: MusicBrainzMiss) {
@@ -119,8 +117,8 @@
 	}
 
 	// ── Recent ID fixes ──
-	let batches: MbidEditBatch[] = [];
-	let undoMsg: Record<string, string> = {};
+	let batches = $state<MbidEditBatch[]>([]);
+	let undoMsg = $state<Record<string, string>>({});
 	async function loadBatches() {
 		try { batches = (await api.mbidEdits()).batches; } catch { batches = []; }
 	}
@@ -175,18 +173,18 @@
 									</span>
 									<span class="s dim">{pct(c.score)}{#if c.why.length} · {c.why.join(' · ')}{/if}</span>
 								</div>
-								<button class="btn btn-secondary" disabled={reviewBusy[r.id]} on:click={() => accept(r, c.mbid)}>Use this</button>
+								<button class="btn btn-secondary" disabled={reviewBusy[r.id]} onclick={() => accept(r, c.mbid)}>Use this</button>
 							</li>
 						{/each}
 					</ul>
-					<button class="btn btn-ghost" disabled={reviewBusy[r.id]} on:click={() => dismiss(r)}>None of these</button>
+					<button class="btn btn-ghost" disabled={reviewBusy[r.id]} onclick={() => dismiss(r)}>None of these</button>
 				{/if}
 			</div>
 		{/each}
 		{#if reviewTrail.length || reviewNext !== undefined}
 			<div class="pager">
-				<button class="btn btn-secondary" disabled={!reviewTrail.length} on:click={prevReviews}>‹ Previous</button>
-				<button class="btn btn-secondary" disabled={reviewNext === undefined} on:click={nextReviews}>Next ›</button>
+				<button class="btn btn-secondary" disabled={!reviewTrail.length} onclick={prevReviews}>‹ Previous</button>
+				<button class="btn btn-secondary" disabled={reviewNext === undefined} onclick={nextReviews}>Next ›</button>
 			</div>
 		{/if}
 	</div>
@@ -210,7 +208,7 @@
 				{(missTrail.length * PAGE + 1).toLocaleString()}–{(missTrail.length * PAGE + misses.length).toLocaleString()} of {missTotal.toLocaleString()}
 			</span>
 			<span style="flex:1;"></span>
-			<button class="btn btn-ghost" disabled={retryingPage} on:click={retryPage}>
+			<button class="btn btn-ghost" disabled={retryingPage} onclick={retryPage}>
 				{retryingPage ? 'Queueing…' : 'Look again for this page'}
 			</button>
 		</div>
@@ -225,23 +223,23 @@
 						<a href={mbSearchUrl(m)} target="_blank" rel="noopener noreferrer">Search MusicBrainz ↗</a>
 						<a href="https://harmony.pulsewidth.org.uk/" target="_blank" rel="noopener noreferrer">Add with Harmony ↗</a>
 						<button class="btn btn-ghost" aria-expanded={!!fixing[missKey(m)]}
-							on:click={() => (fixing = { ...fixing, [missKey(m)]: !fixing[missKey(m)] })}>Fix IDs</button>
+							onclick={() => (fixing = { ...fixing, [missKey(m)]: !fixing[missKey(m)] })}>Fix IDs</button>
 						{#if retried[missKey(m)]}
 							<span class="ok">Queued ✓</span>
 						{:else}
-							<button class="btn btn-secondary" on:click={() => retry(m)}>Look again</button>
+							<button class="btn btn-secondary" onclick={() => retry(m)}>Look again</button>
 						{/if}
 					</div>
 				</div>
 				{#if fixing[missKey(m)]}
-					<FixIds artist={m.artist} album={m.album} on:applied={loadBatches} />
+					<FixIds artist={m.artist} album={m.album} onapplied={loadBatches} />
 				{/if}
 			</div>
 		{/each}
 		{#if missTrail.length || missNext}
 			<div class="pager">
-				<button class="btn btn-secondary" disabled={!missTrail.length} on:click={prevMisses}>‹ Previous 25</button>
-				<button class="btn btn-secondary" disabled={!missNext} on:click={nextMisses}>Next 25 ›</button>
+				<button class="btn btn-secondary" disabled={!missTrail.length} onclick={prevMisses}>‹ Previous 25</button>
+				<button class="btn btn-secondary" disabled={!missNext} onclick={nextMisses}>Next 25 ›</button>
 			</div>
 		{/if}
 	</div>
@@ -263,7 +261,7 @@
 				{#if undoMsg[b.batch]}
 					<span class="ok">{undoMsg[b.batch]}</span>
 				{:else if !b.undone_at}
-					<button class="btn btn-ghost" on:click={() => undo(b)}>Undo</button>
+					<button class="btn btn-ghost" onclick={() => undo(b)}>Undo</button>
 				{/if}
 			</div>
 		{/each}

@@ -11,10 +11,10 @@
 	import RoomIcon, { ROOM_ICONS, ROOM_ICON_LABELS } from '#lib/components/chains/RoomIcon.svelte';
 	import { roomGlyph } from '#lib/components/chains/layout.js';
 
-	let rooms: Room[] = [];
-	let chains: SignalChain[] = [];
-	let loading = true;
-	let error = '';
+	let rooms = $state<Room[]>([]);
+	let chains = $state<SignalChain[]>([]);
+	let loading = $state(true);
+	let error = $state('');
 
 	async function load() {
 		try {
@@ -28,8 +28,8 @@
 	}
 	onMount(load);
 
-	$: chainById = new Map(chains.map((c) => [c.id, c]));
-	$: mine = rooms.filter((r) => r.kind === 'room');
+	let chainById = $derived(new Map(chains.map((c) => [c.id, c])));
+	let mine = $derived(rooms.filter((r) => r.kind === 'room'));
 	function meta(r: Room): string {
 		const cs = r.chain_ids.map((id) => chainById.get(id)).filter(Boolean) as SignalChain[];
 		const gear = new Set(cs.flatMap((c) => (c.components ?? []).map((s) => s.equipment_id).filter((x) => x != null)));
@@ -47,11 +47,11 @@
 	}
 
 	// ── Editing one room ──
-	let editing: number | null = null;
-	let eName = '';
-	let eIcon: string | null = null;
-	let eErr = '';
-	let busy = false;
+	let editing = $state<number | null>(null);
+	let eName = $state('');
+	let eIcon = $state<string | null>(null);
+	let eErr = $state('');
+	let busy = $state(false);
 	function edit(r: Room) {
 		editing = r.id;
 		eName = r.name;
@@ -105,18 +105,18 @@
 		Study: 'desk', 'Living room': 'sofa', Bedroom: 'bed', Kitchen: 'pot', Office: 'desk',
 		'Studio flat': 'tv', Car: 'car', Garden: 'plant'
 	};
-	$: free = SUGGESTIONS.filter((n) => !rooms.some((r) => r.name.toLowerCase() === n.toLowerCase()));
-	let nName = '';
-	let nIcon: string | null = null;
-	let nChains = new Set<number>();
-	let nErr = '';
+	let free = $derived(SUGGESTIONS.filter((n) => !rooms.some((r) => r.name.toLowerCase() === n.toLowerCase())));
+	let nName = $state('');
+	let nIcon = $state<string | null>(null);
+	let nChains = $state(new Set<number>());
+	let nErr = $state('');
 	function suggest(n: string) {
 		nName = n;
 		nIcon = SUGGESTED_ICON[n] ?? null;
 	}
 	function toggleChain(id: number) {
 		nChains.has(id) ? nChains.delete(id) : nChains.add(id);
-		nChains = nChains;
+		nChains = new Set(nChains);
 	}
 	async function create() {
 		busy = true;
@@ -163,7 +163,7 @@
 						<h2 class="h-display">{r.name}</h2>
 						<div class="rmeta">{meta(r)}</div>
 					</div>
-					{#if editing !== r.id}<button class="btn btn-ghost" on:click={() => edit(r)}>Edit</button>{/if}
+					{#if editing !== r.id}<button class="btn btn-ghost" onclick={() => edit(r)}>Edit</button>{/if}
 				</div>
 				{#if editing === r.id}
 					<div class="edit">
@@ -175,18 +175,18 @@
 							<div class="icons">
 								{#each ROOM_ICONS as ic}
 									<button class="ico" class:on={eIcon === ic} aria-pressed={eIcon === ic} aria-label={ROOM_ICON_LABELS[ic]}
-										on:click={() => (eIcon = eIcon === ic ? null : ic)}><RoomIcon name={ic} size={18} title="" /></button>
+										onclick={() => (eIcon = eIcon === ic ? null : ic)}><RoomIcon name={ic} size={18} title="" /></button>
 								{/each}
 							</div>
 						</div>
 						{#if eErr}<p class="err">{eErr}</p>{/if}
 						<div class="eacts">
-							<button class="btn btn-secondary" disabled={busy || i === 0} on:click={() => move(r, -1)} aria-label="Move {r.name} earlier">↑</button>
-							<button class="btn btn-secondary" disabled={busy || i === rooms.length - 1} on:click={() => move(r, 1)} aria-label="Move {r.name} later">↓</button>
+							<button class="btn btn-secondary" disabled={busy || i === 0} onclick={() => move(r, -1)} aria-label="Move {r.name} earlier">↑</button>
+							<button class="btn btn-secondary" disabled={busy || i === rooms.length - 1} onclick={() => move(r, 1)} aria-label="Move {r.name} later">↓</button>
 							<span style="flex:1"></span>
-							{#if r.kind === 'room'}<button class="btn btn-ghost del" disabled={busy} on:click={() => remove(r)}>Delete</button>{/if}
-							<button class="btn btn-secondary" disabled={busy} on:click={() => (editing = null)}>Cancel</button>
-							<button class="btn btn-primary" disabled={busy} on:click={() => save(r)}>Save</button>
+							{#if r.kind === 'room'}<button class="btn btn-ghost del" disabled={busy} onclick={() => remove(r)}>Delete</button>{/if}
+							<button class="btn btn-secondary" disabled={busy} onclick={() => (editing = null)}>Cancel</button>
+							<button class="btn btn-primary" disabled={busy} onclick={() => save(r)}>Save</button>
 						</div>
 					</div>
 				{/if}
@@ -211,7 +211,7 @@
 			</div>
 			{#if free.length}
 				<div class="sugs">
-					{#each free as n}<button class="sug" class:on={nName === n} on:click={() => suggest(n)}>{n}</button>{/each}
+					{#each free as n}<button class="sug" class:on={nName === n} onclick={() => suggest(n)}>{n}</button>{/each}
 				</div>
 			{/if}
 			<label class="field"><span>Name</span><input class="input" bind:value={nName} maxlength="60" placeholder={free[0] ?? "Name it"} /></label>
@@ -220,7 +220,7 @@
 				<div class="icons">
 					{#each ROOM_ICONS as ic}
 						<button class="ico" class:on={nIcon === ic} aria-pressed={nIcon === ic} aria-label={ROOM_ICON_LABELS[ic]}
-							on:click={() => (nIcon = nIcon === ic ? null : ic)}><RoomIcon name={ic} size={18} title="" /></button>
+							onclick={() => (nIcon = nIcon === ic ? null : ic)}><RoomIcon name={ic} size={18} title="" /></button>
 					{/each}
 				</div>
 			</div>
@@ -229,7 +229,7 @@
 					<span>Add chains · optional</span>
 					<div class="moves">
 						{#each chains as c (c.id)}
-							<button class="mv" class:on={nChains.has(c.id)} aria-pressed={nChains.has(c.id)} on:click={() => toggleChain(c.id)}>
+							<button class="mv" class:on={nChains.has(c.id)} aria-pressed={nChains.has(c.id)} onclick={() => toggleChain(c.id)}>
 								<span class="box">{nChains.has(c.id) ? '✓' : ''}</span>
 								<span class="mvt"><b>{c.name}</b><small>{roomsOf(c.id)}</small></span>
 							</button>
@@ -240,7 +240,7 @@
 			{#if nErr}<p class="err">{nErr}</p>{/if}
 			<div class="eacts">
 				<span style="flex:1"></span>
-				<button class="btn btn-primary" disabled={busy || !nName.trim()} on:click={create}>
+				<button class="btn btn-primary" disabled={busy || !nName.trim()} onclick={create}>
 					Make {nName.trim() ? `“${nName.trim()}”` : 'the room'}
 				</button>
 			</div>
