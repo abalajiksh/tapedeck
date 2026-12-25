@@ -1002,7 +1002,53 @@ impl Database {
                 session_hash TEXT UNIQUE NOT NULL,
                 created_at INTEGER NOT NULL,
                 expires_at INTEGER NOT NULL,
-                last_active_at INTEGER NOT NULL
+                last_active_at INTEGER NOT NULL,
+                -- The ID token of a sign-in through OpenID Connect, sealed.
+                -- Kept only when signing out here also signs out there.
+                id_token TEXT
+            )",
+        )
+        .await?;
+
+        // ── Accounts at an identity provider (#96) ──
+        // Whom a person is at an OpenID Connect provider or an LDAP directory.
+        // `external_subject` is what the provider promises never changes: `sub`
+        // at one issuer, a directory entry's UUID. Name and email are only
+        // shown, and refreshed at each sign-in.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS user_identities (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                provider_type TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                external_subject TEXT NOT NULL,
+                external_username TEXT,
+                external_email TEXT,
+                -- The provider vouches for the address.
+                email_verified INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                last_login_at INTEGER,
+                UNIQUE(provider_type, provider_id, external_subject)
+            )",
+        )
+        .await?;
+        self.ddl("CREATE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id)")
+            .await?;
+
+        // A sign-in that has gone to the provider and not come back. Single
+        // use, minutes long. `browser_hash` ties it to the browser it began
+        // in, so nobody can be walked into somebody else's account.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS oidc_states (
+                state_hash TEXT PRIMARY KEY,
+                browser_hash TEXT NOT NULL,
+                nonce TEXT NOT NULL,
+                pkce_verifier TEXT NOT NULL,
+                redirect_uri TEXT NOT NULL,
+                redirect_to TEXT NOT NULL,
+                link_user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL
             )",
         )
         .await?;

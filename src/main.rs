@@ -27,6 +27,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("migrate-db") => {
             Some(runtime()?.block_on(tapedeck::config::cli::migrate_db(&args[1..])))
         }
+        // The way back in when a sign-in provider is gone (#96).
+        Some("recover-admin") => {
+            Some(runtime()?.block_on(tapedeck::config::cli::recover_admin(&args[1..])))
+        }
         Some("archive") => Some(runtime()?.block_on(tapedeck::config::cli::archive(&args[1..]))),
         _ => None,
     };

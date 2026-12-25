@@ -160,6 +160,17 @@ libc = "0.2"
 # an older stable would stop building; CI's 1.98 takes either.
 kdl = "~6.5"
 
+# ── Signing in through somebody else (#96) ──
+# The code flow, PKCE and ID token checks are openidconnect's; it is given our
+# own HTTP client (outbound::builder), so its default features stay off. Some
+# providers send `email_verified` as a string, hence accept-string-booleans.
+openidconnect = { version = "4.1.0", default-features = false, features = ["reqwest", "accept-string-booleans", "timing-resistant-secret-traits"] }
+# LDAP on rustls with ring, as reqwest and sqlx have it: no OpenSSL to link.
+ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls-ring"] }
+# Only to hand ldap3 a client configuration that trusts a CA file of one's own.
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
+webpki-roots = "1"
+
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc = { version = "0.1.52", default-features = false }
 

@@ -240,6 +240,48 @@ pub async fn migrate_db(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+const RECOVER: &str = "\
+tapedeck recover-admin USERNAME   give an account a new password and make it an admin
+
+  For when nobody can sign in: the provider is down, or the last admin's password is
+  lost. Prints the password once, and signs the account out everywhere. Tapedeck may
+  keep running.
+";
+
+/// `tapedeck recover-admin`. Whoever can run this can already read the
+/// database, so it asks for nothing.
+pub async fn recover_admin(args: &[String]) -> Result<(), String> {
+    let [name] = args else { return Err(RECOVER.to_string()) };
+    if name.starts_with('-') {
+        return Err(RECOVER.to_string());
+    }
+    let config = Config::load()?;
+    // Opening makes a database that isn't there, which would answer a wrong
+    // directory with "no such account" and leave an empty file behind.
+    let url = &config.database.scrobble_db_url;
+    if let Some(path) = url.strip_prefix("sqlite:") {
+        let path = path.trim_start_matches("//").split('?').next().unwrap_or_default();
+        if !std::path::Path::new(path).exists() {
+            return Err(format!("there is no database at {path}; run this where Tapedeck runs"));
+        }
+    }
+    let text = |e: sqlx::Error| format!("cannot open the database: {e}");
+    let db = crate::db::Database::new(url, key_of(&config)?).await.map_err(text)?;
+    let id = db
+        .get_user_id_by_username(name)
+        .await
+        .map_err(text)?
+        .ok_or_else(|| format!("there is no account named {name:?}"))?;
+    let password = db.recover_admin(id).await?;
+    let mut out = std::io::stdout();
+    let _ = writeln!(
+        out,
+        "{name} is an admin and enabled. New password, shown only here:\n\n  {password}\n\n\
+         Change it after signing in, under Settings, Account."
+    );
+    Ok(())
+}
+
 /// `tapedeck archive …`.
 pub async fn archive(args: &[String]) -> Result<(), String> {
     let (command, rest) = match args.split_first() {

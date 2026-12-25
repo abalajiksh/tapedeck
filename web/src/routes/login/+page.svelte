@@ -1,12 +1,18 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api } from '#lib/api.js';
+	import type { AuthProviders } from '#lib/api.js';
+	import { ssoMessage } from '#lib/sso.js';
 	import TapedeckLogo from '#lib/components/TapedeckLogo.svelte';
 
 	let username = '';
 	let password = '';
 	let error = '';
 	let loading = false;
+	let providers: AuthProviders | null = null;
+	/** Members don't use passwords here; an admin asked for the form anyway. */
+	let adminForm = false;
+	$: form = !providers || providers.password || providers.ldap || adminForm;
 
 	/// Where to land after signing in.
 	///
@@ -20,7 +26,16 @@
 		return '/';
 	}
 
+	function startOidc(id: string) {
+		// A page of the server's, not one of ours: it redirects to the provider.
+		window.location.href = `/api/auth/oidc/${encodeURIComponent(id)}/login?redirect_to=${encodeURIComponent(nextPath())}`;
+	}
+
 	onMount(async () => {
+		const said = new URLSearchParams(window.location.search).get('sso');
+		if (said) error = ssoMessage(said);
+		// Without it the form is there, which is what there always was.
+		api.authProviders().then((p) => (providers = p)).catch(() => {});
 		try {
 			const status = await api.authStatus();
 			if (status.needs_setup) return (window.location.href = '/setup');
@@ -35,7 +50,8 @@
 			await api.login(username, password);
 			window.location.href = nextPath();
 		} catch (e) {
-			error = String(e).includes('401') ? 'Invalid username or password' : 'Connection error';
+			// The server's own words: a directory that is down isn't a wrong password.
+			error = e instanceof Error && /^API \d+: /.test(e.message) ? e.message.replace(/^API \d+: /, '') : 'Connection error';
 		}
 		loading = false;
 	}
@@ -62,6 +78,13 @@
 				</div>
 			{/if}
 			<div style="display:flex;flex-direction:column;gap:14px;">
+				{#each providers?.oidc ?? [] as p (p.id)}
+					<button class="btn btn-block" class:btn-primary={!form} class:btn-secondary={form} on:click={() => startOidc(p.id)}>Sign in with {p.name}</button>
+				{/each}
+				{#if form && providers?.oidc.length}
+					<p style="text-align:center;margin:0;font-size:12.5px;color:var(--td-muted-2);">or</p>
+				{/if}
+				{#if form}
 				<div class="field"><label for="u">Username</label>
 					<input id="u" class="input" bind:value={username} on:keydown={onKeydown} autocomplete="username" placeholder="admin"></div>
 				<div class="field"><label for="p">Password</label>
@@ -69,6 +92,9 @@
 				<button class="btn btn-primary btn-block" on:click={handleLogin} disabled={loading || !username || !password}>
 					{loading ? 'Signing in…' : 'Sign in'}
 				</button>
+				{:else}
+					<button class="btn btn-ghost btn-block" on:click={() => (adminForm = true)}>Administrator sign-in</button>
+				{/if}
 				<p style="text-align:center;margin:2px 0 0;font-size:13px;color:var(--td-muted);">First run? <a href="/setup">Set up your instance</a></p>
 			</div>
 		</div>

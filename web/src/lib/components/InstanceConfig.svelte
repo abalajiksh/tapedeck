@@ -6,6 +6,7 @@
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { api } from '#lib/api.js';
 	import type { ConfigField, ConfigMigration, ConfigValue, InstanceConfigView } from '#lib/api.js';
+	import ProviderTest from '#lib/components/ProviderTest.svelte';
 	import { copyText } from '#lib/copy.js';
 
 	export let banner = false;
@@ -236,6 +237,8 @@
 						</div>
 					</div>
 				{/each}
+				{#if g.name === 'OpenID Connect'}<ProviderTest kind="oidc" unsaved={dirty} />{/if}
+				{#if g.name === 'LDAP'}<ProviderTest kind="ldap" unsaved={dirty} />{/if}
 			{/each}
 
 			<div class="savebar">

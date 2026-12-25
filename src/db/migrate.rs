@@ -2157,6 +2157,15 @@ impl Database {
             .await;
         }
 
+        // v0.143.0: the ID token a sign-out through OpenID Connect hands back
+        // (#96). NULL on every session made before, which signs out only here.
+        if !has_column(&self.pool, "web_sessions", "id_token").await {
+            info!("⚙️ Migrating: adding web_sessions.id_token...");
+            sqlx::query("ALTER TABLE web_sessions ADD COLUMN id_token TEXT")
+                .execute(&self.pool)
+                .await?;
+        }
+
         // v0.140.0: when gear left for good, and when a loan ends (#165).
         for column in ["left_at", "due_back"] {
             if !has_column(&self.pool, "equipment", column).await {

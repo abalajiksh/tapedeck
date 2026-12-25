@@ -291,8 +291,12 @@ fn to_change(f: &'static Field, v: &serde_json::Value) -> Result<Change, String>
         }
         Kind::Url => {
             let s = text(v)?;
-            if !(s.starts_with("https://") || s.starts_with("http://")) {
-                return Err(format!("{} must start with https:// or http://", f.label));
+            let (safe, plain) = match f.key {
+                "ldap.url" => ("ldaps://", "ldap://"),
+                _ => ("https://", "http://"),
+            };
+            if !(s.starts_with(safe) || s.starts_with(plain)) {
+                return Err(format!("{} must start with {safe} or {plain}", f.label));
             }
             Val::One(s)
         }
@@ -312,6 +316,17 @@ fn to_change(f: &'static Field, v: &serde_json::Value) -> Result<Change, String>
             match f.key {
                 "logging.level" => {
                     crate::logging::check_level(&s)?;
+                }
+                "oidc.id"
+                    if !s
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                        || s == "test" =>
+                {
+                    return Err("The id takes lowercase letters, digits and hyphens".into());
+                }
+                "ldap.user-filter" if !s.contains("{username}") => {
+                    return Err("The filter for a person needs {username} in it".into());
                 }
                 "scoring.scripts" if crate::luau::Policy::parse(&s).is_none() => {
                     return Err("Scoring scripts are off, chosen or everyone".into());

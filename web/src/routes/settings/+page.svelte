@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
+	import SignInMethods from '#lib/components/SignInMethods.svelte';
 	import InstanceConfig from '#lib/components/InstanceConfig.svelte';
 	import CustomScoring from '#lib/components/CustomScoring.svelte';
 	import { lifetime } from '#lib/lifetime.js';
@@ -191,6 +192,9 @@
 	let avatarBusy = false;
 
 	let curPw = '';
+	/** False for an account that signs in only through a provider (#96). */
+	let hasPassword = true;
+	let passwordUsable = true;
 	let newPw = '';
 	let confirmPw = '';
 	let pwMsg = '';
@@ -2193,8 +2197,8 @@
 	}
 
 	async function handleLogout() {
-		await api.logout();
-		window.location.href = '/login';
+		const r = await api.logout();
+		window.location.href = r.redirect ?? '/login';
 	}
 
 	// ── Library star ratings ──
@@ -2500,8 +2504,14 @@
 				</div>
 			</div>
 
+			<SignInMethods onloaded={(m) => { hasPassword = m.has_password; passwordUsable = m.password_usable; }} />
+
+			{#if hasPassword}
 			<div class="panel" style="border-radius:22px;padding:24px;margin-bottom:18px;">
 				<h3 class="h-display" style="font-size:19px;margin-bottom:4px;">Password</h3>
+				{#if !passwordUsable}
+					<p style="font-size:13px;color:var(--td-accent);margin:0 0 8px;">Members don’t sign in with a password here. Yours is kept in case that changes.</p>
+				{/if}
 				<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;">
 					Changing this signs out every other browser you are signed in on — but not this one.
 				</p>
@@ -2531,6 +2541,7 @@
 					{/if}
 				</div>
 			</div>
+			{/if}
 		{/if}
 
 		{#if section === 'sharing'}

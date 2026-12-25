@@ -296,6 +296,112 @@ pub static FIELDS: &[Field] = &[
       "Metrics", "Metrics token",
       "Lets Prometheus read /metrics with this as its bearer token. Without one, only an admin's \
        session can."),
+    // ── Signing in (#96) ──
+    // Read at every sign-in (`auth::Settings`), so all of it applies at once.
+    f("auth.disable-password-login", None, &["TAPEDECK_DISABLE_PASSWORD_LOGIN"], Bool, "false",
+      Now, true, "Signing in", "No passwords for members",
+      "Members sign in through the provider or directory below, not with a Tapedeck password. \
+       Admins who have a password can always use it, so a provider that is down locks nobody out. \
+       Ignored while no provider or directory is set."),
+    f("auth.allow-signup", None, &["TAPEDECK_AUTH_ALLOW_SIGNUP"], Bool, "false", Now, true,
+      "Signing in", "Make accounts for new people",
+      "Somebody the provider or directory knows and Tapedeck doesn't gets an account on their \
+       first sign-in. With a provider open to the public, set its allowed groups too."),
+    f("auth.auto-link-by-verified-email", None, &["TAPEDECK_AUTH_AUTO_LINK_BY_VERIFIED_EMAIL"],
+      Bool, "false", Now, true, "Signing in", "Match people by email",
+      "Connects a first sign-in to the account that already has the same address at another \
+       provider, or is named after it, when the provider says the address is verified. Whoever \
+       controls addresses at the provider then controls those accounts. Off, people connect their \
+       own from Settings."),
+    f("oidc.issuer", None, &["TAPEDECK_OIDC_ISSUER"], Url, "", Now, true,
+      "OpenID Connect", "Issuer",
+      "The provider's address exactly as it gives it, such as https://auth.example.com. http is \
+       taken only for an address on your own network."),
+    f("oidc.client-id", None, &["TAPEDECK_OIDC_CLIENT_ID"], Text, "", Now, true,
+      "OpenID Connect", "Client id",
+      "Register Tapedeck at the provider with the redirect address \
+       <public address>/api/auth/oidc/<id>/callback."),
+    f("oidc.client-secret", None, &["TAPEDECK_OIDC_CLIENT_SECRET"], Secret, "", Now, true,
+      "OpenID Connect", "Client secret", "Empty for a public client."),
+    f("oidc.id", None, &["TAPEDECK_OIDC_ID"], Text, "sso", Now, true,
+      "OpenID Connect", "Id in addresses",
+      "Lowercase letters, digits and hyphens. Part of the redirect address."),
+    f("oidc.name", None, &["TAPEDECK_OIDC_NAME"], Text, "single sign-on", Now, true,
+      "OpenID Connect", "Name on the button", "Shown as \"Sign in with …\"."),
+    f("oidc.scopes", None, &["TAPEDECK_OIDC_SCOPES"], List, "openid,profile,email", Now, true,
+      "OpenID Connect", "Scopes",
+      "What to ask the provider for. Many need groups added before they send any."),
+    f("oidc.username-claim", None, &["TAPEDECK_OIDC_USERNAME_CLAIM"], Text, "preferred_username",
+      Now, true, "OpenID Connect", "Username claim", ""),
+    f("oidc.display-name-claim", None, &["TAPEDECK_OIDC_DISPLAY_NAME_CLAIM"], Text, "name", Now,
+      true, "OpenID Connect", "Display name claim", ""),
+    f("oidc.email-claim", None, &["TAPEDECK_OIDC_EMAIL_CLAIM"], Text, "email", Now, true,
+      "OpenID Connect", "Email claim", ""),
+    f("oidc.groups-claim", None, &["TAPEDECK_OIDC_GROUPS_CLAIM"], Text, "groups", Now, true,
+      "OpenID Connect", "Groups claim", ""),
+    f("oidc.allowed-groups", None, &["TAPEDECK_OIDC_ALLOWED_GROUPS"], List, "", Now, true,
+      "OpenID Connect", "Allowed groups",
+      "Only members of one of these get in. Empty lets everybody the provider knows try."),
+    f("oidc.admin-groups", None, &["TAPEDECK_OIDC_ADMIN_GROUPS"], List, "", Now, true,
+      "OpenID Connect", "Admin groups",
+      "Members of one of these are admins and nobody else signing in this way is, checked at each \
+       sign-in. The last admin stays one. Empty leaves roles to Settings."),
+    f("oidc.ca-file", None, &["TAPEDECK_OIDC_CA_FILE"], Path, "", Now, true,
+      "OpenID Connect", "Certificate authority",
+      "A PEM file with your own authority's certificate, when the provider's isn't publicly \
+       trusted."),
+    f("oidc.logout", None, &["TAPEDECK_OIDC_LOGOUT"], Bool, "false", Now, true,
+      "OpenID Connect", "Sign out there too",
+      "Signing out of Tapedeck also ends the session at the provider, where it supports that."),
+    f("ldap.url", None, &["TAPEDECK_LDAP_URL"], Url, "", Now, true,
+      "LDAP", "Directory address",
+      "ldaps://directory.example.com, or ldap:// which switches to TLS (StartTLS) before anything \
+       is sent."),
+    f("ldap.allow-insecure-plaintext", None, &["TAPEDECK_LDAP_ALLOW_INSECURE_PLAINTEXT"], Bool,
+      "false", Now, true, "LDAP", "Allow ldap:// without TLS",
+      "Sends everyone's passwords over the network readable. Only for a directory on this machine."),
+    f("ldap.ca-file", None, &["TAPEDECK_LDAP_CA_FILE"], Path, "", Now, true,
+      "LDAP", "Certificate authority",
+      "A PEM file with your own authority's certificate, when the directory's isn't publicly \
+       trusted."),
+    f("ldap.bind-dn", None, &["TAPEDECK_LDAP_BIND_DN"], Text, "", Now, true,
+      "LDAP", "Search account",
+      "The read-only account that looks people up, such as \
+       uid=tapedeck,ou=people,dc=example,dc=com. Empty looks them up anonymously."),
+    f("ldap.bind-password", None, &["TAPEDECK_LDAP_BIND_PASSWORD"], Secret, "", Now, true,
+      "LDAP", "Search account's password", ""),
+    f("ldap.base-dn", None, &["TAPEDECK_LDAP_BASE_DN"], Text, "", Now, true,
+      "LDAP", "Where people are", "Such as ou=people,dc=example,dc=com."),
+    f("ldap.user-filter", None, &["TAPEDECK_LDAP_USER_FILTER"], Text,
+      "(&(objectClass=person)(|(uid={username})(mail={username})))", Now, true,
+      "LDAP", "Filter for a person",
+      "{username} is what was typed. It has to find exactly one entry. Active Directory: \
+       (&(objectClass=user)(sAMAccountName={username}))"),
+    f("ldap.uuid-attribute", None, &["TAPEDECK_LDAP_UUID_ATTRIBUTE"], Text, "entryUUID", Now, true,
+      "LDAP", "Attribute that never changes",
+      "What an account is known by when its name or place in the directory changes: entryUUID, \
+       objectGUID (Active Directory) or ipaUniqueID (FreeIPA). dn uses the entry's full name, \
+       and a move then loses the account."),
+    f("ldap.username-attribute", None, &["TAPEDECK_LDAP_USERNAME_ATTRIBUTE"], Text, "uid", Now,
+      true, "LDAP", "Username attribute", ""),
+    f("ldap.display-name-attribute", None, &["TAPEDECK_LDAP_DISPLAY_NAME_ATTRIBUTE"], Text, "cn",
+      Now, true, "LDAP", "Display name attribute", ""),
+    f("ldap.email-attribute", None, &["TAPEDECK_LDAP_EMAIL_ATTRIBUTE"], Text, "mail", Now, true,
+      "LDAP", "Email attribute", ""),
+    f("ldap.group-filter", None, &["TAPEDECK_LDAP_GROUP_FILTER"], Text, "", Now, true,
+      "LDAP", "Filter for groups",
+      "Such as (&(objectClass=groupOfNames)(member={dn})), where {dn} is the person's entry \
+       and {username} their username. Empty reads their memberOf attribute."),
+    f("ldap.group-base-dn", None, &["TAPEDECK_LDAP_GROUP_BASE_DN"], Text, "", Now, true,
+      "LDAP", "Where groups are", "Empty looks where people are."),
+    f("ldap.allowed-groups", None, &["TAPEDECK_LDAP_ALLOWED_GROUPS"], List, "", Now, true,
+      "LDAP", "Allowed groups",
+      "Only members of one of these get in. A group's short name; its full DN works too, written \
+       in the file. Empty lets everybody the filter finds try."),
+    f("ldap.admin-groups", None, &["TAPEDECK_LDAP_ADMIN_GROUPS"], List, "", Now, true,
+      "LDAP", "Admin groups",
+      "Members of one of these are admins and nobody else signing in this way is, checked at each \
+       sign-in. The last admin stays one. Empty leaves roles to Settings."),
     // ── Legacy: server-wide Plex, long since moved into the database ──
     legacy_plex("plex.enabled", "sources.plex.enabled", &["PLEX_ENABLED"], Bool),
     legacy_plex("plex.url", "sources.plex.url", &["PLEX_URL"], Url),

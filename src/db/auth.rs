@@ -60,10 +60,15 @@ impl Database {
         .await
         .unwrap_or(false)
     }
-    /// Returns true if no user has a real password (first-run or pre-auth upgrade).
+    /// Returns true if nobody can sign in yet (first-run or pre-auth upgrade).
+    ///
+    /// An account that signs in through a provider counts: without it, deleting
+    /// the last account with a password would reopen the setup screen, which
+    /// makes whoever finds it first the admin.
     pub async fn needs_setup(&self) -> Result<bool, sqlx::Error> {
         let count: (i64,) = sqlx::query_as(&crate::sql!(
-            "SELECT COUNT(*) FROM users WHERE password_hash != 'not-used-yet'",
+            "SELECT COUNT(*) FROM users WHERE password_hash != 'not-used-yet'
+                OR id IN (SELECT user_id FROM user_identities)",
         ))
         .fetch_one(&self.pool)
         .await?;
@@ -195,6 +200,17 @@ impl Database {
     }
     /// Create a new web session. Returns the raw session token (for the cookie).
     pub async fn create_web_session(&self, user_id: i64) -> Result<String, sqlx::Error> {
+        self.create_web_session_with(user_id, None).await
+    }
+    /// A session that remembers the ID token it was opened with, for signing
+    /// out at the provider too.
+    pub async fn create_web_session_with(
+        &self,
+        user_id: i64,
+        id_token: Option<&str>,
+    ) -> Result<String, sqlx::Error> {
+        // Unsealed is never an option; without it only the hint is lost.
+        let id_token = id_token.and_then(|t| self.secrets.encrypt(t).ok());
         use rand::Rng;
         let raw: [u8; 32] = rand::rng().random();
         let session_token = hex::encode(raw);
@@ -202,9 +218,9 @@ impl Database {
         let now = Self::now_secs();
         let expires_at = now + 7 * 86400; // 7 days
 
-        sqlx::query(&crate::sql!("INSERT INTO web_sessions (user_id, session_hash, created_at, expires_at, last_active_at)
-             VALUES (?, ?, ?, ?, ?)"))
-        .bind(user_id).bind(&session_hash).bind(now).bind(expires_at).bind(now)
+        sqlx::query(&crate::sql!("INSERT INTO web_sessions (user_id, session_hash, created_at, expires_at, last_active_at, id_token)
+             VALUES (?, ?, ?, ?, ?, ?)"))
+        .bind(user_id).bind(&session_hash).bind(now).bind(expires_at).bind(now).bind(id_token)
         .execute(&self.pool).await?;
 
         Ok(session_token)
@@ -246,14 +262,20 @@ impl Database {
             Ok(None)
         }
     }
-    /// Delete a session by its raw token (logout).
-    pub async fn delete_web_session(&self, session_token: &str) -> Result<(), sqlx::Error> {
+    /// Delete a session by its raw token (logout). Hands back the ID token it
+    /// was opened with, if one was kept.
+    pub async fn delete_web_session(
+        &self,
+        session_token: &str,
+    ) -> Result<Option<String>, sqlx::Error> {
         let session_hash = Self::hash_session(session_token);
-        sqlx::query(&crate::sql!("DELETE FROM web_sessions WHERE session_hash = ?"))
-            .bind(&session_hash)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
+        let rows: Vec<(Option<String>,)> = sqlx::query_as(&crate::sql!(
+            "DELETE FROM web_sessions WHERE session_hash = ? RETURNING id_token"
+        ))
+        .bind(&session_hash)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().next().and_then(|r| r.0).and_then(|t| self.secrets.decrypt(&t).ok()))
     }
 }
 

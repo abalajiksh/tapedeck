@@ -62,6 +62,7 @@ pub mod reports;
 pub mod scrobbles;
 pub mod sessions;
 mod sources;
+mod sso;
 pub(crate) mod state;
 pub mod tidal;
 mod users;
@@ -158,6 +159,8 @@ pub struct AppState {
     pub now_playing: now_playing::NowPlayingRegistry,
     /// Brute-force throttle for the login endpoint, keyed by client IP.
     pub login_limiter: Arc<ratelimit::RateLimiter>,
+    /// Sign-ins begun at a provider, by address. Every one counts.
+    pub sso_limiter: Arc<ratelimit::RateLimiter>,
     /// Anonymous OAuth client registrations per address (`oauth::register`).
     pub oauth_register_limiter: Arc<ratelimit::RateLimiter>,
     /// Asks for a feed, by address. Every one counts, not only failures.
@@ -214,6 +217,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         admin::Api::openapi(),
         metrics::Api::openapi(),
         users::Api::openapi(),
+        sso::Api::openapi(),
         ingest::Api::openapi(),
         lb_api::Api::openapi(),
         pairing::Api::openapi(),
@@ -285,6 +289,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/1/validate-token", get(ingest::validate_token))
         .merge(lb_api::create_lb_api_router())
         .merge(auth_router)
+        .merge(sso::create_sso_router())
         .merge(user_mgmt)
         .merge(gear)
         .merge(scrobbles_router)

@@ -2528,6 +2528,35 @@ export interface HealthStatus {
 	version: string;
 }
 
+/** The ways to sign in to this instance (#96). */
+export interface AuthProviders {
+	/** Members may use a Tapedeck password. Admins who have one always may. */
+	password: boolean;
+	ldap: boolean;
+	oidc: { id: string; name: string }[];
+}
+export interface SignInIdentity {
+	id: number;
+	kind: 'oidc' | 'ldap';
+	provider: string;
+	username: string | null;
+	email: string | null;
+	connected_at: number;
+	last_login_at: number | null;
+	usable: boolean;
+	can_disconnect: boolean;
+}
+export interface SignInIdentities {
+	has_password: boolean;
+	password_usable: boolean;
+	identities: SignInIdentity[];
+}
+export interface ProviderTestResult {
+	ok: boolean;
+	message: string;
+	redirect_uri?: string;
+}
+
 export interface AuthStatus {
 	needs_setup: boolean;
 	authenticated: boolean;
@@ -3975,8 +4004,32 @@ class TapedeckAPI {
 		return this.post('/api/v1/auth/login', { username, password });
 	}
 
-	async logout(): Promise<void> {
-		await this.post('/api/v1/auth/logout');
+	/** `redirect`: open it to end the session at the provider too. */
+	async logout(): Promise<{ redirect?: string }> {
+		return this.post('/api/v1/auth/logout');
+	}
+
+	// ── Signing in through a provider or directory (#96) ──
+	async authProviders(): Promise<AuthProviders> {
+		return this.get('/api/auth/providers');
+	}
+	async getIdentities(): Promise<SignInIdentities> {
+		return this.get('/api/auth/identities');
+	}
+	async linkOidc(provider: string): Promise<{ url: string }> {
+		return this.post(`/api/auth/oidc/${encodeURIComponent(provider)}/link`);
+	}
+	async linkLdap(username: string, password: string): Promise<{ status: string }> {
+		return this.post('/api/auth/ldap/link', { username, password });
+	}
+	async unlinkIdentity(id: number): Promise<void> {
+		await this.delNoBody(`/api/auth/identities/${id}`);
+	}
+	async testOidc(): Promise<ProviderTestResult> {
+		return this.post('/api/auth/oidc/test');
+	}
+	async testLdap(username: string | null): Promise<ProviderTestResult> {
+		return this.post('/api/auth/ldap/test', { username });
 	}
 
 	async setup(username: string, password: string, display_name?: string): Promise<{ user_id: number; token: string; message: string }> {

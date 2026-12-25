@@ -278,7 +278,10 @@ fn the_template_parses_and_carries_one_key() {
 #[test]
 fn no_secret_like_setting_escapes_redaction() {
     // Named like a secret, and not one, for a stated reason.
-    const NOT_SECRET: &[(&str, &str)] = &[("secret-key-path", "a file path, not the key")];
+    const NOT_SECRET: &[(&str, &str)] = &[
+        ("secret-key-path", "a file path, not the key"),
+        ("auth.disable-password-login", "a switch"),
+    ];
     for f in FIELDS {
         let name = f.key.rsplit('.').next().unwrap_or(f.key).to_ascii_lowercase();
         if NOT_SECRET.iter().any(|(k, _)| *k == f.key) {

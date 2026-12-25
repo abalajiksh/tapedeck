@@ -111,7 +111,7 @@ pub fn described() -> Option<String> {
 /// Addresses that are this machine or its own network whatever the bypass list
 /// says: a MusicBrainz mirror or a ListenBrainz-compatible server at home is
 /// not reachable through somebody else's proxy.
-fn is_local(host: &str) -> bool {
+pub(crate) fn is_local(host: &str) -> bool {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return match ip {
             IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),

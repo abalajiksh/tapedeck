@@ -12,6 +12,7 @@ mod analytics;
 mod app;
 mod archive;
 mod artist_map;
+mod auth;
 mod classify;
 pub mod config;
 mod crypto;

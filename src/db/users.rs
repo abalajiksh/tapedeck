@@ -107,6 +107,8 @@ pub(crate) const USER_ROWS: &[(&str, &str)] = &[
     ("import_jobs", "user_id = ?"),
     ("import_unnamed", "user_id = ?"),
     ("web_sessions", "user_id = ?"),
+    ("user_identities", "user_id = ?"),
+    ("oidc_states", "link_user_id = ?"),
     ("user_connections", "user_id = ?"),
     ("artist_pictures", "user_id = ?"),
     // Which artists the radar watches, and what was put away.

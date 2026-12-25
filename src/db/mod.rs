@@ -4122,6 +4122,7 @@ pub use feedback::NotForMe;
 pub mod gear;
 #[cfg(test)]
 pub(crate) mod guards;
+pub(crate) mod identities;
 mod import;
 mod library;
 mod listens;
