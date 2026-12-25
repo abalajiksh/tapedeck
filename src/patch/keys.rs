@@ -13,10 +13,11 @@
 
 use rsa::pkcs1::DecodeRsaPublicKey;
 use rsa::pkcs1v15::{Signature, SigningKey, VerifyingKey};
+// rsa's own `sha2`: this tree is on 0.10 and rsa is built against 0.11.
 use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey, LineEnding};
+use rsa::sha2::Sha256;
 use rsa::signature::{SignatureEncoding, Signer, Verifier};
-use rsa::{RsaPrivateKey, RsaPublicKey};
-use sha2::Sha256;
+use rsa::{PrivateKey, PublicKey};
 use std::error::Error;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -41,13 +42,8 @@ const BITS: usize = 2048;
 /// build — prime search is the whole cost), so callers run it on a blocking
 /// thread rather than holding an async worker. It is called once per user, ever.
 pub fn generate() -> Result<Keypair, Box<dyn Error>> {
-    // `rsa::rand_core`, not `rand::rngs` — this tree is on rand 0.9 and rsa 0.9
-    // is built against rand_core 0.6, so the obvious import does not satisfy
-    // the trait bound. Reaching through the re-export is what keeps the two
-    // versions from having to agree.
-    let mut rng = rsa::rand_core::OsRng;
-    let private = RsaPrivateKey::new(&mut rng, BITS)?;
-    let public = RsaPublicKey::from(&private);
+    let private = PrivateKey::new(&mut getrandom::SysRng, BITS)?;
+    let public = private.to_public_key();
 
     Ok(Keypair {
         public_pem: public.to_public_key_pem(LineEnding::LF)?,
@@ -61,7 +57,7 @@ pub fn generate() -> Result<Keypair, Box<dyn Error>> {
 /// would be quietly rejected by every verifier.
 #[allow(dead_code)] // the signing half: outbound delivery is Step 3. See `signatures::sign_post`.
 pub fn sign(private_pem: &str, message: &[u8]) -> Result<String, Box<dyn Error>> {
-    let key = RsaPrivateKey::from_pkcs8_pem(private_pem)?;
+    let key = PrivateKey::from_pkcs8_pem(private_pem)?;
     let signing_key = SigningKey::<Sha256>::new(key);
     let signature = signing_key.try_sign(message)?;
     Ok(B64.encode(signature.to_bytes()))
@@ -100,10 +96,10 @@ pub fn verify(public_pem: &str, message: &[u8], signature_b64: &str) -> bool {
 /// not parse, and *that* failure is reported as `BadSignature` as well. A whole
 /// peer would become permanently unbelievable over a whitespace character,
 /// with the logs at both ends saying forgery.
-fn parse_public_key(pem: &str) -> Option<RsaPublicKey> {
+fn parse_public_key(pem: &str) -> Option<PublicKey> {
     use rsa::pkcs8::DecodePublicKey;
     let pem = pem.trim();
-    RsaPublicKey::from_public_key_pem(pem).ok().or_else(|| RsaPublicKey::from_pkcs1_pem(pem).ok())
+    PublicKey::from_public_key_pem(pem).ok().or_else(|| PublicKey::from_pkcs1_pem(pem).ok())
 }
 
 #[cfg(test)]
@@ -159,6 +155,8 @@ mod tests {
             k.private_pem.starts_with("-----BEGIN PRIVATE KEY-----"),
             "PKCS#8 for the private half"
         );
+        let signature = B64.decode(sign(&k.private_pem, b"x").unwrap()).unwrap();
+        assert_eq!(signature.len() * 8, BITS);
     }
 
     #[test]

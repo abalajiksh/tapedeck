@@ -119,7 +119,9 @@ lindera = { version = "6.2.0", default-features = false, features = ["embed-ipad
 # A lone hanzi's most common reading, which CC-CEDICT does not order by.
 pinyin = { version = "0.11.0", default-features = false, features = ["with_tone"], optional = true }
 roon-api = "0.5.3"
-rsa = { version = "0.9", features = ["sha2"] }
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+# The system's random source, in the form rsa takes it (rand is a version behind).
+getrandom = { version = "0.4", features = ["sys_rng"] }
 resvg = "0.48"
 usvg = "0.48"
 fontdb = "0.24"
