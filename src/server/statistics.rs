@@ -34,6 +34,8 @@ pub struct WindowQuery {
     pub range: Option<String>,
 }
 
+const YOURS: &str = "your statistics";
+
 /// How long one reading of a history is kept. A tab and the tape above it ask
 /// within a moment of each other, and so does the next tab.
 const KEEP: Duration = Duration::from_secs(60);
@@ -84,7 +86,34 @@ async fn history(
     Ok(h)
 }
 
-/// The history, folded off the async workers.
+/// The window asked for and the history it is about, or what to answer
+/// instead.
+async fn asked(
+    state: &AppState,
+    user_id: i64,
+    range: Option<&str>,
+    scope: &SourceScope,
+) -> Result<(Arc<History>, Window), Response> {
+    let now = chrono::Utc::now().timestamp();
+    let tz = super::scrobbles::user_tz_for(state, user_id).await;
+    let window = Window::parse(range, now, tz).ok_or_else(|| super::bad_input(stats::RANGES))?;
+    let h = history(state, user_id, scope, tz)
+        .await
+        .map_err(|e| super::read_failed(YOURS, e.as_ref()).into_response())?;
+    Ok((h, window))
+}
+
+/// Off the async workers: there are four of them on a Pi.
+async fn answer<T: Serialize + Send + 'static>(
+    fold: impl FnOnce() -> T + Send + 'static,
+) -> Response {
+    match tokio::task::spawn_blocking(fold).await {
+        Ok(out) => Json(out).into_response(),
+        Err(e) => super::read_failed(YOURS, &e).into_response(),
+    }
+}
+
+/// The tabs that need nothing but the history.
 async fn folded<T, F>(
     state: &AppState,
     user_id: i64,
@@ -96,18 +125,9 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce(&History, &Window) -> T + Send + 'static,
 {
-    let now = chrono::Utc::now().timestamp();
-    let tz = super::scrobbles::user_tz_for(state, user_id).await;
-    let Some(window) = Window::parse(q.range.as_deref(), now, tz) else {
-        return super::bad_input(stats::RANGES);
-    };
-    let h = match history(state, user_id, scope, tz).await {
-        Ok(h) => h,
-        Err(e) => return super::read_failed("your statistics", e.as_ref()).into_response(),
-    };
-    match tokio::task::spawn_blocking(move || fold(&h, &window)).await {
-        Ok(out) => Json(out).into_response(),
-        Err(e) => super::read_failed("your statistics", &e).into_response(),
+    match asked(state, user_id, q.range.as_deref(), scope).await {
+        Ok((h, window)) => answer(move || fold(&h, &window)).await,
+        Err(no) => no,
     }
 }
 
@@ -194,8 +214,200 @@ pub async fn stats_returning(
     folded(&state, user.user_id, &q, &scope, stats::returning).await
 }
 
+/// The headline counts, and the top of everything.
+///
+/// Scope: `read` *(since v0.144)*. The five totals against the
+/// stretch before, plays over the window, the top five by plays and by hours,
+/// artists rising and falling, rhythm, what was new, and one fact from each
+/// of the other tabs. Skips are never counted but in `library.skipped`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/stats/overview",
+    tag = "Statistics",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(WindowQuery, SourceScope),
+    responses(
+        (status = 200, description = "OK.", body = stats::Overview),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+    )
+)]
+pub async fn stats_overview(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Query(q): Query<WindowQuery>,
+    Query(scope): Query<SourceScope>,
+) -> Response {
+    let (h, w) = match asked(&state, user.user_id, q.range.as_deref(), &scope).await {
+        Ok(a) => a,
+        Err(no) => return no,
+    };
+    let src = scope.source();
+    match state.db.window_extras(user.user_id, w.start, w.before, &src).await {
+        Ok(extras) => answer(move || stats::overview(&h, &w, &extras)).await,
+        Err(e) => super::read_failed(YOURS, &e).into_response(),
+    }
+}
+
+/// Every day, and the round-number plays.
+///
+/// Scope: `read` *(since v0.144)*. Plays on every day since
+/// the first listen, the plays that made round numbers, and the window's
+/// hours of the week. `/api/v1/stats/day` has one day.
+#[utoipa::path(
+    get,
+    path = "/api/v1/stats/calendar",
+    tag = "Statistics",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(WindowQuery, SourceScope),
+    responses(
+        (status = 200, description = "OK.", body = stats::Calendar),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+    )
+)]
+pub async fn stats_calendar(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Query(q): Query<WindowQuery>,
+    Query(scope): Query<SourceScope>,
+) -> Response {
+    folded(&state, user.user_id, &q, &scope, stats::calendar).await
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DayQuery {
+    /// The day, `YYYY-MM-DD`, in your timezone.
+    #[param(format = Date, example = "2026-11-17")]
+    pub day: String,
+}
+
+/// One day, and the same date in earlier years.
+///
+/// Scope: `read` *(since v0.144)*. What was played most on
+/// the day, and on its date in every year back to the first listen.
+#[utoipa::path(
+    get,
+    path = "/api/v1/stats/day",
+    tag = "Statistics",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(DayQuery, SourceScope),
+    responses(
+        (status = 200, description = "OK.", body = stats::Day),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+    )
+)]
+pub async fn stats_day(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Query(q): Query<DayQuery>,
+    Query(scope): Query<SourceScope>,
+) -> Response {
+    let Ok(date) = q.day.parse::<chrono::NaiveDate>() else {
+        return super::bad_input("day must be a date, YYYY-MM-DD");
+    };
+    match asked(&state, user.user_id, None, &scope).await {
+        Ok((h, _)) => answer(move || stats::day(&h, date)).await,
+        Err(no) => no,
+    }
+}
+
+/// When the music came out.
+///
+/// Scope: `read` *(since v0.144)*. Plays by release year and era, how each
+/// year of listening was split between them, and the artists whose plays go
+/// furthest back. Only listens with a release year count.
+#[utoipa::path(
+    get,
+    path = "/api/v1/stats/eras",
+    tag = "Statistics",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(WindowQuery, SourceScope),
+    responses(
+        (status = 200, description = "OK.", body = stats::Eras),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+    )
+)]
+pub async fn stats_eras(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Query(q): Query<WindowQuery>,
+    Query(scope): Query<SourceScope>,
+) -> Response {
+    folded(&state, user.user_id, &q, &scope, stats::eras).await
+}
+
+/// What it is, and how it was heard.
+///
+/// Scope: `read` *(since v0.144)*. Genres and how widely they are
+/// spread, languages, formats, services and signal chains. Each breakdown
+/// says how many listens it knows about.
+#[utoipa::path(
+    get,
+    path = "/api/v1/stats/sound",
+    tag = "Statistics",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(WindowQuery, SourceScope),
+    responses(
+        (status = 200, description = "OK.", body = stats::Sound),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+    )
+)]
+pub async fn stats_sound(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Query(q): Query<WindowQuery>,
+    Query(scope): Query<SourceScope>,
+) -> Response {
+    let (h, w) = match asked(&state, user.user_id, q.range.as_deref(), &scope).await {
+        Ok(a) => a,
+        Err(no) => return no,
+    };
+    let src = scope.source();
+    let rows = match state.db.sound_rows(user.user_id, w.start, w.before, &src).await {
+        Ok(r) => r,
+        Err(e) => return super::read_failed(YOURS, &e).into_response(),
+    };
+    let done = tokio::task::spawn_blocking(move || {
+        let counts: Vec<(String, i64)> = stats::genre_counts(&h, h.within(&w))
+            .into_iter()
+            .map(|(g, (plays, _))| (h.genres[g as usize].clone(), plays))
+            .collect();
+        (stats::sound(&h, &w, &rows), counts)
+    });
+    let (mut sound, counts) = match done.await {
+        Ok(s) => s,
+        Err(e) => return super::read_failed(YOURS, &e).into_response(),
+    };
+    if !counts.is_empty() {
+        let names: Vec<String> = counts.iter().map(|(n, _)| n.clone()).collect();
+        let coords = state.everynoise.coordinates_for(&names).await.unwrap_or_default();
+        let spread = state.everynoise.spread().await.unwrap_or(0.0);
+        sound.breadth = Some(super::everynoise::breadth(&counts, &coords, spread));
+    }
+    Json(sound).into_response()
+}
+
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(stats_tape, stats_discovery, stats_returning))]
+#[openapi(paths(
+    stats_tape,
+    stats_overview,
+    stats_discovery,
+    stats_returning,
+    stats_calendar,
+    stats_day,
+    stats_eras,
+    stats_sound
+))]
 pub struct Api;
 
 pub fn create_statistics_router() -> Router<Arc<AppState>> {
@@ -203,4 +415,9 @@ pub fn create_statistics_router() -> Router<Arc<AppState>> {
         .route("/api/v1/stats/tape", get(stats_tape))
         .route("/api/v1/stats/discovery", get(stats_discovery))
         .route("/api/v1/stats/returning", get(stats_returning))
+        .route("/api/v1/stats/overview", get(stats_overview))
+        .route("/api/v1/stats/calendar", get(stats_calendar))
+        .route("/api/v1/stats/day", get(stats_day))
+        .route("/api/v1/stats/eras", get(stats_eras))
+        .route("/api/v1/stats/sound", get(stats_sound))
 }
