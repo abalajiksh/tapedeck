@@ -2,7 +2,8 @@
 
 import type { MediumFilter } from '#lib/medium.js';
 import type {
-	StatsCalendar, StatsDay, StatsDiscovery, StatsEras, StatsOverview, StatsReturning, StatsSound, StatsTape
+	StatsCalendar, StatsDay, StatsDiscovery, StatsEras, StatsOverview, StatsReturning, StatsSound, StatsTape,
+	ReportTapes
 } from '#lib/statistics-types.js';
 import { ApiError } from './errors.js';
 export type * from '#lib/statistics-types.js';
@@ -820,6 +821,14 @@ export interface RangedStats {
 
 export interface ClientShare { name: string; plays: number; hours: number; pct: number }
 
+export interface ReportTrack {
+	title: string;
+	artist: string;
+	artist_credit?: string | null;
+	plays: number;
+	album?: string;
+	image_url?: string;
+}
 /** One period card on the Reports feed. */
 export interface ReportPeriod {
 	key: string;
@@ -844,7 +853,11 @@ export interface ReportPeriod {
 		landscape_url?: string | null;
 	} | null;
 	top_album: { name: string; artist: string; plays: number } | null;
-	top_track: { title: string; artist: string; artist_credit?: string | null; plays: number } | null;
+	top_track: ReportTrack | null;
+	/** Five of each. Pictures only on a chapter asked for by its key. */
+	top_artists: { name: string; plays: number; hours: number; image_url?: string }[];
+	top_albums: { name: string; artist: string; plays: number; image_url?: string }[];
+	top_tracks: ReportTrack[];
 	/** 24 counts, bucketed in your own timezone. */
 	clock: number[];
 	/** Plays per sub-bucket: days across a week, weeks across a month, months
@@ -864,10 +877,10 @@ export interface ReportPeriod {
 	/** Play-weighted average of the period's genre colours. Null until the
 	 *  genre map has been fetched. */
 	colour: string | null;
-	on_repeat: { title: string; artist: string; artist_credit?: string | null; plays: number }[];
+	on_repeat: ReportTrack[];
 	/** The most-played artist you had never played before. Absent for the
 	 *  oldest period, where everything is new by construction. */
-	crush: { name: string; plays: number; since: number } | null;
+	crush: { name: string; plays: number; since: number; image_url?: string } | null;
 	shelf: { sides: number; rows: { title: string; artist: string; side: string; spins: number }[] };
 	top_chain: string | null;
 	/** What you listened *through* — the pillar no other card on the page can
@@ -918,9 +931,15 @@ export interface ReportPeriod {
 	};
 	milestones: string[];
 	prev: {
-		label: string; plays: number; hours: number; avg_daily: number;
+		key: string; label: string; plays: number; hours: number; avg_daily: number;
 		artists: number; albums: number; tracks: number; sub: number[];
 	} | null;
+	newer: { key: string; label: string } | null;
+	/** A year only. Each leaning is a share out of 100. */
+	personality?: {
+		headline: string;
+		leanings: { low: string; high: string; score: number; usual: number | null; said: string }[];
+	};
 }
 
 /** One row on the Loved page: the entity, plus what your own history says
@@ -4320,6 +4339,15 @@ class TapedeckAPI {
 	}
 
 	/** The graphs for one report period, by the period's `key`. */
+	/** One chapter by its key, with its pictures. No periods when nothing was
+	 *  played in it. */
+	async getReport(key: string): Promise<Reports> {
+		return this.get(`/api/v1/reports?key=${encodeURIComponent(key)}`);
+	}
+	/** Every month or week there is, and who was played most in it. */
+	async getReportTapes(unit: 'month' | 'week'): Promise<ReportTapes> {
+		return this.get(`/api/v1/stats/tapes?unit=${unit}`);
+	}
 	async getReportGraphs(unit: 'week' | 'month' | 'year', key: string): Promise<ReportGraphs> {
 		return this.get(`/api/v1/reports/graphs?unit=${unit}&key=${encodeURIComponent(key)}`);
 	}

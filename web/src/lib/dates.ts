@@ -62,6 +62,18 @@ export function lasting(days: number): string {
 	return m ? `${s(y, 'year')} ${s(m, 'month')}` : s(y, 'year');
 }
 
+/** A report's key as its title: "August 2026", "14 to 20 December 2026". */
+export function reportTitle(key: string, start = ''): string {
+	if (!key.includes('-W')) return key.length === 7 ? longMonth(key) : key;
+	return span(start || weekStart(key), addDays(start || weekStart(key), 6));
+}
+/** The Monday of `2026-W31`. */
+export function weekStart(key: string): string {
+	const [y, w] = key.split('-W').map(Number);
+	const fourth = `${y}-01-04`;
+	return addDays(fourth, (w - 1) * 7 - ((parseKey(fourth).getUTCDay() + 6) % 7));
+}
+
 /** A window (`/api/v1/stats/*`'s `range`) as a title. */
 export function windowTitle(range: string): string {
 	if (range === 'all') return 'All time';

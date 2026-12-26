@@ -170,3 +170,27 @@ export interface StatsSound {
 	chains: StatShares;
 	labels: StatLabels;
 }
+
+/** One report on the shelf: a month, a week or a year. */
+export interface ReportTape {
+	/** Opens it: `2026-08`, `2026-W31` or `2026`. */
+	key: string;
+	/** Its first day. */
+	start: string;
+	plays: number;
+	hours: number;
+	artists: number;
+	new_artists: number;
+	/** By plays among all of its kind, 1 the most. */
+	rank: number;
+	top: StatPlayed | null;
+	family: 'french' | 'pop' | 'tamil' | 'rock' | 'other';
+}
+export interface ReportTapes {
+	unit: 'month' | 'week';
+	/** Oldest first; periods without plays are left out. */
+	tapes: ReportTape[];
+	years: ReportTape[];
+	timezone: string;
+	capped: boolean;
+}
