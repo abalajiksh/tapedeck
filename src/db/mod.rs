@@ -4167,6 +4167,7 @@ pub use rediscovery::RememberedMatch;
 // through the module.
 pub use ratings::{IncomingRating, LibraryRatingRow, RatingApply, RatingSourceSummary};
 mod relayed;
+pub mod releases;
 pub use relayed::{RelayedApplied, RelayedPreview};
 mod plex_doubles;
 pub use plex_doubles::{PlexDoublesApplied, PlexDoublesPreview};

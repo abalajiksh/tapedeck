@@ -631,6 +631,57 @@ pub async fn backfill_release_years(
     done
 }
 
+/// Ask when each release's album came out and which labels put it out, for the
+/// releases most listens name first. One lookup a release, answered for
+/// everybody and for good.
+pub async fn backfill_releases(
+    db: &Database,
+    mb: &MusicBrainzClient,
+    batch: i64,
+    mb_budget: i64,
+) -> usize {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    // Once nothing is left, new listens can wait ten minutes for the next look.
+    static CAUGHT_UP: AtomicI64 = AtomicI64::new(0);
+    let now = chrono::Utc::now().timestamp();
+    if now - CAUGHT_UP.load(Ordering::Relaxed) < 600 {
+        return 0;
+    }
+    let Some(wanted) =
+        db.releases_to_ask(batch).await.or_warn("backfill_releases: releases_to_ask")
+    else {
+        return 0;
+    };
+    if wanted.is_empty() {
+        CAUGHT_UP.store(now, Ordering::Relaxed);
+    }
+    let (mut done, mut budget) = (0usize, mb_budget);
+    for mbid in wanted {
+        // Something that is no MBID has no answer, and asking would fail every
+        // round with the rest of the queue behind it.
+        let shaped = mbid.len() == 36 && mbid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+        let issue = if !shaped {
+            Some(Default::default())
+        } else {
+            match mb.release_issue(&mbid, budget > 0 && mb.refuses().is_none()).await {
+                Ok(f) => {
+                    budget -= i64::from(f.asked());
+                    f.into_value()
+                }
+                Err(e) => {
+                    debug!("💿 release dates: MusicBrainz did not answer: {e}");
+                    break;
+                }
+            }
+        };
+        let Some(issue) = issue else { break };
+        if db.store_release_issue(&mbid, &issue).await.or_warn("store_release_issue").is_some() {
+            done += 1;
+        }
+    }
+    done
+}
+
 /// Fill in the ISRC for listens that have none.
 ///
 /// Keyed on the **recording MBID**, so this only reaches listens MusicBrainz has

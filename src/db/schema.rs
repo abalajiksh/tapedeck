@@ -124,6 +124,11 @@ impl Database {
             "CREATE INDEX IF NOT EXISTS idx_scrobbles_fact_key
                  ON scrobbles(fact_key) WHERE fact_key IS NOT NULL"
         );
+        // The releases still to be asked about are found in this alone.
+        speed!(
+            "CREATE INDEX IF NOT EXISTS idx_scrobbles_release
+                 ON scrobbles(mbid_release) WHERE skipped = FALSE AND mbid_release IS NOT NULL"
+        );
         // The classifier's work list: listens decided by an older version.
         // Once a history is caught up the list is empty, and this makes
         // finding that out a seek rather than a whole-table scan per pass.
@@ -2987,6 +2992,31 @@ impl Database {
                 spellings TEXT NOT NULL DEFAULT '[]',
                 asked INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL
+            )",
+        )
+        .await?;
+
+        // #220, #224: when each release's album first came out (as much of
+        // the date as is known) and the labels that put it out. For the whole
+        // instance: a release is the same release for everybody. A row
+        // without a date is an answer too, and is not asked for again.
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS release_facts (
+                mbid TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                group_mbid TEXT,
+                released TEXT,
+                updated_at INTEGER NOT NULL
+            )",
+        )
+        .await?;
+        self.ddl(
+            "CREATE TABLE IF NOT EXISTS release_labels (
+                release_mbid TEXT NOT NULL REFERENCES release_facts(mbid) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                label_mbid TEXT NOT NULL,
+                name TEXT NOT NULL,
+                PRIMARY KEY (release_mbid, label_mbid)
             )",
         )
         .await?;

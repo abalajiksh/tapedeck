@@ -2518,6 +2518,52 @@ pub fn parse_release_facts(v: &serde_json::Value) -> ReleaseFacts {
     }
 }
 
+/// The label MusicBrainz files self-released music under. Not a label.
+const NO_LABEL: &str = "157afde4-4bf5-4039-8ad2-5a15acc85176";
+
+/// When a release's album first came out, and who put it out.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ReleaseIssue {
+    pub title: String,
+    pub group_mbid: Option<String>,
+    /// The release group's first release: `2013-05-17`, `2013-05` or `2013`,
+    /// as much of it as MusicBrainz knows.
+    pub released: Option<String>,
+    /// MBID and name, in the order the release prints them.
+    pub labels: Vec<(String, String)>,
+}
+
+impl ReleaseIssue {
+    fn add_label(&mut self, mbid: &str, name: &str) {
+        let known = self.labels.iter().any(|(m, _)| m == mbid);
+        if !known && mbid != NO_LABEL && !mbid.is_empty() && !name.trim().is_empty() {
+            self.labels.push((mbid.into(), name.trim().into()));
+        }
+    }
+}
+
+/// A release lookup with `labels+release-groups`.
+pub fn parse_release_issue(v: &serde_json::Value) -> ReleaseIssue {
+    let group = &v["release-group"];
+    let mut r = ReleaseIssue {
+        title: v["title"].as_str().unwrap_or("").to_string(),
+        group_mbid: group["id"].as_str().map(str::to_string),
+        released: [&group["first-release-date"], &v["date"]]
+            .iter()
+            .find_map(|d| d.as_str().filter(|d| !d.is_empty()))
+            .map(str::to_string),
+        labels: Vec::new(),
+    };
+    for l in v["label-info"].as_array().into_iter().flatten() {
+        // A catalogue number can stand alone, with no label beside it.
+        r.add_label(
+            l["label"]["id"].as_str().unwrap_or(""),
+            l["label"]["name"].as_str().unwrap_or(""),
+        );
+    }
+    r
+}
+
 /// A release-group lookup with `tags+genres`.
 pub fn parse_group_facts(v: &serde_json::Value) -> GroupFacts {
     GroupFacts { genres: tag_list(&v["genres"]), tags: tag_list(&v["tags"]) }
@@ -2669,6 +2715,28 @@ impl MusicBrainzClient {
         Ok(Fetched::Asked(v))
     }
 
+    /// Uncached: `release_facts` in the database keeps every answer for good.
+    pub async fn release_issue(
+        &self,
+        mbid: &str,
+        allow_api: bool,
+    ) -> Result<Fetched<ReleaseIssue>> {
+        if let Some(pool) = &self.postgres_pool {
+            if let Ok(v) = mirror_release_issue(pool, mbid).await {
+                return Ok(Fetched::Known(v));
+            }
+        }
+        if !allow_api {
+            return Ok(Fetched::Unasked);
+        }
+        self.facts_api(
+            &format!("release/{mbid}?inc=labels+release-groups&fmt=json"),
+            parse_release_issue,
+        )
+        .await
+        .map(Fetched::Asked)
+    }
+
     pub async fn artist_dates(&self, mbid: &str, allow_api: bool) -> Result<Fetched<ArtistDates>> {
         if let Some(v) = self.facts_cached("artist", mbid).await {
             return Ok(Fetched::Known(v));
@@ -2791,7 +2859,7 @@ fn title_forms(t: &str) -> Vec<String> {
     forms
 }
 
-fn titles_agree(a: &str, b: &str) -> bool {
+pub(crate) fn titles_agree(a: &str, b: &str) -> bool {
     let (fa, fb) = (title_forms(a), title_forms(b));
     fa.iter().any(|x| fb.iter().any(|y| contains_either(x, y, 4)))
 }
@@ -3177,6 +3245,35 @@ async fn mirror_release_facts(pool: &Pool<Postgres>, mbid: &str) -> Result<Relea
     })
 }
 
+async fn mirror_release_issue(pool: &Pool<Postgres>, mbid: &str) -> Result<ReleaseIssue> {
+    let row: Option<(String, String, Option<String>)> = sqlx::query_as(&crate::sql!(
+        "SELECT r.name, rg.gid::text,
+                CASE WHEN m.first_release_date_year IS NULL THEN NULL ELSE
+                    lpad(m.first_release_date_year::text, 4, '0')
+                    || COALESCE('-' || lpad(m.first_release_date_month::text, 2, '0')
+                        || COALESCE('-' || lpad(m.first_release_date_day::text, 2, '0'), ''), '') END
+           FROM release r JOIN release_group rg ON rg.id = r.release_group
+           LEFT JOIN release_group_meta m ON m.id = rg.id
+          WHERE r.gid = $1::uuid"
+    ))
+    .bind(mbid)
+    .fetch_optional(pool)
+    .await?;
+    let Some((title, group, released)) = row else { return Ok(ReleaseIssue::default()) };
+    let mut r = ReleaseIssue { title, group_mbid: Some(group), released, labels: Vec::new() };
+    let labels: Vec<(String, String)> = sqlx::query_as(&crate::sql!(
+        "SELECT l.gid::text, l.name
+           FROM release_label rl JOIN label l ON l.id = rl.label
+           JOIN release r ON r.id = rl.release
+          WHERE r.gid = $1::uuid ORDER BY rl.id"
+    ))
+    .bind(mbid)
+    .fetch_all(pool)
+    .await?;
+    labels.iter().for_each(|(mbid, name)| r.add_label(mbid, name));
+    Ok(r)
+}
+
 async fn mirror_group_facts(pool: &Pool<Postgres>, mbid: &str) -> Result<GroupFacts> {
     let rows: Vec<(String, i64, bool)> = sqlx::query_as(&crate::sql!(
         "SELECT t.name, x.count::bigint, EXISTS (SELECT 1 FROM genre g WHERE g.name = t.name)
@@ -3200,6 +3297,27 @@ mod facts_parse_tests {
     fn fixture(name: &str) -> serde_json::Value {
         let path = format!("{}/src/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_release_says_when_its_album_came_out_and_who_put_it_out() {
+        let mut v = fixture("mb_release_ram_labels.json");
+        let r = parse_release_issue(&v);
+        assert_eq!(r.title, "Random Access Memories");
+        assert_eq!(r.group_mbid.as_deref(), Some("aa997ea0-2936-40bd-884d-3af8a0e064dc"));
+        assert_eq!(r.released.as_deref(), Some("2013-05-17"));
+        let columbia = ("011d1192-6f65-45bd-85c4-0400dd45693e".to_string(), "Columbia".to_string());
+        assert_eq!(r.labels, vec![columbia.clone()]);
+        // A second catalogue number of one label, one with no label at all,
+        // and MusicBrainz's stand-in for having none.
+        let again = v["label-info"][0].clone();
+        v["label-info"].as_array_mut().unwrap().extend([
+            again,
+            serde_json::json!({ "catalog-number": "X", "label": null }),
+            serde_json::json!({ "label": { "id": NO_LABEL, "name": "[no label]" } }),
+        ]);
+        assert_eq!(parse_release_issue(&v).labels, vec![columbia]);
+        assert_eq!(parse_release_issue(&serde_json::json!({})), ReleaseIssue::default());
     }
 
     #[test]

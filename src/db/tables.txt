@@ -169,6 +169,19 @@ main recording_performers
   name text
   role text
 
+main release_facts
+  group_mbid text
+  mbid text
+  released text
+  title text
+  updated_at int
+
+main release_labels
+  label_mbid text
+  name text
+  position int
+  release_mbid text
+
 main remote_actors
   fetched_at int
   handle text

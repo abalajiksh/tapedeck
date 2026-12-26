@@ -31,6 +31,8 @@ mod eras;
 pub use eras::{eras, Eras};
 mod overview;
 pub use overview::{overview, Overview};
+mod releases;
+pub use releases::{Issue, Releases};
 mod returning;
 pub use returning::{returning, Back, Returning, YearPlays};
 mod sound;
@@ -174,6 +176,8 @@ pub struct History {
     /// Per album, who it is filed under, as an artist index ([`NONE`] when
     /// they were never credited on a listen).
     pub album_by: Vec<u32>,
+    /// Per album, the releases its listens name and how many name each.
+    album_releases: Vec<Vec<(String, i64)>>,
     pub tz: Tz,
     /// The day weeks start on, 0 for Sunday.
     pub week_start: u32,
@@ -219,6 +223,7 @@ impl History {
             tracks: Vec::new(),
             genres: Vec::new(),
             album_by: Vec::new(),
+            album_releases: Vec::new(),
             tz,
             week_start,
             now,
@@ -258,6 +263,14 @@ impl History {
                     if new {
                         h.albums.push(Item::default());
                         filed_keys.push(by);
+                        h.album_releases.push(Vec::new());
+                    }
+                    if let Some(mbid) = some(r.mbid_release.as_deref()) {
+                        let named = &mut h.album_releases[id as usize];
+                        match named.iter_mut().find(|(m, _)| m == mbid) {
+                            Some(m) => m.1 += 1,
+                            None => named.push((mbid.to_string(), 1)),
+                        }
                     }
                     let a = &mut h.albums[id as usize];
                     a.name = name.to_string();
