@@ -99,7 +99,7 @@ const PICTURE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// A record's cover as its own page shows it: a hand-set one first, else the
 /// one its listens carry.
-async fn album_cover(
+pub(super) async fn album_cover(
     state: &Arc<AppState>,
     user_id: i64,
     artist: &str,

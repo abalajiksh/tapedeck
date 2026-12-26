@@ -38,7 +38,9 @@ pub use releases::{Issue, Releases};
 mod returning;
 pub use returning::{returning, Back, Returning, YearPlays};
 mod sound;
+mod tapes;
 pub use sound::{genre_counts, sound, Named, Sound};
+pub use tapes::{tapes, Tapes};
 
 use crate::db::StatRow;
 use crate::graphs::{credited, day_start, performer, period_bounds};

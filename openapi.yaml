@@ -4367,6 +4367,18 @@ paths:
         relabelled.
       operationId: reports
       parameters:
+      - name: key
+        in: query
+        description: |-
+          One period by its key: `2026-W31`, `2026-08` or `2026`, which also says
+          the unit. `unit`, `limit` and `offset` are then not read, `periods`
+          is empty when nothing was played in it, and pictures are filled in.
+          *(since v0.144)*
+        required: false
+        schema:
+          type: string
+          pattern: ^[0-9]{4}(-(0[1-9]|1[0-2])|-W[0-9]{2})?$
+        example: 2026-08
       - name: unit
         in: query
         description: '`week`, `month` (default) or `year`.'
@@ -12027,6 +12039,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/StatisticsSound'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/tapes:
+    get:
+      tags:
+      - Statistics
+      summary: Every report there is, and who was played most in each.
+      description: |-
+        Scope: `read` *(since v0.144)*. One entry for every month, or ISO week,
+        with plays, and one for every year. Each one's `key` opens it on
+        `GET /api/v1/reports`.
+      operationId: stats_tapes
+      parameters:
+      - name: unit
+        in: query
+        description: '`month`, the default, or `week`.'
+        required: false
+        schema:
+          type: string
+          default: month
+          example: month
+          pattern: ^(month|week)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsTapes'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -25539,6 +25588,12 @@ components:
           - type: 'null'
           - $ref: '#/components/schemas/CrushPick'
             description: The crush's track you played most.
+        image_url:
+          type:
+          - string
+          - 'null'
+          description: Their portrait. Only when one period was asked for by `key`.
+          example: https://example.org/cover.jpg
     CrushPick:
       type: object
       description: One record or track of the crush's, and its plays in the period.
@@ -31362,6 +31417,36 @@ components:
             Somebody the directory should find. Left out, only the search account
             and the place to look are checked.
           example: alex
+    Leaning:
+      type: object
+      required:
+      - low
+      - high
+      - score
+      - said
+      properties:
+        low:
+          type: string
+          description: What 0 means.
+          example: Low
+        high:
+          type: string
+          description: What 100 means.
+          example: High
+        score:
+          type: integer
+          format: int64
+          example: 87
+        usual:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The mean of your other years. Null when there are none to compare with.
+          example: 1
+        said:
+          type: string
+          example: Said
     LeftOut:
       type: object
       required:
@@ -36605,6 +36690,16 @@ components:
           - type: 'null'
           - $ref: '#/components/schemas/PrevPeriod'
             description: The period before, for deltas. Null for the oldest.
+        newer:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/PeriodLink'
+            description: The next period with plays. Null for the newest.
+        personality:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/PeriodPersonality'
+            description: What kind of listener the year heard. Absent for a week or a month.
     PeriodAlbum:
       type: object
       required:
@@ -36622,6 +36717,12 @@ components:
           type: integer
           format: int64
           example: 128
+        image_url:
+          type:
+          - string
+          - 'null'
+          description: The cover. Only when one period was asked for by `key`.
+          example: https://example.org/cover.jpg
     PeriodArtist:
       type: object
       required:
@@ -36649,6 +36750,12 @@ components:
             A wide image, when you chose one for this artist. Absent otherwise —
             nothing Tapedeck can reach supplies one.
           example: https://example.org/
+        image_url:
+          type:
+          - string
+          - 'null'
+          description: Their portrait. Only when one period was asked for by `key`.
+          example: https://example.org/cover.jpg
     PeriodCompany:
       type: object
       description: |-
@@ -36720,6 +36827,34 @@ components:
           format: int64
           description: Chained listens whose source reported no length.
           example: 1
+    PeriodLink:
+      type: object
+      required:
+      - key
+      - label
+      properties:
+        key:
+          type: string
+          example: nina simone|feeling good
+        label:
+          type: string
+          example: Living room
+    PeriodPersonality:
+      type: object
+      description: |-
+        Four leanings, each a share out of 100, and the two furthest from your
+        usual year in words.
+      required:
+      - headline
+      - leanings
+      properties:
+        headline:
+          type: string
+          example: Devoted, with a nocturnal streak
+        leanings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Leaning'
     PeriodTrack:
       type: object
       required:
@@ -36745,6 +36880,19 @@ components:
           type: integer
           format: int64
           example: 128
+        album:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The artist's album it was played from most, and its cover. Only when
+            one period was asked for by `key`.
+          example: I Put a Spell on You
+        image_url:
+          type:
+          - string
+          - 'null'
+          example: https://example.org/cover.jpg
     PeriodTracks:
       type: object
       required:
@@ -38251,6 +38399,7 @@ components:
       type: object
       description: The period before, for deltas.
       required:
+      - key
       - label
       - plays
       - hours
@@ -38260,6 +38409,9 @@ components:
       - tracks
       - sub
       properties:
+        key:
+          type: string
+          example: nina simone|feeling good
         label:
           type: string
           example: Living room
@@ -47836,6 +47988,59 @@ components:
             format: int64
             description: Unix seconds.
             example: 1765520716
+    StatisticsReportTape:
+      type: object
+      required:
+      - key
+      - start
+      - plays
+      - hours
+      - artists
+      - new_artists
+      - rank
+      - family
+      properties:
+        key:
+          type: string
+          description: 'The report''s key: `2026-08`, `2026-W31` or `2026`.'
+          example: nina simone|feeling good
+        start:
+          type: string
+          description: Its first day, `YYYY-MM-DD`.
+          example: 2026-12-12
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        hours:
+          type: number
+          format: double
+          example: 12.5
+        artists:
+          type: integer
+          format: int64
+          example: 128
+        new_artists:
+          type: integer
+          format: int64
+          description: Artists never played before it.
+          example: 12
+        rank:
+          type: integer
+          format: int64
+          description: By plays among all of its kind, 1 the most.
+          example: 1
+        top:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/StatisticsPlayed'
+            description: The artist played most.
+        family:
+          type: string
+          description: |-
+            The genre family of that artist, over the whole history: `french`,
+            `pop`, `tamil`, `rock` or `other`, as on the artists' rack.
+          example: Family
     StatisticsReturning:
       type: object
       required:
@@ -48137,6 +48342,37 @@ components:
           description: |-
             True when the history was longer than this server reads in one pass;
             the oldest listens are the ones left out.
+          example: false
+    StatisticsTapes:
+      type: object
+      required:
+      - unit
+      - tapes
+      - years
+      - timezone
+      - capped
+      properties:
+        unit:
+          type: string
+          description: '`month` or `week`.'
+          example: hours
+        tapes:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsReportTape'
+          description: |-
+            Oldest first, periods without plays left out. A week starts on Monday,
+            as in a report.
+        years:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsReportTape'
+          description: The calendar years they fall in, oldest first.
+        timezone:
+          type: string
+          example: Europe/Berlin
+        capped:
+          type: boolean
           example: false
     StatisticsTotals:
       type: object

@@ -54,6 +54,12 @@ fn err(code: u16, msg: impl Into<String>) -> axum::response::Response {
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ReportQuery {
+    /// One period by its key: `2026-W31`, `2026-08` or `2026`, which also says
+    /// the unit. `unit`, `limit` and `offset` are then not read, `periods`
+    /// is empty when nothing was played in it, and pictures are filled in.
+    /// *(since v0.144)*
+    #[param(pattern = "^[0-9]{4}(-(0[1-9]|1[0-2])|-W[0-9]{2})?$", example = "2026-08")]
+    pub key: Option<String>,
     /// `week`, `month` (default) or `year`.
     #[param(pattern = "^(week|month|year)$", default = "month")]
     pub unit: Option<String>,
@@ -159,6 +165,38 @@ pub struct Period {
     pub milestones: Vec<String>,
     /// The period before, for deltas. Null for the oldest.
     pub prev: Option<PrevPeriod>,
+    /// The next period with plays. Null for the newest.
+    pub newer: Option<PeriodLink>,
+    /// What kind of listener the year heard. Absent for a week or a month.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub personality: Option<PeriodPersonality>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PeriodLink {
+    pub key: String,
+    pub label: String,
+}
+
+/// Four leanings, each a share out of 100, and the two furthest from your
+/// usual year in words.
+#[derive(Serialize, ToSchema)]
+pub struct PeriodPersonality {
+    #[schema(example = "Devoted, with a nocturnal streak")]
+    pub headline: String,
+    pub leanings: Vec<Leaning>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Leaning {
+    /// What 0 means.
+    pub low: &'static str,
+    /// What 100 means.
+    pub high: &'static str,
+    pub score: i64,
+    /// The mean of your other years. Null when there are none to compare with.
+    pub usual: Option<i64>,
+    pub said: String,
 }
 
 #[derive(Clone, Serialize, ToSchema)]
@@ -171,6 +209,9 @@ pub struct PeriodArtist {
     /// nothing Tapedeck can reach supplies one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub landscape_url: Option<String>,
+    /// Their portrait. Only when one period was asked for by `key`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
 }
 
 #[derive(Clone, Serialize, ToSchema)]
@@ -178,6 +219,9 @@ pub struct PeriodAlbum {
     pub name: String,
     pub artist: String,
     pub plays: i64,
+    /// The cover. Only when one period was asked for by `key`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
 }
 
 #[derive(Clone, Serialize, ToSchema)]
@@ -188,6 +232,12 @@ pub struct PeriodTrack {
     /// than one.
     pub artist_credit: Option<String>,
     pub plays: i64,
+    /// The artist's album it was played from most, and its cover. Only when
+    /// one period was asked for by `key`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -201,6 +251,9 @@ pub struct Crush {
     pub album: Option<CrushPick>,
     /// The crush's track you played most.
     pub track: Option<CrushPick>,
+    /// Their portrait. Only when one period was asked for by `key`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
 }
 
 /// One record or track of the crush's, and its plays in the period.
@@ -334,6 +387,7 @@ pub struct Fingerprint {
 /// The period before, for deltas.
 #[derive(Serialize, ToSchema)]
 pub struct PrevPeriod {
+    pub key: String,
     pub label: String,
     pub plays: i64,
     pub hours: f64,
@@ -358,6 +412,16 @@ impl Unit {
             "week" => Some(Unit::Week),
             "month" => Some(Unit::Month),
             "year" => Some(Unit::Year),
+            _ => None,
+        }
+    }
+    /// The unit a period's key is of, when it is one.
+    fn of_key(key: &str) -> Option<Self> {
+        crate::statistics::Window::parse(Some(key), 0, chrono_tz::UTC).filter(|w| w.key == key)?;
+        match key.len() {
+            4 => Some(Unit::Year),
+            7 if key.as_bytes()[4] == b'-' => Some(Unit::Month),
+            8 => Some(Unit::Week),
             _ => None,
         }
     }
@@ -679,14 +743,21 @@ pub async fn reports(
     ReadAuth { user }: ReadAuth,
     Query(q): Query<ReportQuery>,
 ) -> impl IntoResponse {
-    let Some(unit) = Unit::parse(q.unit.as_deref()) else {
+    let unit = match q.key.as_deref() {
+        None => Unit::parse(q.unit.as_deref()),
+        Some(key) => match Unit::of_key(key) {
+            Some(unit) => Some(unit),
+            None => return err(400, format!("{key} is not a year, a month or a week")),
+        },
+    };
+    let Some(unit) = unit else {
         return err(400, "unit must be week, month or year");
     };
-    let limit = match super::bounded("limit", q.limit.map(|n| n as i64), 12, 1..=60) {
+    let mut limit = match super::bounded("limit", q.limit.map(|n| n as i64), 12, 1..=60) {
         Ok(n) => n as usize,
         Err(e) => return err(400, e),
     };
-    let offset = q.offset.unwrap_or(0);
+    let mut offset = q.offset.unwrap_or(0);
 
     let rows: Vec<ReportRow> =
         match state.db.report_rows(user.user_id, state.analytics_row_cap).await {
@@ -789,6 +860,10 @@ pub async fn reports(
     order.sort();
     order.reverse();
     let total_periods = order.len();
+    if let Some(key) = &q.key {
+        let at = order.iter().position(|k| k == key);
+        (offset, limit) = (at.unwrap_or(0), usize::from(at.is_some()));
+    }
 
     // Busiest period first, so a card can say "your 3rd busiest month". Ranked
     // over *every* period, not the requested page — the page is a window, and a
@@ -848,6 +923,7 @@ pub async fn reports(
                 plays: v.0,
                 hours: (v.1 as f64 / 3600.0 * 10.0).round() / 10.0,
                 landscape_url: None,
+                image_url: None,
             }
         };
         let top_artists: Vec<PeriodArtist> =
@@ -862,7 +938,7 @@ pub async fn reports(
                 .map(|(_, last)| last.clone())
                 .or_else(|| b.filed_names.get(akey).cloned())
                 .unwrap_or_else(|| akey.to_string());
-            PeriodAlbum { name: v.0.clone(), artist, plays: v.1 }
+            PeriodAlbum { name: v.0.clone(), artist, plays: v.1, image_url: None }
         };
         let top_albums: Vec<PeriodAlbum> =
             top_n(&b.albums, |v| v.1, TOP_LIST).into_iter().map(album_row).collect();
@@ -874,6 +950,8 @@ pub async fn reports(
                 artist: v.1.clone(),
                 artist_credit: b.track_credits.get(k).cloned(),
                 plays: v.2,
+                album: None,
+                image_url: None,
             })
             .collect();
         let top_track = top_tracks.first().cloned();
@@ -889,6 +967,8 @@ pub async fn reports(
                 artist: v.1.clone(),
                 artist_credit: b.track_credits.get(&k.0).cloned(),
                 plays: v.2,
+                album: None,
+                image_url: None,
             })
             .collect();
 
@@ -918,6 +998,7 @@ pub async fn reports(
                     since: b.first_seen_at.get(k).copied().unwrap_or(0),
                     album,
                     track,
+                    image_url: None,
                 }
             });
 
@@ -1137,6 +1218,7 @@ pub async fn reports(
         let prev_json = prev.map(|p| {
             let pd = elapsed_days(p, unit, tz) as f64;
             PrevPeriod {
+                key: order[offset + i + 1].clone(),
                 label: p.label.clone(),
                 plays: p.plays,
                 hours: (p.seconds as f64 / 3600.0 * 10.0).round() / 10.0,
@@ -1215,6 +1297,20 @@ pub async fn reports(
             },
             milestones: milestones.get(key).cloned().unwrap_or_default(),
             prev: prev_json,
+            newer: (offset + i).checked_sub(1).map(|n| PeriodLink {
+                key: order[n].clone(),
+                label: buckets[&order[n]].label.clone(),
+            }),
+            personality: (unit == Unit::Year).then(|| {
+                let others: Vec<[i64; 4]> = buckets
+                    .iter()
+                    .filter(|(k, b)| {
+                        *k != key && b.plays >= MIN_PLAYS_FOR_SHAPE && Some(*k) != oldest.as_ref()
+                    })
+                    .map(|(_, b)| leanings(b))
+                    .collect();
+                personality(leanings(b), &others)
+            }),
         });
     }
 
@@ -1246,6 +1342,12 @@ pub async fn reports(
         }
     }
 
+    if q.key.is_some() {
+        for p in &mut periods {
+            add_pictures(&state, user.user_id, p).await;
+        }
+    }
+
     (
         StatusCode::OK,
         Json(Reports {
@@ -1262,6 +1364,110 @@ pub async fn reports(
         }),
     )
         .into_response()
+}
+
+/// The pictures of everything a chapter names. A dozen point lookups, so only
+/// for the one chapter on screen.
+async fn add_pictures(state: &Arc<AppState>, user_id: i64, p: &mut Period) {
+    let mut names: Vec<String> = p.top_artists.iter().map(|a| a.name.clone()).collect();
+    names.extend(p.crush.iter().map(|c| c.name.clone()));
+    let portraits = state
+        .db
+        .artist_images(user_id, &names)
+        .await
+        .or_warn("reports: artist_images")
+        .unwrap_or_default();
+    let of = |name: &str| portraits.get(&crate::db::Database::artist_key(name)).cloned();
+    for a in p.top_artists.iter_mut().chain(&mut p.top_artist) {
+        a.image_url = of(&a.name);
+    }
+    if let Some(c) = &mut p.crush {
+        c.image_url = of(&c.name);
+    }
+    let cover = |artist: String, album: String| async move {
+        super::report_mixdown::album_cover(state, user_id, &artist, &album).await
+    };
+    for a in &mut p.top_albums {
+        a.image_url = cover(a.artist.clone(), a.name.clone()).await;
+    }
+    p.top_album = p.top_albums.first().cloned();
+    for t in p.top_tracks.iter_mut().chain(&mut p.on_repeat) {
+        t.album = state
+            .db
+            .track_album(user_id, &t.artist, &t.title)
+            .await
+            .or_warn("reports: track_album")
+            .flatten();
+        if let Some(album) = t.album.clone() {
+            t.image_url = cover(t.artist.clone(), album).await;
+        }
+    }
+    p.top_track = p.top_tracks.first().cloned();
+}
+
+const LEANINGS: [(&str, &str, &str, &str); 4] = [
+    ("A few favourites", "Many artists", "devoted", "wandering"),
+    ("Known ground", "New artists", "settled", "curious"),
+    ("Daytime", "Evening and night", "daylight", "nocturnal"),
+    ("Shuffled", "Album by album", "restless", "patient"),
+];
+
+/// Each leaning as a share out of 100: plays outside the ten most played
+/// artists, artists that were new, plays from 18:00 to 06:00, and plays in runs
+/// of one album.
+fn leanings(b: &Bucket) -> [i64; 4] {
+    let pct = |n: i64, of: i64| (n as f64 * 100.0 / of.max(1) as f64).round() as i64;
+    let mut artists: Vec<i64> = b.artists.values().map(|v| v.0).collect();
+    artists.sort_unstable_by_key(|n| -n);
+    let ten: i64 = artists.iter().take(10).sum();
+    // Of the credits rather than of the plays: a listen can credit several of
+    // the ten.
+    let night: i64 = b.clock[18..].iter().chain(&b.clock[..6]).sum();
+    [
+        100 - pct(ten, artists.iter().sum()),
+        pct(b.new_artists.len() as i64, b.artists.len() as i64),
+        pct(night, b.plays),
+        pct(b.run_plays, b.plays),
+    ]
+}
+
+fn personality(you: [i64; 4], others: &[[i64; 4]]) -> PeriodPersonality {
+    let usual = |i: usize| {
+        let n = others.len() as f64;
+        (n > 0.0).then(|| (others.iter().map(|o| o[i]).sum::<i64>() as f64 / n).round() as i64)
+    };
+    // How far from the usual year, or from the middle in the only one.
+    let mut off: Vec<(i64, usize)> =
+        (0..4).map(|i| (you[i] - usual(i).unwrap_or(50), i)).filter(|o| o.0.abs() >= 5).collect();
+    off.sort_by_key(|(by, i)| (-by.abs(), *i));
+    let word = |&(by, i): &(i64, usize)| if by < 0 { LEANINGS[i].2 } else { LEANINGS[i].3 };
+    let capital = |s: &str| s[..1].to_uppercase() + &s[1..];
+    let headline = match (off.first(), off.get(1)) {
+        (Some(a), Some(b)) => format!("{}, with a {} streak", capital(word(a)), word(b)),
+        (Some(a), None) => capital(word(a)),
+        (None, _) if others.is_empty() => "A bit of everything".into(),
+        (None, _) => "Much like your other years".into(),
+    };
+    let said = [
+        format!("Your top ten artists make up {}% of what you played", 100 - you[0]),
+        format!("{}% of the artists you played were new", you[1]),
+        format!("{}% of plays between 6 pm and 6 am", you[2]),
+        format!("{}% of plays came in runs from one album", you[3]),
+    ];
+    PeriodPersonality {
+        headline,
+        leanings: said
+            .into_iter()
+            .enumerate()
+            .map(|(i, said)| Leaning {
+                low: LEANINGS[i].0,
+                high: LEANINGS[i].1,
+                score: you[i],
+                usual: usual(i),
+                said,
+            })
+            .collect(),
+    }
 }
 
 /// Calendar days the period covers — the denominator for "average daily".
@@ -1482,6 +1688,27 @@ mod tests {
         assert_eq!(Unit::parse(Some("year")), Some(Unit::Year));
         assert_eq!(Unit::parse(Some("")), None);
         assert_eq!(Unit::parse(Some("fortnight")), None);
+    }
+
+    #[test]
+    fn a_key_says_its_unit() {
+        assert_eq!(Unit::of_key("2026"), Some(Unit::Year));
+        assert_eq!(Unit::of_key("2026-08"), Some(Unit::Month));
+        assert_eq!(Unit::of_key("2026-W31"), Some(Unit::Week));
+        for bad in ["", "all", "last30", "this_year", "d7", "2026-13", "2026-W60", "20260-1"] {
+            assert_eq!(Unit::of_key(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_year_is_described_by_what_sets_it_apart() {
+        let usual = [[60, 40, 50, 30], [70, 50, 50, 30]];
+        let p = personality([40, 46, 62, 31], &usual);
+        assert_eq!(p.headline, "Devoted, with a nocturnal streak");
+        assert_eq!(p.leanings[0].usual, Some(65));
+        assert_eq!(p.leanings[0].said, "Your top ten artists make up 60% of what you played");
+        assert_eq!(personality([65, 45, 50, 30], &usual).headline, "Much like your other years");
+        assert_eq!(personality([48, 52, 50, 90], &[]).headline, "Patient");
     }
 
     fn row(ts: i64, artist: &str, credit: Option<&str>, album: &str) -> crate::db::ReportRow {

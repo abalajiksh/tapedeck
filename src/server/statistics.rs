@@ -407,6 +407,49 @@ pub async fn stats_sound(
     Json(sound).into_response()
 }
 
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct TapesQuery {
+    /// `month`, the default, or `week`.
+    #[param(pattern = "^(month|week)$", default = "month")]
+    pub unit: Option<String>,
+}
+
+/// Every report there is, and who was played most in each.
+///
+/// Scope: `read` *(since v0.144)*. One entry for every month, or ISO week,
+/// with plays, and one for every year. Each one's `key` opens it on
+/// `GET /api/v1/reports`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/stats/tapes",
+    tag = "Statistics",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(TapesQuery),
+    responses(
+        (status = 200, description = "OK.", body = stats::Tapes),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+    )
+)]
+pub async fn stats_tapes(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Query(q): Query<TapesQuery>,
+) -> Response {
+    let weeks = match q.unit.as_deref() {
+        None | Some("month") => false,
+        Some("week") => true,
+        Some(_) => return super::bad_input("unit must be month or week"),
+    };
+    // A report is about everything, whatever the Statistics filter says.
+    match asked(&state, user.user_id, None, &SourceScope::default()).await {
+        Ok((h, _)) => answer(move || stats::tapes(&h, weeks)).await,
+        Err(no) => no,
+    }
+}
+
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
     stats_tape,
@@ -416,7 +459,8 @@ pub async fn stats_sound(
     stats_calendar,
     stats_day,
     stats_eras,
-    stats_sound
+    stats_sound,
+    stats_tapes
 ))]
 pub struct Api;
 
@@ -430,4 +474,5 @@ pub fn create_statistics_router() -> Router<Arc<AppState>> {
         .route("/api/v1/stats/day", get(stats_day))
         .route("/api/v1/stats/eras", get(stats_eras))
         .route("/api/v1/stats/sound", get(stats_sound))
+        .route("/api/v1/stats/tapes", get(stats_tapes))
 }

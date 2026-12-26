@@ -1100,6 +1100,7 @@ pub async fn call(
 
         "period_report" => {
             let q = crate::server::reports::ReportQuery {
+                key: None,
                 unit: arg_str(args, "unit"),
                 limit: Some(arg_i64(args, "limit").unwrap_or(1).clamp(1, 12) as usize),
                 offset: arg_i64(args, "offset").map(|o| o.max(0) as usize),

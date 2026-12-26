@@ -48,6 +48,7 @@ pub(crate) async fn load_period(
     offset: usize,
 ) -> Result<serde_json::Value, axum::response::Response> {
     let rq = crate::server::reports::ReportQuery {
+        key: None,
         unit: Some(unit.as_str().to_string()),
         offset: Some(offset),
         limit: Some(1),
