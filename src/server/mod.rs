@@ -52,6 +52,7 @@ mod ratings;
 pub mod rediscovery;
 mod rejections;
 pub mod scoring;
+mod statistics;
 mod stats_detail;
 pub mod vafthrudnir;
 /// Every JSON request body is read through this, not axum's `Json` (#114).
@@ -255,6 +256,7 @@ pub fn api_docs() -> Vec<utoipa::openapi::OpenApi> {
         feedback::Api::openapi(),
         preprocess::Api::openapi(),
         stats_detail::Api::openapi(),
+        statistics::Api::openapi(),
         ab::Api::openapi(),
         matching::Api::openapi(),
         sources::Api::openapi(),
@@ -320,6 +322,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(feedback::create_feedback_router())
         .merge(preprocess::create_preprocess_router())
         .merge(stats_detail::create_stats_detail_router())
+        .merge(statistics::create_statistics_router())
         .merge(ab::create_ab_router())
         .merge(matching::create_matching_router())
         .merge(sessions::create_sessions_router())

@@ -49,7 +49,7 @@ pub fn parse_tz(name: &str) -> Tz {
     name.parse().unwrap_or(chrono_tz::UTC)
 }
 
-fn local(ts: i64, tz: Tz) -> chrono::DateTime<Tz> {
+pub(crate) fn local(ts: i64, tz: Tz) -> chrono::DateTime<Tz> {
     tz.timestamp_opt(ts, 0).single().unwrap_or_else(|| tz.timestamp_opt(0, 0).single().unwrap())
 }
 fn hour_of(ts: i64, tz: Tz) -> i64 {

@@ -65,6 +65,7 @@ mod sinks;
 mod sittings;
 mod sources;
 mod spotify;
+mod statistics;
 mod tickets;
 mod tidal;
 mod vafthrudnir;
