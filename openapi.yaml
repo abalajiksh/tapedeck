@@ -5660,7 +5660,10 @@ paths:
       parameters:
       - name: range
         in: query
-        description: '`year` (default) or `all`.'
+        description: |-
+          `year` (default, the last 365 days), `all`, or a window as
+          `/api/v1/stats/overview` takes it: `d7`, `last30`, `this_year`, a year,
+          a month or a week *(the windows since v0.144)*.
         required: false
         schema:
           type: string
@@ -47823,6 +47826,7 @@ components:
       - languages
       - formats
       - services
+      - players
       - chains
       properties:
         plays:
@@ -47860,6 +47864,9 @@ components:
         services:
           $ref: '#/components/schemas/StatisticsShares'
           description: Music services, over the listens whose client named one.
+        players:
+          $ref: '#/components/schemas/StatisticsShares'
+          description: The players and apps it was played in, over the listens that named one.
         chains:
           $ref: '#/components/schemas/StatisticsShares'
           description: Your signal chains, over the listens that went through one.

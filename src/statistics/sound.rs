@@ -27,6 +27,8 @@ pub struct Sound {
     pub formats: Shares,
     /// Music services, over the listens whose client named one.
     pub services: Shares,
+    /// The players and apps it was played in, over the listens that named one.
+    pub players: Shares,
     /// Your signal chains, over the listens that went through one.
     pub chains: Shares,
 }
@@ -109,6 +111,7 @@ pub fn sound(h: &History, w: &Window, rows: &[SoundRow]) -> Sound {
             _ => None,
         }),
         services: shares(rows, |r| r.service.as_deref()),
+        players: shares(rows, |r| r.player.as_deref()),
         chains: shares(rows, |r| r.chain.as_deref()),
     }
 }

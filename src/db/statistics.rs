@@ -33,6 +33,7 @@ pub struct SoundRow {
     pub tier: String,
     pub language: Option<String>,
     pub service: Option<String>,
+    pub player: Option<String>,
     pub chain: Option<String>,
     pub plays: i64,
     pub secs: i64,
@@ -118,7 +119,7 @@ impl Database {
         .await
     }
 
-    /// Formats, languages, services and chains in `[from, to)`, in one scan:
+    /// Formats, languages, services, players and chains in `[from, to)`, in one scan:
     /// the combinations are few, and the caller adds them up each way.
     pub async fn sound_rows(
         &self,
@@ -141,6 +142,7 @@ impl Database {
                 s.language AS language,
                 COALESCE(MAX(NULLIF(s.music_service_name, '')), MAX(NULLIF(s.music_service, '')))
                     AS service,
+                NULLIF(TRIM(s.media_player), '') AS player,
                 MAX(c.name) AS chain,
                 COUNT(*) AS plays,
                 CAST(COALESCE(SUM(s.duration), 0) AS BIGINT) AS secs
@@ -151,7 +153,7 @@ impl Database {
                 AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
                 AND (? IS NULL OR s.media_player = ?)
                 AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium
-              GROUP BY tier, s.language, s.chain_id,
+              GROUP BY tier, s.language, s.chain_id, NULLIF(TRIM(s.media_player), ''),
                        LOWER(TRIM(COALESCE(s.music_service, s.music_service_name, '')))"
         )))
         .bind(user_id)

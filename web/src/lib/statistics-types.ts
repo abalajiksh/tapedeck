@@ -152,5 +152,6 @@ export interface StatsSound {
 	languages: StatShares;
 	formats: StatShares;
 	services: StatShares;
+	players: StatShares;
 	chains: StatShares;
 }

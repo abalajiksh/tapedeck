@@ -6098,7 +6098,7 @@ class TapedeckAPI {
 		return this.get(`/api/v1/insights/anniversaries${year ? `?year=${year}` : ''}`);
 	}
 
-	async getComposition(range: 'year' | 'all', src?: SourceScope): Promise<{ months: CompositionMonth[]; capped: boolean; pending: number }> {
+	async getComposition(range: string, src?: SourceScope): Promise<{ months: CompositionMonth[]; capped: boolean; pending: number }> {
 		return this.get(`/api/v1/insights/composition?${scoped({ range }, src)}`);
 	}
 
