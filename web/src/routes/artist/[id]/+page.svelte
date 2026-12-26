@@ -7,23 +7,45 @@
 	import ArtistPictures from '#lib/components/ArtistPictures.svelte';
 	import type { ArtistDeck } from '#lib/api.js';
 	let dubOpen = $state(false);
-	import type { ArtistView } from '#lib/api.js';
+	import type { ArtistView, StatAbout } from '#lib/api.js';
 	import { formatDuration, qualityLabel, tierTagClass } from '#lib/utils.js';
-	import { openAlbum } from '#lib/entities.js';
+	import { genreHref, openAlbum, openTrack } from '#lib/entities.js';
 	import OriginLink from '#lib/components/OriginLink.svelte';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
 	import { lovedKeys, isLovedNamed, toggleEntityLove, loadLoves } from '#lib/loves.js';
 	import { showDay } from '#lib/concerts.js';
-	import StatStrip from '#lib/components/StatStrip.svelte';
 	import BioCard from '#lib/components/BioCard.svelte';
-	import EntityTimeline from '#lib/components/EntityTimeline.svelte';
+	import CoverArt from '#lib/components/CoverArt.svelte';
+	import AlbumRows from '#lib/components/about/AlbumRows.svelte';
+	import Figures from '#lib/components/about/Figures.svelte';
+	import LookUp from '#lib/components/about/LookUp.svelte';
+	import Marks from '#lib/components/about/Marks.svelte';
+	import PlaysOver from '#lib/components/about/PlaysOver.svelte';
+	import Rank from '#lib/components/about/Rank.svelte';
+	import RepeatRate from '#lib/components/about/RepeatRate.svelte';
+	import { daysAgo, onDay } from '#lib/dates.js';
+	import { load as loadAbout } from '#lib/statistics.svelte.js';
 	import ArtistDossier from '#lib/components/ArtistDossier.svelte';
 	import ArtistOtherNames from '#lib/components/ArtistOtherNames.svelte';
-	import AlbumCard from '#lib/components/AlbumCard.svelte';
 	import AlbumSpread from '#lib/components/charts/AlbumSpread.svelte';
 	import ArtistNeighbours from '#lib/components/ArtistNeighbours.svelte';
 
 	let artist = $state<ArtistView | null>(null);
+	/** Its figures and place, read beside the page itself. Never played, no
+	 *  figures: the page stands without them. */
+	const about = loadAbout(() => artist?.name ?? '', async () => (artist ? api.getStatsAbout('artist', { name: artist.name }) : null));
+	let a = $derived(about.loading ? null : about.data);
+	let span = $state('all');
+	const n = (x: number) => x.toLocaleString();
+	const figures = (a: StatAbout) => [
+		{ value: n(a.all_time.plays), name: a.all_time.plays === 1 ? 'play' : 'plays' },
+		{ value: a.hours < 10 ? a.hours.toFixed(1) : n(Math.round(a.hours)), name: 'hours' },
+		{ value: n(a.tracks), name: a.tracks === 1 ? 'track' : 'different tracks' },
+		{ value: onDay(a.first), name: 'first played' },
+		{ value: daysAgo(a.last).replace(/^./, (c) => c.toUpperCase()), name: 'last played' },
+		{ value: `${Math.round((a.again / a.all_time.plays) * 100)}%`, name: 'of plays were repeats' },
+		...(artist?.stats.filter((s) => s.k === 'Share').map((s) => ({ value: s.v, name: s.sub })) ?? [])
+	];
 	let picsOpen = $state(false);
 	let picMsg = $state('');
 	/** A stored URL can rot — a library server goes off, a CDN link expires.
@@ -240,37 +262,29 @@
 	</button>
 
 	<div class="hero">
-		<!-- A stack of cassettes rather than a photo: Tapedeck has no artist
-		     imagery of its own and inventing one from a provider is UX 4's next
-		     step, not this one. -->
-		<div class="stack">
-			<div class="sheet a"></div>
-			<div class="sheet b"></div>
-			<div class="face">
-				<svg viewBox="0 0 198 130" style="width:100%;height:auto;display:block;">
-					<rect x="14" y="10" width="170" height="30" rx="7" fill="#f4e7cf"/>
-					<rect x="30" y="52" width="138" height="62" rx="9" fill="#1b1712"/>
-					<rect x="70" y="72" width="58" height="20" rx="2" fill="#3a3128"/>
-					{#each [70, 128] as cx}
-						<g>
-							<circle {cx} cy="83" r="21" fill="none" stroke="#e9dcc4" stroke-width="2.4"/>
-							<circle {cx} cy="83" r="6" fill="#e9dcc4"/>
-							<line x1={cx - 19} y1="83" x2={cx + 19} y2="83" stroke="#e9dcc4" stroke-width="2"/>
-							<line x1={cx - 9} y1="66" x2={cx + 9} y2="100" stroke="#e9dcc4" stroke-width="2"/>
-							<line x1={cx - 9} y1="100" x2={cx + 9} y2="66" stroke="#e9dcc4" stroke-width="2"/>
-						</g>
-					{/each}
-				</svg>
-			</div>
+		<div class="portrait-slot">
+			{#if artist.image_url && !imgFailed}
+				<img class="portrait" src={artist.image_url} alt="" loading="lazy" referrerpolicy="no-referrer"
+					onerror={() => (imgFailed = true)}>
+			{:else}
+				<CoverArt seed={artist.name} size={132} radius={66} />
+			{/if}
+			<!-- Tapedeck is a listening journal, so the last word on what an
+			     artist looks like belongs to whoever keeps it — not to whichever
+			     provider answered first. Since v0.124.0 that word is per person. -->
+			{#if artist.artist_row_id}
+				<button class="pic-edit" onclick={() => (picsOpen = true)}>
+					{artist.image_url ? 'Change picture' : 'Add a picture'}
+				</button>
+			{/if}
 		</div>
 
 		<div style="flex:1;min-width:260px;">
-			<div class="eyebrow">Artist</div>
-			<h1 class="h-display" style="font-size:44px;margin:0 0 6px;line-height:1.02;">{artist.name}</h1>
-			<p style="margin:0 0 16px;color:var(--td-muted);font-size:16px;">
-				{artist.album_count} album{artist.album_count === 1 ? '' : 's'} ·
-				{artist.track_count} track{artist.track_count === 1 ? '' : 's'} in your history
-			</p>
+			<h1 class="h-display name">{artist.name} {#if a}<Marks {a} kind="artist" />{/if}</h1>
+			<p class="place">{#if a}<Rank {a} kind="artist" />{:else}&nbsp;{/if}</p>
+			{#if a?.genres.length}
+				<div class="s-chips genres">{#each a.genres as g}<a class="s-chip" href={genreHref(g)}>{g}</a>{/each}</div>
+			{/if}
 			<!-- Its other names (#172): moving one changes what this page
 			     counts, so the page reads itself again. -->
 			<ArtistOtherNames artist={artist.name} onchanged={load} />
@@ -289,12 +303,6 @@
 				</p>
 			{/if}
 			<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-				{#if artist.rank > 0}
-					<span class="rank">
-						<svg viewBox="0 0 24 24" width="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4L19 6"/></svg>
-						#{artist.rank} of {artist.artist_total} most played
-					</span>
-				{/if}
 				{#if artist.custom}<ScriptBadge {...artist.custom} full />{/if}
 				<button class="love" class:on={loved} onclick={toggleLove} disabled={loveBusy}
 					aria-pressed={loved} aria-label={loved ? 'Remove love' : 'Love this artist'}>
@@ -319,24 +327,6 @@
 				</button>
 			</div>
 		</div>
-
-		<!-- Portrait sits on the right like a CV photo, and only when the
-		     metadata chain actually found one — the cassette stack is the
-		     identity when it hasn't, not a placeholder to fill. -->
-		<div class="portrait-slot">
-			{#if artist.image_url && !imgFailed}
-				<img class="portrait" src={artist.image_url} alt="" loading="lazy" referrerpolicy="no-referrer"
-					onerror={() => (imgFailed = true)}>
-			{/if}
-			<!-- Tapedeck is a listening journal, so the last word on what an
-			     artist looks like belongs to whoever keeps it — not to whichever
-			     provider answered first. Since v0.124.0 that word is per person. -->
-			{#if artist.artist_row_id}
-				<button class="pic-edit" onclick={() => (picsOpen = true)}>
-					{artist.image_url ? 'Change picture' : 'Add a picture'}
-				</button>
-			{/if}
-		</div>
 	</div>
 
 	{#if artist.artist_row_id}
@@ -347,7 +337,21 @@
 		<p style="font-size:13px;color:var(--td-good-fg);margin:0 0 12px;">{picMsg}</p>
 	{/if}
 
-	<StatStrip stats={artist.stats} />
+	{#if a}<Figures figures={figures(a)} />{/if}
+
+	{#if a}
+		<PlaysOver {a} bind:span />
+		<div class="s-g2 s-sec">
+			<RepeatRate {a} {span} />
+			{#if a.top_albums.length}
+				<section>
+					<div class="s-head"><div><h2>Albums</h2><p class="s-mu">Plays, and how much of each you have heard.</p></div></div>
+					<AlbumRows albums={a.top_albums} by={artist.name} />
+				</section>
+			{/if}
+		</div>
+	{/if}
+	<div class="rest"></div>
 
 	{#if artist.seen_live.length}
 		<div class="panel live">
@@ -362,9 +366,6 @@
 	<BioCard bio={artist.bio} heading="About this artist" />
 
 	<ArtistNeighbours id={artist.id} name={artist.name} />
-
-	<!-- "Plays by year" was a chart of its own; Year is a choice on this one. -->
-	<EntityTimeline kind="artist" id={artist.id} />
 
 	{#if dossier && dossier.plays >= 3}
 		<ArtistDossier d={dossier} name={artist.name} />
@@ -457,15 +458,6 @@
 		</div>
 	{/if}
 
-	{#if artist.albums.length}
-		<h3 class="h-display" style="font-size:20px;margin:0 0 12px;">Top albums</h3>
-		<div class="grid" style="margin-bottom:30px;">
-			{#each artist.albums as a}
-				<AlbumCard album={a} artist={artist.name} />
-			{/each}
-		</div>
-	{/if}
-
 	{#if artist.top_tracks.length}
 		<div class="sec-head">
 			<h3 class="h-display" style="font-size:20px;margin:0;">Top tracks</h3>
@@ -477,7 +469,7 @@
 				<div class="track">
 					<span class="n">{i + 1}</span>
 					<div style="flex:1;min-width:0;">
-						<div class="t-title">{t.title}</div>
+						<button class="t-title s-name" onclick={() => artist && openTrack({ name: t.title, artist: t.track_artist ?? artist.name, album: t.album, album_artist: t.artist })}>{t.title}</button>
 						{#if t.artist_credit?.includes(';')}
 							<div class="t-credit"><ArtistLinks artist={t.artist ?? artist.name} credit={t.artist_credit} /></div>
 						{/if}
@@ -496,6 +488,7 @@
 			{/each}
 		</div>
 	{/if}
+	<LookUp kind="artist" name={artist.name} mbid={artist.mbid ?? a?.mbid} />
 {/if}
 
 {#if artist}
@@ -503,6 +496,10 @@
 {/if}
 
 <style>
+	.name { font-size: 44px; margin: 0; line-height: 1.08; overflow-wrap: anywhere; }
+	.place { margin: 6px 0 14px; }
+	.genres { margin-bottom: 14px; }
+	.rest { height: 56px; }
 	.live { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; padding: 14px 20px; margin: -12px 0 24px; font-size: 14px; }
 	.pcols {
 		display: grid;
@@ -545,12 +542,7 @@
 		display: flex; gap: 30px; flex-wrap: wrap;
 		align-items: center; margin-bottom: 30px;
 	}
-	.stack { width: 230px; max-width: 100%; flex: none; position: relative; }
-	.portrait {
-		width: 168px; height: 168px; flex: none; object-fit: cover;
-		border-radius: 20px; background: var(--td-track);
-		border: 1px solid var(--td-border);
-	}
+	.portrait { width: 132px; height: 132px; flex: none; object-fit: cover; border-radius: 50%; background: var(--td-track); }
 	.portrait-slot { display: flex; flex-direction: column; gap: 8px; align-items: center; flex: none; }
 	/* Quiet until you go looking for it — this is a correction, not a
 	   call to action. */
@@ -560,19 +552,6 @@
 		text-decoration: underline; text-underline-offset: 3px;
 	}
 	.pic-edit:hover { color: var(--td-accent); }
-	.sheet { position: absolute; inset: 0; border-radius: 24px; }
-	.sheet.a { transform: rotate(-7deg) translateY(6px); background: var(--td-track); opacity: .5; }
-	.sheet.b { transform: rotate(4deg) translateY(2px); background: var(--td-surface2); border: 1px solid var(--td-border); }
-	.face { position: relative; border-radius: 24px; background: #2b2721; padding: 16px; }
-	.eyebrow {
-		font-size: 11px; letter-spacing: .16em; text-transform: uppercase;
-		color: #c67139; font-weight: 600; margin-bottom: 8px;
-	}
-	.rank {
-		display: inline-flex; align-items: center; gap: 8px;
-		font-size: 12.5px; color: var(--td-good-fg); background: var(--td-good-bg);
-		padding: 7px 14px; border-radius: 999px;
-	}
 	.love {
 		display: inline-flex; align-items: center; gap: 7px;
 		border: 1px solid var(--td-border); background: var(--td-surface);
@@ -585,11 +564,6 @@
 	.sec-head {
 		display: flex; align-items: center; justify-content: space-between;
 		gap: 12px; margin-bottom: 12px;
-	}
-	.grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-		gap: 16px;
 	}
 	.track {
 		display: flex; align-items: center; gap: 14px;

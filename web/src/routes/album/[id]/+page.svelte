@@ -5,20 +5,38 @@
 	import { api } from '#lib/api.js';
 	import DubDialog from '#lib/components/DubDialog.svelte';
 	let dubOpen = $state(false);
-	import type { AlbumView, AlbumTracklist, TracklistTrack } from '#lib/api.js';
+	import type { AlbumView, AlbumTracklist, StatAbout, TracklistTrack } from '#lib/api.js';
 	import { formatDuration, qualityLabel, tierTagClass } from '#lib/utils.js';
-	import { openArtist } from '#lib/entities.js';
+	import { genreHref, openArtist, openTrack } from '#lib/entities.js';
 	import OriginLink from '#lib/components/OriginLink.svelte';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
 	import { lovedKeys, isLovedNamed, toggleLoveByName, toggleEntityLove, loadLoves } from '#lib/loves.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
-	import EntityTimeline from '#lib/components/EntityTimeline.svelte';
-	import StatStrip from '#lib/components/StatStrip.svelte';
+	import Figures from '#lib/components/about/Figures.svelte';
+	import LookUp from '#lib/components/about/LookUp.svelte';
+	import Marks from '#lib/components/about/Marks.svelte';
+	import PlaysOver from '#lib/components/about/PlaysOver.svelte';
+	import Rank from '#lib/components/about/Rank.svelte';
+	import { daysAgo, onDay } from '#lib/dates.js';
+	import { load as loadAbout } from '#lib/statistics.svelte.js';
 	import BioCard from '#lib/components/BioCard.svelte';
 	import AlbumCard from '#lib/components/AlbumCard.svelte';
 	import { ApiError, showError, errorText } from '#lib/errors.js';
 
 	let album = $state<AlbumView | null>(null);
+	/** Its figures and place, read beside the page itself (#229). */
+	const about = loadAbout(() => String(album?.id ?? ''), async () =>
+		album ? api.getStatsAbout('album', { name: album.title, artist: album.artist }) : null);
+	let a = $derived(about.loading ? null : about.data);
+	let span = $state('all');
+	const figures = (a: StatAbout) => [
+		{ value: a.all_time.plays.toLocaleString(), name: a.all_time.plays === 1 ? 'play' : 'plays' },
+		{ value: a.hours < 10 ? a.hours.toFixed(1) : Math.round(a.hours).toLocaleString(), name: 'hours' },
+		{ value: a.tracks.toLocaleString(), name: a.tracks === 1 ? 'track heard' : 'tracks heard' },
+		{ value: onDay(a.first), name: 'first played' },
+		{ value: daysAgo(a.last).replace(/^./, (c) => c.toUpperCase()), name: 'last played' },
+		...(album?.stats.filter((s) => s.k === 'Share').map((s) => ({ value: s.v, name: s.sub })) ?? [])
+	];
 	let loading = $state(true);
 	let error = $state('');
 	let loveBusy = $state(false);
@@ -37,6 +55,10 @@
 	/** Upload rather than paste — the same override, reached from a file on
 	 *  this device. Replaces the derived cover exactly as a URL does, so Reset
 	 *  still means "back to whatever the listens carry". */
+	function openPlayed(t: { title: string; track_artist?: string | null } | null | undefined) {
+		if (album && t) void openTrack({ name: t.title, artist: t.track_artist ?? album.artist, album: album.title, album_artist: album.artist });
+	}
+
 	let coverBusy = $state(false);
 	async function uploadCover(e: Event) {
 		const input = e.target as HTMLInputElement;
@@ -421,12 +443,14 @@
 		</div>
 		<div style="flex:1;min-width:260px;">
 			<div class="eyebrow">Album</div>
-			<h1 class="h-display" style="font-size:40px;margin:0 0 6px;line-height:1.04;">{album.title}</h1>
+			<h1 class="h-display" style="font-size:40px;margin:0 0 6px;line-height:1.04;overflow-wrap:anywhere;">{album.title} {#if a}<Marks {a} kind="album" />{/if}</h1>
 			<p style="margin:0 0 16px;color:var(--td-muted);font-size:16px;">
 				<ArtistLinks artist={album.artist} names={album.credited} max={6} />
 				{album.year ? ` · ${album.year}` : ''}
-				{album.track_count ? ` · ${album.track_count} track${album.track_count === 1 ? '' : 's'}` : ''}
+				{album.track_count ? ` · ${album.track_count} track${album.track_count === 1 ? '' : 's'}` : ''}{a?.all_time.rank ? ' · ' : ''}
+				{#if a}<Rank {a} kind="album" />{/if}
 			</p>
+			{#if a?.genres.length}<div class="s-chips" style="margin-bottom:16px;">{#each a.genres as g}<a class="s-chip" href={genreHref(g)}>{g}</a>{/each}</div>{/if}
 			<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
 				{#if runtime}<span class="tag tag-neutral">{runtime}</span>{/if}
 				{#if album.custom}<ScriptBadge {...album.custom} full />{/if}
@@ -487,11 +511,10 @@
 		<p style="font-size:13px;color:var(--td-good-fg);margin:0 0 12px;">{coverMsg}</p>
 	{/if}
 
-	<StatStrip stats={album.stats} />
+	{#if a}<Figures figures={figures(a)} /><PlaysOver {a} bind:span />{/if}
+	<div style="height:56px;"></div>
 
 	<BioCard bio={album.bio} heading="About this release" />
-
-	<EntityTimeline kind="album" id={album.id} />
 
 	<div class="panel route">
 		<div style="min-width:0;flex:1;">
@@ -567,7 +590,7 @@
 				<div class="track" class:unplayed={!r.plays}>
 					<span class="n">{rowNumber(r)}</span>
 					<div style="flex:1;min-width:0;">
-						<div class="t-title">{r.title}</div>
+						{#if r.played}<button class="t-title s-name" onclick={() => openPlayed(r.played)}>{r.title}</button>{:else}<div class="t-title">{r.title}</div>{/if}
 						{#if r.played?.artist_credit?.includes(';')}
 							<div class="t-credit"><ArtistLinks artist={r.artist} credit={r.played.artist_credit} /></div>
 						{/if}
@@ -593,7 +616,7 @@
 				<div class="track">
 					<span class="n">{sort === 'sequence' ? (t.track_number ?? '—') : i + 1}</span>
 					<div style="flex:1;min-width:0;">
-						<div class="t-title">{t.title}</div>
+						<button class="t-title s-name" onclick={() => openPlayed(t)}>{t.title}</button>
 						{#if t.artist_credit?.includes(';')}
 							<div class="t-credit"><ArtistLinks artist={album.artist} credit={t.artist_credit} /></div>
 						{/if}
@@ -629,6 +652,7 @@
 			{/each}
 		</div>
 	{/if}
+	<LookUp kind="album" name={album.title} artist={album.artist} mbid={album.mbid ?? a?.mbid} />
 {/if}
 
 {#if album}
