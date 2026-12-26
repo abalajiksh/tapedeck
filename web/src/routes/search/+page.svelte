@@ -4,7 +4,7 @@
 	import { api } from '#lib/api.js';
 	import { errorText } from '#lib/errors.js';
 	import type { SearchResults } from '#lib/api.js';
-	import { openAlbum, openArtist } from '#lib/entities.js';
+	import { openAlbum, openArtist, openTrack } from '#lib/entities.js';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
 
 	let q = $state('');
@@ -59,14 +59,6 @@
 			error = errorText(e);
 		}
 		searching = false;
-	}
-
-	/** Same rule everywhere a track is listed: there is no track page, so it
-	 *  opens the record it's on, and only falls back to the raw listens when
-	 *  there's no album to open. */
-	function openTrack(t: { title: string; artist: string; album: string | null; album_artist?: string | null }) {
-		if (t.album) return openAlbum(t.album_artist ?? t.artist, t.album);
-		window.location.href = `/history?track=${encodeURIComponent(t.title)}`;
 	}
 
 	const plays = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'play' : 'plays'}`;
@@ -142,7 +134,7 @@
 		<h3 class="h-display sec">Tracks</h3>
 		<div class="panel list">
 			{#each results.tracks as t}
-				<button class="hit" onclick={() => openTrack(t)}>
+				<button class="hit" onclick={() => openTrack({ ...t, name: t.title })}>
 					<span class="name">{t.title}<span class="sub">&nbsp;— <ArtistLinks artist={t.artist} credit={t.artist_credit} max={4} nested />{t.album ? ` · ${t.album}` : ''}</span></span>
 					<span class="count">{plays(t.plays)}</span>
 				</button>

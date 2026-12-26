@@ -11,7 +11,7 @@
 	import { onMount } from 'svelte';
 	import { syncUrl } from '#lib/url.js';
 	import { api, humanError, type ChartKind, type ChartRange, type ChartRow, type InsightRow, type ScoresChart } from '#lib/api.js';
-	import { openAlbum, openArtist } from '#lib/entities.js';
+	import { openAlbum, openArtist, openTrack } from '#lib/entities.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
 	import Seg from '#lib/components/insights/Seg.svelte';
@@ -67,8 +67,7 @@
 	function openRow(r: ChartRow) {
 		if (kind === 'artists') return openArtist(r.name);
 		if (kind === 'albums' && r.sub) return openAlbum(r.sub, r.name);
-		if (r.album && r.sub) return openAlbum(r.album_artist ?? r.sub, r.album);
-		if (r.sub) return openArtist(r.sub);
+		if (r.sub) return openTrack({ ...r, artist: r.sub });
 	}
 
 	/** The key an album override is filed under: the album's folded name and

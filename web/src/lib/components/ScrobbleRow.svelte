@@ -7,7 +7,7 @@
 	import ArtistLinks from './ArtistLinks.svelte';
 	import ScriptBadge from './ScriptBadge.svelte';
 	import { lovedKeys, isLoved, toggleLove, albumArtistOf, notForMeKeys, isNotForMe, toggleNotForMe } from '#lib/loves.js';
-	import { openAlbum } from '#lib/entities.js';
+	import { openAlbum, openTrack } from '#lib/entities.js';
 	import { creditedNames } from '#lib/credits.js';
 	import { serviceLink } from '#lib/service.js';
 
@@ -78,7 +78,7 @@
 	{/if}
 	<CoverArt url={scrobble.artwork_url} caaId={scrobble.caa_id} releaseMbid={scrobble.caa_release_mbid} {seed} />
 	<div style="flex:1;min-width:0;">
-		<div style="font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{scrobble.title}</div>
+		<div style="font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{#if linkable}<button class="s-name s-cut" onclick={(e) => { e.stopPropagation(); void openTrack({ name: scrobble.title, artist: scrobble.artist, album: scrobble.album, album_artist: albumArtistOf(scrobble) }); }}>{scrobble.title}</button>{:else}{scrobble.title}{/if}</div>
 		<div class="subline">
 			<SourceIcon source={scrobble.source_name} client={scrobble.submission_client} />
 			{#if chainFor}<ChainIcon name={chainFor.icon} title={chainFor.name} />{/if}

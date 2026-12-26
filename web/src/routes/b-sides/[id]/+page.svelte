@@ -11,7 +11,7 @@
 	import { page } from '#lib/page.js';
 	import { syncUrl } from '#lib/url.js';
 	import { api, humanError, type InsightRow, type LensDetail } from '#lib/api.js';
-	import { openAlbum, openArtist } from '#lib/entities.js';
+	import { openAlbum, openArtist, openTrack } from '#lib/entities.js';
 	import Seg from '#lib/components/insights/Seg.svelte';
 	import RankedRows from '#lib/components/insights/RankedRows.svelte';
 	import ShareChapter from '#lib/components/reports/ShareChapter.svelte';
@@ -70,7 +70,7 @@
 		const r = detail;
 		if (rank === 'artists') return openArtist(r.name);
 		if (rank === 'albums' && r.sub) return openAlbum(r.sub, r.name);
-		if (r.album) return openAlbum(r.album_artist ?? r.sub ?? '', r.album);
+		if (r.sub) return openTrack({ ...r, artist: r.sub });
 	}
 
 	async function toggle(detail: InsightRow) {

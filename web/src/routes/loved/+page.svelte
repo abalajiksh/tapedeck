@@ -30,7 +30,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import { api, type LovedRow, type NotForMe } from '#lib/api.js';
-	import { openAlbum, openArtist } from '#lib/entities.js';
+	import { openAlbum, openArtist, openTrack } from '#lib/entities.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
 	import ToTop from '#lib/components/ToTop.svelte';
 
@@ -110,6 +110,7 @@
 
 	function openMark(m: NotForMe) {
 		if (m.kind === 'release') return openAlbum(m.artist_name, m.name);
+		if (m.kind === 'recording') return openTrack({ name: m.name, artist: m.artist_name });
 		return openArtist(m.artist_name);
 	}
 
@@ -121,14 +122,11 @@
 		});
 	});
 
-	/** A love opens the thing itself: a record for a track or an album, the
-	 *  artist otherwise. Mirrors the "a track row always opens the record it's
-	 *  on" rule the rest of the app follows. */
+	/** A love opens the thing itself. */
 	function open(r: LovedRow) {
 		if (r.entity.kind === 'artist') return openArtist(r.entity.name);
 		if (r.entity.kind === 'release') return openAlbum(r.entity.artist_name, r.entity.name);
-		if (r.album) return openAlbum(r.entity.artist_name, r.album);
-		return openArtist(r.entity.artist_name);
+		return openTrack({ name: r.entity.name, artist: r.entity.artist_name, album: r.album });
 	}
 
 	const KIND_LABEL: Record<string, string> = {

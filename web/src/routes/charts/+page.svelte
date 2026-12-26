@@ -5,7 +5,7 @@
 	import { api } from '#lib/api.js';
 	import { errorText } from '#lib/errors.js';
 	import type { ChartRow, ChartKind, ChartRange, HistoryFacets } from '#lib/api.js';
-	import { openAlbum, openArtist } from '#lib/entities.js';
+	import { openAlbum, openArtist, openTrack } from '#lib/entities.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
 	import ToTop from '#lib/components/ToTop.svelte';
@@ -64,17 +64,10 @@
 	let rest = $derived(rows.slice(3));
 	let totalPlays = $derived(rows.reduce((n, r) => n + r.plays, 0));
 
-	/** There is no track page, so a track opens the record it's on — the same
-	 *  rule as the Statistics top lists and search results. Falling back to the
-	 *  artist rather than the album made the identical row go two different
-	 *  places depending on which screen you clicked it from. */
 	function openRow(r: ChartRow) {
 		if (kind === 'artists') return openArtist(r.name);
 		if (kind === 'albums' && r.sub) return openAlbum(r.sub, r.name);
-		if (kind === 'tracks') {
-			if (r.album && r.sub) return openAlbum(r.album_artist ?? r.sub, r.album);
-			if (r.sub) return openArtist(r.sub);
-		}
+		if (kind === 'tracks' && r.sub) return openTrack({ ...r, artist: r.sub });
 		return undefined;
 	}
 
@@ -249,7 +242,7 @@
 	</div>
 
 	<div style="text-align:center;margin-top:22px;font-size:12.5px;color:var(--td-muted-3);">
-		Top {rows.length} {kindLabel.toLowerCase()} {rangeWord}
+		Top {rows.length} {kindLabel.toLowerCase()} {rangeWord}{#if !dated && range !== 'today'} · <a class="s-link" href="/ranking?kind={kind}{range === 'all' ? '' : `&range=${({ d7: 'd7', month: 'last30', year: 'this_year' } as Record<string, string>)[range]}`}{metric === 'hours' ? '&by=hours' : ''}">See the whole ranking</a>{/if}
 	</div>
 
 	<ToTop />
