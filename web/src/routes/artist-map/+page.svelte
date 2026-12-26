@@ -30,6 +30,7 @@
 	let search = $state('');
 	let isAdmin = $state(false);
 	let note = $state('');
+	/** Filed on this visit; the rest the server says. */
 	let crated = $state(new Set<string>());
 
 	onMount(async () => {
@@ -212,7 +213,7 @@
 				<div class="actions">
 					{#if node.in_history}
 						<button class="btn btn-primary" onclick={() => node && openArtist(node.name)}>Open artist page</button>
-					{:else if crated.has(node.id)}
+					{:else if node.in_crate || crated.has(node.id)}
 						<span class="tag">In your Crate</span>
 					{:else}
 						<button class="btn btn-primary" onclick={() => node && crate(node, around.yours[0]?.name ?? 'your artists')}>Add to Crate</button>
@@ -235,7 +236,7 @@
 					{#each around.fresh as n (n.id)}
 						<div class="row">
 							<button class="linkish" onclick={() => select(n)}>{n.name}</button>
-							{#if crated.has(n.id)}
+							{#if n.in_crate || crated.has(n.id)}
 								<span class="tag">In your Crate</span>
 							{:else}
 								<button class="btn btn-ghost small" onclick={() => node && crate(n, node.name)}>Add to Crate</button>

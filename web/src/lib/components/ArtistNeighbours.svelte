@@ -23,6 +23,7 @@
 	let hops = $state<1 | 2>(1);
 	/** The embed re-centres on a click without leaving the page. */
 	let centre = $state('');
+	/** Filed on this visit; the rest the server says. */
 	let crated = $state(new Set<string>());
 	let crateMsg = $state('');
 
@@ -109,7 +110,7 @@
 				<span class="nm">{s.name}</span>
 				{#if s.shared.length}<span class="sh">shares {s.shared.slice(0, 2).join(' · ')}</span>{/if}
 				<span class="newtag">New to you</span>
-				{#if crated.has(s.name)}
+				{#if s.in_crate || crated.has(s.name)}
 					<span class="pl">In your Crate</span>
 				{:else}
 					<button class="linkish" onclick={() => crate(s)}>Add to Crate</button>

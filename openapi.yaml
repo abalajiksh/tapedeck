@@ -10011,6 +10011,8 @@ paths:
         history is refused with its play count**: that is not a suggestion, it
         is rediscovery, and letting it through would turn the crate into a
         worse copy of a screen that already exists.
+
+        Adding something you had dismissed opens it again *(since v0.144)*.
       operationId: add
       requestBody:
         content:
@@ -22662,6 +22664,7 @@ components:
       - x
       - y
       - in_history
+      - in_crate
       properties:
         id:
           type: string
@@ -22716,6 +22719,12 @@ components:
             The portrait you see for this artist, as on the artist page. Left out
             when there is none, and always for "New to you" *(since v0.141)*.
           example: https://example.org/cover.jpg
+        in_crate:
+          type: boolean
+          description: |-
+            Already in your Crate, and not dismissed. Only ever true for "New to
+            you" *(since v0.144)*.
+          example: true
     ArtistPage:
       type: object
       description: 'An artist page: your listening of one artist.'
@@ -44327,6 +44336,7 @@ components:
       - in_history
       - shared
       - score
+      - in_crate
       properties:
         name:
           type: string
@@ -44363,6 +44373,12 @@ components:
             the lettered tile. Only ever set for your own artists — a "New to you"
             exemplar has none *(since v0.140.1)*.
           example: https://example.org/cover.jpg
+        in_crate:
+          type: boolean
+          description: |-
+            Already in your Crate, and not dismissed. Only ever true for "New to
+            you" *(since v0.144)*.
+          example: true
     SimilarArtists:
       type: object
       required:

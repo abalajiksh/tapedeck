@@ -2185,6 +2185,8 @@ export interface ArtistMapNode {
 	hop?: number;
 	/** Your own artists only, when they have a portrait. */
 	image_url?: string;
+	/** Already in your Crate. */
+	in_crate: boolean;
 }
 
 export interface ArtistMapData {
@@ -2210,6 +2212,8 @@ export interface SimilarArtist {
 	/** Your portrait for this artist, as on the artist page; null for the
 	 *  lettered tile. Never set for a "New to you" exemplar. */
 	image_url: string | null;
+	/** Already in your Crate. */
+	in_crate: boolean;
 }
 
 // ── Liner notes (Phase 7) ──
