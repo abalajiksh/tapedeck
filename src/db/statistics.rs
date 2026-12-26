@@ -28,7 +28,7 @@ pub struct StatRow {
 /// Listens alike in format, language, service and chain, added up.
 #[derive(Debug, Clone, Default, sqlx::FromRow)]
 pub struct SoundRow {
-    /// `Concert`, `Analog`, `Unknown`, `DSD`, `Lossless` or `Lossy`.
+    /// `Concert`, `Analog`, `Declared`, `Unknown`, `DSD`, `Lossless` or `Lossy`.
     pub tier: String,
     pub language: Option<String>,
     pub service: Option<String>,
@@ -133,6 +133,7 @@ impl Database {
             "SELECT CASE
                     WHEN s.medium = 'live' THEN 'Concert'
                     WHEN s.medium IN ('vinyl', 'cassette') THEN 'Analog'
+                    WHEN NOT {FIDELITY_KNOWN} AND s.declared_format IS NOT NULL THEN 'Declared'
                     WHEN NOT {FIDELITY_KNOWN} THEN 'Unknown'
                     WHEN s.format_type = 'dsd' THEN 'DSD'
                     WHEN s.is_lossless = TRUE THEN 'Lossless'

@@ -165,6 +165,8 @@ export interface StatsSound {
 	breadth?: GenreBreadth;
 	languages: StatShares;
 	formats: StatShares;
+	/** No format reported, one declared by a rule or profile; not in `formats`. */
+	declared: number;
 	services: StatShares;
 	players: StatShares;
 	chains: StatShares;

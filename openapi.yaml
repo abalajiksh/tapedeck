@@ -48710,6 +48710,7 @@ components:
       - genres
       - languages
       - formats
+      - declared
       - services
       - players
       - chains
@@ -48747,6 +48748,13 @@ components:
           description: |-
             `DSD`, `Lossless`, `Lossy` and `Vinyl and tape`, over the listens
             whose format somebody reported.
+        declared:
+          type: integer
+          format: int64
+          description: |-
+            Listens with no format reported, but one declared by a rule or a
+            listening profile. Left out of `formats`.
+          example: 1
         services:
           $ref: '#/components/schemas/StatisticsShares'
           description: Music services, over the listens whose client named one.

@@ -25,6 +25,9 @@ pub struct Sound {
     /// `DSD`, `Lossless`, `Lossy` and `Vinyl and tape`, over the listens
     /// whose format somebody reported.
     pub formats: Shares,
+    /// Listens with no format reported, but one declared by a rule or a
+    /// listening profile. Left out of `formats`.
+    pub declared: i64,
     /// Music services, over the listens whose client named one.
     pub services: Shares,
     /// The players and apps it was played in, over the listens that named one.
@@ -112,6 +115,7 @@ pub fn sound(h: &History, w: &Window, rows: &[SoundRow], releases: &Releases) ->
             // A concert has no format, and a declared one is somebody's guess.
             _ => None,
         }),
+        declared: rows.iter().filter(|r| r.tier == "Declared").map(|r| r.plays).sum(),
         services: shares(rows, |r| r.service.as_deref()),
         players: shares(rows, |r| r.player.as_deref()),
         chains: shares(rows, |r| r.chain.as_deref()),
@@ -139,6 +143,7 @@ mod tests {
             part("Lossless", Some("Tidal"), 1),
             part("Analog", None, 3),
             part("Concert", None, 5),
+            part("Declared", None, 4),
         ];
         let mut a = row(T0, "A", "x", None);
         a.genres = Some(r#"["rock","pop"]"#.into());
@@ -146,7 +151,7 @@ mod tests {
         b.genres = Some(r#"["pop"]"#.into());
         let s =
             sound(&history(vec![a, b], T0 + 2), &window("all", T0 + 2), &rows, &Releases::new());
-        assert_eq!(s.formats.known, 10);
+        assert_eq!((s.formats.known, s.declared), (10, 4));
         assert_eq!(s.formats.rows[0], Named { name: "Lossless".into(), plays: 7, hours: 0.7 });
         assert_eq!(s.formats.rows[1].name, "Vinyl and tape");
         assert_eq!((s.services.known, s.services.rows.len()), (91, 1));

@@ -30,6 +30,8 @@
 	};
 	const pct = (a: number, of: number) => { const p = (a / of) * 100; return p < 1 ? '<1' : String(Math.round(p)); };
 	const known = (s: { known: number }, plays: number) => (s.known === plays ? '' : `Known for ${n(s.known)} of ${n(plays)} plays.`);
+	/** A rule or a listening profile said so where the player did not. */
+	const declared = (x: number) => (x ? `${n(x)} more ${x === 1 ? 'has' : 'have'} a format you declared, which is not counted here.` : '');
 	const counted = (s: StatShares) => s.rows.slice(0, 6).map((r) => ({ name: r.name, value: r.plays, said: n(r.plays) }));
 	const hours = (s: StatShares) => s.rows.slice(0, 6).map((r) => ({ name: r.name, value: r.hours, said: `${r.hours < 10 ? r.hours.toFixed(1) : n(Math.round(r.hours))} h` }));
 </script>
@@ -73,11 +75,11 @@
 
 			<div class="s-sec s-g3">
 				{#each [
-					{ title: 'Format', about: known(d.formats, d.plays), rows: counted(d.formats) },
+					{ title: 'Format', about: [known(d.formats, d.plays), declared(d.declared)].filter(Boolean).join(' '), rows: counted(d.formats) },
 					{ title: 'Service', about: known(d.services, d.plays), rows: counted(d.services) },
 					{ title: 'Player', about: known(d.players, d.plays), rows: counted(d.players) },
 					{ title: 'Heard through', about: 'Hours on your signal chains.', rows: hours(d.chains) }
-				].filter((s) => s.rows.length) as s}
+				].filter((s) => s.rows.length || (s.title === 'Format' && d.declared)) as s}
 					<section><h2 class="s-h2">{s.title}</h2><p class="s-mu s-sm">{s.about}</p><ShareBars rows={s.rows} wide={130} /></section>
 				{/each}
 			</div>
