@@ -23,10 +23,12 @@ use std::collections::HashMap;
 use std::ops::Range;
 use utoipa::ToSchema;
 
+mod calendar;
+pub use calendar::{calendar, day, Calendar, Day, Reached};
 mod discovery;
 pub use discovery::{discovery, Discovery};
 mod returning;
-pub use returning::{returning, Returning};
+pub use returning::{returning, Back, Returning, YearPlays};
 
 use crate::db::StatRow;
 use crate::graphs::{credited, day_start, performer, period_bounds};
