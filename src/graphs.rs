@@ -49,7 +49,7 @@ pub const DEVOTION_MIN_LISTENS: usize = 3;
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct StatsGraphs {
-    /// The range asked for: `week`, `month`, `last30`, `year` or `all`.
+    /// The range as it was asked for.
     pub range: String,
     /// The IANA zone every day below is bucketed in.
     pub timezone: String,

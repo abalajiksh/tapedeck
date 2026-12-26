@@ -25,6 +25,8 @@ use utoipa::ToSchema;
 
 mod discovery;
 pub use discovery::{discovery, Discovery};
+mod returning;
+pub use returning::{returning, Returning};
 
 use crate::db::StatRow;
 use crate::graphs::{credited, day_start, performer, period_bounds};
@@ -165,6 +167,8 @@ pub struct History {
     /// they were never credited on a listen).
     pub album_by: Vec<u32>,
     pub tz: Tz,
+    /// The day weeks start on, 0 for Sunday.
+    pub week_start: u32,
     pub now: i64,
     /// True when the history was longer than this server reads in one pass.
     pub capped: bool,
@@ -192,7 +196,7 @@ impl History {
     pub fn new(
         rows: Vec<StatRow>,
         portraits: &HashMap<String, String>,
-        tz: Tz,
+        (tz, week_start): (Tz, u32),
         now: i64,
         capped: bool,
     ) -> History {
@@ -208,6 +212,7 @@ impl History {
             genres: Vec::new(),
             album_by: Vec::new(),
             tz,
+            week_start,
             now,
             capped,
         };
@@ -609,7 +614,7 @@ pub(crate) mod testing {
     }
 
     pub fn history(rows: Vec<StatRow>, now: i64) -> History {
-        History::new(rows, &HashMap::new(), chrono_tz::UTC, now, false)
+        History::new(rows, &HashMap::new(), (chrono_tz::UTC, 1), now, false)
     }
 
     pub fn window(range: &str, now: i64) -> Window {

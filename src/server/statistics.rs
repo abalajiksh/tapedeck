@@ -43,6 +43,7 @@ struct Asked {
     user_id: i64,
     src: ChartSource,
     tz: Tz,
+    week_start: u32,
     /// `Database::listens_mark`: a new or deleted listen is a new history.
     mark: (i64, i64),
 }
@@ -60,7 +61,8 @@ async fn history(
     tz: Tz,
 ) -> Result<Arc<History>, Box<dyn std::error::Error + Send + Sync>> {
     let mark = state.db.listens_mark(user_id).await?;
-    let asked = Asked { user_id, src: scope.source(), tz, mark };
+    let week_start = super::scrobbles::user_week_start(state, user_id).await;
+    let asked = Asked { user_id, src: scope.source(), tz, week_start, mark };
     let mut last = state.last_history.0.lock().await;
     if let Some((held, at, h)) = last.as_ref() {
         if *held == asked && at.elapsed() < KEEP {
@@ -75,7 +77,7 @@ async fn history(
     let h = tokio::task::spawn_blocking(move || {
         let capped = rows.len() as i64 >= cap;
         let now = chrono::Utc::now().timestamp();
-        Arc::new(History::new(rows, &portraits, tz, now, capped))
+        Arc::new(History::new(rows, &portraits, (tz, week_start), now, capped))
     })
     .await?;
     *last = Some((asked, Instant::now(), h.clone()));
@@ -163,12 +165,42 @@ pub async fn stats_discovery(
     folded(&state, user.user_id, &q, &scope, stats::discovery).await
 }
 
+/// What is come back to.
+///
+/// Scope: `read` *(since v0.144)*. Who was played in every year and who
+/// missed one, returns after a year or more, each year's favourites month by
+/// month, the biggest seven days, regulars, deep discographies and one-hit
+/// wonders. Habits, anchor songs, the long tail and album spread are in
+/// `/api/v1/stats/graphs`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/stats/returning",
+    tag = "Statistics",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(WindowQuery, SourceScope),
+    responses(
+        (status = 200, description = "OK.", body = stats::Returning),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+    )
+)]
+pub async fn stats_returning(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Query(q): Query<WindowQuery>,
+    Query(scope): Query<SourceScope>,
+) -> Response {
+    folded(&state, user.user_id, &q, &scope, stats::returning).await
+}
+
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(stats_tape, stats_discovery))]
+#[openapi(paths(stats_tape, stats_discovery, stats_returning))]
 pub struct Api;
 
 pub fn create_statistics_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/stats/tape", get(stats_tape))
         .route("/api/v1/stats/discovery", get(stats_discovery))
+        .route("/api/v1/stats/returning", get(stats_returning))
 }
