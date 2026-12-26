@@ -11,7 +11,7 @@
 	import Name from '#lib/components/statistics/Name.svelte';
 	import ShareBars from '#lib/components/statistics/ShareBars.svelte';
 	import { hourSpan, longMonth, onDay } from '#lib/dates.js';
-	import { openAlbum, openArtist } from '#lib/entities.js';
+	import { genreHref, openAlbum, openArtist } from '#lib/entities.js';
 	import { load } from '#lib/statistics.svelte.js';
 	import { ordinal } from './bits';
 	import GenreBands from './GenreBands.svelte';
@@ -101,7 +101,7 @@
 	<section>
 		<div class="s-head"><div><h2>Top genres</h2>
 			<p class="s-mu">Shares of genre tags. A track can carry several.{#if p.colour} This {unit}’s colour <i class="colour" style="background:{p.colour}"></i>{/if}</p></div></div>
-		{#if p.genres.length}<ShareBars rows={p.genres.slice(0, 6).map((g) => ({ name: g.name, value: g.pct, said: `${g.pct}%` }))} />
+		{#if p.genres.length}<ShareBars rows={p.genres.slice(0, 6).map((g) => ({ name: g.name, value: g.pct, said: `${g.pct}%`, href: genreHref(g.name) }))} />
 		{:else}<p class="s-mu none">None of these plays has a genre yet.</p>{/if}
 	</section>
 	<section>

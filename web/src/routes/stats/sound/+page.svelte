@@ -5,12 +5,14 @@
 	import Loads from '#lib/components/statistics/Loads.svelte';
 	import ShareBars from '#lib/components/statistics/ShareBars.svelte';
 	import { windowPhrase } from '#lib/dates.js';
+	import { genreHref } from '#lib/entities.js';
 	import { load, scope } from '#lib/statistics.svelte.js';
 
 	const answer = load(() => scope.key, () => api.getStatsSound(scope.range, scope.src));
 	const made = load(() => scope.key, () => api.getComposition(scope.range, scope.src));
 	const n = (x: number) => x.toLocaleString();
 	const TOP = 10;
+	let ranked = $derived(scope.range === 'all' ? '' : `&range=${scope.range}`);
 	let allGenres = $state(false);
 
 	/** Languages arrive named, except the rarer ones, which are their ISO code. */
@@ -41,7 +43,8 @@
 				<section>
 					<div class="s-head"><div><h2>Genres</h2><p class="s-mu">Plays that carry each genre. A play can carry several.</p></div>
 						{#if d.genres.length > TOP}<button class="s-link" onclick={() => (allGenres = !allGenres)}>{allGenres ? `Top ${TOP}` : d.genre_total > d.genres.length ? `Top ${d.genres.length} of ${n(d.genre_total)}` : `All ${n(d.genre_total)}`}</button>{/if}</div>
-					{#if d.genres.length}<ShareBars strong rows={(allGenres ? d.genres : d.genres.slice(0, TOP)).map((g) => ({ name: g.name, value: g.plays, said: n(g.plays) }))} />
+					{#if d.genres.length}<ShareBars strong rows={(allGenres ? d.genres : d.genres.slice(0, TOP)).map((g) => ({ name: g.name, value: g.plays, said: n(g.plays), href: genreHref(g.name) }))} />
+						{#if allGenres || d.genre_total <= TOP}<a class="s-link see" href="/ranking?kind=genres{ranked}">Every genre, ranked</a>{/if}
 					{:else}<p class="s-mu">No genre is known for these plays.</p>{/if}
 				</section>
 				<div>
@@ -63,7 +66,7 @@
 
 			{#if d.labels.rows.length}
 				<section class="s-sec">
-					<div class="s-head"><div><h2>Record labels</h2><p class="s-mu">Who released what you play. {known(d.labels, d.plays)}</p></div></div>
+					<div class="s-head"><div><h2>Record labels</h2><p class="s-mu">Who released what you play. {known(d.labels, d.plays)}</p></div><a class="s-link" href="/ranking?kind=labels{ranked}">All labels</a></div>
 					<div class="labels">{#each d.labels.rows as l (l.mbid)}<LabelCard label={l} />{/each}</div>
 				</section>
 			{/if}
