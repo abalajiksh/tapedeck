@@ -151,6 +151,13 @@ export interface StatsEras {
 }
 
 export interface StatShares { known: number; rows: StatNamed[] }
+export interface StatLabel {
+	mbid: string; name: string; plays: number; hours: number; albums: number;
+	/** The last play in the window, unix seconds. */
+	last: number;
+	artists: string[]; top: StatItem[];
+}
+export interface StatLabels { known: number; total: number; rows: StatLabel[] }
 export interface StatsSound {
 	plays: number;
 	genre_total: number;
@@ -161,4 +168,5 @@ export interface StatsSound {
 	services: StatShares;
 	players: StatShares;
 	chains: StatShares;
+	labels: StatLabels;
 }

@@ -352,7 +352,8 @@ pub async fn stats_eras(
 /// What it is, and how it was heard.
 ///
 /// Scope: `read` *(since v0.144)*. Genres and how widely they are
-/// spread, languages, formats, services and signal chains. Each breakdown
+/// spread, languages, labels, formats, services, players and signal chains.
+/// Each breakdown
 /// says how many listens it knows about.
 #[utoipa::path(
     get,
@@ -382,12 +383,16 @@ pub async fn stats_sound(
         Ok(r) => r,
         Err(e) => return super::read_failed(YOURS, &e).into_response(),
     };
+    let releases = match state.db.release_issues().await {
+        Ok(r) => r,
+        Err(e) => return super::read_failed(YOURS, &e).into_response(),
+    };
     let done = tokio::task::spawn_blocking(move || {
         let counts: Vec<(String, i64)> = stats::genre_counts(&h, h.within(&w))
             .into_iter()
             .map(|(g, (plays, _))| (h.genres[g as usize].clone(), plays))
             .collect();
-        (stats::sound(&h, &w, &rows), counts)
+        (stats::sound(&h, &w, &rows, &releases), counts)
     });
     let (mut sound, counts) = match done.await {
         Ok(s) => s,

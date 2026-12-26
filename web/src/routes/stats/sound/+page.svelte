@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { api, type StatShares } from '#lib/api.js';
 	import CompositionChart from '#lib/components/charts/CompositionChart.svelte';
+	import LabelCard from '#lib/components/statistics/LabelCard.svelte';
 	import Loads from '#lib/components/statistics/Loads.svelte';
 	import ShareBars from '#lib/components/statistics/ShareBars.svelte';
 	import { windowPhrase } from '#lib/dates.js';
@@ -26,7 +27,7 @@
 		return [...by].map(([name, plays]) => ({ name, value: plays, said: `${pct(plays, s.known)}%`, title: `${n(plays)} plays` })).sort((a, b) => b.value - a.value);
 	};
 	const pct = (a: number, of: number) => { const p = (a / of) * 100; return p < 1 ? '<1' : String(Math.round(p)); };
-	const known = (s: StatShares, plays: number) => (s.known === plays ? '' : `Known for ${n(s.known)} of ${n(plays)} plays.`);
+	const known = (s: { known: number }, plays: number) => (s.known === plays ? '' : `Known for ${n(s.known)} of ${n(plays)} plays.`);
 	const counted = (s: StatShares) => s.rows.slice(0, 6).map((r) => ({ name: r.name, value: r.plays, said: n(r.plays) }));
 	const hours = (s: StatShares) => s.rows.slice(0, 6).map((r) => ({ name: r.name, value: r.hours, said: `${r.hours < 10 ? r.hours.toFixed(1) : n(Math.round(r.hours))} h` }));
 </script>
@@ -60,6 +61,13 @@
 				<section class="s-sec"><div class="s-head"><h2>What your listening is made of</h2></div><CompositionChart months={made.data.months} /></section>
 			{/if}
 
+			{#if d.labels.rows.length}
+				<section class="s-sec">
+					<div class="s-head"><div><h2>Record labels</h2><p class="s-mu">Who released what you play. {known(d.labels, d.plays)}</p></div></div>
+					<div class="labels">{#each d.labels.rows as l (l.mbid)}<LabelCard label={l} />{/each}</div>
+				</section>
+			{/if}
+
 			<div class="s-sec s-g3">
 				{#each [
 					{ title: 'Format', about: known(d.formats, d.plays), rows: counted(d.formats) },
@@ -76,6 +84,7 @@
 
 <style>
 	.breadth { margin-bottom: 44px; }
+	.labels { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr)); gap: 24px; }
 	.see { display: inline-block; margin-top: 10px; }
 	.s-g3 p { margin: 4px 0 8px; min-height: 18px; }
 </style>

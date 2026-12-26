@@ -31,6 +31,8 @@ pub struct Sound {
     pub players: Shares,
     /// Your signal chains, over the listens that went through one.
     pub chains: Shares,
+    /// The eight labels most played.
+    pub labels: Labels,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
@@ -95,7 +97,7 @@ fn shares(rows: &[SoundRow], of: impl Fn(&SoundRow) -> Option<&str>) -> Shares {
     Shares { known: rows.iter().map(|r| r.plays).sum(), rows }
 }
 
-pub fn sound(h: &History, w: &Window, rows: &[SoundRow]) -> Sound {
+pub fn sound(h: &History, w: &Window, rows: &[SoundRow], releases: &Releases) -> Sound {
     let inside = h.within(w);
     let counts = genre_counts(h, inside);
     Sound {
@@ -113,6 +115,7 @@ pub fn sound(h: &History, w: &Window, rows: &[SoundRow]) -> Sound {
         services: shares(rows, |r| r.service.as_deref()),
         players: shares(rows, |r| r.player.as_deref()),
         chains: shares(rows, |r| r.chain.as_deref()),
+        labels: labels(h, w, releases, 8),
     }
 }
 
@@ -141,7 +144,8 @@ mod tests {
         a.genres = Some(r#"["rock","pop"]"#.into());
         let mut b = row(T0 + 1, "A", "y", None);
         b.genres = Some(r#"["pop"]"#.into());
-        let s = sound(&history(vec![a, b], T0 + 2), &window("all", T0 + 2), &rows);
+        let s =
+            sound(&history(vec![a, b], T0 + 2), &window("all", T0 + 2), &rows, &Releases::new());
         assert_eq!(s.formats.known, 10);
         assert_eq!(s.formats.rows[0], Named { name: "Lossless".into(), plays: 7, hours: 0.7 });
         assert_eq!(s.formats.rows[1].name, "Vinyl and tape");

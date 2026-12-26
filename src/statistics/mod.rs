@@ -29,6 +29,8 @@ mod discovery;
 pub use discovery::{discovery, Discovery};
 mod eras;
 pub use eras::{eras, Eras};
+mod labels;
+pub use labels::{labels, Labels};
 mod overview;
 pub use overview::{overview, Overview};
 mod releases;

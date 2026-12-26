@@ -45,6 +45,13 @@ export function today(): string {
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** Unix seconds as "today", "yesterday", "5 days ago" or "8 months ago". */
+export function daysAgo(ts: number): string {
+	const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+	const days = Math.max(0, Math.round((midnight(new Date()) - midnight(new Date(ts * 1000))) / DAY));
+	return days === 0 ? 'today' : days === 1 ? 'yesterday' : `${lasting(days)} ago`;
+}
+
 /** Days as "2 years 5 months", "8 months" or "12 days". */
 export function lasting(days: number): string {
 	const s = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;

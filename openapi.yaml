@@ -11970,7 +11970,8 @@ paths:
       summary: What it is, and how it was heard.
       description: |-
         Scope: `read` *(since v0.144)*. Genres and how widely they are
-        spread, languages, formats, services and signal chains. Each breakdown
+        spread, languages, labels, formats, services, players and signal chains.
+        Each breakdown
         says how many listens it knows about.
       operationId: stats_sound
       parameters:
@@ -47428,6 +47429,78 @@ components:
           - 'null'
           description: The cover, or the artist's picture.
           example: https://example.org/cover.jpg
+    StatisticsLabel:
+      type: object
+      required:
+      - mbid
+      - name
+      - plays
+      - hours
+      - albums
+      - last
+      - artists
+      - top
+      properties:
+        mbid:
+          type: string
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        name:
+          type: string
+          example: Desk setup
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        hours:
+          type: number
+          format: double
+          description: Over the listens with a known length, one decimal place.
+          example: 12.5
+        albums:
+          type: integer
+          format: int64
+          description: Different albums played.
+          example: 128
+        last:
+          type: integer
+          format: int64
+          description: The last play in the window, unix seconds.
+          example: 1765520716
+        artists:
+          type: array
+          items:
+            type: string
+            example: Nina Simone
+          description: Who its albums are filed under, the two most played.
+          example:
+          - Nina Simone
+        top:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsItem'
+          description: Its three most-played albums.
+    StatisticsLabels:
+      type: object
+      required:
+      - known
+      - total
+      - rows
+      properties:
+        known:
+          type: integer
+          format: int64
+          description: Listens in the window whose album has a label.
+          example: 1
+        total:
+          type: integer
+          format: int64
+          description: How many labels there are.
+          example: 128
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsLabel'
+          description: Most plays first.
     StatisticsLength:
       allOf:
       - $ref: '#/components/schemas/StatisticsItem'
@@ -47928,6 +48001,7 @@ components:
       - services
       - players
       - chains
+      - labels
       properties:
         plays:
           type: integer
@@ -47970,6 +48044,9 @@ components:
         chains:
           $ref: '#/components/schemas/StatisticsShares'
           description: Your signal chains, over the listens that went through one.
+        labels:
+          $ref: '#/components/schemas/StatisticsLabels'
+          description: The eight labels most played.
     StatisticsStuck:
       type: object
       required:
