@@ -23,6 +23,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use utoipa::ToSchema;
 
+mod about;
+pub use about::{about, ranking, About, Named as Wanted, Ranking, Subject};
 mod calendar;
 pub use calendar::{calendar, day, Calendar, Day, Reached};
 mod discovery;

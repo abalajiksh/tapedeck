@@ -34,7 +34,7 @@ pub struct Label {
 }
 
 /// Each album's labels as indices into the names, by [`History::issues`].
-fn by_album(h: &History, releases: &Releases) -> (Vec<(String, String)>, Vec<Vec<u32>>) {
+pub(super) fn by_album(h: &History, releases: &Releases) -> (Vec<(String, String)>, Vec<Vec<u32>>) {
     let mut ids: HashMap<String, u32> = HashMap::new();
     let mut names = Vec::new();
     let of = h

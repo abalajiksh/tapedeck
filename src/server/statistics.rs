@@ -15,11 +15,13 @@ use tokio::sync::Mutex;
 use utoipa::IntoParams;
 
 use super::auth::ReadAuth;
+use super::models::ErrorResponse;
 use super::scrobbles::SourceScope;
 use super::AppState;
 use crate::db::ChartSource;
+use crate::logging::OrWarn;
 use crate::openapi::{BadRequest, Forbidden, Unauthorized};
-use crate::statistics::{self as stats, History, Window};
+use crate::statistics::{self as stats, History, Subject, Window};
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -450,6 +452,147 @@ pub async fn stats_tapes(
     }
 }
 
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AboutQuery {
+    #[param(pattern = "^(artist|album|track|genre|label)$")]
+    pub kind: String,
+    /// The artist, album, track or genre; any case.
+    pub name: Option<String>,
+    /// Whose album or track it is, as `artist` names it in every other answer.
+    pub artist: Option<String>,
+    /// A label's MusicBrainz ID, which it goes by.
+    pub mbid: Option<String>,
+}
+
+/// One artist, album, track, genre or label.
+///
+/// Scope: `read` *(since v0.144)*. Its plays, days, repeats and place among
+/// its kind, all time and by year, over your whole history.
+#[utoipa::path(
+    get,
+    path = "/api/v1/stats/about",
+    tag = "Statistics",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(AboutQuery),
+    responses(
+        (status = 200, description = "OK.", body = stats::About),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+        (status = 404, description = "You have not played it.", body = ErrorResponse),
+    )
+)]
+pub async fn stats_about(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Query(q): Query<AboutQuery>,
+) -> Response {
+    let Some(subject) = Subject::parse(&q.kind) else {
+        return super::bad_input("kind must be artist, album, track, genre or label");
+    };
+    let want = stats::Wanted {
+        name: q.name.unwrap_or_default(),
+        artist: q.artist.unwrap_or_default(),
+        mbid: q.mbid.unwrap_or_default(),
+    };
+    let missing = match subject {
+        Subject::Label => want.mbid.trim().is_empty().then_some("a label needs its mbid"),
+        Subject::Album | Subject::Track if want.artist.trim().is_empty() => {
+            Some("an album or a track needs its artist")
+        }
+        _ => want.name.trim().is_empty().then_some("name is missing"),
+    };
+    if let Some(what) = missing {
+        return super::bad_input(what);
+    }
+    let releases = match state.db.release_issues().await {
+        Ok(r) => r,
+        Err(e) => return super::read_failed(YOURS, &e).into_response(),
+    };
+    let h = match asked(&state, user.user_id, None, &SourceScope::default()).await {
+        Ok((h, _)) => h,
+        Err(no) => return no,
+    };
+    let found = tokio::task::spawn_blocking(move || stats::about(&h, subject, &want, &releases));
+    let mut about = match found.await {
+        Ok(Some(a)) => a,
+        Ok(None) => {
+            let status = axum::http::StatusCode::NOT_FOUND;
+            let error = "You have not played this.".to_string();
+            return (status, Json(ErrorResponse { code: status.as_u16(), error })).into_response();
+        }
+        Err(e) => return super::read_failed(YOURS, &e).into_response(),
+    };
+    let (name, artist) = (&about.item.name, about.item.artist.as_deref().unwrap_or(""));
+    let mbid = match subject {
+        Subject::Artist => state.db.artist_mbid_for(user.user_id, name).await,
+        Subject::Track => state.db.recording_mbid_for(user.user_id, artist, name).await,
+        _ => Ok(about.mbid.take()),
+    };
+    // Without it the page only loses a direct link.
+    about.mbid = mbid.or_warn("stats_about: mbid").flatten();
+    Json(about).into_response()
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct RankingQuery {
+    #[param(pattern = "^(artists|albums|tracks|genres|labels)$")]
+    pub kind: String,
+    /// `plays`, the default, or `hours`.
+    #[param(pattern = "^(plays|hours)$", default = "plays")]
+    pub by: Option<String>,
+    #[param(minimum = 1, maximum = 200, default = 100)]
+    pub limit: Option<usize>,
+    #[param(minimum = 0, default = 0)]
+    pub offset: Option<usize>,
+}
+
+/// Everything of one kind you played, most played first.
+///
+/// Scope: `read` *(since v0.144)*. The ranking that the places in
+/// `GET /api/v1/stats/about` are places in. Top Charts leaves classical music
+/// and scores to their own pages; this leaves nothing out.
+#[utoipa::path(
+    get,
+    path = "/api/v1/stats/ranking",
+    tag = "Statistics",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(RankingQuery, WindowQuery, SourceScope),
+    responses(
+        (status = 200, description = "OK.", body = stats::Ranking),
+        (status = 400, response = BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+    )
+)]
+pub async fn stats_ranking(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    Query(q): Query<RankingQuery>,
+    Query(w): Query<WindowQuery>,
+    Query(scope): Query<SourceScope>,
+) -> Response {
+    let Some(subject) = Subject::parse(&q.kind) else {
+        return super::bad_input("kind must be artists, albums, tracks, genres or labels");
+    };
+    let by_hours = match q.by.as_deref() {
+        None | Some("plays") => false,
+        Some("hours") => true,
+        Some(_) => return super::bad_input("by must be plays or hours"),
+    };
+    let page = (q.offset.unwrap_or(0), q.limit.unwrap_or(100).clamp(1, 200));
+    let releases = match state.db.release_issues().await {
+        Ok(r) => r,
+        Err(e) => return super::read_failed(YOURS, &e).into_response(),
+    };
+    folded(&state, user.user_id, &w, &scope, move |h, w| {
+        stats::ranking(h, w, subject, &releases, by_hours, page)
+    })
+    .await
+}
+
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
     stats_tape,
@@ -460,7 +603,9 @@ pub async fn stats_tapes(
     stats_day,
     stats_eras,
     stats_sound,
-    stats_tapes
+    stats_tapes,
+    stats_about,
+    stats_ranking
 ))]
 pub struct Api;
 
@@ -475,4 +620,6 @@ pub fn create_statistics_router() -> Router<Arc<AppState>> {
         .route("/api/v1/stats/eras", get(stats_eras))
         .route("/api/v1/stats/sound", get(stats_sound))
         .route("/api/v1/stats/tapes", get(stats_tapes))
+        .route("/api/v1/stats/about", get(stats_about))
+        .route("/api/v1/stats/ranking", get(stats_ranking))
 }

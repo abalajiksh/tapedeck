@@ -175,7 +175,7 @@ pub(super) fn back(h: &History, w: &Window, kind: Kind, limit: usize) -> Vec<Bac
 }
 
 /// `(year, its listens)`, oldest first.
-fn by_year(h: &History) -> Vec<(i32, &[Listen])> {
+pub(super) fn by_year(h: &History) -> Vec<(i32, &[Listen])> {
     discovery::runs(&h.listens, |l| l.month.div_euclid(12))
         .map(|l| (l[0].month.div_euclid(12), l))
         .collect()

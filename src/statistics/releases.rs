@@ -40,9 +40,23 @@ pub struct Issue {
     pub released: Option<String>,
     /// MBID and name, from the release most of its listens name.
     pub labels: Vec<(String, String)>,
+    /// That release's group, and how many tracks are on it.
+    pub group: Option<String>,
+    pub tracks: Option<i64>,
 }
 
 impl History {
+    /// The release most of an album's listens name, unless MusicBrainz has
+    /// said that it is another record.
+    pub fn release_of(&self, album: u32, known: &Releases) -> Option<String> {
+        let name = &self.albums[album as usize].name;
+        self.album_releases[album as usize]
+            .iter()
+            .filter(|(mbid, _)| known.get(mbid).is_none_or(|r| titles_agree(name, &r.title)))
+            .max_by_key(|(_, n)| *n)
+            .map(|(mbid, _)| mbid.clone())
+    }
+
     /// Per album. A release only speaks for an album of its own name: a
     /// single's listens can carry the MBID of a compilation it is also on.
     pub fn issues(&self, known: &Releases) -> Vec<Issue> {
@@ -55,6 +69,10 @@ impl History {
                 .collect();
             releases.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.released.cmp(&b.0.released)));
             let issue = &mut out[album];
+            if let Some((r, _)) = releases.first() {
+                issue.group.clone_from(&r.group_mbid);
+                issue.tracks = r.tracks;
+            }
             for (r, _) in releases {
                 if issue.labels.is_empty() {
                     issue.labels.clone_from(&r.labels);
