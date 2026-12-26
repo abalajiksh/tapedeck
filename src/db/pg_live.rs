@@ -1594,6 +1594,9 @@ mod tests {
                 ..Default::default()
             };
             db.store_release_issue("pg-release", &issue).await.unwrap_or_else(die("store"));
+            db.recording_mbid_for(uid, "Radiohead", "Idioteque")
+                .await
+                .unwrap_or_else(die("recording_mbid_for"));
             let all = db.release_issues().await.unwrap_or_else(die("release_issues"));
             assert_eq!(all["pg-release"].labels, labels, "the second answer replaces the first");
         }

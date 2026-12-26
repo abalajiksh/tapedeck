@@ -2531,6 +2531,8 @@ pub struct ReleaseIssue {
     pub released: Option<String>,
     /// MBID and name, in the order the release prints them.
     pub labels: Vec<(String, String)>,
+    /// How many tracks are on it, over all its discs.
+    pub tracks: Option<i64>,
 }
 
 impl ReleaseIssue {
@@ -2542,7 +2544,7 @@ impl ReleaseIssue {
     }
 }
 
-/// A release lookup with `labels+release-groups`.
+/// A release lookup with `labels+release-groups+media`.
 pub fn parse_release_issue(v: &serde_json::Value) -> ReleaseIssue {
     let group = &v["release-group"];
     let mut r = ReleaseIssue {
@@ -2553,6 +2555,10 @@ pub fn parse_release_issue(v: &serde_json::Value) -> ReleaseIssue {
             .find_map(|d| d.as_str().filter(|d| !d.is_empty()))
             .map(str::to_string),
         labels: Vec::new(),
+        tracks: v["media"]
+            .as_array()
+            .map(|discs| discs.iter().filter_map(|d| d["track-count"].as_i64()).sum())
+            .filter(|n| *n > 0),
     };
     for l in v["label-info"].as_array().into_iter().flatten() {
         // A catalogue number can stand alone, with no label beside it.
@@ -2730,7 +2736,7 @@ impl MusicBrainzClient {
             return Ok(Fetched::Unasked);
         }
         self.facts_api(
-            &format!("release/{mbid}?inc=labels+release-groups&fmt=json"),
+            &format!("release/{mbid}?inc=labels+release-groups+media&fmt=json"),
             parse_release_issue,
         )
         .await
@@ -3246,12 +3252,13 @@ async fn mirror_release_facts(pool: &Pool<Postgres>, mbid: &str) -> Result<Relea
 }
 
 async fn mirror_release_issue(pool: &Pool<Postgres>, mbid: &str) -> Result<ReleaseIssue> {
-    let row: Option<(String, String, Option<String>)> = sqlx::query_as(&crate::sql!(
+    let row: Option<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(&crate::sql!(
         "SELECT r.name, rg.gid::text,
                 CASE WHEN m.first_release_date_year IS NULL THEN NULL ELSE
                     lpad(m.first_release_date_year::text, 4, '0')
                     || COALESCE('-' || lpad(m.first_release_date_month::text, 2, '0')
-                        || COALESCE('-' || lpad(m.first_release_date_day::text, 2, '0'), ''), '') END
+                        || COALESCE('-' || lpad(m.first_release_date_day::text, 2, '0'), ''), '') END,
+                (SELECT SUM(d.track_count)::bigint FROM medium d WHERE d.release = r.id)
            FROM release r JOIN release_group rg ON rg.id = r.release_group
            LEFT JOIN release_group_meta m ON m.id = rg.id
           WHERE r.gid = $1::uuid"
@@ -3259,8 +3266,9 @@ async fn mirror_release_issue(pool: &Pool<Postgres>, mbid: &str) -> Result<Relea
     .bind(mbid)
     .fetch_optional(pool)
     .await?;
-    let Some((title, group, released)) = row else { return Ok(ReleaseIssue::default()) };
-    let mut r = ReleaseIssue { title, group_mbid: Some(group), released, labels: Vec::new() };
+    let Some((title, group, released, tracks)) = row else { return Ok(ReleaseIssue::default()) };
+    let mut r =
+        ReleaseIssue { title, group_mbid: Some(group), released, labels: Vec::new(), tracks };
     let labels: Vec<(String, String)> = sqlx::query_as(&crate::sql!(
         "SELECT l.gid::text, l.name
            FROM release_label rl JOIN label l ON l.id = rl.label
@@ -3306,6 +3314,7 @@ mod facts_parse_tests {
         assert_eq!(r.title, "Random Access Memories");
         assert_eq!(r.group_mbid.as_deref(), Some("aa997ea0-2936-40bd-884d-3af8a0e064dc"));
         assert_eq!(r.released.as_deref(), Some("2013-05-17"));
+        assert_eq!(r.tracks, Some(13));
         let columbia = ("011d1192-6f65-45bd-85c4-0400dd45693e".to_string(), "Columbia".to_string());
         assert_eq!(r.labels, vec![columbia.clone()]);
         // A second catalogue number of one label, one with no label at all,

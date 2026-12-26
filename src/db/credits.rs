@@ -870,6 +870,26 @@ impl Database {
         Ok(rows.into_iter().map(|(m,)| m).collect())
     }
 
+    /// The recording most of this user's listens of a track name, if any.
+    pub async fn recording_mbid_for(
+        &self,
+        user_id: i64,
+        artist: &str,
+        title: &str,
+    ) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar(&crate::sql!(
+            "SELECT mbid_recording FROM scrobbles
+              WHERE user_id = ? AND skipped = FALSE AND LOWER(artist) = LOWER(?)
+                AND LOWER(title) = LOWER(?) AND TRIM(COALESCE(mbid_recording, '')) <> ''
+              GROUP BY mbid_recording ORDER BY COUNT(*) DESC LIMIT 1"
+        ))
+        .bind(user_id)
+        .bind(artist)
+        .bind(title)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
     /// The MBID most of this user's credits of an artist carry, if any.
     pub async fn artist_mbid_for(
         &self,

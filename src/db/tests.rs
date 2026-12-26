@@ -18071,9 +18071,10 @@ async fn a_release_is_asked_about_once_and_the_most_played_first() {
     assert_eq!(db.releases_to_ask(10).await.unwrap(), ["b", "a"]);
     let issue = crate::musicbrainz::ReleaseIssue {
         title: "Kid A".into(),
+        group_mbid: Some("g".into()),
         released: Some("2000-10-02".into()),
+        tracks: Some(10),
         labels: vec![("l1".into(), "Parlophone".into()), ("l2".into(), "Capitol".into())],
-        ..Default::default()
     };
     db.store_release_issue("b", &issue).await.unwrap();
     // No answer is an answer.

@@ -318,6 +318,13 @@ impl Database {
                 .await?;
         }
 
+        // How many tracks a release has, for "9 of 12 heard" (#205).
+        if !has_column(&self.pool, "release_facts", "tracks").await? {
+            sqlx::query("ALTER TABLE release_facts ADD COLUMN tracks BIGINT")
+                .execute(&self.pool)
+                .await?;
+        }
+
         // v0.143.0 (#213): which library a remembered match was found in.
         if !has_column(&self.pool, "playlist_matches", "library_id").await? {
             info!("⚙️ Migrating: playlist_matches.library_id...");
@@ -2179,6 +2186,13 @@ impl Database {
         if !has_column(&self.pool, "web_sessions", "id_token").await {
             info!("⚙️ Migrating: adding web_sessions.id_token...");
             sqlx::query("ALTER TABLE web_sessions ADD COLUMN id_token TEXT")
+                .execute(&self.pool)
+                .await?;
+        }
+
+        // How many tracks a release has, for "9 of 12 heard" (#205).
+        if !has_column(&self.pool, "release_facts", "tracks").await {
+            sqlx::query("ALTER TABLE release_facts ADD COLUMN tracks INTEGER")
                 .execute(&self.pool)
                 .await?;
         }

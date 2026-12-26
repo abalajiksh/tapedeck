@@ -27,16 +27,18 @@ impl Database {
     ) -> Result<(), sqlx::Error> {
         let mut tx = self.pool.begin().await?;
         sqlx::query(&crate::sql!(
-            "INSERT INTO release_facts (mbid, title, group_mbid, released, updated_at)
-             VALUES (?, ?, ?, ?, ?)
+            "INSERT INTO release_facts (mbid, title, group_mbid, released, tracks, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)
              ON CONFLICT (mbid) DO UPDATE SET title = excluded.title,
                 group_mbid = excluded.group_mbid, released = excluded.released,
+                tracks = excluded.tracks,
                 updated_at = excluded.updated_at"
         ))
         .bind(mbid)
         .bind(&r.title)
         .bind(&r.group_mbid)
         .bind(&r.released)
+        .bind(r.tracks)
         .bind(chrono::Utc::now().timestamp())
         .execute(&mut *tx)
         .await?;
@@ -61,14 +63,16 @@ impl Database {
 
     /// Every release asked about so far, by MBID.
     pub async fn release_issues(&self) -> Result<Releases, sqlx::Error> {
-        let rows: Vec<(String, String, Option<String>)> =
-            sqlx::query_as(&crate::sql!("SELECT mbid, title, released FROM release_facts"))
-                .fetch_all(&self.pool)
-                .await?;
+        type Row = (String, String, Option<String>, Option<String>, Option<i64>);
+        let rows: Vec<Row> = sqlx::query_as(&crate::sql!(
+            "SELECT mbid, title, group_mbid, released, tracks FROM release_facts"
+        ))
+        .fetch_all(&self.pool)
+        .await?;
         let mut out: Releases = rows
             .into_iter()
-            .map(|(mbid, title, released)| {
-                (mbid, ReleaseIssue { title, released, ..Default::default() })
+            .map(|(mbid, title, group_mbid, released, tracks)| {
+                (mbid, ReleaseIssue { title, group_mbid, released, tracks, labels: Vec::new() })
             })
             .collect();
         let labels: Vec<(String, String, String)> = sqlx::query_as(&crate::sql!(

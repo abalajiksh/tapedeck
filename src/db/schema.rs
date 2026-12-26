@@ -3006,6 +3006,7 @@ impl Database {
                 title TEXT NOT NULL,
                 group_mbid TEXT,
                 released TEXT,
+                tracks INTEGER,
                 updated_at INTEGER NOT NULL
             )",
         )
