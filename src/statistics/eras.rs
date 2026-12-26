@@ -182,7 +182,7 @@ pub fn eras(h: &History, w: &Window, releases: &Releases) -> Eras {
     let issues = h.issues(releases);
     let released: Vec<i32> = issues.iter().map(Issue::year).collect();
     // The listen's own year, or its album's: many a listen names a release and
-    // was never given its year (#219).
+    // was never given its year (#222).
     let year_of = |l: &Listen| match (l.year, l.album) {
         (0, NONE) => 0,
         (0, album) => released[album as usize],
