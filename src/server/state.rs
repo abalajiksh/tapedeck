@@ -84,6 +84,7 @@ pub(crate) fn build(config: &Config, services: Services) -> Arc<AppState> {
         uploads_dir: std::path::PathBuf::from(&config.database.uploads_dir),
         radio: Default::default(),
         walls: Default::default(),
+        last_history: Default::default(),
         instance_config: Arc::new(super::instance_config::InstanceConfig {
             sources: config.sources.clone(),
             at_start: config.at_start.clone(),

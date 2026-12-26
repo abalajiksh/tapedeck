@@ -209,6 +209,8 @@ pub struct AppState {
     pub radio: crate::radio::Radio,
     /// The artist walls being scrolled along.
     pub walls: rack::Walls,
+    /// The history the Statistics tabs were last folded from.
+    pub last_history: statistics::LastHistory,
 }
 
 /// Every module's slice of the OpenAPI document, in the order the reference

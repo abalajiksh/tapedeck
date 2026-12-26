@@ -62,4 +62,35 @@ impl Database {
         rows.reverse();
         Ok(rows)
     }
+
+    /// Every artist's portrait as this person sees it (their own pick, else
+    /// the shared one), by `artist_key`. All of them in one read rather than
+    /// by name: a tab names a few hundred, picked by the fold.
+    pub async fn artist_portraits(
+        &self,
+        user_id: i64,
+    ) -> Result<HashMap<String, String>, sqlx::Error> {
+        let rows: Vec<(String, String)> = sqlx::query_as(&crate::sql!(
+            "SELECT a.name_key, COALESCE(p.url, a.image_url) FROM artists a
+               LEFT JOIN artist_pictures p
+                 ON p.artist_id = a.id AND p.user_id = ? AND p.kind = 'portrait'
+              WHERE TRIM(COALESCE(p.url, a.image_url, '')) != ''"
+        ))
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// What a cached history is checked against: how many listens there are,
+    /// and the newest one's id.
+    pub async fn listens_mark(&self, user_id: i64) -> Result<(i64, i64), sqlx::Error> {
+        sqlx::query_as(&crate::sql!(
+            "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM scrobbles
+              WHERE user_id = ? AND skipped = FALSE"
+        ))
+        .bind(user_id)
+        .fetch_one(&self.pool)
+        .await
+    }
 }

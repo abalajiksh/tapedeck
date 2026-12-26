@@ -23,6 +23,9 @@ use std::collections::HashMap;
 use std::ops::Range;
 use utoipa::ToSchema;
 
+mod discovery;
+pub use discovery::{discovery, Discovery};
+
 use crate::db::StatRow;
 use crate::graphs::{credited, day_start, performer, period_bounds};
 
@@ -184,8 +187,15 @@ fn some(s: Option<&str>) -> Option<&str> {
 }
 
 impl History {
-    /// `rows` oldest first, skips already left out.
-    pub fn new(rows: Vec<StatRow>, tz: Tz, now: i64, capped: bool) -> History {
+    /// `rows` oldest first, skips already left out. `portraits` is each
+    /// artist's picture by `Database::artist_key`.
+    pub fn new(
+        rows: Vec<StatRow>,
+        portraits: &HashMap<String, String>,
+        tz: Tz,
+        now: i64,
+        capped: bool,
+    ) -> History {
         let (mut by_artist, mut by_album) = (Names::default(), Names::default());
         let (mut by_track, mut by_genre) = (Names::default(), Names::default());
         let mut h = History {
@@ -214,6 +224,7 @@ impl History {
                 let (id, new) = by_artist.id(key);
                 if new {
                     h.artists.push(Item::default());
+                    h.artists[id as usize].image_url = portraits.get(&name.to_lowercase()).cloned();
                 }
                 // Rows arrive oldest first, so the newest spelling stands.
                 if h.artists[id as usize].name != name {
@@ -598,7 +609,7 @@ pub(crate) mod testing {
     }
 
     pub fn history(rows: Vec<StatRow>, now: i64) -> History {
-        History::new(rows, chrono_tz::UTC, now, false)
+        History::new(rows, &HashMap::new(), chrono_tz::UTC, now, false)
     }
 
     pub fn window(range: &str, now: i64) -> Window {
