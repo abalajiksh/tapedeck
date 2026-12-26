@@ -29808,6 +29808,7 @@ components:
       - sessions
       - hours
       - session_ids
+      - by_length
       - excluded_no_duration
       - counts_only
       properties:
@@ -29853,6 +29854,11 @@ components:
           description: The sittings in each bin, longest first.
           example:
           - - 7
+        by_length:
+          type: array
+          items:
+            $ref: '#/components/schemas/LengthHours'
+          description: The same in seven plain lengths, shortest first.
         latest:
           oneOf:
           - type: 'null'
@@ -31378,6 +31384,32 @@ components:
           type: integer
           format: int64
           example: 128
+    LengthHours:
+      type: object
+      description: Sessions of one length and what they add up to.
+      required:
+      - sessions
+      - hours
+      properties:
+        under_min:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            Shorter than this many minutes, and at least as long as the row
+            before. Absent on the last row, which has no end.
+          example: 1
+        sessions:
+          type: integer
+          format: int32
+          example: 128
+          minimum: 0
+        hours:
+          type: number
+          format: double
+          description: Hours listened in them; 0 under `counts_only`.
+          example: 12.5
     LensDetail:
       type: object
       required:

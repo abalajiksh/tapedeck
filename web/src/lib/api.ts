@@ -2641,6 +2641,7 @@ export interface SessionsOverview {
 	} | null;
 	hours: {
 		bins_min: number[]; sessions: number[]; hours: number[]; session_ids: number[][];
+		by_length: { under_min?: number; sessions: number; hours: number }[];
 		latest: { session_id: number; wall_s: number; pct: number } | null;
 		excluded_no_duration: number; counts_only: boolean;
 	} | null;

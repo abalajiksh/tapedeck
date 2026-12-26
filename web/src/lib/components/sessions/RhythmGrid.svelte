@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** Module C: sittings started per weekday and local hour (shade), with
+	/** Module C: sessions started per weekday and local hour (shade), with
 	 *  their median length (dot size), and the recurring slots as chips. */
 	import type { SessionsOverview } from '#lib/api.js';
 	import { dur } from './fmt.js';
@@ -26,7 +26,7 @@
 		{/each}
 	</div>
 {/if}
-<div class="grid" role="grid" aria-label="Sittings by weekday and hour">
+<div class="grid" role="grid" aria-label="Sessions by weekday and hour">
 	<div></div>
 	{#each Array(24) as _, h}<div class="hl">{h % 3 === 0 ? hh(h) : ''}</div>{/each}
 	{#each rhythm.grid as row, d}
@@ -41,7 +41,7 @@
 		{/each}
 	{/each}
 </div>
-<p class="foot">Shade: sittings started. Dot: their median length. Local time.{#if rhythm.latest_unusual_hour} Your latest sitting started at an hour you rarely do.{/if}</p>
+<p class="foot">Shade: sessions started. Dot: their median length. Local time.{#if rhythm.latest_unusual_hour} Your latest session started at an hour you rarely do.{/if}</p>
 
 <style>
 	.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }

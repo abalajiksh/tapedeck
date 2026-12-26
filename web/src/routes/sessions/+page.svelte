@@ -2,7 +2,7 @@
 	// The Sessions overview (item 22, sessions-page-spec.md): seven modules
 	// from most general to most personal. Each takeaway sentence sits above
 	// its chart (the sentence is the point, the chart the evidence), every
-	// chart element opens the sittings behind it, and a module short of its
+	// chart element opens the sessions behind it, and a module short of its
 	// sample says so instead of drawing noise.
 	import { onMount } from 'svelte';
 	import { page } from '#lib/page.js';
@@ -79,7 +79,7 @@
 	<div>
 		<a class="back" href="/history?view=session">← History</a>
 		<h1 class="h-display" style="font-size:38px;margin:4px 0 4px;">Sessions</h1>
-		<p class="lede">How your sittings go: their length, their hours, their habits.</p>
+		<p class="lede">How your sessions go: their length, their hours, their habits.</p>
 	</div>
 	<div class="seg">
 		{#each RANGES as r}<button class="seg-btn" class:on={range === r.v} onclick={() => setRange(r.v)}>{r.label}</button>{/each}
@@ -92,7 +92,7 @@
 	<div class="panel empty">{error}</div>
 {:else if o}
 	<p class="count">
-		{o.sessions.toLocaleString()} sittings{#if o.drop_ins}{' · '}{o.drop_ins.toLocaleString()} drop-ins of 1–2 plays, kept out of the charts{/if}{#if o.pending}{' · '}{o.pending} still being worked out{/if}.
+		{o.sessions.toLocaleString()} sessions{#if o.drop_ins}{' · '}{o.drop_ins.toLocaleString()} drop-ins of 1–2 plays, kept out of the charts{/if}{#if o.pending}{' · '}{o.pending} still being worked out{/if}.
 		Not scoped by service or player.
 	</p>
 
@@ -102,7 +102,7 @@
 		{#if o.typical}
 			<p class="take">{o.takeaways.typical}</p>
 			<StatStrip stats={tiles} />
-			<div class="spark" title="Sittings of 3+ listens a week, the last 52 weeks">
+			<div class="spark" title="Sessions of 3+ listens a week, the last 52 weeks">
 				{#each spark as v}<i style="height:{4 + (v / sparkMax) * 36}px"></i>{/each}
 			</div>
 		{:else}<p class="gap">{o.empty.typical}</p>{/if}
@@ -133,7 +133,7 @@
 			{#if o.modes}
 				<p class="take">{o.takeaways.modes}</p>
 				<ModesBar modes={o.modes} onpick={pick} />
-				<p class="foot">From the order tracks were played in, sittings of 5 or more: a soundtrack played in order is an album whoever is credited.</p>
+				<p class="foot">From the order tracks were played in, sessions of 5 or more: a soundtrack played in order is an album whoever is credited.</p>
 			{:else}<p class="gap">{o.empty.modes}</p>{/if}
 		</section>
 
@@ -175,9 +175,9 @@
 					{@const km = Math.max(1, ...k.sparkline)}
 					<button class="kind panel" onclick={() => pick({ title: k.label, ids: k.session_ids })}>
 						<div class="kl">{k.label}</div>
-						<div class="km">{k.sessions} sittings · {k.hours.toFixed(0)} h · {pct(k.share)}</div>
+						<div class="km">{k.sessions} sessions · {k.hours.toFixed(0)} h · {pct(k.share)}</div>
 						<div class="km">typical: {dur(k.typical_wall_s)}</div>
-						<div class="ks" title="Sittings a month, the last 12 months">{#each k.sparkline as v}<i style="height:{2 + (v / km) * 18}px"></i>{/each}</div>
+						<div class="ks" title="Sessions a month, the last 12 months">{#each k.sparkline as v}<i style="height:{2 + (v / km) * 18}px"></i>{/each}</div>
 						{#if ex}<div class="km">e.g. {day(ex.started_at)} · {dur(ex.wall_s)}</div>{/if}
 					</button>
 				{/each}

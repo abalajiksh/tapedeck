@@ -36,7 +36,7 @@ pub struct Row {
 }
 
 impl Row {
-    /// Hours of listening it counts for: play time when the lengths are
+    /// Seconds of listening it counts for: play time when the lengths are
     /// known well enough, else its wall time.
     fn hours_weight(&self) -> f64 {
         match (self.continuity, self.play_time_s) {
@@ -83,6 +83,21 @@ pub struct Latest {
     pub pct: f64,
 }
 
+/// Sessions of one length and what they add up to.
+#[derive(Debug, Clone, Serialize, ToSchema, PartialEq)]
+pub struct LengthHours {
+    /// Shorter than this many minutes, and at least as long as the row
+    /// before. Absent on the last row, which has no end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub under_min: Option<i64>,
+    pub sessions: u32,
+    /// Hours listened in them; 0 under `counts_only`.
+    pub hours: f64,
+}
+
+/// Upper ends of `Hours::by_length`, in minutes.
+const LENGTHS: [i64; 6] = [15, 30, 60, 120, 240, 480];
+
 #[derive(Debug, Clone, Serialize, ToSchema, PartialEq)]
 pub struct Hours {
     /// Bin edges in minutes, log-spaced from 3 min to 12 h (one more than
@@ -94,6 +109,8 @@ pub struct Hours {
     pub hours: Vec<f64>,
     /// The sittings in each bin, longest first.
     pub session_ids: Vec<Vec<i64>>,
+    /// The same in seven plain lengths, shortest first.
+    pub by_length: Vec<LengthHours>,
     pub latest: Option<Latest>,
     /// Sittings left out because too many of their listens lack a length.
     pub excluded_no_duration: u32,
@@ -446,7 +463,18 @@ pub fn build(
         let mut cnt = [0f64; 12];
         let mut hrs = [0f64; 12];
         let mut ids: Vec<Vec<(i64, i64)>> = vec![Vec::new(); 12];
+        let mut by_length: Vec<LengthHours> = LENGTHS
+            .iter()
+            .map(|m| Some(*m))
+            .chain([None])
+            .map(|under_min| LengthHours { under_min, sessions: 0, hours: 0.0 })
+            .collect();
         for r in &base {
+            let row = &mut by_length[LENGTHS.partition_point(|m| m * 60 <= r.wall_time_s)];
+            row.sessions += 1;
+            if !counts_only {
+                row.hours += r.hours_weight() / 3600.0;
+            }
             let b = bin(r.wall_time_s);
             cnt[b] += 1.0;
             hrs[b] += r.hours_weight();
@@ -498,6 +526,10 @@ pub fn build(
                     v.sort_by(|a, b| b.cmp(a));
                     v.into_iter().map(|(_, id)| id).collect()
                 })
+                .collect(),
+            by_length: by_length
+                .into_iter()
+                .map(|l| LengthHours { hours: r4(l.hours), ..l })
                 .collect(),
             latest: latest_mark,
             excluded_no_duration: excluded,
@@ -995,6 +1027,16 @@ mod tests {
         assert!(o.scatter.is_some());
         assert!(o.kinds.is_empty() && o.empty.kinds.is_some());
         assert_eq!(o.remember.longest[0].wall_s, 4 * 3600);
+        // The plain lengths hold the same sittings: 120 of 40 min, and ten of
+        // exactly 4 hours, which is not under 4 hours.
+        let got: Vec<(Option<i64>, u32, f64)> = h
+            .by_length
+            .iter()
+            .filter(|l| l.sessions > 0)
+            .map(|l| (l.under_min, l.sessions, l.hours))
+            .collect();
+        assert_eq!(got, vec![(Some(60), 120, 80.0), (Some(480), 10, 40.0)]);
+        assert_eq!(h.by_length.len(), 7);
         // Every bin's ids add up to the sittings counted.
         let ids: usize = h.session_ids.iter().map(|v| v.len()).sum();
         assert_eq!(ids, rows.iter().filter(|r| r.n >= 3).count());
