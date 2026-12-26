@@ -5,7 +5,7 @@
 	 * selects the year, and the buttons are the four windows people ask for.
 	 */
 	import { api, type HistoryFacets } from '#lib/api.js';
-	import { longMonth, windowTitle } from '#lib/dates.js';
+	import { longMonth, onDay, windowTitle } from '#lib/dates.js';
 	import { HEARD_ON } from '#lib/medium.js';
 	import { load, scope, WINDOWS } from '#lib/statistics.svelte.js';
 
@@ -18,14 +18,15 @@
 
 	/** The window as a first and last bar. */
 	let frame = $derived.by(() => {
-		if (!t?.from || !t.to || !t.months.length || scope.range === 'all') return null;
+		if (!t?.from || !t.to || !t.months.length) return null;
+		if (scope.range === 'all') return { a: 0, b: t.months.length - 1 };
 		const at = (m: string) => t.months.findIndex((x) => x.month === m);
 		const whole = scope.range === 'this_year' || scope.range.length === 4;
 		const a = Math.max(0, at(whole ? `${t.from.slice(0, 4)}-01` : t.from.slice(0, 7)));
 		const b = at(whole ? `${t.from.slice(0, 4)}-12` : t.to.slice(0, 7));
 		return b < a ? null : { a, b };
 	});
-	const inside = (i: number) => !frame ? scope.range === 'all' : i >= frame.a && i <= frame.b;
+	const inside = (i: number) => !!frame && i >= frame.a && i <= frame.b;
 
 	// One tab stop for the whole strip: the arrows walk it.
 	let bars = $state<HTMLButtonElement[]>([]);
@@ -61,7 +62,7 @@
 	<div class="r1">
 		<div class="what">
 			<span class="h-display title">{windowTitle(scope.range)}</span>
-			{#if t}<span class="s-num sum">{t.plays.toLocaleString()} plays, {Math.round(t.hours).toLocaleString()} hours</span>{/if}
+			{#if t}<span class="s-num sum">{t.plays.toLocaleString()} plays, {Math.round(t.hours).toLocaleString()} hours{scope.range === 'all' && t.first_listen ? ` since ${onDay(t.first_listen)}` : ''}</span>{/if}
 		</div>
 		<div class="keys">
 			{#each WINDOWS as w}
