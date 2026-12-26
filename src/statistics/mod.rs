@@ -29,6 +29,8 @@ mod discovery;
 pub use discovery::{discovery, Discovery};
 mod eras;
 pub use eras::{eras, Eras};
+mod overview;
+pub use overview::{overview, Overview};
 mod returning;
 pub use returning::{returning, Back, Returning, YearPlays};
 mod sound;
