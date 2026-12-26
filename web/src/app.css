@@ -45,6 +45,8 @@
   /* How much on one day, in five steps, none first. */
   --td-heat-0:#ecdfc6; --td-heat-1:#ebc19c; --td-heat-2:#d98f5b;
   --td-heat-3:#b2622d; --td-heat-4:#74390f;
+  /* Text on the two lighter steps, and on the two darker. */
+  --td-heat-ink-lo:#201e1d; --td-heat-ink-hi:#fff;
   /* Six eras, oldest first: one hue, because they are in order. */
   --td-era-1:#3d2213; --td-era-2:#6e3a1a; --td-era-3:#a35424;
   --td-era-4:#cf7d45; --td-era-5:#e3a878; --td-era-6:#efcfae;
@@ -64,6 +66,7 @@
   --td-link:#e9a573;
   --td-heat-0:#2e251c; --td-heat-1:#5e3517; --td-heat-2:#95501f;
   --td-heat-3:#cf7d45; --td-heat-4:#f0bd93;
+  --td-heat-ink-lo:#f3e9d6; --td-heat-ink-hi:#201e1d;
   --td-era-1:#f3dcc3; --td-era-2:#e6b48a; --td-era-3:#d28a55;
   --td-era-4:#b0642f; --td-era-5:#7f4620; --td-era-6:#553018;
 }
@@ -264,8 +267,7 @@
   .s-link:hover { color: var(--td-link); text-decoration: underline; }
   /* A name that opens something, in the colour of the text around it. */
   .s-name {
-    color: inherit; font: inherit; text-align: left; text-decoration: none; max-width: 100%;
-    background: none; border: 0; padding: 0; cursor: pointer;
+    color: inherit; text-align: left; text-decoration: none; max-width: 100%; cursor: pointer;
   }
   .s-name:hover { color: var(--td-link); }
   .s-key { display: flex; gap: 6px 18px; flex-wrap: wrap; font-size: 13px; color: var(--td-muted); }
@@ -289,6 +291,7 @@
   .s-table thead th { font-size: 13px; color: var(--td-muted); font-weight: 600; padding-top: 0; }
   .s-table tbody tr:last-child > * { border-bottom: 0; }
   .s-table tbody th { font-weight: 600; }
+  .s-table tbody .s-row { padding: 0; }
   .s-table :is(th, td):last-child { padding-right: 0; }
   .s-table .n { text-align: right; font-variant-numeric: tabular-nums; }
   .s-chip {
@@ -297,6 +300,7 @@
     color: var(--td-text); font: inherit; font-size: 14px; font-weight: 500; text-decoration: none;
   }
   .s-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .s-note { font-size: 13px; line-height: 1.45; color: var(--td-muted); margin: 14px 0 0; max-width: 68ch; }
   .s-card { background: var(--td-surface); border: 1px solid var(--td-border); border-radius: 16px; padding: 22px 24px; }
   @media (max-width: 800px) {
     .s-sec { margin-top: 46px; }
