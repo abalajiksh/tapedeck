@@ -27,6 +27,8 @@ mod calendar;
 pub use calendar::{calendar, day, Calendar, Day, Reached};
 mod discovery;
 pub use discovery::{discovery, Discovery};
+mod eras;
+pub use eras::{eras, Eras};
 mod returning;
 pub use returning::{returning, Back, Returning, YearPlays};
 
