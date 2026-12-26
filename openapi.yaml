@@ -22050,7 +22050,7 @@ components:
         tracks:
           type: integer
           format: int64
-          description: How many different songs of theirs were played at all.
+          description: How many different songs of theirs were played at all, two or more.
           example: 128
     Anniversaries:
       type: object

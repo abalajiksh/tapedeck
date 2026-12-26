@@ -261,7 +261,7 @@ pub struct Anchor {
     pub title_plays: i64,
     /// `title_plays / plays`.
     pub share: f64,
-    /// How many different songs of theirs were played at all.
+    /// How many different songs of theirs were played at all, two or more.
     pub tracks: i64,
 }
 
@@ -641,7 +641,8 @@ pub fn compute(
             let (title, n) =
                 a.titles.values().max_by(|x, y| x.1.cmp(&y.1).then_with(|| y.0.cmp(&x.0)))?;
             let share = *n as f64 / a.plays as f64;
-            (share >= ANCHOR_MIN_SHARE).then(|| Anchor {
+            // Somebody heard for one song only is a one-hit wonder, listed as such.
+            (share >= ANCHOR_MIN_SHARE && a.titles.len() > 1).then(|| Anchor {
                 name: a.name.clone(),
                 plays: a.plays,
                 title: title.clone(),
