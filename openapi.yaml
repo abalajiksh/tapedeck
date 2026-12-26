@@ -11897,7 +11897,8 @@ paths:
       description: |-
         Scope: `read` *(since v0.144)*. Plays by release year and era, how each
         year of listening was split between them, and the artists whose plays go
-        furthest back. Only listens with a release year count.
+        furthest back. Only listens with a release year count. With them, how old
+        albums were when they were first heard, for those whose release date is known.
       operationId: stats_eras
       parameters:
       - name: range
@@ -47162,6 +47163,7 @@ components:
       - years
       - eras
       - shift
+      - found
       - oldies
       properties:
         plays:
@@ -47190,6 +47192,9 @@ components:
           items:
             $ref: '#/components/schemas/StatisticsEraYear'
           description: Each era's plays in each year of listening, whatever the window.
+        found:
+          $ref: '#/components/schemas/StatisticsFound'
+          description: Albums heard for the first time, against when they came out.
         oldies:
           type: array
           items:
@@ -47240,6 +47245,101 @@ components:
         mostly:
           $ref: '#/components/schemas/StatisticsItem'
           description: Who was played most.
+    StatisticsFound:
+      type: object
+      description: |-
+        How old albums were when they were first heard. An album whose release date
+        nobody knows, or known only to the year when that decides nothing, is in
+        `albums` alone.
+      required:
+      - albums
+      - known
+      - ages
+      - years
+      - day_one
+      - oldest
+      properties:
+        albums:
+          type: integer
+          format: int64
+          description: Albums first heard in the window, and how many of them have an age.
+          example: 128
+        known:
+          type: integer
+          format: int64
+          example: 1
+        ages:
+          type: array
+          items:
+            type: integer
+            format: int64
+            example: 1
+          description: |-
+            Of `known`: on the release day; within a week; a month; a year; 1 to 5
+            years; 5 to 10; 10 to 20; 20 to 40; over 40.
+          example:
+          - 1
+        years:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsFoundYear'
+          description: The same for each year of listening, whatever the window.
+        day_one:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsFoundAlbum'
+          description: |-
+            First heard in the window within a week of coming out, the most played
+            first.
+        oldest:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsFoundAlbum'
+          description: First heard in the window the longest after coming out.
+    StatisticsFoundAlbum:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsPlayed'
+        description: Over the whole history.
+      - type: object
+        required:
+        - released
+        - days
+        properties:
+          released:
+            type: string
+            description: '`2013-05-17`, `2013-05` or `2013`, as much as is known.'
+            example: 2013-05-17
+          days:
+            type: integer
+            format: int64
+            description: From then to the first listen.
+            example: 30
+    StatisticsFoundYear:
+      type: object
+      required:
+      - year
+      - known
+      - albums
+      properties:
+        year:
+          type: integer
+          format: int32
+          example: 1965
+        known:
+          type: integer
+          format: int64
+          example: 1
+        albums:
+          type: array
+          items:
+            type: integer
+            format: int64
+            example: 1
+          description: |-
+            Albums within a month of coming out, within a year, 1 to 5 years, 5 to
+            20 and over 20.
+          example:
+          - 1
     StatisticsFresh:
       type: object
       required:

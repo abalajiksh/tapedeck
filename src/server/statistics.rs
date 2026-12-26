@@ -321,7 +321,8 @@ pub async fn stats_day(
 ///
 /// Scope: `read` *(since v0.144)*. Plays by release year and era, how each
 /// year of listening was split between them, and the artists whose plays go
-/// furthest back. Only listens with a release year count.
+/// furthest back. Only listens with a release year count. With them, how old
+/// albums were when they were first heard, for those whose release date is known.
 #[utoipa::path(
     get,
     path = "/api/v1/stats/eras",
@@ -341,7 +342,11 @@ pub async fn stats_eras(
     Query(q): Query<WindowQuery>,
     Query(scope): Query<SourceScope>,
 ) -> Response {
-    folded(&state, user.user_id, &q, &scope, stats::eras).await
+    let releases = match state.db.release_issues().await {
+        Ok(r) => r,
+        Err(e) => return super::read_failed(YOURS, &e).into_response(),
+    };
+    folded(&state, user.user_id, &q, &scope, move |h, w| stats::eras(h, w, &releases)).await
 }
 
 /// What it is, and how it was heard.

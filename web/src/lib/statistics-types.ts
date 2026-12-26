@@ -134,12 +134,19 @@ export interface StatsDay {
 	earlier: { year: number; plays: number; artists: StatPlayed[]; albums: StatPlayed[]; tracks: StatPlayed[] }[];
 }
 
+export interface StatFoundAlbum extends StatPlayed { released: string; days: number }
 export interface StatsEras {
 	plays: number;
 	known: number;
 	years: { year: number; plays: number }[];
 	eras: { name: string; plays: number; pct: number; albums: StatPlayed[] }[];
 	shift: { year: number; known: number; plays: number[] }[];
+	/** `ages` and a year's `albums` are counts in the bands Eras draws. */
+	found: {
+		albums: number; known: number; ages: number[];
+		years: { year: number; known: number; albums: number[] }[];
+		day_one: StatFoundAlbum[]; oldest: StatFoundAlbum[];
+	};
 	oldies: (StatPlayed & { average: number; last: number })[];
 }
 

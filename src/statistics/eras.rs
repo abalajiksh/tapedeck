@@ -22,6 +22,8 @@ pub struct Eras {
     pub eras: Vec<Era>,
     /// Each era's plays in each year of listening, whatever the window.
     pub shift: Vec<EraYear>,
+    /// Albums heard for the first time, against when they came out.
+    pub found: Found,
     /// Artists with 50 plays or more whose average play is furthest back,
     /// over the whole history.
     pub oldies: Vec<Oldie>,
@@ -50,6 +52,49 @@ pub struct EraYear {
     pub plays: Vec<i64>,
 }
 
+/// How old albums were when they were first heard. An album whose release date
+/// nobody knows, or known only to the year when that decides nothing, is in
+/// `albums` alone.
+#[derive(Debug, Default, Serialize, ToSchema)]
+#[schema(as = StatisticsFound)]
+pub struct Found {
+    /// Albums first heard in the window, and how many of them have an age.
+    pub albums: i64,
+    pub known: i64,
+    /// Of `known`: on the release day; within a week; a month; a year; 1 to 5
+    /// years; 5 to 10; 10 to 20; 20 to 40; over 40.
+    pub ages: Vec<i64>,
+    /// The same for each year of listening, whatever the window.
+    pub years: Vec<FoundYear>,
+    /// First heard in the window within a week of coming out, the most played
+    /// first.
+    pub day_one: Vec<FoundAlbum>,
+    /// First heard in the window the longest after coming out.
+    pub oldest: Vec<FoundAlbum>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(as = StatisticsFoundYear)]
+pub struct FoundYear {
+    pub year: i32,
+    pub known: i64,
+    /// Albums within a month of coming out, within a year, 1 to 5 years, 5 to
+    /// 20 and over 20.
+    pub albums: Vec<i64>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(as = StatisticsFoundAlbum)]
+pub struct FoundAlbum {
+    /// Over the whole history.
+    #[serde(flatten)]
+    pub played: Played,
+    /// `2013-05-17`, `2013-05` or `2013`, as much as is known.
+    pub released: String,
+    /// From then to the first listen.
+    pub days: i64,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 #[schema(as = StatisticsOldie)]
 pub struct Oldie {
@@ -72,7 +117,66 @@ pub(super) fn pct(part: i64, whole: i64) -> i64 {
     }
 }
 
-pub fn eras(h: &History, w: &Window) -> Eras {
+/// Upper ends of `Found::ages`, in days.
+const AGES: [i64; 8] = [0, 7, 30, 365, 1826, 3652, 7305, 14610];
+/// A year with fewer dated albums than this has no shares to show.
+const FOUND_FLOOR: i64 = 10;
+const FOUND_ALBUMS: usize = 4;
+
+fn found(h: &History, w: &Window, releases: &Releases) -> Found {
+    let firsts = h.firsts();
+    let tally = h.tally(&h.listens);
+    let inside = |ts: i64| w.start.is_none_or(|s| ts >= s) && w.before.is_none_or(|b| ts < b);
+    let mut f = Found { ages: vec![0; 9], ..Default::default() };
+    let mut years: std::collections::BTreeMap<i32, [i64; 5]> = Default::default();
+    let mut ages: Vec<(u32, i64, String)> = Vec::new();
+    for (i, issue) in h.issues(releases).into_iter().enumerate() {
+        let first = firsts.albums[i];
+        let here = inside(first);
+        f.albums += i64::from(here);
+        let (Some(out), Some(released)) = (issue.out, issue.released) else { continue };
+        let heard = crate::analytics::local(first, h.tz);
+        let days = i64::from(heard.num_days_from_ce() - out.day);
+        // The day before is another time zone's release day. Earlier than
+        // that the date is about something else; and a bare year says nothing
+        // about an album first heard within a year of it.
+        if days < -1 || (!out.exact && days < 365) {
+            continue;
+        }
+        let days = days.max(0);
+        let age = AGES.partition_point(|end| *end < days);
+        years.entry(heard.year()).or_default()[match age {
+            0..=2 => 0,
+            3 => 1,
+            4 => 2,
+            5 | 6 => 3,
+            _ => 4,
+        }] += 1;
+        if here {
+            f.known += 1;
+            f.ages[age] += 1;
+            ages.push((i as u32, days, released));
+        }
+    }
+    let show = |(i, days, released): &(u32, i64, String)| FoundAlbum {
+        played: h.played(Kind::Album, *i, tally.albums[*i as usize]),
+        released: released.clone(),
+        days: *days,
+    };
+    ages.sort_by_key(|(i, days, _)| (-days, *i));
+    f.oldest = ages.iter().filter(|a| a.1 > 365).take(FOUND_ALBUMS).map(show).collect();
+    ages.retain(|a| a.1 <= AGES[1]);
+    ages.sort_by_key(|(i, days, _)| (-tally.albums[*i as usize].0, *days, *i));
+    f.day_one = ages.iter().take(FOUND_ALBUMS).map(show).collect();
+    f.years = years
+        .into_iter()
+        .map(|(year, n)| FoundYear { year, known: n.iter().sum(), albums: n.to_vec() })
+        .filter(|y| y.known >= FOUND_FLOOR)
+        .collect();
+    f
+}
+
+pub fn eras(h: &History, w: &Window, releases: &Releases) -> Eras {
     let inside = h.within(w);
     let mut years: std::collections::BTreeMap<i32, i64> = Default::default();
     let mut plays = [0i64; 6];
@@ -136,6 +240,7 @@ pub fn eras(h: &History, w: &Window) -> Eras {
             })
             .collect(),
         shift,
+        found: found(h, w, releases),
         oldies: oldies
             .into_iter()
             .map(|(average, a)| Oldie {
@@ -169,13 +274,61 @@ mod tests {
             ],
             T0 + DAY,
         );
-        let e = eras(&h, &window("all", T0 + DAY));
+        let e = eras(&h, &window("all", T0 + DAY), &Releases::new());
         assert_eq!((e.plays, e.known), (6, 4));
         let names: Vec<_> = e.eras.iter().map(|e| (e.name.as_str(), e.pct)).collect();
         assert_eq!(names, [("2020s", 50), ("1980s", 25), ("Before 1980", 25)]);
         assert_eq!(e.eras[0].albums[0].plays, 2);
         assert_eq!(e.years.len(), 3);
         assert!(e.shift.is_empty(), "four dated plays are no year's shares");
+    }
+
+    /// T0 is 5 January 2026.
+    #[test]
+    fn an_album_is_as_old_as_its_first_listen_makes_it() {
+        let releases: Releases = [
+            ("Out today", "2026-01-05"),
+            ("Out tomorrow here", "2026-01-06"),
+            ("Last week", "2025-12-29"),
+            ("Not out for weeks", "2026-02-01"),
+            ("Only this year", "2026"),
+            ("Only a year", "1935"),
+            ("Ten years", "2016-01-05"),
+        ]
+        .into_iter()
+        .map(|(title, released)| {
+            let r = crate::musicbrainz::ReleaseIssue {
+                title: title.into(),
+                released: Some(released.into()),
+                ..Default::default()
+            };
+            (title.to_string(), r)
+        })
+        .collect();
+        let mut rows: Vec<StatRow> = releases
+            .keys()
+            .chain([&"Never asked".to_string()])
+            .map(|title| StatRow {
+                mbid_release: Some(title.clone()),
+                ..row(T0, "A", title, Some(title))
+            })
+            .collect();
+        // Played again on another day: only the first listen counts.
+        rows.push(StatRow {
+            mbid_release: Some("Last week".into()),
+            ..row(T0 + 9 * DAY, "A", "again", Some("Last week"))
+        });
+        let h = history(rows, T0 + 10 * DAY);
+        let f = found(&h, &window("this_year", T0 + 10 * DAY), &releases);
+        assert_eq!((f.albums, f.known), (8, 5));
+        assert_eq!(f.ages, [2, 1, 0, 0, 0, 0, 1, 0, 1]);
+        assert_eq!(f.day_one[0].played.item.name, "Last week", "the most played");
+        assert_eq!((f.day_one[0].days, f.day_one.len()), (7, 3));
+        let old: Vec<_> = f.oldest.iter().map(|o| o.released.as_str()).collect();
+        assert_eq!(old, ["1935", "2016-01-05"]);
+        assert!(f.years.is_empty(), "five albums are no year's shares");
+        let before = found(&h, &window("2025", T0), &releases);
+        assert_eq!((before.albums, before.known), (0, 0));
     }
 
     #[test]
@@ -185,7 +338,7 @@ mod tests {
         rows.extend((0..60).map(|i| row(T0 + i, "Now", "y", None)));
         rows.push(row(T0 + 70, "Then", "x", None));
         rows.push(row(T0 + 80, "Few", "z", None));
-        let o = eras(&history(rows, T0 + DAY), &window("all", T0 + DAY)).oldies;
+        let o = eras(&history(rows, T0 + DAY), &window("all", T0 + DAY), &Releases::new()).oldies;
         let names: Vec<_> = o.iter().map(|o| o.played.item.name.as_str()).collect();
         assert_eq!(names, ["Then", "Now"]);
         assert!(o[0].average < T0 - 480 * DAY);

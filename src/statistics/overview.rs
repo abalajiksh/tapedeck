@@ -273,7 +273,7 @@ pub fn overview(h: &History, w: &Window, extras: &WindowExtras) -> Overview {
     let length = |l: &Listen| Length { track: h.tracks[l.track as usize].clone(), seconds: l.secs };
     let long_enough = || inside.iter().filter(|l| l.secs >= SHORTEST_SECS);
 
-    let eras = eras::eras(h, w);
+    let eras = eras::eras(h, w, &Releases::new());
     let genres = sound::genre_counts(h, inside);
     let (bar, bars) = bars(h, w, last);
     let (rising, falling) = was.as_ref().map(|was| trends(h, &tally, was)).unwrap_or_default();
