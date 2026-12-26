@@ -380,11 +380,6 @@
 
 <style>
 	.seg.hide { visibility: hidden; }
-	.spin {
-		width: 22px; height: 22px; border: 2px solid var(--td-track);
-		border-top-color: var(--td-accent); border-radius: 50%;
-		animation: td-spin 0.7s linear infinite;
-	}
 	.page-head {
 		display: flex; align-items: flex-end; justify-content: space-between;
 		gap: 16px; flex-wrap: wrap; margin-bottom: 20px;

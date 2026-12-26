@@ -521,9 +521,5 @@
 		cursor: pointer;
 	}
 	.split-here:hover { background: var(--td-accent); color: #fbf5ea; }
-	.spin {
-		width: 18px; height: 18px; border: 2px solid var(--td-track);
-		border-top-color: var(--td-accent); border-radius: 50%;
-		animation: td-spin 0.7s linear infinite;
-	}
+	.spin { width: 18px; height: 18px; }
 </style>

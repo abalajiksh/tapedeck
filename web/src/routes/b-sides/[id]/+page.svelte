@@ -257,5 +257,4 @@
 	.controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 18px; }
 	.empty { border-radius: 22px; padding: 44px; text-align: center; color: var(--td-muted); }
 	.centre { display: flex; justify-content: center; padding: 70px; }
-	.spin { width: 22px; height: 22px; border: 2px solid var(--td-track); border-top-color: var(--td-accent); border-radius: 50%; animation: td-spin 0.7s linear infinite; }
 </style>

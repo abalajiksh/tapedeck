@@ -291,12 +291,6 @@
 
 	.empty { border-radius: 18px; padding: 28px; text-align: center; }
 	.dim { font-size: 13px; color: var(--td-muted-2); }
-	.spin {
-		width: 22px; height: 22px; border: 2px solid var(--td-track);
-		border-top-color: var(--td-accent); border-radius: 50%;
-		margin: 40px auto; animation: spin 0.8s linear infinite;
-	}
+	.spin { margin: 40px auto; }
 	.spin.small { margin: 18px auto; width: 18px; height: 18px; }
-	@keyframes spin { to { transform: rotate(360deg); } }
-	@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 </style>

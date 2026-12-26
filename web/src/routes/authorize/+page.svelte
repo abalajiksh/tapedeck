@@ -253,23 +253,5 @@
 		text-align: center;
 		word-break: break-all;
 	}
-	.spin {
-		width: 22px;
-		height: 22px;
-		border: 2px solid var(--td-track);
-		border-top-color: var(--td-accent);
-		border-radius: 50%;
-		margin: 24px auto;
-		animation: spin 0.8s linear infinite;
-	}
-	@keyframes spin {
-		to {
-			transform: rotate(360deg);
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.spin {
-			animation: none;
-		}
-	}
+	.spin { margin: 24px auto; }
 </style>

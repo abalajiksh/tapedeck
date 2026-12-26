@@ -843,7 +843,7 @@
 		</p>
 	{/if}
 	{#if sessionsLoading && !sessions.length}
-		<div style="display:flex;justify-content:center;padding:60px;"><div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
+		<div style="display:flex;justify-content:center;padding:60px;"><div class="spin"></div></div>
 	{:else if sessions.length}
 		{#each sessions as sess (sess.id)}
 			<SessionCard
@@ -879,7 +879,7 @@
 	{/each}
 	<Pager {page} size={PAGE} {total} sizes={PER_PAGE} busy={loading} ongo={(detail) => goPage(detail)} onsize={(detail) => setPer(detail)} />
 {:else if loading}
-	<div style="display:flex;justify-content:center;padding:60px;"><div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
+	<div style="display:flex;justify-content:center;padding:60px;"><div class="spin"></div></div>
 {:else if filter || moreCount}
 	<div class="panel" style="border-radius:22px;padding:44px;text-align:center;color:var(--td-muted);">No listens match {filter ? `“${filter}”` : 'these filters'}.</div>
 {:else}
@@ -1003,7 +1003,6 @@
 {/if}
 
 <style>
-	.spin { animation: td-spin 0.7s linear infinite; }
 	.menu-item {
 		display: flex; align-items: center; gap: 10px; width: 100%;
 		border: none; background: transparent; cursor: pointer; text-align: left;

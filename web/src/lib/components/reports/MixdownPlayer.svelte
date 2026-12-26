@@ -550,19 +550,6 @@
 		display: grid;
 		place-items: center;
 	}
-	.spin {
-		width: 22px;
-		height: 22px;
-		border: 2px solid var(--td-track);
-		border-top-color: var(--td-accent);
-		border-radius: 50%;
-		animation: turn 0.8s linear infinite;
-	}
-	@keyframes turn {
-		to {
-			transform: rotate(360deg);
-		}
-	}
 	.controls {
 		display: flex;
 		gap: 8px;

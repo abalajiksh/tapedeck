@@ -817,7 +817,7 @@
 </div>
 
 {#if loading}
-	<div style="display:flex;justify-content:center;padding:60px;"><div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
+	<div style="display:flex;justify-content:center;padding:60px;"><div class="spin"></div></div>
 {:else if error}
 	<div class="panel" style="border-radius:22px;padding:24px;text-align:center;color:#b2622d;">{error}</div>
 {:else}
@@ -1293,7 +1293,6 @@
 	.icon-pick:hover { color: var(--td-text); border-color: var(--td-muted-3); }
 	.icon-pick.on { border-color: var(--td-accent); color: var(--td-accent); background: color-mix(in srgb, var(--td-accent) 10%, transparent); }
 
-	.spin { animation: td-spin 0.7s linear infinite; }
 
 	.icon-btn {
 		border: none; background: transparent; cursor: pointer; color: var(--td-muted-2);

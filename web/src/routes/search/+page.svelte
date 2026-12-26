@@ -102,7 +102,7 @@
 </div>
 
 {#if searching && !results}
-	<div style="display:flex;justify-content:center;padding:50px;"><div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
+	<div style="display:flex;justify-content:center;padding:50px;"><div class="spin"></div></div>
 {:else if error}
 	<div class="panel" role="alert" style="border-radius:22px;padding:44px;text-align:center;color:var(--td-muted);">
 		<p style="margin:0;color:var(--td-text);">The search could not be run.</p>
@@ -156,7 +156,6 @@
 {/if}
 
 <style>
-	.spin { animation: td-spin 0.7s linear infinite; }
 	.sec {
 		font-size: 19px;
 		margin: 26px 0 10px;

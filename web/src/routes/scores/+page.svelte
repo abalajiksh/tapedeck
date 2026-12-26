@@ -215,6 +215,5 @@
 	.btn:disabled { opacity: 0.5; cursor: default; }
 	.empty { border-radius: 22px; padding: 44px; text-align: center; color: var(--td-muted); }
 	.centre { display: flex; justify-content: center; padding: 70px; }
-	.spin { width: 22px; height: 22px; border: 2px solid var(--td-track); border-top-color: var(--td-accent); border-radius: 50%; animation: td-spin 0.7s linear infinite; }
 	@media (max-width: 640px) { .btn.small { display: none; } }
 </style>

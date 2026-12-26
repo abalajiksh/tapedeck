@@ -219,7 +219,7 @@
 	{@render children?.()}
 {:else if phase === 'loading'}
 	<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;">
-		<div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div>
+		<div class="spin"></div>
 	</div>
 {:else if phase === 'error'}
 	<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;">
@@ -447,8 +447,5 @@
 	.theme-toggle:hover {
 		background: var(--td-nav-hover);
 		color: var(--td-text);
-	}
-	.spin {
-		animation: td-spin 0.7s linear infinite;
 	}
 </style>

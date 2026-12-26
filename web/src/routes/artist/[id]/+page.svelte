@@ -534,11 +534,6 @@
 	.cbar { height: 5px; border-radius: 999px; background: var(--td-track); overflow: hidden; margin-top: 5px; }
 	.cbar > div { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--td-accent-2), var(--td-accent)); }
 
-	.spin {
-		width: 22px; height: 22px; border: 2px solid var(--td-track);
-		border-top-color: var(--td-accent); border-radius: 50%;
-		animation: td-spin 0.7s linear infinite;
-	}
 	.back {
 		display: inline-flex; align-items: center; gap: 7px;
 		border: none; background: transparent; cursor: pointer;

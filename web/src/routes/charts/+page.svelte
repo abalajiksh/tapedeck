@@ -256,11 +256,6 @@
 {/if}
 
 <style>
-	.spin {
-		width: 22px; height: 22px; border: 2px solid var(--td-track);
-		border-top-color: var(--td-accent); border-radius: 50%;
-		animation: td-spin 0.7s linear infinite;
-	}
 	.split { margin: 4px 0 0; font-size: 12.5px; color: var(--td-muted-2); }
 	.split a { color: var(--td-accent); }
 	.eyebrow {

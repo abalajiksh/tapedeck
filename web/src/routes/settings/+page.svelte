@@ -3623,7 +3623,7 @@
 				<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;">Tokens let Pano Scrobbler and other clients submit listens via <code class="chip">Authorization: Token td_…</code></p>
 
 				{#if loading}
-					<div style="display:flex;justify-content:center;padding:16px;"><div class="spin" style="width:18px;height:18px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
+					<div style="display:flex;justify-content:center;padding:16px;"><div class="spin" style="width:18px;height:18px;"></div></div>
 				{:else}
 					{#if tokens.length}
 						<div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;">
@@ -3779,7 +3779,7 @@
 				</p>
 
 				{#if mcpLoading}
-					<div style="display:flex;justify-content:center;padding:16px;"><div class="spin" style="width:18px;height:18px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
+					<div style="display:flex;justify-content:center;padding:16px;"><div class="spin" style="width:18px;height:18px;"></div></div>
 				{:else}
 					{#if mcpConnections.length}
 						<div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;">
@@ -5377,7 +5377,6 @@
 	.tz-option.active {
 		background: var(--td-nav-hover);
 	}
-	.spin { animation: td-spin 0.7s linear infinite; }
 	.seg-btn { border: none; background: transparent; cursor: pointer; color: var(--td-nav-fg); font-size: 13px; padding: 7px 14px; border-radius: 999px; font-family: inherit; }
 	.seg-btn.on { background: var(--td-accent); color: #fbf5ea; }
 	.chip { background: var(--td-sidebar); padding: 2px 6px; border-radius: 6px; font-size: 12px; }

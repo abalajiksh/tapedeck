@@ -388,7 +388,7 @@
 {/if}
 
 {#if loading && !stats}
-	<div style="display:flex;justify-content:center;padding:80px;"><div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
+	<div style="display:flex;justify-content:center;padding:80px;"><div class="spin"></div></div>
 {:else if stats}
 	<!-- Musical personality -->
 	{#if persona && persona.traits.length}
@@ -1185,7 +1185,6 @@
 	.loyal-tag:hover { background: rgba(244, 231, 207, .2); }
 	.rank-row:hover .rank-name { color: var(--td-accent); }
 
-	.spin { animation: td-spin 0.7s linear infinite; }
 	.seg-btn {
 		border: none; background: transparent; cursor: pointer; color: var(--td-nav-fg);
 		font-size: 12.5px; padding: 6px 14px; border-radius: 999px; font-family: inherit;

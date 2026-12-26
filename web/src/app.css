@@ -208,6 +208,7 @@
     border-top-color: var(--td-accent); border-radius: 50%;
     animation: td-spin 0.7s linear infinite;
   }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 }
 
 /* — rendered liner notes —

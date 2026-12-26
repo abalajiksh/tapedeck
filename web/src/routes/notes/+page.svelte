@@ -695,7 +695,7 @@
 			</div>
 
 			{#if loading}
-				<div style="display:flex;justify-content:center;padding:14px;"><div class="spin" style="width:18px;height:18px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
+				<div style="display:flex;justify-content:center;padding:14px;"><div class="spin" style="width:18px;height:18px;"></div></div>
 			{:else if !notes.length && filtering}
 				<p style="font-size:13px;color:var(--td-muted);margin:0;">
 					Nothing matches that.
@@ -1200,5 +1200,4 @@
 
 	.seg-btn { border: 1px solid var(--td-border); background: transparent; cursor: pointer; color: var(--td-nav-fg); font-size: 13px; padding: 7px 16px; border-radius: 999px; font-family: inherit; }
 	.seg-btn.on { background: var(--td-accent); border-color: var(--td-accent); color: #fbf5ea; }
-	.spin { animation: td-spin 0.7s linear infinite; }
 </style>

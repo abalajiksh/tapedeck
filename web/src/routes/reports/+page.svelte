@@ -197,7 +197,7 @@
 
 {#if loading && !data}
 	<div style="display:flex;justify-content:center;padding:80px;">
-		<div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div>
+		<div class="spin"></div>
 	</div>
 {:else if error}
 	<div class="panel" style="border-radius:22px;padding:24px;">
@@ -323,9 +323,4 @@
 	.chapter-foot { border-top: 1px solid var(--td-border); padding-top: 18px; margin-top: 4px; }
 	.foot-note { font-size: 12px; color: var(--td-muted-3); margin: 0; max-width: 52ch; }
 
-	.spin {
-		width: 22px; height: 22px; border: 2px solid var(--td-track);
-		border-top-color: var(--td-accent); border-radius: 50%;
-		animation: td-spin 0.7s linear infinite;
-	}
 </style>

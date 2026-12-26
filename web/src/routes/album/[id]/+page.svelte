@@ -636,11 +636,6 @@
 {/if}
 
 <style>
-	.spin {
-		width: 22px; height: 22px; border: 2px solid var(--td-track);
-		border-top-color: var(--td-accent); border-radius: 50%;
-		animation: td-spin 0.7s linear infinite;
-	}
 	.back {
 		display: inline-flex; align-items: center; gap: 7px;
 		border: none; background: transparent; cursor: pointer;

@@ -333,8 +333,6 @@
 	.meta { color: var(--td-muted); font-size: 13.5px; margin: 0; }
 	.notes { margin: 10px 0 0; font-size: 14px; white-space: pre-wrap; }
 	.center { display: flex; justify-content: center; padding: 60px; }
-	.spin { width: 22px; height: 22px; border: 2px solid var(--td-track); border-top-color: var(--td-accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
-	@keyframes spin { to { transform: rotate(360deg); } }
 	.empty { border-radius: 22px; padding: 28px; text-align: center; color: var(--td-muted); margin-bottom: 20px; }
 	.headlines { list-style: none; padding: 0; margin: 0 0 20px; display: flex; flex-direction: column; gap: 6px; }
 	.headlines li { font-size: 16px; }

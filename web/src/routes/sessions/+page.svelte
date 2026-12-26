@@ -246,7 +246,5 @@
 	.mem li { font-size: 14px; }
 	.mem .hl { font-size: 13px; color: var(--td-muted); margin-top: 2px; }
 	.center { display: flex; justify-content: center; padding: 60px; }
-	.spin { width: 22px; height: 22px; border: 2px solid var(--td-track); border-top-color: var(--td-accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
-	@keyframes spin { to { transform: rotate(360deg); } }
 	.empty { border-radius: 22px; padding: 28px; text-align: center; color: var(--td-muted); }
 </style>
