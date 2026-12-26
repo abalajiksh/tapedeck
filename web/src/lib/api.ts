@@ -1,7 +1,11 @@
 /** Tapedeck API client — cookie-based session auth for browser, Token header for external clients. */
 
 import type { MediumFilter } from '#lib/medium.js';
+import type {
+	StatsCalendar, StatsDay, StatsDiscovery, StatsEras, StatsOverview, StatsReturning, StatsSound, StatsTape
+} from '#lib/statistics-types.js';
 import { ApiError } from './errors.js';
+export type * from '#lib/statistics-types.js';
 export { ApiError } from './errors.js';
 
 const BASE = '';
@@ -4276,9 +4280,37 @@ class TapedeckAPI {
 		return this.get(`/api/v1/personality?${scoped({ range }, src)}`);
 	}
 
+	/** The Statistics tabs. `range` is `d7`, `last30`, `this_year`, `all`, or a
+	 *  year, month or ISO week by its key. */
+	async getStatsTape(range: string, src?: SourceScope): Promise<StatsTape> {
+		return this.get(`/api/v1/stats/tape?${scoped({ range }, src)}`);
+	}
+	async getStatsOverview(range: string, src?: SourceScope): Promise<StatsOverview> {
+		return this.get(`/api/v1/stats/overview?${scoped({ range }, src)}`);
+	}
+	async getStatsDiscovery(range: string, src?: SourceScope): Promise<StatsDiscovery> {
+		return this.get(`/api/v1/stats/discovery?${scoped({ range }, src)}`);
+	}
+	async getStatsReturning(range: string, src?: SourceScope): Promise<StatsReturning> {
+		return this.get(`/api/v1/stats/returning?${scoped({ range }, src)}`);
+	}
+	async getStatsCalendar(range: string, src?: SourceScope): Promise<StatsCalendar> {
+		return this.get(`/api/v1/stats/calendar?${scoped({ range }, src)}`);
+	}
+	/** One day, `YYYY-MM-DD`, and the same date in every earlier year. */
+	async getStatsDay(day: string, src?: SourceScope): Promise<StatsDay> {
+		return this.get(`/api/v1/stats/day?${scoped({ day }, src)}`);
+	}
+	async getStatsEras(range: string, src?: SourceScope): Promise<StatsEras> {
+		return this.get(`/api/v1/stats/eras?${scoped({ range }, src)}`);
+	}
+	async getStatsSound(range: string, src?: SourceScope): Promise<StatsSound> {
+		return this.get(`/api/v1/stats/sound?${scoped({ range }, src)}`);
+	}
+
 	/** The eight Statistics graphs for one range. A whole-history fold on the
 	 *  server, so it is fetched apart from the stats and may arrive later. */
-	async getStatsGraphs(range: StatsRange = 'all', src?: SourceScope): Promise<StatsGraphs> {
+	async getStatsGraphs(range: string = 'all', src?: SourceScope): Promise<StatsGraphs> {
 		return this.get(`/api/v1/stats/graphs?${scoped({ range }, src)}`);
 	}
 

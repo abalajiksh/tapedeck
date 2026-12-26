@@ -9,6 +9,8 @@
 		value: string;
 		chips?: boolean;
 		small?: boolean;
+		/** What the group chooses, for a screen reader. */
+		label?: string;
 		onchange?: (value: string) => void;
 	}
 
@@ -17,6 +19,7 @@
 		value = $bindable(),
 		chips = false,
 		small = false,
+		label,
 		onchange
 	}: Props = $props();
 
@@ -28,16 +31,16 @@
 </script>
 
 {#if chips}
-	<div class="chips" role="group">
+	<div class="chips" role="group" aria-label={label}>
 		{#each options as o}
-			<button class="chip" class:on={value === o.k} class:small disabled={o.disabled} title={o.hint ?? ''}
+			<button class="chip" class:on={value === o.k} class:small aria-pressed={value === o.k} disabled={o.disabled} title={o.hint ?? ''}
 				onclick={() => pick(o.k)}>{o.label}</button>
 		{/each}
 	</div>
 {:else}
-	<div class="seg" role="group">
+	<div class="seg" role="group" aria-label={label}>
 		{#each options as o}
-			<button class="seg-btn" class:on={value === o.k} disabled={o.disabled} title={o.hint ?? ''}
+			<button class="seg-btn" class:on={value === o.k} aria-pressed={value === o.k} disabled={o.disabled} title={o.hint ?? ''}
 				onclick={() => pick(o.k)}>{o.label}</button>
 		{/each}
 	</div>

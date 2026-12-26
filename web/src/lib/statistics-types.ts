@@ -1,0 +1,156 @@
+/** What `/api/v1/stats/*` answers for the Statistics tabs. The server's own
+ *  words on each field are in `src/statistics/`. Days are `YYYY-MM-DD` and
+ *  months `YYYY-MM` in the listener's zone; everything else timed is unix
+ *  seconds. */
+
+export interface GenreBreadth {
+	genres_played: number;
+	/** Of those, the ones the genre map places. */
+	genres_placed?: number;
+	/** exp(Shannon entropy): "as varied as playing N genres equally". */
+	effective_genres?: number;
+	/** 0 to 1. */
+	evenness?: number;
+	/** The spread of what is played over the map's own, 0 to 1. */
+	reach?: number | null;
+}
+export type StatKind = 'artist' | 'album' | 'track';
+export interface StatItem {
+	name: string;
+	artist?: string;
+	artist_credit?: string;
+	album?: string;
+	album_artist?: string;
+	image_url?: string;
+}
+export interface StatPlayed extends StatItem { plays: number; hours: number }
+export interface StatNamed { name: string; plays: number; hours: number }
+export interface StatTotals { plays: number; hours: number; artists: number; albums: number; tracks: number }
+
+export interface StatsTape {
+	range: string;
+	from: string | null;
+	to: string | null;
+	plays: number;
+	hours: number;
+	months: { month: string; plays: number; hours: number }[];
+	first_listen: number | null;
+	timezone: string;
+	capped: boolean;
+}
+
+export interface StatBack extends StatItem { left: number; returned: number; days: number; with_track?: StatItem }
+export interface StatReached extends StatItem { play: number; at: number }
+export interface StatTrend extends StatItem { plays: number; previous: number; change_pct: number | null }
+export interface StatRanked { by_plays: StatPlayed[]; by_hours: StatPlayed[] }
+export interface StatStreak { days: number; from: string; to: string }
+export interface StatsOverview {
+	totals: StatTotals;
+	previous: StatTotals | null;
+	bar: 'day' | 'month' | 'year';
+	bars: { key: string; plays: number; previous: number | null }[];
+	artists: StatRanked;
+	albums: StatRanked;
+	tracks: StatRanked;
+	genre_total: number;
+	genres: StatNamed[];
+	rising: StatTrend[];
+	falling: StatTrend[];
+	rhythm: {
+		per_day: number;
+		busiest_day: { day: string; plays: number } | null;
+		busiest_week: { from: string; to: string; plays: number } | null;
+		longest_streak: StatStreak | null;
+		current_streak: StatStreak | null;
+		peak_hour: number | null;
+		peak_hour_plays: number;
+	};
+	fresh: { repeats: number; first_plays: number; new_artists: number; went_back: number };
+	library: {
+		first_listen: number | null;
+		loves: number;
+		skipped: number;
+		format_known: number;
+		lossless: number;
+		longest: (StatItem & { seconds: number }) | null;
+		shortest: (StatItem & { seconds: number }) | null;
+	};
+	closer: {
+		biggest_new: StatPlayed | null;
+		back: StatBack | null;
+		milestone: StatReached | null;
+		era: { name: string; pct: number } | null;
+	};
+}
+
+export interface StatNewOf { new: number; total: number; top: StatPlayed | null }
+export interface StatExtreme { month: string; per_hundred: number; mostly: StatItem }
+export interface StatsDiscovery {
+	years: { year: number; artists: StatNewOf; albums: StatNewOf; tracks: StatNewOf }[];
+	curiosity: { month: string; plays: number; artists: number; new: number }[];
+	most_curious: StatExtreme[];
+	most_loyal: StatExtreme[];
+	fresh: { month: string; new: number; top: StatPlayed[] }[];
+	stuck: { new: number; again: number; ten_plays: number; fifty_plays: number; hundred_plays: number };
+	arrived: (StatPlayed & { first: number })[];
+}
+
+export interface StatAcross extends StatItem { by_year: number[]; plays: number }
+export interface StatEveryYear { all_total: number; all: StatAcross[]; missed_one: StatAcross[] }
+export interface StatPeak extends StatItem { plays: number; from: string; to: string }
+export interface StatCounted extends StatItem { count: number }
+export interface StatsReturning {
+	years: number[];
+	thin_years: { year: number; plays: number }[];
+	artists: StatEveryYear;
+	albums: StatEveryYear;
+	tracks: StatEveryYear;
+	back_artists: StatBack[];
+	back_albums: StatBack[];
+	back_tracks: StatBack[];
+	waves: { year: number; artists: (StatPlayed & { months: number[] })[] }[];
+	peak_artists: StatPeak[];
+	peak_albums: StatPeak[];
+	peak_tracks: StatPeak[];
+	weeks: number;
+	regulars: StatCounted[];
+	deep: StatCounted[];
+	one_hit: (StatPlayed & { track: StatItem })[];
+}
+
+export interface StatsCalendar {
+	first_day: string | null;
+	daily: number[];
+	milestones: { every: number; next: number; to_go: number; reached: StatReached[] }[];
+	hours: number[][];
+}
+export interface StatsDay {
+	day: string;
+	plays: number;
+	busiest: boolean;
+	artists: StatPlayed[];
+	albums: StatPlayed[];
+	tracks: StatPlayed[];
+	earlier: { year: number; plays: number; artists: StatPlayed[]; albums: StatPlayed[]; tracks: StatPlayed[] }[];
+}
+
+export interface StatsEras {
+	plays: number;
+	known: number;
+	years: { year: number; plays: number }[];
+	eras: { name: string; plays: number; pct: number; albums: StatPlayed[] }[];
+	shift: { year: number; known: number; plays: number[] }[];
+	oldies: (StatPlayed & { average: number; last: number })[];
+}
+
+export interface StatShares { known: number; rows: StatNamed[] }
+export interface StatsSound {
+	plays: number;
+	genre_total: number;
+	genres: StatNamed[];
+	breadth?: GenreBreadth;
+	languages: StatShares;
+	formats: StatShares;
+	services: StatShares;
+	chains: StatShares;
+}

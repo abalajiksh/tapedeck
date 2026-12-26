@@ -39,6 +39,15 @@
      --td-surface in both themes; the dark set is its own steps, not a flip. */
   --td-series-1:#c67139; --td-series-2:#2f7bb0; --td-series-3:#9a8208;
   --td-series-4:#a04f8a; --td-series-5:#4f9a3a; --td-series-6:#5b5fc7;
+  /* The accent as text: 4.5:1 on the page and a card, which --td-accent is
+     not. For links on those two; a link on --td-panel keeps the accent. */
+  --td-link:#93481a;
+  /* How much on one day, in five steps, none first. */
+  --td-heat-0:#ecdfc6; --td-heat-1:#ebc19c; --td-heat-2:#d98f5b;
+  --td-heat-3:#b2622d; --td-heat-4:#74390f;
+  /* Six eras, oldest first: one hue, because they are in order. */
+  --td-era-1:#3d2213; --td-era-2:#6e3a1a; --td-era-3:#a35424;
+  --td-era-4:#cf7d45; --td-era-5:#e3a878; --td-era-6:#efcfae;
 }
 :root[data-theme="dark"] {
   color-scheme:dark;
@@ -52,6 +61,11 @@
   --td-series-1:#d27b45; --td-series-2:#4a8ec4; --td-series-3:#a8900e;
   --td-wall:linear-gradient(#2b2219,#221b15); --td-shelf:#3a2f24; --td-tape-rock:#75665a;
   --td-series-4:#b862a0; --td-series-5:#62a84c; --td-series-6:#7478dc;
+  --td-link:#e9a573;
+  --td-heat-0:#2e251c; --td-heat-1:#5e3517; --td-heat-2:#95501f;
+  --td-heat-3:#cf7d45; --td-heat-4:#f0bd93;
+  --td-era-1:#f3dcc3; --td-era-2:#e6b48a; --td-era-3:#d28a55;
+  --td-era-4:#b0642f; --td-era-5:#7f4620; --td-era-6:#553018;
 }
 
 @keyframes td-spin { to { transform: rotate(360deg); } }
@@ -210,6 +224,87 @@
     animation: td-spin 0.7s linear infinite;
   }
   @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+  /* — the open page: Statistics and Reports —
+     Sections of ruled rows on the page itself instead of boxes in boxes. All
+     prefixed, because a global `.row` would reach into every chart. */
+  .s-sec { margin-top: 60px; }
+  .s-head {
+    display: flex; align-items: baseline; justify-content: space-between;
+    gap: 6px 24px; flex-wrap: wrap; margin-bottom: 18px;
+  }
+  .s-head h2, .s-h2 { font: 400 24px/1.12 'Caprasimo', serif; letter-spacing: -.02em; margin: 0; }
+  .s-h3 { font: 400 17px/1.2 'Caprasimo', serif; letter-spacing: -.01em; margin: 0 0 10px; }
+  .s-head p { margin: 5px 0 0; max-width: 68ch; }
+  .s-mu { color: var(--td-muted); }
+  .s-sm { font-size: 13px; line-height: 1.45; }
+  .s-num { font-variant-numeric: tabular-nums; }
+  .s-b { font-weight: 600; }
+  .s-g2, .s-g3 { display: grid; gap: 44px 48px; }
+  .s-g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .s-g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .s-g4 { display: grid; gap: 28px 32px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .s-list { list-style: none; margin: 0; padding: 0; }
+  .s-row {
+    display: flex; align-items: center; gap: 12px; padding: 9px 0; min-width: 0;
+    border-top: 1px solid var(--td-border);
+  }
+  .s-row:first-child { border-top: 0; }
+  .s-grow { flex: 1; min-width: 0; }
+  .s-cut { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .s-bar { height: 5px; border-radius: 3px; background: var(--td-track); margin-top: 5px; overflow: hidden; }
+  .s-bar > i { display: block; height: 100%; border-radius: 3px; background: var(--td-accent); }
+  .s-big { font: 400 44px/1.12 'Caprasimo', serif; letter-spacing: -.02em; }
+  .s-up { color: var(--td-good-fg); }
+  .s-down { color: var(--td-bad-fg); }
+  .s-link {
+    color: var(--td-link); font: inherit; font-weight: 600; font-size: 14px; text-decoration: none;
+    background: none; border: 0; padding: 0; cursor: pointer;
+  }
+  .s-link:hover { color: var(--td-link); text-decoration: underline; }
+  /* A name that opens something, in the colour of the text around it. */
+  .s-name {
+    color: inherit; font: inherit; text-align: left; text-decoration: none; max-width: 100%;
+    background: none; border: 0; padding: 0; cursor: pointer;
+  }
+  .s-name:hover { color: var(--td-link); }
+  .s-key { display: flex; gap: 6px 18px; flex-wrap: wrap; font-size: 13px; color: var(--td-muted); }
+  .s-key i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  .s-axis { display: flex; font-size: 12px; color: var(--td-muted); margin-top: 6px; }
+  .s-axis > span { flex: 1; min-width: 0; }
+  .s-facts { margin: 0; }
+  .s-facts > div {
+    display: flex; justify-content: space-between; gap: 16px; padding: 9px 0;
+    border-top: 1px solid var(--td-border);
+  }
+  .s-facts dt { color: var(--td-muted); flex: none; }
+  .s-facts dd { margin: 0; text-align: right; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+  .s-facts dd span { display: block; font-weight: 400; font-size: 13px; color: var(--td-muted); line-height: 1.35; }
+  .s-scroll { overflow-x: auto; }
+  .s-table { width: 100%; border-collapse: separate; border-spacing: 0; }
+  .s-table th, .s-table td {
+    text-align: left; padding: 11px 12px 11px 0; vertical-align: top; font-weight: 400;
+    border-bottom: 1px solid var(--td-border);
+  }
+  .s-table thead th { font-size: 13px; color: var(--td-muted); font-weight: 600; padding-top: 0; }
+  .s-table tbody tr:last-child > * { border-bottom: 0; }
+  .s-table tbody th { font-weight: 600; }
+  .s-table :is(th, td):last-child { padding-right: 0; }
+  .s-table .n { text-align: right; font-variant-numeric: tabular-nums; }
+  .s-chip {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 5px 14px;
+    border-radius: 999px; border: 1px solid var(--td-border); background: var(--td-surface);
+    color: var(--td-text); font: inherit; font-size: 14px; font-weight: 500; text-decoration: none;
+  }
+  .s-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .s-card { background: var(--td-surface); border: 1px solid var(--td-border); border-radius: 16px; padding: 22px 24px; }
+  @media (max-width: 800px) {
+    .s-sec { margin-top: 46px; }
+    .s-g2, .s-g3 { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+    .s-g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 18px; }
+    .s-big { font-size: 34px; }
+    .s-card { padding: 18px; }
+  }
 }
 
 /* — rendered liner notes —
