@@ -1189,7 +1189,7 @@
 		border: none; background: transparent; cursor: pointer; color: var(--td-nav-fg);
 		font-size: 12.5px; padding: 6px 14px; border-radius: 999px; font-family: inherit;
 	}
-	.seg-btn.on { background: var(--td-accent); color: #fbf5ea; }
+	.seg-btn.on { background: var(--td-panel); color: var(--td-label); }
 	.scope { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin: -4px 0 20px; }
 	.scope label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--td-muted); }
 	.scope .input { width: auto; min-width: 130px; }

@@ -288,7 +288,7 @@
 		color: var(--td-nav-fg); font-size: 12.5px; padding: 6px 14px;
 		border-radius: 999px; font-family: inherit;
 	}
-	.seg-btn.on { background: var(--td-accent); color: #fbf5ea; }
+	.seg-btn.on { background: var(--td-panel); color: var(--td-label); }
 	.eyebrow {
 		font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase;
 		color: var(--td-muted-2); margin-bottom: 6px;

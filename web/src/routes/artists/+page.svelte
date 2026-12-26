@@ -372,7 +372,7 @@
 		border-radius: 12px; min-height: 38px; background: var(--td-key); color: var(--td-label);
 		box-shadow: 0 3px 0 var(--td-panel2);
 	}
-	.key[aria-pressed='true'] { background: var(--td-accent); color: var(--td-on-accent); box-shadow: inset 0 2px 0 rgb(0 0 0 / .25); }
+	.key[aria-pressed='true'] { background: var(--td-label); color: var(--td-label-ink); box-shadow: inset 0 2px 0 rgb(0 0 0 / .25); }
 	.fam {
 		display: inline-flex; align-items: center; gap: 7px; cursor: pointer; font: inherit; font-weight: 600; font-size: 12.5px;
 		padding: 7px 12px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--td-label) 20%, transparent);
@@ -404,7 +404,7 @@
 	.tape.out { transform: translateX(16px); z-index: 1; box-shadow: 0 8px 16px rgb(46 43 37 / .35); outline: 2px solid var(--td-text); outline-offset: 2px; }
 	.tape:focus-visible { outline: 3px solid var(--td-accent); outline-offset: 2px; }
 	.blank { height: 26px; background: var(--td-track); opacity: .5; cursor: default; }
-	.dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: color-mix(in srgb, var(--td-on-accent) 55%, transparent); }
+	.dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: color-mix(in srgb, var(--td-label) 60%, transparent); }
 	.label {
 		flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 6px; border-radius: 5px; padding: 0 7px;
 		background: var(--td-label); color: var(--td-label-ink); font-size: 12px; font-weight: 700; line-height: 1;
@@ -416,8 +416,8 @@
 	.legend i { width: 22px; border-radius: 3px; background: var(--td-muted-2); }
 
 	.card { flex: 1 1 300px; max-width: 400px; filter: drop-shadow(0 12px 22px rgb(46 43 37 / .18)); }
-	.spine { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-radius: 28px 28px 0 0; color: var(--td-on-accent); }
-	.spine.t-pop, .spine.t-french { color: var(--td-label-ink); }
+	.spine { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-radius: 28px 28px 0 0; color: var(--td-label); }
+	.spine.t-pop, .spine.t-french, .spine.t-tamil { color: var(--td-label-ink); }
 	.spine .n { font-family: Caprasimo, serif; }
 	.spine .num { font-size: 11px; }
 	.body { background: var(--td-surface); border-radius: 0 0 28px 28px; padding: 22px 22px 20px; display: flex; flex-direction: column; gap: 14px; }

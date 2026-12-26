@@ -2734,9 +2734,9 @@
 		cursor: pointer;
 	}
 	.chip.on {
-		background: var(--td-accent);
-		border-color: var(--td-accent);
-		color: #fff;
+		background: var(--td-panel);
+		border-color: transparent;
+		color: var(--td-label);
 	}
 	/* `--td-surface`, never `--td-panel`.
 	   `--td-panel` is the *dark* card and it is dark in **both** themes — it is
@@ -3029,7 +3029,7 @@
 		font-weight: 600;
 		letter-spacing: 0.04em;
 		background: var(--td-accent);
-		color: #fff;
+		color: var(--td-on-accent);
 	}
 
 	.lb {
@@ -3131,7 +3131,7 @@
 		background: transparent; color: var(--td-accent);
 		transition: background .15s, color .15s;
 	}
-	.ctl:hover:not(:disabled) { background: var(--td-accent); color: #fff; }
+	.ctl:hover:not(:disabled) { background: var(--td-accent); color: var(--td-on-accent); }
 	.ctl:disabled { opacity: .4; cursor: default; }
 	@media (prefers-reduced-motion: reduce) {
 		.platter, .deck :global(.reel), .disc { animation: none; }

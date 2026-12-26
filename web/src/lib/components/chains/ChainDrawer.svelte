@@ -621,9 +621,9 @@
 		cursor: pointer;
 	}
 	.rchip.on {
-		background: var(--td-accent);
-		border-color: var(--td-accent);
-		color: var(--td-on-accent);
+		background: var(--td-panel);
+		border-color: transparent;
+		color: var(--td-label);
 	}
 	.rchip:disabled {
 		opacity: 0.6;
@@ -809,8 +809,8 @@
 		font-weight: 500;
 	}
 	.seg-btn.on {
-		background: var(--td-accent);
-		color: var(--td-on-accent);
+		background: var(--td-panel);
+		color: var(--td-label);
 		font-weight: 600;
 	}
 	.seg-btn:disabled {

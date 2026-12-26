@@ -690,7 +690,7 @@
 		border: none; background: transparent; cursor: pointer; color: var(--td-nav-fg);
 		font-size: 12.5px; padding: 6px 14px; border-radius: 999px; font-family: inherit;
 	}
-	.seg-btn.on { background: var(--td-accent); color: #fbf5ea; }
+	.seg-btn.on { background: var(--td-panel); color: var(--td-label); }
 	.route { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; border-radius: 18px; padding: 14px 18px; margin: 0 0 26px; }
 	.route-title { font-size: 14px; font-weight: 600; }
 	.route-sub { font-size: 12.5px; color: var(--td-muted); margin-top: 2px; }
@@ -708,7 +708,7 @@
 		display: inline-flex; align-items: center; gap: 8px;
 	}
 	.disc-tab:hover { color: var(--td-text); }
-	.disc-tab.on { background: var(--td-accent); border-color: var(--td-accent); color: #fbf5ea; }
+	.disc-tab.on { background: var(--td-panel); border-color: transparent; color: var(--td-label); }
 	.disc-n { font-size: 11.5px; font-weight: 500; opacity: 0.75; font-variant-numeric: tabular-nums; }
 	.disc-note { font-size: 12.5px; color: var(--td-muted); margin: 0 0 10px; }
 	.disc-head {

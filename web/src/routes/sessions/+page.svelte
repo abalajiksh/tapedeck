@@ -214,9 +214,9 @@
 	.lede { color: var(--td-muted); margin: 0; }
 	.seg { display: inline-flex; background: var(--td-sidebar); border-radius: 999px; padding: 4px; gap: 2px; }
 	.seg-btn { border: none; background: transparent; cursor: pointer; color: var(--td-nav-fg); font-size: 12.5px; padding: 6px 14px; border-radius: 999px; font-family: inherit; }
-	.seg-btn.on { background: var(--td-accent); color: var(--td-on-accent); }
+	.seg-btn.on { background: var(--td-panel); color: var(--td-label); }
 	.tabs .seg-btn { color: var(--td-muted); }
-	.tabs .seg-btn.on { color: var(--td-on-accent); }
+	.tabs .seg-btn.on { color: var(--td-label); }
 	.count { font-size: 13px; color: var(--td-muted); margin: 0 0 22px; }
 	section { margin-bottom: 22px; }
 	h2 { font-size: 21px; margin: 0 0 8px; }

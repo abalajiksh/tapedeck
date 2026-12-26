@@ -641,6 +641,6 @@
 	.route-done { color: var(--td-good-fg); margin-left: 6px; }
 	.route-seg { display: inline-flex; flex-wrap: wrap; background: var(--td-sidebar); border-radius: 999px; padding: 3px; gap: 2px; }
 	.route-seg .seg-btn { border: none; background: transparent; cursor: pointer; color: var(--td-nav-fg); font-size: 12.5px; padding: 6px 12px; border-radius: 999px; font-family: inherit; }
-	.route-seg .seg-btn.on { background: var(--td-accent); color: var(--td-on-accent); }
+	.route-seg .seg-btn.on { background: var(--td-panel); color: var(--td-label); }
 	.route-seg .seg-btn:disabled { opacity: 0.5; }
 </style>

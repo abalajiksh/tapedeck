@@ -49,7 +49,7 @@
 		border: none; background: transparent; cursor: pointer; color: var(--td-nav-fg);
 		font-size: 12.5px; padding: 6px 14px; border-radius: 999px; font-family: inherit;
 	}
-	.seg-btn.on { background: var(--td-accent); color: var(--td-on-accent); }
+	.seg-btn.on { background: var(--td-panel); color: var(--td-label); }
 	.seg-btn:disabled { opacity: 0.4; cursor: default; }
 	.chips { display: flex; gap: 8px; flex-wrap: wrap; }
 	.chip {
@@ -58,6 +58,6 @@
 	}
 	.chip.small { font-size: 12px; padding: 5px 12px; font-weight: 500; }
 	.chip:hover { border-color: var(--td-accent); }
-	.chip.on { background: var(--td-panel); color: var(--td-on-accent); border-color: transparent; }
+	.chip.on { background: var(--td-panel); color: var(--td-label); border-color: transparent; }
 	.chip:disabled { opacity: 0.4; cursor: default; }
 </style>

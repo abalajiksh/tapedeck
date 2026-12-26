@@ -169,7 +169,7 @@
 	.card.new { cursor: default; border-style: dashed; border-color: var(--td-accent-2); background: transparent; }
 	.av {
 		width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; margin-bottom: 4px;
-		background: var(--td-panel); color: var(--td-on-accent); font-weight: 700; font-size: 14px;
+		background: var(--td-panel); color: var(--td-label); font-weight: 700; font-size: 14px;
 	}
 	img.av { object-fit: cover; display: block; }
 	.card.new .av { background: transparent; color: var(--td-accent-2); box-shadow: inset 0 0 0 2px var(--td-accent-2); }
@@ -187,7 +187,7 @@
 	.tools a { color: var(--td-text); }
 	.seg { display: inline-flex; background: var(--td-sidebar); border-radius: 999px; padding: 3px; }
 	.seg button { border: 0; background: transparent; color: var(--td-text); font: 600 12px Figtree, sans-serif; padding: 5px 11px; border-radius: 999px; cursor: pointer; }
-	.seg button[aria-pressed='true'] { background: var(--td-panel); color: var(--td-on-accent); }
+	.seg button[aria-pressed='true'] { background: var(--td-panel); color: var(--td-label); }
 	.embed { border-radius: 22px; padding: 0; margin-bottom: 30px; }
-	.seg button[aria-pressed='true'] { background: var(--td-accent); color: var(--td-on-accent); }
+	.seg button[aria-pressed='true'] { background: var(--td-panel); color: var(--td-label); }
 </style>

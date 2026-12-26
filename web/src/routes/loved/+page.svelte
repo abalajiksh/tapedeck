@@ -418,14 +418,14 @@
 		border: none; background: transparent; cursor: pointer; color: var(--td-nav-fg);
 		font-size: 12.5px; padding: 6px 14px; border-radius: 999px; font-family: inherit;
 	}
-	.seg-btn.on { background: var(--td-accent); color: #fbf5ea; }
+	.seg-btn.on { background: var(--td-panel); color: var(--td-label); }
 	.chips { display: flex; gap: 7px; flex-wrap: wrap; }
 	.chip {
 		border: 1px solid var(--td-border); background: transparent; color: var(--td-muted);
 		border-radius: 999px; padding: 6px 13px; font-size: 12.5px; font-weight: 600;
 		cursor: pointer; font-family: inherit;
 	}
-	.chip.on { background: var(--td-accent); border-color: var(--td-accent); color: #fff; }
+	.chip.on { background: var(--td-panel); border-color: transparent; color: var(--td-label); }
 	.left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 	/* The equaliser's green, Love's orange's other half (#184). */
 	.chip.nfm { display: inline-flex; align-items: center; gap: 6px; color: var(--td-accent-2); border-color: var(--td-accent-2); }

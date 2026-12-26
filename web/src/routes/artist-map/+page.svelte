@@ -263,7 +263,7 @@
 		border: 1px solid var(--td-border); background: var(--td-surface2); color: var(--td-text);
 		font: 600 13px Figtree, sans-serif; cursor: pointer;
 	}
-	.chip[aria-pressed='true'] { background: var(--td-panel); color: var(--td-on-accent); border-color: var(--td-panel); }
+	.chip[aria-pressed='true'] { background: var(--td-panel); color: var(--td-label); border-color: var(--td-panel); }
 	.find { position: relative; min-width: 220px; }
 	.matches {
 		position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 10;

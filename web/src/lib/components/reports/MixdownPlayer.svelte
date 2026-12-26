@@ -580,8 +580,8 @@
 		color: var(--td-muted);
 	}
 	.seg-btn.on {
-		background: var(--td-accent);
-		color: #fbf5ea;
+		background: var(--td-panel);
+		color: var(--td-label);
 	}
 	.style {
 		margin-right: auto;

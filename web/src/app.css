@@ -11,7 +11,8 @@
   color-scheme:light;
   --td-bg:#f5ead8; --td-surface:#fbf5ea; --td-sidebar:#efe2c9; --td-surface2:#f4e8d2;
   --td-track:#e4d3b3; --td-panel:#2b2721; --td-panel2:#1b1712;
-  --td-text:#201e1d; --td-muted:#7a7060; --td-muted-2:#8a8172; --td-muted-3:#9a8f7d;
+  /* Every text colour reaches 4.5:1 on the page, a card and the sidebar. */
+  --td-text:#201e1d; --td-muted:#655b4d; --td-muted-2:#6a6051; --td-muted-3:#6d6354;
   --td-nav-fg:#5c5347; --td-nav-hover:#ece0c6;
   --td-good-bg:#e1eecc; --td-good-fg:#56633f;
   /* Destructive. Deliberately a red rather than the rust accent: `#b2622d` was
@@ -21,15 +22,15 @@
   --td-border:rgba(32,30,29,.08); --td-topbar:rgba(245,234,216,.92);
   /* accents are theme-independent */
   --td-accent:#c67139; --td-accent-hi:#e07a55; --td-accent-2:#7a8a5e;
-  /* Text and glyphs on the accent: the cream `.btn-primary` has always used,
-     named so new components stop repeating the hex. Theme-independent, like
-     the accent under it. */
-  --td-on-accent:#fbf5ea;
+  /* Text and glyphs on the accent: the dark ink, because cream on it reaches
+     3.3:1. A selected toggle is --td-panel with --td-label on it instead.
+     Theme-independent, like the accent under it. */
+  --td-on-accent:#201e1d;
   /* The rack: a cassette's five colours by genre family, its paper label and
      the ink on it, and the raised keys of the deck. Theme-independent: a tape
      is the same tape at night. */
   --td-tape-french:#c67139; --td-tape-pop:#d9a441; --td-tape-tamil:#7a8a5e;
-  --td-tape-rock:#4a3f37; --td-tape-other:#5f7c86;
+  --td-tape-rock:#4a3f37; --td-tape-other:#567079;
   --td-label:#f4e7cf; --td-label-ink:#201e1d; --td-key:#3a3128;
   --td-wall:linear-gradient(#e4d3b3,#d9c5a1); --td-shelf:#f4e8d2;
   /* Categorical series for charts with several artists on one plot — rust,
@@ -43,7 +44,7 @@
   color-scheme:dark;
   --td-bg:#17120e; --td-surface:#221b15; --td-sidebar:#1c1611; --td-surface2:#2b2219;
   --td-track:#3a2f24; --td-panel:#0f0b07; --td-panel2:#070402;
-  --td-text:#f3e9d6; --td-muted:#ab9c85; --td-muted-2:#9a8c74; --td-muted-3:#8a7d68;
+  --td-text:#f3e9d6; --td-muted:#b5a68f; --td-muted-2:#ab9c85; --td-muted-3:#a3947d;
   --td-nav-fg:#c3b39a; --td-nav-hover:#2c241c;
   --td-good-bg:rgba(122,138,94,.22); --td-good-fg:#aebf92;
   --td-bad-bg:rgba(235,111,146,.16); --td-bad-fg:#eb6f92;
@@ -90,8 +91,8 @@
   }
   .btn svg { display: block; }
   .btn:disabled { opacity: .45; cursor: not-allowed; }
-  .btn-primary { background: var(--td-accent); color: #fbf5ea; }
-  .btn-primary:hover { background: #b2622d; }
+  .btn-primary { background: var(--td-accent); color: var(--td-on-accent); }
+  .btn-primary:hover { background: var(--td-accent-hi); }
   .btn-secondary { border-color: var(--td-border); background: var(--td-surface2); }
   :root[data-theme="dark"] .btn-secondary { background: rgba(244,231,207,.08); color: var(--td-text); }
   .btn-secondary:hover { background: color-mix(in srgb, var(--td-text) 7%, transparent); }
@@ -279,7 +280,7 @@
 }
 .note-body .td-line-chip:hover {
   background: var(--td-accent);
-  color: #fbf5ea;
+  color: var(--td-on-accent);
 }
 /* The block form — for when the note is *about* the line rather than
    mentioning it. A rule down the side rather than a filled card: the words are

@@ -909,8 +909,8 @@
 		cursor: pointer;
 	}
 	.seg-btn.on {
-		background: var(--td-accent);
-		color: var(--td-on-accent);
+		background: var(--td-panel);
+		color: var(--td-label);
 	}
 	@media (max-width: 700px) {
 		.editor {

@@ -520,6 +520,6 @@
 		border-radius: 999px;
 		cursor: pointer;
 	}
-	.split-here:hover { background: var(--td-accent); color: #fbf5ea; }
+	.split-here:hover { background: var(--td-accent); color: var(--td-on-accent); }
 	.spin { width: 18px; height: 18px; }
 </style>

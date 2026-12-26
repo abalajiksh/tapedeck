@@ -266,7 +266,7 @@
 		border: none; background: transparent; cursor: pointer; color: var(--td-nav-fg);
 		font-size: 12.5px; padding: 6px 14px; border-radius: 999px; font-family: inherit;
 	}
-	.seg-btn.on { background: var(--td-accent); color: #fbf5ea; }
+	.seg-btn.on { background: var(--td-panel); color: var(--td-label); }
 	/* Kind tabs are a separate control from the timeframe pills, so they read as
 	   outlined chips rather than a second segmented group. */
 	.kind {

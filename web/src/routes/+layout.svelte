@@ -404,7 +404,7 @@
 		padding: 0 6px;
 		border-radius: 999px;
 		background: var(--td-accent);
-		color: #fbf5ea;
+		color: var(--td-on-accent);
 		font-size: 11.5px;
 		font-weight: 700;
 		line-height: 20px;

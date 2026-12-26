@@ -1039,7 +1039,7 @@
 		color: var(--td-muted-2);
 		cursor: pointer;
 	}
-	.mode.on { background: var(--td-accent); color: #fbf5ea; }
+	.mode.on { background: var(--td-panel); color: var(--td-label); }
 
 	/* "Lines you've written about" */
 	.pinrow {
@@ -1184,7 +1184,7 @@
 		border-radius: 999px;
 	}
 	.fchip:hover { color: var(--td-text); }
-	.fchip.on { background: var(--td-accent); border-color: var(--td-accent); color: #fbf5ea; }
+	.fchip.on { background: var(--td-panel); border-color: transparent; color: var(--td-label); }
 
 	.sortsel { width: auto; padding: 4px 8px; font-size: 12px; border-radius: 999px; }
 
@@ -1199,5 +1199,5 @@
 	}
 
 	.seg-btn { border: 1px solid var(--td-border); background: transparent; cursor: pointer; color: var(--td-nav-fg); font-size: 13px; padding: 7px 16px; border-radius: 999px; font-family: inherit; }
-	.seg-btn.on { background: var(--td-accent); border-color: var(--td-accent); color: #fbf5ea; }
+	.seg-btn.on { background: var(--td-panel); border-color: transparent; color: var(--td-label); }
 </style>

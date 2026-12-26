@@ -147,7 +147,7 @@
 	.facts strong { color: var(--td-text); }
 	.seg { display: inline-flex; gap: 2px; border: 1px solid var(--td-border); border-radius: 999px; padding: 2px; }
 	.seg-b { border: 0; background: none; color: var(--td-muted); font: inherit; font-size: 12.5px; padding: 3px 11px; border-radius: 999px; cursor: pointer; }
-	.seg-b.on { background: var(--td-accent); color: var(--td-on-accent, #fff); }
+	.seg-b.on { background: var(--td-panel); color: var(--td-label); }
 	.wrap { position: relative; width: 100%; }
 	.grid { stroke: var(--td-border); stroke-width: 1; }
 	.line { fill: none; stroke: var(--td-accent); stroke-width: 2; stroke-linejoin: round; }
