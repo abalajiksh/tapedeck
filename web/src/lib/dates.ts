@@ -39,6 +39,13 @@ export function addDays(key: string, n: number): string {
 	return new Date(parseKey(key).getTime() + n * DAY).toISOString().slice(0, 10);
 }
 export const daysBetween = (a: string, b: string) => Math.round((parseKey(b).getTime() - parseKey(a).getTime()) / DAY);
+/** A round number about one day in ten reaches: from there a day is the darkest. */
+export function busyDay(plays: number[]): number {
+	const all = plays.filter((n) => n > 0).sort((a, b) => a - b);
+	const at = all[Math.floor(all.length * 0.9)] ?? 4;
+	const ten = 10 ** Math.floor(Math.log10(Math.max(1, at)));
+	return Math.max(4, [5, 2.5, 2, 1].map((f) => f * ten).find((x) => x <= at) ?? at);
+}
 /** Today on this device, as a key. */
 export function today(): string {
 	const d = new Date();

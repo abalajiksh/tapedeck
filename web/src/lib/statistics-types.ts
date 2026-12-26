@@ -18,7 +18,7 @@ export type StatKind = 'artist' | 'album' | 'track';
 export interface StatItem {
 	name: string;
 	artist?: string;
-	artist_credit?: string;
+	artist_credit?: string | null;
 	album?: string;
 	album_artist?: string;
 	image_url?: string;

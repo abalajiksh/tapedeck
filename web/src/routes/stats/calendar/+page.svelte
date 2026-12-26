@@ -8,7 +8,7 @@
 	import Loads from '#lib/components/statistics/Loads.svelte';
 	import Name from '#lib/components/statistics/Name.svelte';
 	import YearDays from '#lib/components/statistics/YearDays.svelte';
-	import { addDays, daysBetween, hourSpan, longDay, onDay, today, WEEKDAYS, weekday } from '#lib/dates.js';
+	import { addDays, busyDay, daysBetween, hourSpan, longDay, onDay, today, WEEKDAYS, weekday } from '#lib/dates.js';
 	import { load, scope } from '#lib/statistics.svelte.js';
 	import { syncUrl } from '#lib/url.js';
 
@@ -37,13 +37,7 @@
 		return out;
 	});
 	let heard = $derived(shown.filter((d) => d.n > 0));
-	/** A round number about one day in ten reaches. */
-	let top = $derived.by(() => {
-		const all = heard.map((d) => d.n).sort((a, b) => a - b);
-		const at = all[Math.floor(all.length * 0.9)] ?? 4;
-		const ten = 10 ** Math.floor(Math.log10(Math.max(1, at)));
-		return Math.max(4, [5, 2.5, 2, 1].map((f) => f * ten).find((x) => x <= at) ?? at);
-	});
+	let top = $derived(busyDay(heard.map((d) => d.n)));
 	let busiest = $derived(heard.reduce((a, d) => (d.n > a.n ? d : a), { day: '', n: 0 }).day);
 
 	const DAY = /^\d{4}-\d{2}-\d{2}$/;

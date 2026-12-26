@@ -385,8 +385,7 @@
 		// is the context that makes it worth reading, and this page has none of
 		// it. Same reasoning as a listen note opening against its listen.
 		if (note.period) {
-			const at = note.period.unit;
-			window.location.href = `/reports?unit=${at}`;
+			window.location.href = `/reports/${note.period.key}`;
 		}
 		// A pin is read where the line is. Editing it in a box with no lyric
 		// round it would be editing a footnote with the page torn out — the

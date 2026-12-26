@@ -37,7 +37,7 @@
 		const [old, at] = [q.get('unit'), Number(q.get('at') ?? 0)];
 		if ((old !== 'year' && !(old && at > 0)) || !['week', 'month', 'year'].includes(old ?? '')) return;
 		const [p] = (await api.getReports(old as 'week' | 'month' | 'year', 1, at)).periods;
-		if (p) await goto(`/reports/${p.key}`, { replaceState: true });
+		if (p) await goto(`/reports/${p.key}`, { replace: true });
 	});
 </script>
 
