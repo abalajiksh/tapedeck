@@ -4196,7 +4196,7 @@ mod statistics;
 mod stats;
 pub mod stats_detail;
 pub use physical::{ArtworkLookup, ArtworkQueued, DashboardStats, PressingDetails};
-pub use statistics::StatRow;
+pub use statistics::{SoundRow, StatRow, WindowExtras};
 pub use stats::{GraphRow, RangedStats};
 pub(crate) mod transfer;
 mod users;

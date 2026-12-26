@@ -26,6 +26,30 @@ pub struct StatRow {
     pub caa_release_mbid: Option<String>,
 }
 
+/// Listens alike in format, language, service and chain, added up.
+#[derive(Debug, Clone, Default, sqlx::FromRow)]
+pub struct SoundRow {
+    /// `Concert`, `Analog`, `Unknown`, `DSD`, `Lossless` or `Lossy`.
+    pub tier: String,
+    pub language: Option<String>,
+    pub service: Option<String>,
+    pub chain: Option<String>,
+    pub plays: i64,
+    pub secs: i64,
+}
+
+/// What a stretch holds that a play count does not show.
+#[derive(Debug, Clone, Default)]
+pub struct WindowExtras {
+    pub skipped: i64,
+    /// Listens whose format is known (`FIDELITY_KNOWN`).
+    pub format_known: i64,
+    /// Of `format_known`, lossless or DSD.
+    pub lossless: i64,
+    /// All time: a love has no window.
+    pub loves: i64,
+}
+
 impl Database {
     /// The newest `limit` listens, **oldest first**, skips left out. Newest
     /// first in SQL and turned round here, so what a cap drops is the oldest
@@ -92,5 +116,116 @@ impl Database {
         .bind(user_id)
         .fetch_one(&self.pool)
         .await
+    }
+
+    /// Formats, languages, services and chains in `[from, to)`, in one scan:
+    /// the combinations are few, and the caller adds them up each way.
+    pub async fn sound_rows(
+        &self,
+        user_id: i64,
+        from: Option<i64>,
+        to: Option<i64>,
+        src: &ChartSource,
+    ) -> Result<Vec<SoundRow>, sqlx::Error> {
+        // The tiers are `get_ranged_stats`' own. A service is grouped by its
+        // domain when the client sent one, as `where_listened` groups it.
+        sqlx::query_as(&crate::sql!(&format!(
+            "SELECT CASE
+                    WHEN s.medium = 'live' THEN 'Concert'
+                    WHEN s.medium IN ('vinyl', 'cassette') THEN 'Analog'
+                    WHEN NOT {FIDELITY_KNOWN} THEN 'Unknown'
+                    WHEN s.format_type = 'dsd' THEN 'DSD'
+                    WHEN s.is_lossless = TRUE THEN 'Lossless'
+                    ELSE 'Lossy'
+                END AS tier,
+                s.language AS language,
+                COALESCE(MAX(NULLIF(s.music_service_name, '')), MAX(NULLIF(s.music_service, '')))
+                    AS service,
+                MAX(c.name) AS chain,
+                COUNT(*) AS plays,
+                CAST(COALESCE(SUM(s.duration), 0) AS BIGINT) AS secs
+               FROM scrobbles s
+               LEFT JOIN signal_chains c ON c.id = s.chain_id AND c.user_id = s.user_id
+              WHERE s.user_id = ? AND s.skipped = FALSE
+                AND (? IS NULL OR s.timestamp >= ?) AND (? IS NULL OR s.timestamp < ?)
+                AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
+                AND (? IS NULL OR s.media_player = ?)
+                AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium
+              GROUP BY tier, s.language, s.chain_id,
+                       LOWER(TRIM(COALESCE(s.music_service, s.music_service_name, '')))"
+        )))
+        .bind(user_id)
+        .bind(from)
+        .bind(from)
+        .bind(to)
+        .bind(to)
+        .bind(&src.music_service)
+        .bind(&src.music_service)
+        .bind(&src.media_player)
+        .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    pub async fn window_extras(
+        &self,
+        user_id: i64,
+        from: Option<i64>,
+        to: Option<i64>,
+        src: &ChartSource,
+    ) -> Result<WindowExtras, sqlx::Error> {
+        let (format_known, lossless): (i64, i64) = sqlx::query_as(&crate::sql!(&format!(
+            "SELECT COUNT(*),
+                    CAST(COALESCE(SUM(CASE WHEN is_lossless = TRUE OR format_type = 'dsd'
+                                           THEN 1 ELSE 0 END), 0) AS BIGINT)
+               FROM scrobbles
+              WHERE user_id = ? AND skipped = FALSE AND {FIDELITY_KNOWN}
+                AND (? IS NULL OR timestamp >= ?) AND (? IS NULL OR timestamp < ?)
+                AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium"
+        )))
+        .bind(user_id)
+        .bind(from)
+        .bind(from)
+        .bind(to)
+        .bind(to)
+        .bind(&src.music_service)
+        .bind(&src.music_service)
+        .bind(&src.media_player)
+        .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
+        .fetch_one(&self.pool)
+        .await?;
+        let (skipped,): (i64,) = sqlx::query_as(&crate::sql!(
+            "SELECT COUNT(*) FROM scrobbles
+              WHERE user_id = ? AND skipped = TRUE
+                AND (? IS NULL OR timestamp >= ?) AND (? IS NULL OR timestamp < ?)
+                AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
+                AND (? IS NULL OR media_player = ?)
+                AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium"
+        ))
+        .bind(user_id)
+        .bind(from)
+        .bind(from)
+        .bind(to)
+        .bind(to)
+        .bind(&src.music_service)
+        .bind(&src.music_service)
+        .bind(&src.media_player)
+        .bind(&src.media_player)
+        .bind(&src.medium)
+        .bind(&src.without_medium)
+        .fetch_one(&self.pool)
+        .await?;
+        let (loves,): (i64,) =
+            sqlx::query_as(&crate::sql!("SELECT COUNT(*) FROM loves WHERE user_id = ?"))
+                .bind(user_id)
+                .fetch_one(&self.pool)
+                .await?;
+        Ok(WindowExtras { skipped, format_known, lossless, loves })
     }
 }

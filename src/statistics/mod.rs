@@ -31,6 +31,8 @@ mod eras;
 pub use eras::{eras, Eras};
 mod returning;
 pub use returning::{returning, Back, Returning, YearPlays};
+mod sound;
+pub use sound::{genre_counts, sound, Named, Sound};
 
 use crate::db::StatRow;
 use crate::graphs::{credited, day_start, performer, period_bounds};
