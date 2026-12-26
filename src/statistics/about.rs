@@ -112,6 +112,7 @@ pub struct About {
     pub genres: Vec<String>,
     /// Different ones on its listens.
     pub tracks: i64,
+    /// Editions of one release count once.
     pub albums: i64,
     pub artists: i64,
     /// Over everything.
@@ -253,8 +254,9 @@ fn standing(tally: &[(i64, i64)], id: u32) -> Standing {
     }
 }
 
-/// The albums among `listens`, editions of one release group as one.
-fn albums(h: &History, listens: &[&Listen], releases: &Releases) -> Vec<AboutAlbum> {
+/// The albums among `listens`, editions of one release group as one: how many,
+/// and the most played.
+fn albums(h: &History, listens: &[&Listen], releases: &Releases) -> (i64, Vec<AboutAlbum>) {
     let issues = h.issues(releases);
     // The group's most-played album stands for it.
     let mut plays: HashMap<u32, (i64, i64)> = HashMap::new();
@@ -281,6 +283,7 @@ fn albums(h: &History, listens: &[&Listen], releases: &Releases) -> Vec<AboutAlb
         }
     }
     groups.sort_by_key(|g| std::cmp::Reverse(g.1 .0));
+    let count = groups.len() as i64;
     groups.truncate(TOP_ALBUMS);
 
     // What was heard of a record counts whoever sang it.
@@ -295,7 +298,7 @@ fn albums(h: &History, listens: &[&Listen], releases: &Releases) -> Vec<AboutAlb
             }
         }
     }
-    groups
+    let top = groups
         .into_iter()
         .zip(heard)
         .map(|((id, p, editions), heard)| {
@@ -309,7 +312,8 @@ fn albums(h: &History, listens: &[&Listen], releases: &Releases) -> Vec<AboutAlb
                 editions: editions.len() as i64,
             }
         })
-        .collect()
+        .collect();
+    (count, top)
 }
 
 fn genres(h: &History, listens: &[&Listen]) -> Vec<String> {
@@ -331,16 +335,13 @@ pub fn about(h: &History, subject: Subject, want: &Named, releases: &Releases) -
     let mut seen = HashSet::new();
     let mut months: Vec<(i64, i64)> = vec![(0, 0); (last.month - first.month + 1).max(1) as usize];
     let mut daily = vec![0i64; (h.today().max(last.day) - first.day + 1) as usize];
-    let mut played = [HashSet::new(), HashSet::new()];
+    let mut artists = HashSet::new();
     for l in &mine {
         let m = &mut months[(l.month - first.month) as usize];
         m.0 += 1;
         m.1 += i64::from(!seen.insert(l.track));
         daily[(l.day - first.day) as usize] += 1;
-        if l.album != NONE {
-            played[0].insert(l.album);
-        }
-        played[1].extend(h.credits(l).iter().copied());
+        artists.extend(h.credits(l).iter().copied());
     }
 
     let mut placed: Vec<Placed> = Vec::new();
@@ -384,6 +385,7 @@ pub fn about(h: &History, subject: Subject, want: &Named, releases: &Releases) -
             .collect()
     };
     let everything: i64 = tally.iter().map(|t| t.0).sum();
+    let (album_count, top_albums) = albums(h, &mine, releases);
     Some(About {
         item: of.item(id),
         mbid: match subject {
@@ -399,8 +401,8 @@ pub fn about(h: &History, subject: Subject, want: &Named, releases: &Releases) -
             _ => genres(h, &mine),
         },
         tracks: seen.len() as i64,
-        albums: played[0].len() as i64,
-        artists: played[1].len() as i64,
+        albums: album_count,
+        artists: artists.len() as i64,
         all_time: standing(&tally, id),
         this_year: standing(&of.tally(h.within(&this_year)), id),
         share: (tally[id as usize].0 as f64 * 1000.0 / everything.max(1) as f64).round() / 10.0,
@@ -421,7 +423,7 @@ pub fn about(h: &History, subject: Subject, want: &Named, releases: &Releases) -
         week_start: h.week_start,
         top_albums: match subject {
             Subject::Album => Vec::new(),
-            _ => albums(h, &mine, releases),
+            _ => top_albums,
         },
         top_artists: match subject {
             Subject::Artist => Vec::new(),
@@ -575,7 +577,7 @@ mod tests {
         ]);
         let label = Named { mbid: "l1".into(), ..Default::default() };
         let l = about(&h, Subject::Label, &label, &known).unwrap();
-        assert_eq!(l.item.name, "Epic");
+        assert_eq!((l.item.name.as_str(), l.albums), ("Epic", 2));
         let a = &l.top_albums[0];
         assert_eq!((a.played.plays, a.editions, a.heard, a.tracks), (3, 2, 2, Some(25)));
         assert_eq!(l.top_albums[1].tracks, None, "fewer than were heard is no count");

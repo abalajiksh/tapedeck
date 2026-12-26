@@ -47248,6 +47248,7 @@ components:
           albums:
             type: integer
             format: int64
+            description: Editions of one release count once.
             example: 128
           artists:
             type: integer
