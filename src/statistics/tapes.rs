@@ -90,9 +90,12 @@ fn cut(h: &History, firsts: &Firsts, named: fn(NaiveDate) -> Named) -> Vec<(Tape
         };
         out.push((tape, top));
     }
-    let mut order: Vec<usize> = (0..out.len()).collect();
-    order.sort_by_key(|&i| (-out[i].0.plays, i));
-    order.into_iter().enumerate().for_each(|(rank, i)| out[i].0.rank = rank as i64 + 1);
+    // Equal plays share a place, as in the chapters (`server::reports`).
+    let mut most: Vec<i64> = out.iter().map(|(t, _)| t.plays).collect();
+    most.sort_unstable_by_key(|n| -n);
+    for (t, _) in &mut out {
+        t.rank = most.partition_point(|n| *n > t.plays) as i64 + 1;
+    }
     out
 }
 
@@ -162,6 +165,12 @@ mod tests {
         assert_eq!(keys, [("2025-12", "2025-12-01"), ("2026-01", "2026-01-01")]);
         assert_eq!((m.tapes[1].plays, m.tapes[1].artists, m.tapes[1].new_artists), (4, 3, 2));
         assert_eq!((m.tapes[0].rank, m.tapes[1].rank), (2, 1));
+        let even = history(
+            [0, 31, 59, 60].map(|d| row(T0 + d * DAY, "A", "x", None)).to_vec(),
+            T0 + 61 * DAY,
+        );
+        let ranks: Vec<_> = tapes(&even, false).tapes.iter().map(|t| (t.plays, t.rank)).collect();
+        assert_eq!(ranks, [(1, 2), (1, 2), (2, 1)], "equal months share a place");
         assert_eq!(m.tapes[1].top.as_ref().unwrap().item.name, "Alizée");
         assert_eq!(m.tapes[1].family, "french");
         assert_eq!(m.years.len(), 2);

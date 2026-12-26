@@ -871,7 +871,9 @@ pub async fn reports(
     let rank_of: HashMap<&String, usize> = {
         let mut by_plays: Vec<&String> = order.iter().collect();
         by_plays.sort_by_key(|k| std::cmp::Reverse(buckets[*k].plays));
-        by_plays.into_iter().enumerate().map(|(i, k)| (k, i + 1)).collect()
+        // Equal plays share a place, as on the shelf (`statistics::tapes`).
+        let place = |k: &String| by_plays.partition_point(|b| buckets[*b].plays > buckets[k].plays);
+        by_plays.iter().map(|k| (*k, place(k) + 1)).collect()
     };
     let wanted: Vec<String> = order.iter().skip(offset).take(limit).cloned().collect();
 
