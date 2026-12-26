@@ -15,6 +15,7 @@
 	import type { SavedPlaylist, PlaylistTrackView, PlaylistTarget } from '#lib/api.js';
 	import { hasLibraryChoice, libraryToSend, startingLibrary } from '#lib/playlists.js';
 	import { formatDateTime } from '#lib/utils.js';
+	import { errorText } from '#lib/errors.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
 
 	let playlists = $state<SavedPlaylist[]>([]);
@@ -27,8 +28,12 @@
 	let tracksLoading = $state(false);
 	let busy = $state(false);
 	let result = $state('');
+	/** Why the lists could not be read. Not the same thing as having none. */
+	let error = $state('');
+	let tracksError = $state('');
 
-	onMount(async () => {
+	async function start() {
+		loading = true;
 		await load();
 		try {
 			// An empty list is a normal answer — plenty of instances have no
@@ -40,13 +45,16 @@
 			/* no targets is a normal state */
 		}
 		loading = false;
-	});
+	}
+	onMount(start);
 
 	async function load() {
 		try {
 			playlists = (await api.getSavedPlaylists()).playlists;
+			error = '';
 		} catch (e) {
 			console.error(e);
+			error = errorText(e);
 		}
 	}
 
@@ -58,11 +66,13 @@
 		openId = p.id;
 		tracks = [];
 		result = '';
+		tracksError = '';
 		tracksLoading = true;
 		try {
 			tracks = (await api.getSavedPlaylist(p.id)).tracks;
 		} catch (e) {
 			console.error(e);
+			tracksError = errorText(e);
 		}
 		tracksLoading = false;
 		// The list renders below the card, so with several playlists it can open
@@ -120,6 +130,12 @@
 
 {#if loading}
 	<div class="spin"></div>
+{:else if error}
+	<div class="panel empty" role="alert">
+		<p>Your playlists could not be loaded.</p>
+		<p class="dim">{error}</p>
+		<button class="btn btn-secondary" style="margin-top:14px;" onclick={start}>Try again</button>
+	</div>
 {:else if !playlists.length}
 	<div class="panel empty">
 		<p>No playlists yet.</p>
@@ -185,6 +201,10 @@
 				<div class="panel tracks on" data-playlist={p.id}>
 					{#if tracksLoading}
 						<div class="spin small"></div>
+					{:else if tracksError}
+						<p class="dim" role="alert" style="padding:14px 18px;">
+							The tracks could not be loaded. {tracksError} Close the playlist and open it to try again.
+						</p>
 					{:else}
 						{#each tracks as t, i}
 							<div class="row">

@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import { syncUrl } from '#lib/url.js';
 	import { api } from '#lib/api.js';
+	import { errorText } from '#lib/errors.js';
 	import type { ChartRow, ChartKind, ChartRange, HistoryFacets } from '#lib/api.js';
 	import { openAlbum, openArtist } from '#lib/entities.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
@@ -32,6 +33,8 @@
 	/** Classical and score left out, because they have tabs of their own. */
 	let splitOut = $state(0);
 	let loading = $state(true);
+	/** Why the chart could not be read. Not the same thing as nothing charted. */
+	let error = $state('');
 	// From/to dates (the browser's zone) replace the preset window; service
 	// and player narrow whichever window is on (#155).
 	let fromDate = $state('');
@@ -87,9 +90,12 @@
 			});
 			rows = c.rows;
 			splitOut = c.split_out ?? 0;
+			error = '';
 		} catch (e) {
 			console.warn('charts', e);
 			rows = [];
+			splitOut = 0;
+			error = errorText(e);
 		}
 		loading = false;
 		// Linkable: a chart you're looking at should survive a reload.
@@ -138,7 +144,7 @@
 		<div class="eyebrow">Top Charts</div>
 		<h1 class="h-display" style="font-size:38px;margin:0;">Your Top {kindLabel}</h1>
 		<p style="margin:6px 0 0;color:var(--td-muted);font-size:15px;">
-			{rows.length ? `${rows.length} charted · ${totalPlays.toLocaleString()} plays ${rangeWord}` : `Nothing charted ${rangeWord}`}
+			{rows.length ? `${rows.length} charted · ${totalPlays.toLocaleString()} plays ${rangeWord}` : loading ? 'Loading…' : error ? 'Could not be loaded' : `Nothing charted ${rangeWord}`}
 		</p>
 		{#if splitOut > 0}
 			<p class="split">
@@ -193,6 +199,12 @@
 
 {#if loading}
 	<div style="display:flex;justify-content:center;padding:70px;"><div class="spin"></div></div>
+{:else if error}
+	<div class="panel" role="alert" style="border-radius:22px;padding:44px;text-align:center;color:var(--td-muted);">
+		<p style="margin:0;color:var(--td-text);">The chart could not be loaded.</p>
+		<p style="margin:6px 0 16px;font-size:13px;">{error}</p>
+		<button class="btn btn-secondary" onclick={load}>Try again</button>
+	</div>
 {:else if !rows.length}
 	<div class="panel" style="border-radius:22px;padding:44px;text-align:center;color:var(--td-muted);">
 		Nothing charted {rangeWord} yet — press play on something.

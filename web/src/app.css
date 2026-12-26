@@ -201,6 +201,13 @@
     background: var(--td-surface); border: 1px solid var(--td-border); border-radius: 22px;
   }
   .h-display { font-family: 'Caprasimo', serif; letter-spacing: -.02em; margin: 0; }
+  /* The loading ring. Global because a page's own <style> is scoped: a screen
+     that used class="spin" without declaring it drew nothing at all. */
+  .spin {
+    width: 22px; height: 22px; border: 2px solid var(--td-track);
+    border-top-color: var(--td-accent); border-radius: 50%;
+    animation: td-spin 0.7s linear infinite;
+  }
 }
 
 /* — rendered liner notes —
