@@ -45,6 +45,13 @@ pub struct Issue {
     pub tracks: Option<i64>,
 }
 
+impl Issue {
+    /// The year it came out, 0 when nobody knows.
+    pub fn year(&self) -> i32 {
+        self.released.as_deref().and_then(|d| d.get(..4)?.parse().ok()).unwrap_or(0)
+    }
+}
+
 impl History {
     /// The release most of an album's listens name, unless MusicBrainz has
     /// said that it is another record.
