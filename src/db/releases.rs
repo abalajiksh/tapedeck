@@ -25,7 +25,7 @@ impl Database {
         mbid: &str,
         r: &ReleaseIssue,
     ) -> Result<(), sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = begin_write(&self.pool).await?;
         sqlx::query(&crate::sql!(
             "INSERT INTO release_facts (mbid, title, group_mbid, released, tracks, updated_at)
              VALUES (?, ?, ?, ?, ?, ?)
