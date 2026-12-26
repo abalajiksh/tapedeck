@@ -173,7 +173,9 @@ pub fn discovery(h: &History, w: &Window) -> Discovery {
 
     let mut curiosity: Vec<CuriousMonth> = Vec::new();
     let mut extremes: Vec<(i64, i32, u32)> = Vec::new();
-    let mut fresh: Vec<(i64, i32, Vec<(u32, (i64, i64))>)> = Vec::new();
+    // (new artists, month, each new one's plays and seconds)
+    type Fresh = Vec<(u32, (i64, i64))>;
+    let mut fresh: Vec<(i64, i32, Fresh)> = Vec::new();
     let mut next = h.listens.first().map_or(0, |l| l.month);
     let opening = next;
     for listens in runs(&h.listens, |l| l.month) {

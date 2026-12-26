@@ -20,7 +20,6 @@ pub struct StatRow {
     /// 0 is "looked up, nobody knows".
     pub release_year: Option<i64>,
     pub mbid_release: Option<String>,
-    pub mbid_release_group: Option<String>,
     pub artwork_url: Option<String>,
     pub caa_id: Option<i64>,
     pub caa_release_mbid: Option<String>,
@@ -65,7 +64,7 @@ impl Database {
             "SELECT timestamp, artist, artist_credit, title, album,
                     COALESCE(album_filed_under, artist) AS album_filed_under,
                     duration, genres, CAST(release_year AS BIGINT) AS release_year,
-                    mbid_release, mbid_release_group, artwork_url,
+                    mbid_release, artwork_url,
                     CAST(caa_id AS BIGINT) AS caa_id, caa_release_mbid
                FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE

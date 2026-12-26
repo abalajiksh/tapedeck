@@ -36,7 +36,7 @@ pub use labels::{labels, Labels};
 mod overview;
 pub use overview::{overview, Overview};
 mod releases;
-pub use releases::{Issue, Releases};
+pub use releases::Releases;
 mod returning;
 pub use returning::{returning, Back, Returning, YearPlays};
 mod sound;
