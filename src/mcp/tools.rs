@@ -1038,6 +1038,7 @@ pub async fn call(
                 artist: arg_str(args, "artist"),
                 album: arg_str(args, "album"),
                 track: arg_str(args, "track"),
+                exact: None,
                 after: arg_i64(args, "after"),
                 before: arg_i64(args, "before"),
                 social: arg_bool(args, "social"),

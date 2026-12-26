@@ -26,12 +26,16 @@ pub struct ScrobblesQuery {
     /// Rows to skip.
     #[param(minimum = 0, default = 0)]
     pub offset: Option<i64>,
-    /// Exact artist, as stored.
+    /// Anyone credited, as a substring, in any case.
     pub artist: Option<String>,
-    /// Exact album, as stored.
+    /// The album, as a substring, in any case.
     pub album: Option<String>,
-    /// Exact track title, as stored.
+    /// The track's title, as a substring, in any case.
     pub track: Option<String>,
+    /// Match `artist` and `track` whole instead: one track's listens and no
+    /// other's *(since v0.144)*. `artist` is then the listen's first artist.
+    #[param(default = false)]
+    pub exact: Option<bool>,
     /// Unix seconds, inclusive.
     pub after: Option<i64>,
     /// Unix seconds, inclusive.
@@ -64,10 +68,14 @@ pub struct ScrobblesQuery {
 
 impl ScrobblesQuery {
     fn filter(&self) -> crate::db::HistoryFilter {
+        let exact = self.exact == Some(true);
+        let of = |v: &Option<String>, on: bool| v.clone().filter(|_| on);
         crate::db::HistoryFilter {
-            artist: self.artist.clone(),
+            artist: of(&self.artist, !exact),
             album: self.album.clone(),
-            track: self.track.clone(),
+            track: of(&self.track, !exact),
+            is_artist: of(&self.artist, exact),
+            is_track: of(&self.track, exact),
             after: self.after,
             before: self.before,
             social: self.social,
@@ -1967,6 +1975,8 @@ async fn bulk_set_chain_matching(
         artist: b.artist,
         album: b.album,
         track: b.track,
+        is_artist: None,
+        is_track: None,
         after: b.after,
         before: b.before,
         social: b.social,

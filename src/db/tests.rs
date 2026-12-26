@@ -16551,6 +16551,17 @@ async fn history_filters_facets_and_assign_all_matching() {
     // Free text over title, release and credits; blank means no filter.
     assert_eq!(count(HistoryFilter { q: Some("ostrander".into()), ..Default::default() }).await, 1);
     assert_eq!(count(HistoryFilter { q: Some("  ".into()), ..Default::default() }).await, 3);
+    // Part of a title finds it; the whole of one is only that track.
+    let part = |t: &str| HistoryFilter { track: Some(t.into()), ..Default::default() };
+    assert_eq!(count(part("glass")).await, 1);
+    let whole = |artist: &str, track: &str| HistoryFilter {
+        is_artist: Some(artist.into()),
+        is_track: Some(track.into()),
+        ..Default::default()
+    };
+    assert_eq!(count(whole("ilse varga", "GLASSWING")).await, 1);
+    assert_eq!(count(whole("Ilse Varga", "Glass")).await, 0);
+    assert_eq!(count(whole("Varga", "Glasswing")).await, 0);
     let page = db
         .history_page(uid, &HistoryFilter { q: Some("varga".into()), ..Default::default() }, 25, 0)
         .await

@@ -1726,25 +1726,35 @@ paths:
           minimum: 0
       - name: artist
         in: query
-        description: Exact artist, as stored.
+        description: Anyone credited, as a substring, in any case.
         required: false
         schema:
           type: string
           example: Nina Simone
       - name: album
         in: query
-        description: Exact album, as stored.
+        description: The album, as a substring, in any case.
         required: false
         schema:
           type: string
           example: I Put a Spell on You
       - name: track
         in: query
-        description: Exact track title, as stored.
+        description: The track's title, as a substring, in any case.
         required: false
         schema:
           type: string
           example: Feeling Good
+      - name: exact
+        in: query
+        description: |-
+          Match `artist` and `track` whole instead: one track's listens and no
+          other's *(since v0.144)*. `artist` is then the listen's first artist.
+        required: false
+        schema:
+          type: boolean
+          default: false
+          example: true
       - name: after
         in: query
         description: Unix seconds, inclusive.
@@ -47194,6 +47204,7 @@ components:
         - every_year
         - start_day
         - daily
+        - week_start
         - top_albums
         - top_artists
         - top_tracks
@@ -47288,6 +47299,12 @@ components:
               example: 128
             example:
             - 128
+          week_start:
+            type: integer
+            format: int32
+            description: The first day of your week, 0 for Sunday.
+            example: 1
+            minimum: 0
           top_albums:
             type: array
             items:
@@ -50656,6 +50673,14 @@ components:
             top-tracks, where it can be someone else — a soloist's concerto filed
             under its composer — and is what opens the album; null on an album page.
           example: Nina Simone
+        track_artist:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The first artist of the track's own listens, which with the title
+            names the track.
+          example: Track artist
         origin_url:
           type:
           - string

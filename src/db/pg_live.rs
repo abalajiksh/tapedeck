@@ -2799,6 +2799,8 @@ mod tests {
             artist: Some("varga".into()),
             album: None,
             track: Some("glass".into()),
+            is_artist: None,
+            is_track: None,
             after: Some(now - 1000),
             before: Some(now + 1000),
             social: Some(false),

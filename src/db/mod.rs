@@ -514,6 +514,10 @@ pub struct TrackAggregate {
     /// under its composer — and is what opens the album; null on an album page.
     #[sqlx(default)]
     pub artist: Option<String>,
+    /// The first artist of the track's own listens, which with the title
+    /// names the track.
+    #[sqlx(default)]
+    pub track_artist: Option<String>,
     /// A link to the track on the service it was played through, as a
     /// client reported it (`origin_url`). One of them, when listens disagree.
     #[sqlx(default)]

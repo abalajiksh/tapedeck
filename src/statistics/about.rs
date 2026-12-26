@@ -133,6 +133,8 @@ pub struct About {
     /// Its first day, and plays a day from there until today.
     pub start_day: String,
     pub daily: Vec<i64>,
+    /// The first day of your week, 0 for Sunday.
+    pub week_start: u32,
     /// Most played first. A list about itself is empty.
     pub top_albums: Vec<AboutAlbum>,
     pub top_artists: Vec<Played>,
@@ -416,6 +418,7 @@ pub fn about(h: &History, subject: Subject, want: &Named, releases: &Releases) -
         every_year,
         start_day: iso(first.day),
         daily,
+        week_start: h.week_start,
         top_albums: match subject {
             Subject::Album => Vec::new(),
             _ => albums(h, &mine, releases),
