@@ -194,3 +194,63 @@ export interface ReportTapes {
 	timezone: string;
 	capped: boolean;
 }
+
+/** What a page or a ranking can be about. */
+export type StatSubject = StatKind | 'genre' | 'label';
+export interface StatStanding {
+	plays: number;
+	/** 1 the most, 0 without plays; the same plays are the same place. */
+	rank: number;
+	of: number;
+}
+export interface StatPlaced { place: number; years: number[] }
+/** An album with its editions as one. */
+export interface StatAboutAlbum extends StatPlayed {
+	heard: number;
+	/** How many tracks there are, once MusicBrainz has said. */
+	tracks?: number;
+	released?: string;
+	editions: number;
+}
+/** One artist, album, track, genre or label. */
+export interface StatAbout extends StatItem {
+	mbid?: string;
+	hours: number;
+	first: number;
+	last: number;
+	genres: string[];
+	tracks: number;
+	albums: number;
+	artists: number;
+	all_time: StatStanding;
+	this_year: StatStanding;
+	/** Of the plays of its kind, out of 100. */
+	share: number;
+	/** Plays of a track already heard. */
+	again: number;
+	repeats: { month: string; plays: number; again: number }[];
+	/** Years it was among the five most played. */
+	placed: StatPlaced[];
+	every_year: boolean;
+	start_day: string;
+	daily: number[];
+	/** 0 for Sunday. */
+	week_start: number;
+	top_albums: StatAboutAlbum[];
+	top_artists: StatPlayed[];
+	top_tracks: StatPlayed[];
+	timezone: string;
+	capped: boolean;
+}
+export interface StatRanking {
+	total: number;
+	rows: (StatPlayed & { place: number; mbid?: string })[];
+	capped: boolean;
+}
+/** What borders one genre on the Every Noise map. */
+export interface GenreAround {
+	on_map: boolean;
+	near: { name: string; plays: number }[];
+	/** Not the listener's: artists of the genre they have never played. */
+	exemplar_artists: string[];
+}

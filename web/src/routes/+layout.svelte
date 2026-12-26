@@ -92,6 +92,8 @@
 	/** The tab of a group the path is on. Most specific wins, so
 	 *  /playlists/saved is "Playlists" and not also "Playlist Lab". */
 	function tabFor(p: string, g: Group): string | null {
+		// The whole ranking is what Top Charts shows the top of.
+		if (onPath(p, '/ranking')) p = '/charts';
 		let best: string | null = null;
 		for (const t of g.tabs) if (onPath(p, t.href) && (!best || t.href.length > best.length)) best = t.href;
 		return best;

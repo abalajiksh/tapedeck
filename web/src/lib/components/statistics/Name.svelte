@@ -1,9 +1,7 @@
 <script lang="ts">
-	/** An artist's, album's or track's name, which opens it. A track has no
-	 *  page of its own, so it opens the album it is on, else its listens. */
+	/** An artist's, album's or track's name, which opens it. */
 	import type { StatItem, StatKind } from '#lib/api.js';
-	import { openAlbum, openArtist } from '#lib/entities.js';
-	import { goto } from '$app/navigation';
+	import { openAlbum, openArtist, openTrack } from '#lib/entities.js';
 
 	interface Props {
 		item: StatItem;
@@ -14,8 +12,7 @@
 	function open() {
 		if (kind === 'artist') return openArtist(item.name);
 		if (kind === 'album') return openAlbum(item.artist ?? '', item.name);
-		if (item.album) return openAlbum(item.album_artist ?? item.artist ?? '', item.album);
-		return goto(`/history?track=${encodeURIComponent(item.name)}`);
+		return openTrack({ ...item, artist: item.artist ?? '' });
 	}
 </script>
 

@@ -3,7 +3,7 @@
 import type { MediumFilter } from '#lib/medium.js';
 import type {
 	StatsCalendar, StatsDay, StatsDiscovery, StatsEras, StatsOverview, StatsReturning, StatsSound, StatsTape,
-	ReportTapes
+	GenreAround, ReportTapes, StatAbout, StatRanking, StatSubject
 } from '#lib/statistics-types.js';
 import { ApiError } from './errors.js';
 export type * from '#lib/statistics-types.js';
@@ -2621,6 +2621,8 @@ export interface TrackAggregate {
 	artist_credit?: string | null;
 	/** Artist top-tracks only: who the track is filed under, which opens its album. */
 	artist?: string | null;
+	/** Whose track it is: with the title, that opens its page. */
+	track_artist?: string | null;
 	/** The track on the service it was played through, as a client reported it. */
 	origin_url?: string | null;
 	format_type: string | null;
@@ -4159,6 +4161,8 @@ class TapedeckAPI {
 	async getScrobbles(params?: {
 		limit?: number; offset?: number; artist?: string;
 		album?: string; track?: string; after?: number; before?: number;
+		/** `artist` and `track` whole, not as parts: one track's listens. */
+		exact?: boolean;
 		/** true for listening marked as heard in company, false for the rest.
 		 *  Omit for everything — an unmarked listen is unmarked, not solitary. */
 		social?: boolean;
@@ -4173,6 +4177,7 @@ class TapedeckAPI {
 		if (params?.artist) query.set('artist', params.artist);
 		if (params?.album) query.set('album', params.album);
 		if (params?.track) query.set('track', params.track);
+		if (params?.exact) query.set('exact', 'true');
 		if (params?.after) query.set('after', String(params.after));
 		if (params?.before) query.set('before', String(params.before));
 		// Explicitly against undefined: `social: false` is a real filter and a
@@ -4343,6 +4348,21 @@ class TapedeckAPI {
 	 *  played in it. */
 	async getReport(key: string): Promise<Reports> {
 		return this.get(`/api/v1/reports?key=${encodeURIComponent(key)}`);
+	}
+	/** One artist, album, track, genre or label; a label goes by its MBID. */
+	async getStatsAbout(kind: StatSubject, of: { name?: string; artist?: string; mbid?: string }): Promise<StatAbout> {
+		const q = new URLSearchParams({ kind });
+		for (const [k, v] of Object.entries(of)) if (v) q.set(k, v);
+		return this.get(`/api/v1/stats/about?${q}`);
+	}
+	/** Everything of one kind, most played first, a page at a time. */
+	async getStatsRanking(kind: StatSubject, o: { range?: string; by?: 'plays' | 'hours'; limit?: number; offset?: number } = {}): Promise<StatRanking> {
+		const q = new URLSearchParams({ kind: `${kind}s` });
+		for (const [k, v] of Object.entries(o)) if (v) q.set(k, String(v));
+		return this.get(`/api/v1/stats/ranking?${q}`);
+	}
+	async getGenreAround(genre: string): Promise<GenreAround> {
+		return this.get(`/api/v1/genre-map/around?${new URLSearchParams({ genre })}`);
 	}
 	/** Every month or week there is, and who was played most in it. */
 	async getReportTapes(unit: 'month' | 'week'): Promise<ReportTapes> {
