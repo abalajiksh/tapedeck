@@ -59,8 +59,12 @@ pub struct EveryYear {
     /// The most played of them, at most 12. Empty with a single year.
     pub all: Vec<AcrossYears>,
     /// The most played of those that missed exactly one, at most 6. Empty
-    /// under three years.
+    /// under three years: whoever is on a list was there in two.
     pub missed_one: Vec<AcrossYears>,
+    /// Exactly two, the same way. Empty under four years.
+    pub missed_two: Vec<AcrossYears>,
+    /// Exactly three. Empty under five years.
+    pub missed_three: Vec<AcrossYears>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -206,15 +210,18 @@ fn every_year(h: &History, years: &[(i32, &[Listen])], kind: Kind) -> EveryYear 
         let some = rows.filter(|(_, r)| r.iter().filter(|p| **p == 0).count() == missing);
         top_by(some.map(|(i, r)| (i as u32, r.iter().sum())), n)
     };
+    // One year on its own is no habit, whatever it missed.
+    let missed = |k: usize| -> Vec<AcrossYears> {
+        let n = if years.len() < k + 2 { 0 } else { 6 };
+        pick(k, n).iter().map(|(i, _)| row(*i)).collect()
+    };
     let all = pick(0, usize::MAX);
     EveryYear {
         all_total: all.len() as i64,
         all: all.iter().take(12).map(|(i, _)| row(*i)).collect(),
-        missed_one: if years.len() < 3 {
-            Vec::new()
-        } else {
-            pick(1, 6).iter().map(|(i, _)| row(*i)).collect()
-        },
+        missed_one: missed(1),
+        missed_two: missed(2),
+        missed_three: missed(3),
     }
 }
 
@@ -404,6 +411,32 @@ mod tests {
         assert_eq!(names(r.artists.all.iter().map(|a| &a.item)), ["Always"]);
         assert_eq!(r.artists.all[0].by_year, [50, 100, 50]);
         assert_eq!(names(r.artists.missed_one.iter().map(|a| &a.item)), ["Gap"]);
+    }
+
+    #[test]
+    fn a_missed_list_needs_two_years_that_were_not() {
+        // By how many of the latest years each one was played in.
+        let years = |n: i64| {
+            let mut rows = Vec::new();
+            for y in (0..n).rev() {
+                for i in 0..100 {
+                    let artist = ["One", "Two", "Three", "Four", "Five"][(i % 5) as usize];
+                    let artist = if i % 5 >= y { artist } else { "Five" };
+                    rows.push(row(T0 - y * 366 * DAY + i, artist, "t", None));
+                }
+            }
+            returning(&history(rows, T0 + DAY), &window("all", T0 + DAY)).artists
+        };
+        let of = |v: &[AcrossYears]| names(v.iter().map(|a| &a.item));
+        let five = years(5);
+        assert_eq!(of(&five.all), ["Five"]);
+        assert_eq!(of(&five.missed_one), ["Four"]);
+        assert_eq!(of(&five.missed_two), ["Three"]);
+        assert_eq!(of(&five.missed_three), ["Two"], "and nobody lists One, there for a year");
+        assert_eq!(five.missed_three[0].by_year, [0, 0, 0, 20, 20]);
+        let four = years(4);
+        assert_eq!(of(&four.missed_two), ["Two"]);
+        assert!(four.missed_three.is_empty());
     }
 
     #[test]

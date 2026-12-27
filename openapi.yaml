@@ -47792,6 +47792,8 @@ components:
       - all_total
       - all
       - missed_one
+      - missed_two
+      - missed_three
       properties:
         all_total:
           type: integer
@@ -47809,7 +47811,17 @@ components:
             $ref: '#/components/schemas/StatisticsAcrossYears'
           description: |-
             The most played of those that missed exactly one, at most 6. Empty
-            under three years.
+            under three years: whoever is on a list was there in two.
+        missed_two:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsAcrossYears'
+          description: Exactly two, the same way. Empty under four years.
+        missed_three:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsAcrossYears'
+          description: Exactly three. Empty under five years.
     StatisticsExtreme:
       type: object
       required:
