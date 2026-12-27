@@ -17,6 +17,7 @@
 	import Marks from '#lib/components/about/Marks.svelte';
 	import PlaysOver from '#lib/components/about/PlaysOver.svelte';
 	import Rank from '#lib/components/about/Rank.svelte';
+	import RepeatRate from '#lib/components/about/RepeatRate.svelte';
 	import { daysAgo, onDay } from '#lib/dates.js';
 	import { load as loadAbout } from '#lib/statistics.svelte.js';
 	import BioCard from '#lib/components/BioCard.svelte';
@@ -511,7 +512,11 @@
 		<p style="font-size:13px;color:var(--td-good-fg);margin:0 0 12px;">{coverMsg}</p>
 	{/if}
 
-	{#if a}<Figures figures={figures(a)} /><PlaysOver {a} bind:span />{/if}
+	{#if a}
+		<Figures figures={figures(a)} />
+		<PlaysOver {a} bind:span />
+		<div class="s-sec rate"><RepeatRate {a} {span} /></div>
+	{/if}
 	<div style="height:56px;"></div>
 
 	<BioCard bio={album.bio} heading="About this release" />
@@ -660,6 +665,8 @@
 {/if}
 
 <style>
+	/* Nothing to chart in a single month, and then no gap either. */
+	.rate:empty { display: none; }
 	.back {
 		display: inline-flex; align-items: center; gap: 7px;
 		border: none; background: transparent; cursor: pointer;

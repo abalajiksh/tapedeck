@@ -332,14 +332,22 @@ pub fn about(h: &History, subject: Subject, want: &Named, releases: &Releases) -
     let (first, last) = (*mine.first()?, *mine.last()?);
     let tally = of.tally(&h.listens);
 
+    // A repeat is of a track heard before anywhere: an album's opener is no
+    // news to whoever had the single.
+    let mut heard = vec![false; h.tracks.len()];
     let mut seen = HashSet::new();
     let mut months: Vec<(i64, i64)> = vec![(0, 0); (last.month - first.month + 1).max(1) as usize];
     let mut daily = vec![0i64; (h.today().max(last.day) - first.day + 1) as usize];
     let mut artists = HashSet::new();
-    for l in &mine {
+    for l in &h.listens {
+        let again = std::mem::replace(&mut heard[l.track as usize], true);
+        if !of.on(l).contains(&id) {
+            continue;
+        }
         let m = &mut months[(l.month - first.month) as usize];
         m.0 += 1;
-        m.1 += i64::from(!seen.insert(l.track));
+        m.1 += i64::from(again);
+        seen.insert(l.track);
         daily[(l.day - first.day) as usize] += 1;
         artists.extend(h.credits(l).iter().copied());
     }
@@ -553,6 +561,21 @@ mod tests {
         assert_eq!((a.again, a.tracks, a.albums), (2, 2, 1));
         assert_eq!((a.daily.len(), a.daily[0], a.start_day.as_str()), (63, 1, "2026-01-05"));
         assert_eq!(a.share, 100.0);
+    }
+
+    #[test]
+    fn a_song_known_from_the_single_is_a_repeat_on_the_album() {
+        let h = history(
+            vec![
+                row(T0, "A", "x", Some("Single")),
+                row(T0 + DAY, "A", "x", Some("Album")),
+                row(T0 + 2 * DAY, "A", "y", Some("Album")),
+            ],
+            T0 + 3 * DAY,
+        );
+        let a = about(&h, Subject::Album, &want("Album", "A"), &Releases::new()).unwrap();
+        assert_eq!((a.all_time.plays, a.tracks, a.again), (2, 2, 1));
+        assert_eq!(a.repeats.iter().map(|m| (m.plays, m.again)).collect::<Vec<_>>(), [(2, 1)]);
     }
 
     #[test]
