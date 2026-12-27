@@ -3623,7 +3623,7 @@
 				<p style="font-size:13px;color:var(--td-muted);margin:0 0 16px;">Tokens let Pano Scrobbler and other clients submit listens via <code class="chip">Authorization: Token td_…</code></p>
 
 				{#if loading}
-					<div style="display:flex;justify-content:center;padding:16px;"><div class="spin" style="width:18px;height:18px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
+					<div style="display:flex;justify-content:center;padding:16px;"><div class="spin" style="width:18px;height:18px;"></div></div>
 				{:else}
 					{#if tokens.length}
 						<div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;">
@@ -3779,7 +3779,7 @@
 				</p>
 
 				{#if mcpLoading}
-					<div style="display:flex;justify-content:center;padding:16px;"><div class="spin" style="width:18px;height:18px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
+					<div style="display:flex;justify-content:center;padding:16px;"><div class="spin" style="width:18px;height:18px;"></div></div>
 				{:else}
 					{#if mcpConnections.length}
 						<div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;">
@@ -5273,7 +5273,7 @@
 		.nav-item { flex: none; padding: 7px 14px; border-radius: 999px; background: var(--td-surface2); }
 		/* The rail's subtle tint isn't enough to read as "selected" on a row of
 		   pills, so the active one takes the accent outright. */
-		.nav-item.on { background: var(--td-accent); color: #fbf5ea; }
+		.nav-item.on { background: var(--td-panel); color: var(--td-label); }
 		.nav-hint { display: none; }
 	}
 
@@ -5377,9 +5377,8 @@
 	.tz-option.active {
 		background: var(--td-nav-hover);
 	}
-	.spin { animation: td-spin 0.7s linear infinite; }
 	.seg-btn { border: none; background: transparent; cursor: pointer; color: var(--td-nav-fg); font-size: 13px; padding: 7px 14px; border-radius: 999px; font-family: inherit; }
-	.seg-btn.on { background: var(--td-accent); color: #fbf5ea; }
+	.seg-btn.on { background: var(--td-panel); color: var(--td-label); }
 	.chip { background: var(--td-sidebar); padding: 2px 6px; border-radius: 6px; font-size: 12px; }
 	/* — Operations —
 	   `--td-surface`, never `--td-panel`: the latter is the *dark card* in both
@@ -5466,7 +5465,7 @@
 		border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; font-family: inherit;
 	}
 	.logchip span { color: var(--td-muted-3); margin-left: 4px; }
-	.logchip.on { background: var(--td-accent); color: var(--td-on-accent); border-color: transparent; }
+	.logchip.on { background: var(--td-panel); color: var(--td-label); border-color: transparent; }
 	.logchip.on span { color: inherit; opacity: .8; }
 	.logchip.clear { border-style: dashed; }
 	.logbar {

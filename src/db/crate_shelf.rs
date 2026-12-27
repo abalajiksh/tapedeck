@@ -97,6 +97,21 @@ impl Database {
         .await?;
         Ok(row.is_some())
     }
+    /// The artists in the crate, by [`Database::artist_key`], the dismissed
+    /// ones left out.
+    pub async fn crated_artists(
+        &self,
+        user_id: i64,
+    ) -> Result<std::collections::HashSet<String>, sqlx::Error> {
+        let rows: Vec<(String,)> = sqlx::query_as(&crate::sql!(
+            "SELECT artist FROM recommendations
+             WHERE user_id = ? AND kind = 'artist' AND status <> 'dismissed'"
+        ))
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.iter().map(|r| Self::artist_key(&r.0)).collect())
+    }
     /// The crate, with each entry's first listen derived from the history.
     ///
     /// **The derivation is one bounded scan, not a subquery per row.** A
@@ -222,6 +237,19 @@ impl Database {
         .execute(&self.pool)
         .await?;
         Ok(res.rows_affected() > 0)
+    }
+    /// Take back a dismissal. For somebody filing the same thing again
+    /// themselves; a suggestion made again does not undo a "no".
+    pub async fn reopen_recommendation(&self, user_id: i64, id: i64) -> Result<(), sqlx::Error> {
+        sqlx::query(&crate::sql!(
+            "UPDATE recommendations SET status = 'open', acted_at = NULL
+             WHERE id = ? AND user_id = ? AND status = 'dismissed'"
+        ))
+        .bind(id)
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
     pub async fn delete_recommendation(&self, user_id: i64, id: i64) -> Result<bool, sqlx::Error> {
         let res =

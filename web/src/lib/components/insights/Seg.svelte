@@ -9,6 +9,8 @@
 		value: string;
 		chips?: boolean;
 		small?: boolean;
+		/** What the group chooses, for a screen reader. */
+		label?: string;
 		onchange?: (value: string) => void;
 	}
 
@@ -17,6 +19,7 @@
 		value = $bindable(),
 		chips = false,
 		small = false,
+		label,
 		onchange
 	}: Props = $props();
 
@@ -28,16 +31,16 @@
 </script>
 
 {#if chips}
-	<div class="chips" role="group">
+	<div class="chips" role="group" aria-label={label}>
 		{#each options as o}
-			<button class="chip" class:on={value === o.k} class:small disabled={o.disabled} title={o.hint ?? ''}
+			<button class="chip" class:on={value === o.k} class:small aria-pressed={value === o.k} disabled={o.disabled} title={o.hint ?? ''}
 				onclick={() => pick(o.k)}>{o.label}</button>
 		{/each}
 	</div>
 {:else}
-	<div class="seg" role="group">
+	<div class="seg" role="group" aria-label={label}>
 		{#each options as o}
-			<button class="seg-btn" class:on={value === o.k} disabled={o.disabled} title={o.hint ?? ''}
+			<button class="seg-btn" class:on={value === o.k} aria-pressed={value === o.k} disabled={o.disabled} title={o.hint ?? ''}
 				onclick={() => pick(o.k)}>{o.label}</button>
 		{/each}
 	</div>
@@ -49,7 +52,7 @@
 		border: none; background: transparent; cursor: pointer; color: var(--td-nav-fg);
 		font-size: 12.5px; padding: 6px 14px; border-radius: 999px; font-family: inherit;
 	}
-	.seg-btn.on { background: var(--td-accent); color: var(--td-on-accent); }
+	.seg-btn.on { background: var(--td-panel); color: var(--td-label); }
 	.seg-btn:disabled { opacity: 0.4; cursor: default; }
 	.chips { display: flex; gap: 8px; flex-wrap: wrap; }
 	.chip {
@@ -58,6 +61,6 @@
 	}
 	.chip.small { font-size: 12px; padding: 5px 12px; font-weight: 500; }
 	.chip:hover { border-color: var(--td-accent); }
-	.chip.on { background: var(--td-panel); color: var(--td-on-accent); border-color: transparent; }
+	.chip.on { background: var(--td-panel); color: var(--td-label); border-color: transparent; }
 	.chip:disabled { opacity: 0.4; cursor: default; }
 </style>

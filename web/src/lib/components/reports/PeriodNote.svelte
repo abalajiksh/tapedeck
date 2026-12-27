@@ -1,209 +1,96 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
-	/**
-	 * The liner note for a week, a month or a year.
-	 *
-	 * Reports is the one screen in Tapedeck that is *about a stretch of time*
-	 * rather than about a record, and it is where you would actually write "the
-	 * month I could not stop playing Untrue". Every other note target — a
-	 * release, an artist, a single listen — answers a different question.
-	 *
-	 * It hangs off `period_key`, which is the same key `reports::period_of`
-	 * builds and is stable by construction: report weeks deliberately ignore the
-	 * user's week-start preference precisely so a named period cannot change
-	 * shape under a note written about it.
-	 */
+	/** The liner note on a week, a month or a year. It hangs off the period's
+	 *  key, which never changes shape, so the note stays with what it is about. */
+	import { onMount } from 'svelte';
 	import { api, type Note } from '#lib/api.js';
+	import { errorText } from '#lib/errors.js';
 
 	interface Props {
-		/** `week` / `month` / `year`, and the key exactly as Reports names it. */
 		unit: 'week' | 'month' | 'year';
 		periodKey: string;
-		/** "August 2026", "24 Jul – 30 Jul" — what the stepper calls this period. */
+		/** "August 2026". */
 		label: string;
 	}
-
 	let { unit, periodKey, label }: Props = $props();
 
 	let note = $state<Note | null>(null);
-	let loading = $state(true);
+	let ready = $state(false);
 	let editing = $state(false);
 	let draft = $state('');
-	let saving = $state(false);
+	let busy = $state(false);
 	let error = $state('');
+	let box = $state<HTMLTextAreaElement>();
 
-	// Stepping to another period must not leave the previous one's note on
-	// screen, and must not carry an open editor across — that draft belongs to
-	// the period it was started in.
-	let lastKey = $state('');
-
-	async function load() {
-		loading = true;
+	onMount(async () => {
 		try {
-			const r = await api.noteFor({ period_unit: unit, period_key: periodKey });
-			note = r.note;
-		} catch {
-			// A note is an addition to the chapter, never a precondition for it —
-			// a failure here must not take the report down with it.
-			note = null;
+			note = (await api.noteFor({ period_unit: unit, period_key: periodKey })).note;
+			editing = !note;
+			ready = true;
+		} catch (e) {
+			error = `Could not read your note. ${errorText(e)}`;
 		}
-		loading = false;
-	}
+	});
 
-	function startEdit() {
+	/** Open for writing, and bring it into view. */
+	export function write() {
+		if (!ready) return;
+		if (!editing) edit();
+		requestAnimationFrame(() => {
+			box?.scrollIntoView({ block: 'center' });
+			box?.focus({ preventScroll: true });
+		});
+	}
+	function edit() {
 		draft = note?.body_md ?? '';
 		editing = true;
-		error = '';
 	}
-
-	async function save() {
-		if (!draft.trim()) return;
-		saving = true;
+	async function act(work: () => Promise<void>) {
+		busy = true;
 		error = '';
 		try {
-			note = await api.saveNote({
-				period_unit: unit,
-				period_key: periodKey,
-				body_md: draft
-			});
-			editing = false;
+			await work();
 		} catch (e) {
-			error = String(e).replace(/^API \d+: /, '');
+			error = errorText(e);
 		}
-		saving = false;
+		busy = false;
 	}
-
-	async function remove() {
+	const save = () => act(async () => {
+		note = await api.saveNote({ period_unit: unit, period_key: periodKey, body_md: draft });
+		editing = false;
+	});
+	const remove = () => act(async () => {
 		if (!note) return;
-		saving = true;
-		try {
-			await api.deleteNote(note.id);
-			note = null;
-			editing = false;
-		} catch (e) {
-			error = String(e).replace(/^API \d+: /, '');
-		}
-		saving = false;
-	}
-	$effect.pre(() => {
-		if (periodKey && `${unit}:${periodKey}` !== lastKey) {
-			lastKey = `${unit}:${periodKey}`;
-			editing = false;
-			draft = '';
-			error = '';
-			untrack(() => void load());
-		}
+		await api.deleteNote(note.id);
+		note = null;
+		draft = '';
+		editing = true;
 	});
 </script>
 
-<div class="panel note-panel">
-	<div class="head">
-		<div>
-			<div class="eyebrow">Liner notes</div>
-			<h3 class="h-display" style="font-size:18px;margin:2px 0 0;">On {label}</h3>
+<section class="s-sec">
+	<div class="s-head"><div><h2>Your note on {label}</h2><p class="s-mu">Kept in your <a class="s-link" href="/notes">Liner Notes</a>.</p></div></div>
+	{#if error}<p class="bad" role="alert">{error}</p>{/if}
+	{#if ready && editing}
+		<textarea class="input" rows="5" bind:this={box} bind:value={draft} aria-label="Your note on {label}" placeholder="What was going on?"></textarea>
+		<p class="s-note">Markdown works, and so do links like [[album:…]], [[artist:…]] and [[gear:…]].</p>
+		<div class="acts">
+			<button class="btn btn-primary" onclick={save} disabled={busy || !draft.trim()}>{busy ? 'Saving…' : 'Save note'}</button>
+			{#if note}<button class="btn btn-secondary" onclick={() => (editing = false)} disabled={busy}>Cancel</button>{/if}
 		</div>
-		{#if !editing}
-			<div style="display:flex;gap:8px;">
-				<button class="btn btn-secondary" onclick={startEdit} disabled={loading}>
-					{note ? 'Edit' : 'Write one'}
-				</button>
-				{#if note}
-					<button class="btn btn-secondary" onclick={remove} disabled={saving}>Delete</button>
-				{/if}
-			</div>
-		{/if}
-	</div>
-
-	{#if error}<p class="err">{error}</p>{/if}
-
-	{#if editing}
-		<textarea
-			class="input"
-			bind:value={draft}
-			rows="7"
-			placeholder="What this {unit} sounded like. Markdown, and [[album:…]] / [[artist:…]] / [[gear:…]] all work."
-		></textarea>
-		<div class="row">
-			<button class="btn btn-primary" onclick={save} disabled={saving || !draft.trim()}>
-				{saving ? 'Saving…' : 'Save'}
-			</button>
-			<button class="btn btn-secondary" onclick={() => (editing = false)} disabled={saving}>
-				Cancel
-			</button>
-			<span class="hint">
-				<!-- A period is not about one record, so there is nothing for a
-				     positional shortcode to be relative to. Said here rather than
-				     discovered by writing one that renders as plain text. -->
-				Named shortcodes resolve; <code>[[track:3]]</code> has no record to count within.
-			</span>
-		</div>
-	{:else if loading}
-		<p class="quiet">…</p>
 	{:else if note}
-		<!-- Rendered and sanitised server-side, shortcodes already resolved —
-		     the same {@html} the notes page uses. -->
+		<!-- Rendered and cleaned on the server. -->
 		<div class="body">{@html note.body_html ?? ''}</div>
-	{:else}
-		<p class="quiet">
-			Nothing written about this {unit} yet. The numbers say what you played; this is
-			for what it was like.
-		</p>
+		<div class="acts">
+			<button class="btn btn-secondary" onclick={edit}>Edit</button>
+			<button class="btn btn-secondary" onclick={remove} disabled={busy}>Delete</button>
+		</div>
 	{/if}
-</div>
+</section>
 
 <style>
-	.note-panel {
-		border-radius: 22px;
-		padding: 20px 24px;
-		margin-top: 18px;
-	}
-	.head {
-		display: flex;
-		justify-content: space-between;
-		align-items: flex-start;
-		gap: 16px;
-		flex-wrap: wrap;
-		margin-bottom: 12px;
-	}
-	.eyebrow {
-		font-size: 11px;
-		letter-spacing: 0.16em;
-		text-transform: uppercase;
-		color: var(--td-muted-3);
-	}
-	.row {
-		display: flex;
-		gap: 10px;
-		align-items: center;
-		flex-wrap: wrap;
-		margin-top: 10px;
-	}
-	.hint {
-		font-size: 12px;
-		color: var(--td-muted-3);
-	}
-	.quiet {
-		margin: 0;
-		font-size: 13.5px;
-		color: var(--td-muted);
-		max-width: 60ch;
-	}
-	.err {
-		margin: 0 0 10px;
-		font-size: 13px;
-		color: #b2622d;
-	}
-	.body {
-		font-size: 14.5px;
-		line-height: 1.65;
-	}
+	textarea { width: 100%; box-sizing: border-box; font: inherit; line-height: 1.6; resize: vertical; }
+	.acts { display: flex; gap: 8px; margin-top: 14px; }
+	.bad { color: var(--td-bad-fg); }
+	.body { line-height: 1.65; max-width: 72ch; }
 	.body :global(p) { margin: 0 0 10px; }
-	.body :global(p:last-child) { margin-bottom: 0; }
-	textarea.input {
-		width: 100%;
-		font-family: inherit;
-		font-size: 14px;
-		line-height: 1.6;
-		resize: vertical;
-	}
 </style>

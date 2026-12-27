@@ -36,6 +36,10 @@
 	const h = (s: number) => Math.round(s / 360) / 10;
 	const label = (m: string) => new Date(`${m}-15T12:00:00`).toLocaleDateString(undefined, { month: 'short' });
 	const year = (m: string) => m.slice(0, 4);
+	/** The months of one year, else each January. */
+	let ticks = $derived(months.length <= 12
+		? months.map((m, i) => ({ i, said: label(m.month) }))
+		: months.flatMap((m, i) => (m.month.endsWith('-01') ? [{ i, said: year(m.month) }] : [])));
 </script>
 
 {#if months.length}
@@ -43,8 +47,8 @@
 		<strong>{share('classical')}%</strong> classical and <strong>{share('score')}%</strong> score & ambient, by
 		time listened.
 	</p>
-	<div class="chart" style="--n:{months.length}">
-		{#each months as m, i}
+	{#if months.length > 2}<div class="chart" style="--n:{months.length}">
+		{#each months as m}
 			<div class="col" title="{label(m.month)} {year(m.month)}: {h(m.seconds)}h — {h(m.classical)}h classical, {h(m.score)}h score & ambient">
 				<div class="stack" style="height:{(m.seconds / peak) * H}px">
 					{#each BANDS as b}
@@ -56,29 +60,29 @@
 						<div style="opacity:{m.seconds ? Math.min(1, (m[s.k] / m.seconds) * 4) : 0};background:{s.colour}"></div>
 					{/each}
 				</div>
-				{#if months.length <= 14 || i % 3 === 0}
-					<div class="x">{label(m.month)}{#if i === 0 || m.month.endsWith('-01')} <span class="yr">{year(m.month)}</span>{/if}</div>
-				{/if}
 			</div>
 		{/each}
 	</div>
+	<div class="axis" aria-hidden="true">
+		{#each ticks as t}<span style="left:{(t.i / months.length) * 100}%">{t.said}</span>{/each}
+	</div>
 	<div class="legend">
 		{#each BANDS as b}<span><i style="background:{b.colour}"></i>{b.label}</span>{/each}
-		{#each seasonal as s}<span><i class="thin" style="background:{s.colour}"></i>{s.label} (strip: its share of the month)</span>{/each}
-	</div>
+		{#each seasonal as s}<span><i class="thin" style="background:{s.colour}"></i>{s.label} music, as a strip</span>{/each}
+	</div>{/if}
 {/if}
 
 <style>
 	.lede { margin: 0 0 14px; font-size: 13.5px; color: var(--td-muted); }
 	.lede strong { color: var(--td-text); }
-	.chart { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 3px; align-items: end; }
+	.chart { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: clamp(2px, 0.7%, 9px); align-items: end; }
 	.col { display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; }
 	.stack { display: flex; flex-direction: column-reverse; border-radius: 4px 4px 0 0; overflow: hidden; min-height: 1px; }
 	.stack > div { min-height: 0; }
 	.seasons { display: flex; flex-direction: column; gap: 1px; margin-top: 2px; }
 	.seasons > div { height: 3px; border-radius: 2px; }
-	.x { font-size: 10.5px; color: var(--td-muted-3); margin-top: 4px; white-space: nowrap; overflow: hidden; }
-	.yr { color: var(--td-muted-2); }
+	.axis { position: relative; height: 18px; margin-top: 6px; font-size: 12px; color: var(--td-muted); }
+	.axis span { position: absolute; white-space: nowrap; }
 	.legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; font-size: 12px; color: var(--td-muted); }
 	.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 	.legend i.thin { height: 4px; vertical-align: 2px; }

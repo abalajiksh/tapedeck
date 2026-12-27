@@ -16551,6 +16551,17 @@ async fn history_filters_facets_and_assign_all_matching() {
     // Free text over title, release and credits; blank means no filter.
     assert_eq!(count(HistoryFilter { q: Some("ostrander".into()), ..Default::default() }).await, 1);
     assert_eq!(count(HistoryFilter { q: Some("  ".into()), ..Default::default() }).await, 3);
+    // Part of a title finds it; the whole of one is only that track.
+    let part = |t: &str| HistoryFilter { track: Some(t.into()), ..Default::default() };
+    assert_eq!(count(part("glass")).await, 1);
+    let whole = |artist: &str, track: &str| HistoryFilter {
+        is_artist: Some(artist.into()),
+        is_track: Some(track.into()),
+        ..Default::default()
+    };
+    assert_eq!(count(whole("ilse varga", "GLASSWING")).await, 1);
+    assert_eq!(count(whole("Ilse Varga", "Glass")).await, 0);
+    assert_eq!(count(whole("Varga", "Glasswing")).await, 0);
     let page = db
         .history_page(uid, &HistoryFilter { q: Some("varga".into()), ..Default::default() }, 25, 0)
         .await
@@ -18054,4 +18065,33 @@ async fn preprocessing_rules_on_every_way_in() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
     super::preprocess::rules_case(&db, uid).await;
+}
+
+#[tokio::test]
+async fn a_release_is_asked_about_once_and_the_most_played_first() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let on = |ts: u64, title: &str, release: Option<&str>| Play {
+        mbid_release: release.map(Into::into),
+        album: Some("Kid A".into()),
+        ..play(title, "Radiohead", ts)
+    };
+    for (i, release) in [Some("a"), Some("b"), Some("b"), None].into_iter().enumerate() {
+        save_live(&db, uid, &on(1_700_000_000 + i as u64 * 1000, &format!("t{i}"), release)).await;
+    }
+    assert_eq!(db.releases_to_ask(10).await.unwrap(), ["b", "a"]);
+    let issue = crate::musicbrainz::ReleaseIssue {
+        title: "Kid A".into(),
+        group_mbid: Some("g".into()),
+        released: Some("2000-10-02".into()),
+        tracks: Some(10),
+        labels: vec![("l1".into(), "Parlophone".into()), ("l2".into(), "Capitol".into())],
+    };
+    db.store_release_issue("b", &issue).await.unwrap();
+    // No answer is an answer.
+    db.store_release_issue("a", &Default::default()).await.unwrap();
+    assert!(db.releases_to_ask(10).await.unwrap().is_empty());
+    let known = db.release_issues().await.unwrap();
+    assert_eq!(known["b"], issue);
+    assert_eq!(known["a"], Default::default());
 }

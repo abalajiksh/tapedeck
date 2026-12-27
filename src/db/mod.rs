@@ -514,6 +514,10 @@ pub struct TrackAggregate {
     /// under its composer — and is what opens the album; null on an album page.
     #[sqlx(default)]
     pub artist: Option<String>,
+    /// The first artist of the track's own listens, which with the title
+    /// names the track.
+    #[sqlx(default)]
+    pub track_artist: Option<String>,
     /// A link to the track on the service it was played through, as a
     /// client reported it (`origin_url`). One of them, when listens disagree.
     #[sqlx(default)]
@@ -4167,6 +4171,7 @@ pub use rediscovery::RememberedMatch;
 // through the module.
 pub use ratings::{IncomingRating, LibraryRatingRow, RatingApply, RatingSourceSummary};
 mod relayed;
+pub mod releases;
 pub use relayed::{RelayedApplied, RelayedPreview};
 mod plex_doubles;
 pub use plex_doubles::{PlexDoublesApplied, PlexDoublesPreview};
@@ -4192,9 +4197,11 @@ pub use artist_map::{MapNodeRow, SimilarRow};
 mod scoring;
 pub use scoring::{prefs_from as scoring_prefs_from, spawn_rescorer, SCORING_PREF};
 mod sources;
+mod statistics;
 mod stats;
 pub mod stats_detail;
 pub use physical::{ArtworkLookup, ArtworkQueued, DashboardStats, PressingDetails};
+pub use statistics::{SoundRow, StatRow, WindowExtras};
 pub use stats::{GraphRow, RangedStats};
 pub(crate) mod transfer;
 mod users;

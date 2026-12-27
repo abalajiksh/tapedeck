@@ -9,6 +9,8 @@
 		busy?: boolean;
 		/** Page sizes to offer beside the page count; none, no choice (#173). */
 		sizes?: readonly number[];
+		/** What the pages run along. */
+		words?: [string, string];
 		ongo?: (value: number) => void;
 		onsize?: (value: number) => void;
 	}
@@ -20,6 +22,7 @@
 		noun = 'listens',
 		busy = false,
 		sizes = [],
+		words = ['Newer', 'Older'],
 		ongo,
 		onsize
 	}: Props = $props();
@@ -38,7 +41,7 @@
 	<span class="range">{nf(from)}–{nf(to)} of {nf(total)} {noun}</span>
 	<span style="flex:1;"></span>
 	<button class="btn btn-secondary" onclick={() => go(1)} disabled={busy || page <= 1} aria-label="First page">«</button>
-	<button class="btn btn-secondary" onclick={() => go(page - 1)} disabled={busy || page <= 1} aria-label="Newer page">‹ Newer</button>
+	<button class="btn btn-secondary" onclick={() => go(page - 1)} disabled={busy || page <= 1} aria-label="{words[0]} page">‹ {words[0]}</button>
 	<span class="range">Page {nf(page)} of {nf(pages)}</span>
 	{#if sizes.length}
 		<label class="range per">Per page
@@ -47,7 +50,7 @@
 			</select>
 		</label>
 	{/if}
-	<button class="btn btn-secondary" onclick={() => go(page + 1)} disabled={busy || page >= pages} aria-label="Older page">Older ›</button>
+	<button class="btn btn-secondary" onclick={() => go(page + 1)} disabled={busy || page >= pages} aria-label="{words[1]} page">{words[1]} ›</button>
 	<button class="btn btn-secondary" onclick={() => go(pages)} disabled={busy || page >= pages} aria-label="Last page">»</button>
 </nav>
 

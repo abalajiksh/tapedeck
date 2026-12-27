@@ -407,7 +407,7 @@
 	{/if}
 
 	{#if loading}
-		<div style="display:flex;justify-content:center;padding:16px;"><div class="spin" style="width:18px;height:18px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
+		<div style="display:flex;justify-content:center;padding:16px;"><div class="spin" style="width:18px;height:18px;"></div></div>
 	{:else}
 		{#if sources.length}
 			<div style="display:flex;flex-direction:column;gap:10px;margin-bottom:18px;">
@@ -731,5 +731,4 @@
 {/if}
 
 <style>
-	.spin { animation: td-spin 0.7s linear infinite; }
 </style>

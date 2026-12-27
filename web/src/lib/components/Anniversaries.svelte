@@ -4,9 +4,8 @@
 	 * and deaths, bands forming and splitting, albums turning 30 — round
 	 * numbers only, and only artists and albums in your own history.
 	 *
-	 * One component, three shapes: the Dashboard card (`card`), Rediscovery's
-	 * "turning 30 this year" albums you have not played for a while
-	 * (`revisit`), and a report year's line (`year`). Renders nothing when
+	 * One component, two shapes: the Dashboard card (`card`), and Rediscovery's
+	 * "turning 30 this year" albums you have not played for a while (`revisit`). Renders nothing when
 	 * there is nothing to mark.
 	 */
 	import { onMount } from 'svelte';
@@ -14,21 +13,18 @@
 	import { openAlbum, openArtist } from '#lib/entities.js';
 
 	interface Props {
-		mode?: 'card' | 'revisit' | 'year';
-		year?: number | null;
+		mode?: 'card' | 'revisit';
 		limit?: number;
 	}
 
-	let { mode = 'card', year = null, limit = 6 }: Props = $props();
+	let { mode = 'card', limit = 6 }: Props = $props();
 
 	let items = $state<Anniversary[]>([]);
 	let today = $state<Anniversary[]>([]);
-	let shownYear = $state(0);
 
-	async function load(y: number | null) {
+	async function load() {
 		try {
-			const a = await api.getAnniversaries(y ?? undefined);
-			shownYear = a.year;
+			const a = await api.getAnniversaries();
 			today = mode === 'card' ? a.today : [];
 			items = (mode === 'revisit' ? a.revisit : a.items).slice(0, limit);
 		} catch {
@@ -36,19 +32,19 @@
 			today = [];
 		}
 	}
-	onMount(() => load(year));
+	onMount(() => load());
 
 	function open(a: Anniversary) {
 		if (a.kind === 'released' && a.artist) return openAlbum(a.artist, a.name);
 		return openArtist(a.name);
 	}
-	const title = { card: 'Anniversaries this year', revisit: 'Turning round numbers this year', year: 'Anniversaries' };
+	const title = { card: 'Anniversaries this year', revisit: 'Turning round numbers this year' };
 </script>
 
 {#if items.length || today.length}
-	<section class="panel ann" class:in-year={mode === 'year'}>
+	<section class="panel ann">
 		<div class="head">
-			<h3 class="h-display">{mode === 'year' ? `${title.year} in ${shownYear}` : title[mode]}</h3>
+			<h3 class="h-display">{title[mode]}</h3>
 			{#if mode === 'revisit'}<p>Albums you loved that have a birthday this year and haven't been on lately.</p>{/if}
 		</div>
 		{#each today as a}
@@ -66,9 +62,6 @@
 
 <style>
 	.ann { border-radius: 22px; padding: 18px 20px; margin-bottom: 22px; }
-	/* Not `.inline`: that is Tailwind's `display: inline`, which drew this
-	   panel as two stubs of border around rows flush to its edge. */
-	.ann.in-year { margin-top: 16px; }
 	.head h3 { font-size: 19px; }
 	.head p { margin: 4px 0 0; font-size: 12.5px; color: var(--td-muted); }
 	.head { margin-bottom: 8px; }

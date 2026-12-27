@@ -81,6 +81,9 @@ pub struct ArtistMapNode {
     /// when there is none, and always for "New to you" *(since v0.141)*.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_url: Option<String>,
+    /// Already in your Crate, and not dismissed. Only ever true for "New to
+    /// you" *(since v0.144)*.
+    pub in_crate: bool,
 }
 
 #[derive(Serialize, ToSchema, Debug)]
@@ -182,6 +185,7 @@ fn history_node(n: &MapNodeRow) -> ArtistMapNode {
         shared: Vec::new(),
         hop: None,
         image_url: None,
+        in_crate: false,
     }
 }
 
@@ -292,6 +296,7 @@ async fn full_map(
                         shared: shared_of(l),
                         hop: None,
                         image_url: None,
+                        in_crate: false,
                     });
                 }
                 edges.add(&from, &to, l.score);
@@ -362,6 +367,7 @@ async fn neighbourhood(
             shared: shared_of(l),
             hop: Some(1),
             image_url: None,
+            in_crate: false,
         });
         ids.insert(id.clone());
         edges.add(&centre_id, &id, l.score);
@@ -405,6 +411,7 @@ async fn neighbourhood(
                     shared: shared_of(l),
                     hop: Some(2),
                     image_url: None,
+                    in_crate: false,
                 });
                 if l.in_history {
                     far_keys.push(l.other_key.clone());
@@ -424,6 +431,22 @@ async fn neighbourhood(
 
 /// Portraits for the artists on the map that are theirs (#184). A failed read
 /// costs the pictures, never the map.
+/// Which of the "New to you" names are in the crate already, so the button
+/// that files one doesn't come back with the next page load (#228).
+async fn crated(db: &Database, user_id: i64) -> HashSet<String> {
+    db.crated_artists(user_id).await.or_warn("artist map crate").unwrap_or_default()
+}
+
+async fn add_crated(db: &Database, user_id: i64, nodes: &mut [ArtistMapNode]) {
+    if nodes.iter().all(|n| n.in_history) {
+        return;
+    }
+    let held = crated(db, user_id).await;
+    for n in nodes.iter_mut().filter(|n| !n.in_history) {
+        n.in_crate = held.contains(&Database::artist_key(&n.name));
+    }
+}
+
 async fn add_pictures(db: &Database, user_id: i64, nodes: &mut [ArtistMapNode]) {
     let names: Vec<String> =
         nodes.iter().filter(|n| n.in_history).map(|n| n.name.clone()).collect();
@@ -509,6 +532,7 @@ pub async fn artist_map(
     match read {
         Ok(Some((mut nodes, edges, centre))) => {
             add_pictures(&state.db, user.user_id, &mut nodes).await;
+            add_crated(&state.db, user.user_id, &mut nodes).await;
             answer.nodes = nodes;
             answer.edges = edges;
             answer.center = centre;
@@ -535,6 +559,9 @@ pub struct SimilarArtist {
     /// the lettered tile. Only ever set for your own artists — a "New to you"
     /// exemplar has none *(since v0.140.1)*.
     pub image_url: Option<String>,
+    /// Already in your Crate, and not dismissed. Only ever true for "New to
+    /// you" *(since v0.144)*.
+    pub in_crate: bool,
 }
 
 #[derive(Serialize, ToSchema, Debug)]
@@ -635,6 +662,7 @@ pub async fn similar_artists(
             shared: shared_of(l),
             score: l.score,
             image_url: None,
+            in_crate: false,
         })
         .collect();
     // By similarity, then your plays — scores within a hair of each other
@@ -657,6 +685,7 @@ pub async fn similar_artists(
         s.image_url = images.get(&Database::artist_key(&s.name)).cloned();
     }
     answer.similar = yours;
+    let held = crated(&state.db, user.user_id).await;
     answer.similar.extend(links.iter().filter(|l| !l.in_history).take(4).map(|l| SimilarArtist {
         name: l.other_name.clone(),
         plays: 0,
@@ -664,6 +693,7 @@ pub async fn similar_artists(
         shared: shared_of(l),
         score: l.score,
         image_url: None,
+        in_crate: held.contains(&Database::artist_key(&l.other_name)),
     }));
     (StatusCode::OK, Json(answer)).into_response()
 }
@@ -712,11 +742,32 @@ mod tests {
             shared: Vec::new(),
             hop: None,
             image_url: None,
+            in_crate: false,
         };
         let mut nodes =
             vec![node("Low Water", true), node("Fen Lantern", false), node("Ilse Varga", true)];
         add_pictures(&db, uid, &mut nodes).await;
         let got: Vec<bool> = nodes.iter().map(|n| n.image_url.is_some()).collect();
         assert_eq!(got, [true, false, false]);
+
+        // #228: a name filed in the Crate is still filed on the next read, by
+        // any spelling of its case; one since dismissed can be added again.
+        let rec = |artist: &str| crate::db::NewRecommendation {
+            kind: "artist".into(),
+            artist: artist.into(),
+            name: None,
+            mbid: None,
+            reason: None,
+            because: Some("Similar to Low Water".into()),
+        };
+        let (id, _) = db.add_recommendation(uid, &rec("fen lantern"), "you", None).await.unwrap();
+        add_crated(&db, uid, &mut nodes).await;
+        assert_eq!(nodes.iter().map(|n| n.in_crate).collect::<Vec<_>>(), [false, true, false]);
+        db.set_recommendation_status(uid, id, "dismissed").await.unwrap();
+        add_crated(&db, uid, &mut nodes).await;
+        assert!(nodes.iter().all(|n| !n.in_crate));
+        db.reopen_recommendation(uid, id).await.unwrap();
+        add_crated(&db, uid, &mut nodes).await;
+        assert!(nodes[1].in_crate);
     }
 }

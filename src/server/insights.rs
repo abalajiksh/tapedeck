@@ -12,6 +12,7 @@ use crate::logging::OrWarn;
 use crate::report_image::mixdown::{href_ok, Art, Mixdown};
 use crate::report_image::{card::Named, card::Titled, Card, SeasonCard, Size, Theme};
 use crate::server::JsonObject;
+use crate::statistics::Window;
 use axum::{
     extract::{Path, Query, State},
     http::{header, HeaderMap, StatusCode},
@@ -1800,7 +1801,9 @@ pub async fn lens_playlist(
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct CompositionQuery {
-    /// `year` (default) or `all`.
+    /// `year` (default, the last 365 days), `all`, or a window as
+    /// `/api/v1/stats/overview` takes it: `d7`, `last30`, `this_year`, a year,
+    /// a month or a week *(the windows since v0.144)*.
     pub range: Option<String>,
 }
 
@@ -1843,6 +1846,7 @@ pub struct Composition {
     params(CompositionQuery, super::scrobbles::SourceScope),
     responses(
         (status = 200, description = "OK.", body = Composition),
+        (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
     )
 )]
@@ -1852,18 +1856,21 @@ pub async fn composition(
     Query(q): Query<CompositionQuery>,
     Query(scope): Query<super::scrobbles::SourceScope>,
 ) -> impl IntoResponse {
-    let after = match q.range.as_deref().unwrap_or("year") {
-        "all" => None,
-        _ => super::scrobbles::range_after(Some("year")),
+    let tz = super::scrobbles::user_tz_for(&state, user.user_id).await;
+    let (after, before) = match q.range.as_deref().unwrap_or("year") {
+        "year" => (super::scrobbles::range_after(Some("year")), None),
+        r => match Window::parse(Some(r), chrono::Utc::now().timestamp(), tz) {
+            Some(w) => (w.start, w.before),
+            None => return super::bad_input(crate::statistics::RANGES),
+        },
     };
     let cap = state.analytics_row_cap;
-    let rows = match state.db.facet_timeline(user.user_id, after, None, cap, &scope.source()).await
-    {
-        Ok(r) => r,
-        Err(e) => return err(500, e.to_string()),
-    };
+    let rows =
+        match state.db.facet_timeline(user.user_id, after, before, cap, &scope.source()).await {
+            Ok(r) => r,
+            Err(e) => return err(500, e.to_string()),
+        };
     let capped = rows.len() as i64 >= cap;
-    let tz = super::scrobbles::user_tz_for(&state, user.user_id).await;
     let mut months: BTreeMap<String, CompositionMonth> = BTreeMap::new();
     for (ts, secs, f) in rows {
         let month = local_day(tz, ts).format("%Y-%m").to_string();

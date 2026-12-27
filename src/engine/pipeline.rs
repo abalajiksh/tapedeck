@@ -541,7 +541,7 @@ pub(crate) fn set_lyrics_backfill_disabled(off: bool) {
 
 /// The backfill passes, in the order [`ScrobbleEngine::run_backfills`]
 /// numbers them, so a log line can say which one it means.
-const BACKFILL_PASS_NAMES: [&str; 10] = [
+const BACKFILL_PASS_NAMES: [&str; 11] = [
     "language",
     "release year",
     "recording MBID",
@@ -551,6 +551,7 @@ const BACKFILL_PASS_NAMES: [&str; 10] = [
     "artwork",
     "credit",
     "classification",
+    "release dates and labels",
     "artist image",
 ];
 
@@ -2222,6 +2223,12 @@ impl ScrobbleEngine {
                             .await;
                     }
 
+                    // When each release's album came out and which labels put it
+                    // out (#220, #224). One request a release, once.
+                    9 => {
+                        crate::enrich::backfill_releases(&self.db, &self.mb_client, 50, 8).await;
+                    }
+
                     _ => self.backfill_artist_images().await,
                 }
             };
@@ -2244,7 +2251,7 @@ impl ScrobbleEngine {
             // Which Operations heartbeat this pass beats. Portraits and
             // classification are left out: neither is one of the three cards.
             let beat = match which {
-                0..=4 | 7 => Some(crate::heartbeat::Worker::MusicBrainz),
+                0..=4 | 7 | 9 => Some(crate::heartbeat::Worker::MusicBrainz),
                 5 => Some(crate::heartbeat::Worker::Lyrics),
                 6 => Some(crate::heartbeat::Worker::Artwork),
                 _ => None,

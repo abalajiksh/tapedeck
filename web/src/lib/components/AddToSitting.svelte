@@ -183,8 +183,8 @@
 		cursor: pointer;
 	}
 	.seg-btn.on {
-		background: var(--td-accent);
-		color: #fff;
+		background: var(--td-panel);
+		color: var(--td-label);
 	}
 	.hint {
 		margin: 0;

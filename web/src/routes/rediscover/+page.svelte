@@ -350,7 +350,7 @@
 		border: 1px solid var(--td-border); background: transparent; color: var(--td-muted);
 		border-radius: 999px; padding: 6px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer;
 	}
-	.chip.on { background: var(--td-accent); border-color: var(--td-accent); color: #fff; }
+	.chip.on { background: var(--td-panel); border-color: transparent; color: var(--td-label); }
 	.linkish {
 		border: none; background: none; padding: 0; font: inherit; font-size: 13px;
 		color: var(--td-muted-2); cursor: pointer; text-decoration: underline; text-underline-offset: 3px;

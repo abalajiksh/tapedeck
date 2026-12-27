@@ -317,7 +317,7 @@
 		border-radius: 999px;
 		text-decoration: none;
 	}
-	.qbtn { background: var(--td-accent); color: #fbf5ea; }
+	.qbtn { background: var(--td-accent); color: var(--td-on-accent); }
 	.qbtn:hover { background: #b2622d; color: #fbf5ea; }
 	.pbtn { border: 1px solid var(--td-border); color: var(--td-muted-2); }
 	.pbtn:hover { color: var(--td-accent); border-color: var(--td-accent); }

@@ -12,6 +12,7 @@ const HISTORY_WHERE: &str = "WHERE user_id = ? AND skipped = FALSE
                AND (? IS NULL OR LOWER(artist || ' ' || COALESCE(artist_credit, '')) LIKE '%' || LOWER(?) || '%')
                AND (? IS NULL OR LOWER(album) LIKE '%' || LOWER(?) || '%')
                AND (? IS NULL OR LOWER(title) LIKE '%' || LOWER(?) || '%')
+               AND (? IS NULL OR LOWER(artist) = LOWER(?)) AND (? IS NULL OR LOWER(title) = LOWER(?))
                AND (? IS NULL OR timestamp >= ?)
                AND (? IS NULL OR timestamp <= ?)
                AND (? IS NULL OR (company IS NOT NULL) = ?)
@@ -33,6 +34,9 @@ pub struct HistoryFilter {
     pub artist: Option<String>,
     pub album: Option<String>,
     pub track: Option<String>,
+    /// Those two whole: the listens of one track and no other.
+    pub is_artist: Option<String>,
+    pub is_track: Option<String>,
     pub after: Option<i64>,
     pub before: Option<i64>,
     pub social: Option<bool>,
@@ -71,6 +75,10 @@ macro_rules! bind_history {
             .bind(album)
             .bind(track.clone())
             .bind(track)
+            .bind(f.is_artist.clone())
+            .bind(f.is_artist.clone())
+            .bind(f.is_track.clone())
+            .bind(f.is_track.clone())
             .bind(f.after)
             .bind(f.after)
             .bind(f.before)

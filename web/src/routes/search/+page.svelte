@@ -2,14 +2,17 @@
 	import { onMount } from 'svelte';
 	import { syncUrl } from '#lib/url.js';
 	import { api } from '#lib/api.js';
+	import { errorText } from '#lib/errors.js';
 	import type { SearchResults } from '#lib/api.js';
-	import { openAlbum, openArtist } from '#lib/entities.js';
+	import { openAlbum, openArtist, openTrack } from '#lib/entities.js';
 	import ArtistLinks from '#lib/components/ArtistLinks.svelte';
 
 	let q = $state('');
 	let results = $state<SearchResults | null>(null);
 	let searching = $state(false);
 	let searched = $state(false);
+	/** Why the last search failed. Not the same thing as no matches. */
+	let error = $state('');
 	let input = $state<HTMLInputElement>();
 
 	let empty =
@@ -34,6 +37,7 @@
 			results = null;
 			searching = false;
 			searched = false;
+			error = '';
 			syncUrl('/search');
 			return;
 		}
@@ -42,6 +46,7 @@
 			const r = await api.search(term);
 			if (seq !== runSeq) return;
 			results = r;
+			error = '';
 			searched = true;
 			// Keep the query in the URL so a search is linkable and survives a
 			// reload — the same reason history carries its scope there.
@@ -49,16 +54,11 @@
 		} catch (e) {
 			if (seq !== runSeq) return;
 			console.warn('search', e);
+			// The rows on screen answer an earlier search, not this one.
+			results = null;
+			error = errorText(e);
 		}
 		searching = false;
-	}
-
-	/** Same rule everywhere a track is listed: there is no track page, so it
-	 *  opens the record it's on, and only falls back to the raw listens when
-	 *  there's no album to open. */
-	function openTrack(t: { title: string; artist: string; album: string | null; album_artist?: string | null }) {
-		if (t.album) return openAlbum(t.album_artist ?? t.artist, t.album);
-		window.location.href = `/history?track=${encodeURIComponent(t.title)}`;
 	}
 
 	const plays = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'play' : 'plays'}`;
@@ -94,7 +94,13 @@
 </div>
 
 {#if searching && !results}
-	<div style="display:flex;justify-content:center;padding:50px;"><div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
+	<div style="display:flex;justify-content:center;padding:50px;"><div class="spin"></div></div>
+{:else if error}
+	<div class="panel" role="alert" style="border-radius:22px;padding:44px;text-align:center;color:var(--td-muted);">
+		<p style="margin:0;color:var(--td-text);">The search could not be run.</p>
+		<p style="margin:6px 0 16px;font-size:13px;">{error}</p>
+		<button class="btn btn-secondary" onclick={run}>Try again</button>
+	</div>
 {:else if empty}
 	<div class="panel" style="border-radius:22px;padding:44px;text-align:center;color:var(--td-muted);">
 		Nothing in your history matches “{q}”.
@@ -128,7 +134,7 @@
 		<h3 class="h-display sec">Tracks</h3>
 		<div class="panel list">
 			{#each results.tracks as t}
-				<button class="hit" onclick={() => openTrack(t)}>
+				<button class="hit" onclick={() => openTrack({ ...t, name: t.title })}>
 					<span class="name">{t.title}<span class="sub">&nbsp;— <ArtistLinks artist={t.artist} credit={t.artist_credit} max={4} nested />{t.album ? ` · ${t.album}` : ''}</span></span>
 					<span class="count">{plays(t.plays)}</span>
 				</button>
@@ -142,7 +148,6 @@
 {/if}
 
 <style>
-	.spin { animation: td-spin 0.7s linear infinite; }
 	.sec {
 		font-size: 19px;
 		margin: 26px 0 10px;

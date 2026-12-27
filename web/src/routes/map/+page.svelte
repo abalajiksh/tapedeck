@@ -155,7 +155,7 @@
 
 {#if loading}
 	<div style="display:flex;justify-content:center;padding:60px;">
-		<div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div>
+		<div class="spin"></div>
 	</div>
 {:else if error}
 	<div class="panel" style="border-radius:22px;padding:24px;">

@@ -443,7 +443,7 @@
 		margin-top: 2px;
 		border-radius: 999px;
 		background: var(--td-accent);
-		color: #fbf5ea;
+		color: var(--td-on-accent);
 		font-size: 10px;
 		opacity: 0;
 	}

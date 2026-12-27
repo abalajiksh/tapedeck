@@ -30,6 +30,32 @@ export function openAlbum(artist: string, album: string): Promise<void> {
 	return open('album', album, artist, `/history?album=${encodeURIComponent(album)}`);
 }
 
+/** A readable tail for an address; the number before it is what counts. No
+ *  dots: the server reads a last segment with one as a file. */
+const slug = (id: number, name: string) => {
+	const tail = name.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60);
+	return tail ? `${id}-${tail}` : String(id);
+};
+
+/** A track's page: `/track/12-radiohead/34-kid-a/56-idioteque` (#229). The
+ *  last number is the track; the album is left out when none is known. */
+export async function openTrack(t: { name: string; artist: string; album?: string | null; album_artist?: string | null }): Promise<void> {
+	try {
+		const [artist, album, track] = await Promise.all([
+			api.resolveEntity('artist', t.artist),
+			t.album ? api.resolveEntity('album', t.album, t.album_artist || t.artist) : null,
+			api.resolveEntity('track', t.name, t.artist)
+		]);
+		const parts = [slug(artist.id, t.artist), ...(album && t.album ? [slug(album.id, t.album)] : []), slug(track.id, t.name)];
+		await goto(`/track/${parts.map(encodeURIComponent).join('/')}`);
+	} catch {
+		await goto(`/history?track=${encodeURIComponent(t.name)}`);
+	}
+}
+
+export const genreHref = (name: string) => `/genre?name=${encodeURIComponent(name)}`;
+export const labelHref = (mbid: string) => `/label/${mbid}`;
+
 export function openArtist(artist: string): Promise<void> {
 	return open('artist', artist, undefined, `/history?artist=${encodeURIComponent(artist)}`);
 }

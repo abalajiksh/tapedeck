@@ -8,7 +8,7 @@ use super::*;
 
 /// Where the listens a chart counts came from (#155). Both optional; each
 /// matches exactly, as History's facet list names it.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct ChartSource {
     /// The service's name as the client sent it, else its domain.
     pub music_service: Option<String>,

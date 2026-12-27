@@ -1,7 +1,12 @@
 /** Tapedeck API client — cookie-based session auth for browser, Token header for external clients. */
 
 import type { MediumFilter } from '#lib/medium.js';
+import type {
+	StatsCalendar, StatsDay, StatsDiscovery, StatsEras, StatsOverview, StatsReturning, StatsSound, StatsTape,
+	GenreAround, ReportTapes, StatAbout, StatRanking, StatSubject
+} from '#lib/statistics-types.js';
 import { ApiError } from './errors.js';
+export type * from '#lib/statistics-types.js';
 export { ApiError } from './errors.js';
 
 const BASE = '';
@@ -816,6 +821,14 @@ export interface RangedStats {
 
 export interface ClientShare { name: string; plays: number; hours: number; pct: number }
 
+export interface ReportTrack {
+	title: string;
+	artist: string;
+	artist_credit?: string | null;
+	plays: number;
+	album?: string;
+	image_url?: string;
+}
 /** One period card on the Reports feed. */
 export interface ReportPeriod {
 	key: string;
@@ -840,7 +853,11 @@ export interface ReportPeriod {
 		landscape_url?: string | null;
 	} | null;
 	top_album: { name: string; artist: string; plays: number } | null;
-	top_track: { title: string; artist: string; artist_credit?: string | null; plays: number } | null;
+	top_track: ReportTrack | null;
+	/** Five of each. Pictures only on a chapter asked for by its key. */
+	top_artists: { name: string; plays: number; hours: number; image_url?: string }[];
+	top_albums: { name: string; artist: string; plays: number; image_url?: string }[];
+	top_tracks: ReportTrack[];
 	/** 24 counts, bucketed in your own timezone. */
 	clock: number[];
 	/** Plays per sub-bucket: days across a week, weeks across a month, months
@@ -860,10 +877,10 @@ export interface ReportPeriod {
 	/** Play-weighted average of the period's genre colours. Null until the
 	 *  genre map has been fetched. */
 	colour: string | null;
-	on_repeat: { title: string; artist: string; artist_credit?: string | null; plays: number }[];
+	on_repeat: ReportTrack[];
 	/** The most-played artist you had never played before. Absent for the
 	 *  oldest period, where everything is new by construction. */
-	crush: { name: string; plays: number; since: number } | null;
+	crush: { name: string; plays: number; since: number; image_url?: string } | null;
 	shelf: { sides: number; rows: { title: string; artist: string; side: string; spins: number }[] };
 	top_chain: string | null;
 	/** What you listened *through* — the pillar no other card on the page can
@@ -914,9 +931,15 @@ export interface ReportPeriod {
 	};
 	milestones: string[];
 	prev: {
-		label: string; plays: number; hours: number; avg_daily: number;
+		key: string; label: string; plays: number; hours: number; avg_daily: number;
 		artists: number; albums: number; tracks: number; sub: number[];
 	} | null;
+	newer: { key: string; label: string } | null;
+	/** A year only. Each leaning is a share out of 100. */
+	personality?: {
+		headline: string;
+		leanings: { low: string; high: string; score: number; usual: number | null; said: string }[];
+	};
 }
 
 /** One row on the Loved page: the entity, plus what your own history says
@@ -2181,6 +2204,8 @@ export interface ArtistMapNode {
 	hop?: number;
 	/** Your own artists only, when they have a portrait. */
 	image_url?: string;
+	/** Already in your Crate. */
+	in_crate: boolean;
 }
 
 export interface ArtistMapData {
@@ -2206,6 +2231,8 @@ export interface SimilarArtist {
 	/** Your portrait for this artist, as on the artist page; null for the
 	 *  lettered tile. Never set for a "New to you" exemplar. */
 	image_url: string | null;
+	/** Already in your Crate. */
+	in_crate: boolean;
 }
 
 // ── Liner notes (Phase 7) ──
@@ -2594,6 +2621,8 @@ export interface TrackAggregate {
 	artist_credit?: string | null;
 	/** Artist top-tracks only: who the track is filed under, which opens its album. */
 	artist?: string | null;
+	/** Whose track it is: with the title, that opens its page. */
+	track_artist?: string | null;
 	/** The track on the service it was played through, as a client reported it. */
 	origin_url?: string | null;
 	format_type: string | null;
@@ -2633,6 +2662,7 @@ export interface SessionsOverview {
 	} | null;
 	hours: {
 		bins_min: number[]; sessions: number[]; hours: number[]; session_ids: number[][];
+		by_length: { under_min?: number; sessions: number; hours: number }[];
 		latest: { session_id: number; wall_s: number; pct: number } | null;
 		excluded_no_duration: number; counts_only: boolean;
 	} | null;
@@ -4131,6 +4161,8 @@ class TapedeckAPI {
 	async getScrobbles(params?: {
 		limit?: number; offset?: number; artist?: string;
 		album?: string; track?: string; after?: number; before?: number;
+		/** `artist` and `track` whole, not as parts: one track's listens. */
+		exact?: boolean;
 		/** true for listening marked as heard in company, false for the rest.
 		 *  Omit for everything — an unmarked listen is unmarked, not solitary. */
 		social?: boolean;
@@ -4145,6 +4177,7 @@ class TapedeckAPI {
 		if (params?.artist) query.set('artist', params.artist);
 		if (params?.album) query.set('album', params.album);
 		if (params?.track) query.set('track', params.track);
+		if (params?.exact) query.set('exact', 'true');
 		if (params?.after) query.set('after', String(params.after));
 		if (params?.before) query.set('before', String(params.before));
 		// Explicitly against undefined: `social: false` is a real filter and a
@@ -4276,13 +4309,65 @@ class TapedeckAPI {
 		return this.get(`/api/v1/personality?${scoped({ range }, src)}`);
 	}
 
+	/** The Statistics tabs. `range` is `d7`, `last30`, `this_year`, `all`, or a
+	 *  year, month or ISO week by its key. */
+	async getStatsTape(range: string, src?: SourceScope): Promise<StatsTape> {
+		return this.get(`/api/v1/stats/tape?${scoped({ range }, src)}`);
+	}
+	async getStatsOverview(range: string, src?: SourceScope): Promise<StatsOverview> {
+		return this.get(`/api/v1/stats/overview?${scoped({ range }, src)}`);
+	}
+	async getStatsDiscovery(range: string, src?: SourceScope): Promise<StatsDiscovery> {
+		return this.get(`/api/v1/stats/discovery?${scoped({ range }, src)}`);
+	}
+	async getStatsReturning(range: string, src?: SourceScope): Promise<StatsReturning> {
+		return this.get(`/api/v1/stats/returning?${scoped({ range }, src)}`);
+	}
+	async getStatsCalendar(range: string, src?: SourceScope): Promise<StatsCalendar> {
+		return this.get(`/api/v1/stats/calendar?${scoped({ range }, src)}`);
+	}
+	/** One day, `YYYY-MM-DD`, and the same date in every earlier year. */
+	async getStatsDay(day: string, src?: SourceScope): Promise<StatsDay> {
+		return this.get(`/api/v1/stats/day?${scoped({ day }, src)}`);
+	}
+	async getStatsEras(range: string, src?: SourceScope): Promise<StatsEras> {
+		return this.get(`/api/v1/stats/eras?${scoped({ range }, src)}`);
+	}
+	async getStatsSound(range: string, src?: SourceScope): Promise<StatsSound> {
+		return this.get(`/api/v1/stats/sound?${scoped({ range }, src)}`);
+	}
+
 	/** The eight Statistics graphs for one range. A whole-history fold on the
 	 *  server, so it is fetched apart from the stats and may arrive later. */
-	async getStatsGraphs(range: StatsRange = 'all', src?: SourceScope): Promise<StatsGraphs> {
+	async getStatsGraphs(range: string = 'all', src?: SourceScope): Promise<StatsGraphs> {
 		return this.get(`/api/v1/stats/graphs?${scoped({ range }, src)}`);
 	}
 
 	/** The graphs for one report period, by the period's `key`. */
+	/** One chapter by its key, with its pictures. No periods when nothing was
+	 *  played in it. */
+	async getReport(key: string): Promise<Reports> {
+		return this.get(`/api/v1/reports?key=${encodeURIComponent(key)}`);
+	}
+	/** One artist, album, track, genre or label; a label goes by its MBID. */
+	async getStatsAbout(kind: StatSubject, of: { name?: string; artist?: string; mbid?: string }): Promise<StatAbout> {
+		const q = new URLSearchParams({ kind });
+		for (const [k, v] of Object.entries(of)) if (v) q.set(k, v);
+		return this.get(`/api/v1/stats/about?${q}`);
+	}
+	/** Everything of one kind, most played first, a page at a time. */
+	async getStatsRanking(kind: StatSubject, o: { range?: string; by?: 'plays' | 'hours'; limit?: number; offset?: number } = {}): Promise<StatRanking> {
+		const q = new URLSearchParams({ kind: `${kind}s` });
+		for (const [k, v] of Object.entries(o)) if (v) q.set(k, String(v));
+		return this.get(`/api/v1/stats/ranking?${q}`);
+	}
+	async getGenreAround(genre: string): Promise<GenreAround> {
+		return this.get(`/api/v1/genre-map/around?${new URLSearchParams({ genre })}`);
+	}
+	/** Every month or week there is, and who was played most in it. */
+	async getReportTapes(unit: 'month' | 'week'): Promise<ReportTapes> {
+		return this.get(`/api/v1/stats/tapes?unit=${unit}`);
+	}
 	async getReportGraphs(unit: 'week' | 'month' | 'year', key: string): Promise<ReportGraphs> {
 		return this.get(`/api/v1/reports/graphs?unit=${unit}&key=${encodeURIComponent(key)}`);
 	}
@@ -6061,7 +6146,7 @@ class TapedeckAPI {
 		return this.get(`/api/v1/insights/anniversaries${year ? `?year=${year}` : ''}`);
 	}
 
-	async getComposition(range: 'year' | 'all', src?: SourceScope): Promise<{ months: CompositionMonth[]; capped: boolean; pending: number }> {
+	async getComposition(range: string, src?: SourceScope): Promise<{ months: CompositionMonth[]; capped: boolean; pending: number }> {
 		return this.get(`/api/v1/insights/composition?${scoped({ range }, src)}`);
 	}
 

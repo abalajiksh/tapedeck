@@ -101,13 +101,13 @@ impl Database {
         // Both halves are derived tables with their own grouped key: Postgres
         // refuses an outer column that is not grouped (e2e, v0.132.2).
         sqlx::query_as(&crate::sql!(
-            "SELECT t.title, t.plays, t.duration, t.track_number, NULL AS album, t.artist_credit, t.origin_url,
+            "SELECT t.title, t.plays, t.duration, t.track_number, NULL AS album, t.artist_credit, t.origin_url, t.track_artist,
                     s2.format_type, s2.codec, s2.bit_depth, s2.sample_rate, s2.dsd_multiplier,
                     s2.delivery_codec, s2.is_lossless
              FROM (SELECT LOWER(TRIM(title)) AS title_key, MAX(title) AS title,
                           COUNT(*) AS plays, MAX(duration) AS duration,
                           MIN(track_number) AS track_number, MAX(artist_credit) AS artist_credit,
-                          MAX(origin_url) AS origin_url
+                          MAX(origin_url) AS origin_url, MAX(artist) AS track_artist
                      FROM scrobbles
                     WHERE user_id = ?1 AND skipped = FALSE
                       AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?2))
@@ -315,6 +315,7 @@ impl Database {
                     MAX(album) AS album,
                     MAX(artist_credit) AS artist_credit,
                     MAX(COALESCE(album_filed_under, artist)) AS artist,
+                    MAX(s.artist) AS track_artist,
                     MAX(origin_url) AS origin_url,
                     MAX(format_type) AS format_type,
                     MAX(codec) AS codec,

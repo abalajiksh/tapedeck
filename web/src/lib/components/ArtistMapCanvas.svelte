@@ -604,7 +604,7 @@
 	.node.sel .nm { font-family: Caprasimo, serif; font-weight: 400; font-size: 15px; color: var(--td-text); font-style: normal; }
 	.toast {
 		position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
-		background: var(--td-panel); color: var(--td-on-accent); white-space: nowrap;
+		background: var(--td-panel); color: var(--td-label); white-space: nowrap;
 		padding: 9px 16px; border-radius: 999px; font-size: 13px; font-weight: 600; z-index: 5;
 		box-shadow: 0 12px 32px color-mix(in srgb, var(--td-panel) 30%, transparent);
 	}

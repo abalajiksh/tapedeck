@@ -1583,6 +1583,23 @@ mod tests {
             "dated artists: {:?}",
             dated.iter().map(|d| (&d.name, &d.begin, d.plays)).collect::<Vec<_>>()
         );
+        // ── Release dates and labels ──
+        let ask = db.releases_to_ask(50).await.unwrap_or_else(die("releases_to_ask"));
+        println!("releases to ask about: {}", ask.len());
+        for labels in [vec![("l1".to_string(), "Parlophone".to_string())], vec![]] {
+            let issue = crate::musicbrainz::ReleaseIssue {
+                title: "Kid A".into(),
+                released: Some("2000-10-02".into()),
+                labels: labels.clone(),
+                ..Default::default()
+            };
+            db.store_release_issue("pg-release", &issue).await.unwrap_or_else(die("store"));
+            db.recording_mbid_for(uid, "Radiohead", "Idioteque")
+                .await
+                .unwrap_or_else(die("recording_mbid_for"));
+            let all = db.release_issues().await.unwrap_or_else(die("release_issues"));
+            assert_eq!(all["pg-release"].labels, labels, "the second answer replaces the first");
+        }
         // Enrichment fills `release_year`; written straight here.
         sqlx::query(
             "UPDATE scrobbles SET release_year = 2000 WHERE user_id = $1 AND album = 'Kid A'",
@@ -2782,6 +2799,8 @@ mod tests {
             artist: Some("varga".into()),
             album: None,
             track: Some("glass".into()),
+            is_artist: None,
+            is_track: None,
             after: Some(now - 1000),
             before: Some(now + 1000),
             social: Some(false),

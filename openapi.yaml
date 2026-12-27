@@ -1726,25 +1726,35 @@ paths:
           minimum: 0
       - name: artist
         in: query
-        description: Exact artist, as stored.
+        description: Anyone credited, as a substring, in any case.
         required: false
         schema:
           type: string
           example: Nina Simone
       - name: album
         in: query
-        description: Exact album, as stored.
+        description: The album, as a substring, in any case.
         required: false
         schema:
           type: string
           example: I Put a Spell on You
       - name: track
         in: query
-        description: Exact track title, as stored.
+        description: The track's title, as a substring, in any case.
         required: false
         schema:
           type: string
           example: Feeling Good
+      - name: exact
+        in: query
+        description: |-
+          Match `artist` and `track` whole instead: one track's listens and no
+          other's *(since v0.144)*. `artist` is then the listen's first artist.
+        required: false
+        schema:
+          type: boolean
+          default: false
+          example: true
       - name: after
         in: query
         description: Unix seconds, inclusive.
@@ -2433,13 +2443,14 @@ paths:
         in: query
         description: |-
           The window, rolling back from now: `week`, `month` (or `last30`),
-          `year`, or `all`, the default. Anything else is a 400.
+          `year`, or `all`, the default. Since v0.144 also `d7`, `this_year`
+          (from 1 January) and one calendar period by its key: `2025`,
+          `2026-08`, `2026-W31`. Anything else is a 400.
         required: false
         schema:
           type: string
           default: all
-          example: week
-          pattern: ^(week|month|last30|year|all)$
+          pattern: ^(d7|week|month|last30|year|this_year|all|[0-9]{4}|[0-9]{4}-(0[1-9]|1[0-2])|[0-9]{4}-W[0-9]{2})$
       - name: music_service
         in: query
         description: |-
@@ -4366,6 +4377,18 @@ paths:
         relabelled.
       operationId: reports
       parameters:
+      - name: key
+        in: query
+        description: |-
+          One period by its key: `2026-W31`, `2026-08` or `2026`, which also says
+          the unit. `unit`, `limit` and `offset` are then not read, `periods`
+          is empty when nothing was played in it, and pictures are filled in.
+          *(since v0.144)*
+        required: false
+        schema:
+          type: string
+          pattern: ^[0-9]{4}(-(0[1-9]|1[0-2])|-W[0-9]{2})?$
+        example: 2026-08
       - name: unit
         in: query
         description: '`week`, `month` (default) or `year`.'
@@ -5659,7 +5682,10 @@ paths:
       parameters:
       - name: range
         in: query
-        description: '`year` (default) or `all`.'
+        description: |-
+          `year` (default, the last 365 days), `all`, or a window as
+          `/api/v1/stats/overview` takes it: `d7`, `last30`, `this_year`, a year,
+          a month or a week *(the windows since v0.144)*.
         required: false
         schema:
           type: string
@@ -10010,6 +10036,8 @@ paths:
         history is refused with its play count**: that is not a suggestion, it
         is rediscovery, and letting it through would turn the crate into a
         worse copy of a screen that already exists.
+
+        Adding something you had dismissed opens it again *(since v0.144)*.
       operationId: add
       requestBody:
         content:
@@ -11436,6 +11464,795 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/StatsRhythm'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/tape:
+    get:
+      tags:
+      - Statistics
+      summary: The history as a strip of months.
+      description: |-
+        Scope: `read` *(since v0.144)*. Plays and hours for every month there is,
+        and for the window asked about. Skips are never counted.
+      operationId: stats_tape
+      parameters:
+      - name: range
+        in: query
+        description: |-
+          `d7` or `last30`, rolling back from now; `this_year`, from 1 January;
+          `all`, the default; or one calendar period: a year (`2025`), a month
+          (`2026-08`) or an ISO week (`2026-W31`), in your timezone.
+        required: false
+        schema:
+          type: string
+          default: all
+          pattern: ^(d7|last30|this_year|all|[0-9]{4}|[0-9]{4}-(0[1-9]|1[0-2])|[0-9]{4}-W[0-9]{2})$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsTape'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/overview:
+    get:
+      tags:
+      - Statistics
+      summary: The headline counts, and the top of everything.
+      description: |-
+        Scope: `read` *(since v0.144)*. The five totals against the
+        stretch before, plays over the window, the top five by plays and by hours,
+        artists rising and falling, rhythm, what was new, and one fact from each
+        of the other tabs. Skips are never counted but in `library.skipped`.
+      operationId: stats_overview
+      parameters:
+      - name: range
+        in: query
+        description: |-
+          `d7` or `last30`, rolling back from now; `this_year`, from 1 January;
+          `all`, the default; or one calendar period: a year (`2025`), a month
+          (`2026-08`) or an ISO week (`2026-W31`), in your timezone.
+        required: false
+        schema:
+          type: string
+          default: all
+          pattern: ^(d7|last30|this_year|all|[0-9]{4}|[0-9]{4}-(0[1-9]|1[0-2])|[0-9]{4}-W[0-9]{2})$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsOverview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/discovery:
+    get:
+      tags:
+      - Statistics
+      summary: What was new, and whether it stayed.
+      description: |-
+        Scope: `read` *(since v0.144)*. New artists, albums and tracks year by
+        year, how widely each month roamed, the months with the most first-time
+        artists, what became of the window's new artists, and when its favourites
+        were first heard.
+      operationId: stats_discovery
+      parameters:
+      - name: range
+        in: query
+        description: |-
+          `d7` or `last30`, rolling back from now; `this_year`, from 1 January;
+          `all`, the default; or one calendar period: a year (`2025`), a month
+          (`2026-08`) or an ISO week (`2026-W31`), in your timezone.
+        required: false
+        schema:
+          type: string
+          default: all
+          pattern: ^(d7|last30|this_year|all|[0-9]{4}|[0-9]{4}-(0[1-9]|1[0-2])|[0-9]{4}-W[0-9]{2})$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsDiscovery'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/returning:
+    get:
+      tags:
+      - Statistics
+      summary: What is come back to.
+      description: |-
+        Scope: `read` *(since v0.144)*. Who was played in every year and who
+        missed one, returns after a year or more, each year's favourites month by
+        month, the biggest seven days, regulars, deep discographies and one-hit
+        wonders. Habits, anchor songs, the long tail and album spread are in
+        `/api/v1/stats/graphs`.
+      operationId: stats_returning
+      parameters:
+      - name: range
+        in: query
+        description: |-
+          `d7` or `last30`, rolling back from now; `this_year`, from 1 January;
+          `all`, the default; or one calendar period: a year (`2025`), a month
+          (`2026-08`) or an ISO week (`2026-W31`), in your timezone.
+        required: false
+        schema:
+          type: string
+          default: all
+          pattern: ^(d7|last30|this_year|all|[0-9]{4}|[0-9]{4}-(0[1-9]|1[0-2])|[0-9]{4}-W[0-9]{2})$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsReturning'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/calendar:
+    get:
+      tags:
+      - Statistics
+      summary: Every day, and the round-number plays.
+      description: |-
+        Scope: `read` *(since v0.144)*. Plays on every day since
+        the first listen, the plays that made round numbers, and the window's
+        hours of the week. `/api/v1/stats/day` has one day.
+      operationId: stats_calendar
+      parameters:
+      - name: range
+        in: query
+        description: |-
+          `d7` or `last30`, rolling back from now; `this_year`, from 1 January;
+          `all`, the default; or one calendar period: a year (`2025`), a month
+          (`2026-08`) or an ISO week (`2026-W31`), in your timezone.
+        required: false
+        schema:
+          type: string
+          default: all
+          pattern: ^(d7|last30|this_year|all|[0-9]{4}|[0-9]{4}-(0[1-9]|1[0-2])|[0-9]{4}-W[0-9]{2})$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsCalendar'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/day:
+    get:
+      tags:
+      - Statistics
+      summary: One day, and the same date in earlier years.
+      description: |-
+        Scope: `read` *(since v0.144)*. What was played most on
+        the day, and on its date in every year back to the first listen.
+      operationId: stats_day
+      parameters:
+      - name: day
+        in: query
+        description: The day, `YYYY-MM-DD`, in your timezone.
+        required: true
+        schema:
+          type: string
+          format: date
+        example: 2026-11-17
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsDay'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/eras:
+    get:
+      tags:
+      - Statistics
+      summary: When the music came out.
+      description: |-
+        Scope: `read` *(since v0.144)*. Plays by release year and era, how each
+        year of listening was split between them, and the artists whose plays go
+        furthest back. Only listens with a release year count. With them, how old
+        albums were when they were first heard, for those whose release date is known.
+      operationId: stats_eras
+      parameters:
+      - name: range
+        in: query
+        description: |-
+          `d7` or `last30`, rolling back from now; `this_year`, from 1 January;
+          `all`, the default; or one calendar period: a year (`2025`), a month
+          (`2026-08`) or an ISO week (`2026-W31`), in your timezone.
+        required: false
+        schema:
+          type: string
+          default: all
+          pattern: ^(d7|last30|this_year|all|[0-9]{4}|[0-9]{4}-(0[1-9]|1[0-2])|[0-9]{4}-W[0-9]{2})$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsEras'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/sound:
+    get:
+      tags:
+      - Statistics
+      summary: What it is, and how it was heard.
+      description: |-
+        Scope: `read` *(since v0.144)*. Genres and how widely they are
+        spread, languages, labels, formats, services, players and signal chains.
+        Each breakdown
+        says how many listens it knows about.
+      operationId: stats_sound
+      parameters:
+      - name: range
+        in: query
+        description: |-
+          `d7` or `last30`, rolling back from now; `this_year`, from 1 January;
+          `all`, the default; or one calendar period: a year (`2025`), a month
+          (`2026-08`) or an ISO week (`2026-W31`), in your timezone.
+        required: false
+        schema:
+          type: string
+          default: all
+          pattern: ^(d7|last30|this_year|all|[0-9]{4}|[0-9]{4}-(0[1-9]|1[0-2])|[0-9]{4}-W[0-9]{2})$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsSound'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/tapes:
+    get:
+      tags:
+      - Statistics
+      summary: Every report there is, and who was played most in each.
+      description: |-
+        Scope: `read` *(since v0.144)*. One entry for every month, or ISO week,
+        with plays, and one for every year. Each one's `key` opens it on
+        `GET /api/v1/reports`.
+      operationId: stats_tapes
+      parameters:
+      - name: unit
+        in: query
+        description: '`month`, the default, or `week`.'
+        required: false
+        schema:
+          type: string
+          default: month
+          example: month
+          pattern: ^(month|week)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsTapes'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/about:
+    get:
+      tags:
+      - Statistics
+      summary: One artist, album, track, genre or label.
+      description: |-
+        Scope: `read` *(since v0.144)*. Its plays, days, repeats and place among
+        its kind, all time and by year, over your whole history.
+      operationId: stats_about
+      parameters:
+      - name: kind
+        in: query
+        required: true
+        schema:
+          type: string
+          example: artist
+          pattern: ^(artist|album|track|genre|label)$
+      - name: name
+        in: query
+        description: The artist, album, track or genre; any case.
+        required: false
+        schema:
+          type: string
+          example: Desk setup
+      - name: artist
+        in: query
+        description: Whose album or track it is, as `artist` names it in every other answer.
+        required: false
+        schema:
+          type: string
+          example: Nina Simone
+      - name: mbid
+        in: query
+        description: A label's MusicBrainz ID, which it goes by.
+        required: false
+        schema:
+          type: string
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsAbout'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: You have not played it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/stats/ranking:
+    get:
+      tags:
+      - Statistics
+      summary: Everything of one kind you played, most played first.
+      description: |-
+        Scope: `read` *(since v0.144)*. The ranking that the places in
+        `GET /api/v1/stats/about` are places in. Top Charts leaves classical music
+        and scores to their own pages; this leaves nothing out.
+      operationId: stats_ranking
+      parameters:
+      - name: kind
+        in: query
+        required: true
+        schema:
+          type: string
+          example: artists
+          pattern: ^(artists|albums|tracks|genres|labels)$
+      - name: by
+        in: query
+        description: '`plays`, the default, or `hours`.'
+        required: false
+        schema:
+          type: string
+          default: plays
+          example: plays
+          pattern: ^(plays|hours)$
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 100
+          example: 50
+          maximum: 200
+          minimum: 1
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 0
+          example: 0
+          minimum: 0
+      - name: range
+        in: query
+        description: |-
+          `d7` or `last30`, rolling back from now; `this_year`, from 1 January;
+          `all`, the default; or one calendar period: a year (`2025`), a month
+          (`2026-08`) or an ISO week (`2026-W31`), in your timezone.
+        required: false
+        schema:
+          type: string
+          default: all
+          pattern: ^(d7|last30|this_year|all|[0-9]{4}|[0-9]{4}-(0[1-9]|1[0-2])|[0-9]{4}-W[0-9]{2})$
+      - name: music_service
+        in: query
+        description: |-
+          Only listens from this service: its name as the client sent it, else
+          its domain, exactly as `/api/v1/scrobbles/facets` lists it.
+        required: false
+        schema:
+          type: string
+          example: spotify.com
+      - name: media_player
+        in: query
+        description: Only listens from this player, exactly as the facets list it.
+        required: false
+        schema:
+          type: string
+          example: Example Player
+      - name: medium
+        in: query
+        description: |-
+          What it was heard on, exactly: `digital`, `video`, `cd`, `sacd`,
+          `vinyl`, `cassette`, or `live` for a concert.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      - name: without_medium
+        in: query
+        description: Leave out what was heard on this.
+        required: false
+        schema:
+          type: string
+          example: digital
+          pattern: ^(digital|video|cd|sacd|vinyl|cassette|live)$
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsRanking'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -13564,6 +14381,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+      security:
+      - apiToken:
+        - read
+      - sessionCookie: []
+  /api/v1/genre-map/around:
+    get:
+      tags:
+      - Genre map
+      summary: What borders one genre.
+      description: |-
+        Scope: `read` *(since v0.144)*. Every Noise's neighbours of a genre that
+        are in your history, and, kept apart from them, artists of that genre who
+        are not.
+      operationId: genre_around
+      parameters:
+      - name: genre
+        in: query
+        required: true
+        schema:
+          type: string
+          example: vocal jazz
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenreAround'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
       security:
       - apiToken:
         - read
@@ -21464,7 +22315,7 @@ components:
         tracks:
           type: integer
           format: int64
-          description: How many different songs of theirs were played at all.
+          description: How many different songs of theirs were played at all, two or more.
           example: 128
     Anniversaries:
       type: object
@@ -22078,6 +22929,7 @@ components:
       - x
       - y
       - in_history
+      - in_crate
       properties:
         id:
           type: string
@@ -22132,6 +22984,12 @@ components:
             The portrait you see for this artist, as on the artist page. Left out
             when there is none, and always for "New to you" *(since v0.141)*.
           example: https://example.org/cover.jpg
+        in_crate:
+          type: boolean
+          description: |-
+            Already in your Crate, and not dismissed. Only ever true for "New to
+            you" *(since v0.144)*.
+          example: true
     ArtistPage:
       type: object
       description: 'An artist page: your listening of one artist.'
@@ -24941,6 +25799,12 @@ components:
           - type: 'null'
           - $ref: '#/components/schemas/CrushPick'
             description: The crush's track you played most.
+        image_url:
+          type:
+          - string
+          - 'null'
+          description: Their portrait. Only when one period was asked for by `key`.
+          example: https://example.org/cover.jpg
     CrushPick:
       type: object
       description: One record or track of the crush's, and its plays in the period.
@@ -28270,6 +29134,36 @@ components:
           type: integer
           format: int64
           example: 1
+    GenreAround:
+      type: object
+      description: What borders one genre.
+      required:
+      - on_map
+      - near
+      - exemplar_artists
+      properties:
+        on_map:
+          type: boolean
+          description: |-
+            False when Every Noise doesn't know the genre, or the map was never
+            read: the rest is empty.
+          example: true
+        near:
+          type: array
+          items:
+            $ref: '#/components/schemas/GenrePlays'
+          description: Bordering genres you already play, nearest first.
+        exemplar_artists:
+          type: array
+          items:
+            type: string
+            example: Exemplar artist
+          description: |-
+            **Not your music**: artists Every Noise files under this genre that you
+            have never played, the most prominent first. Say so wherever they are
+            shown.
+          example:
+          - Exemplar artist
     GenreArtists:
       type: object
       required:
@@ -28471,6 +29365,19 @@ components:
           description: How many of your top genres the walk started from.
           example: 1765520716
           minimum: 0
+    GenrePlays:
+      type: object
+      required:
+      - name
+      - plays
+      properties:
+        name:
+          type: string
+          example: vocal jazz
+        plays:
+          type: integer
+          format: int64
+          example: 128
     GenreShare:
       type: object
       required:
@@ -29215,6 +30122,7 @@ components:
       - sessions
       - hours
       - session_ids
+      - by_length
       - excluded_no_duration
       - counts_only
       properties:
@@ -29260,6 +30168,11 @@ components:
           description: The sittings in each bin, longest first.
           example:
           - - 7
+        by_length:
+          type: array
+          items:
+            $ref: '#/components/schemas/LengthHours'
+          description: The same in seven plain lengths, shortest first.
         latest:
           oneOf:
           - type: 'null'
@@ -30758,6 +31671,36 @@ components:
             Somebody the directory should find. Left out, only the search account
             and the place to look are checked.
           example: alex
+    Leaning:
+      type: object
+      required:
+      - low
+      - high
+      - score
+      - said
+      properties:
+        low:
+          type: string
+          description: What 0 means.
+          example: Low
+        high:
+          type: string
+          description: What 100 means.
+          example: High
+        score:
+          type: integer
+          format: int64
+          example: 87
+        usual:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The mean of your other years. Null when there are none to compare with.
+          example: 1
+        said:
+          type: string
+          example: Said
     LeftOut:
       type: object
       required:
@@ -30785,6 +31728,32 @@ components:
           type: integer
           format: int64
           example: 128
+    LengthHours:
+      type: object
+      description: Sessions of one length and what they add up to.
+      required:
+      - sessions
+      - hours
+      properties:
+        under_min:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            Shorter than this many minutes, and at least as long as the row
+            before. Absent on the last row, which has no end.
+          example: 1
+        sessions:
+          type: integer
+          format: int32
+          example: 128
+          minimum: 0
+        hours:
+          type: number
+          format: double
+          description: Hours listened in them; 0 under `counts_only`.
+          example: 12.5
     LensDetail:
       type: object
       required:
@@ -35975,6 +36944,16 @@ components:
           - type: 'null'
           - $ref: '#/components/schemas/PrevPeriod'
             description: The period before, for deltas. Null for the oldest.
+        newer:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/PeriodLink'
+            description: The next period with plays. Null for the newest.
+        personality:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/PeriodPersonality'
+            description: What kind of listener the year heard. Absent for a week or a month.
     PeriodAlbum:
       type: object
       required:
@@ -35992,6 +36971,12 @@ components:
           type: integer
           format: int64
           example: 128
+        image_url:
+          type:
+          - string
+          - 'null'
+          description: The cover. Only when one period was asked for by `key`.
+          example: https://example.org/cover.jpg
     PeriodArtist:
       type: object
       required:
@@ -36019,6 +37004,12 @@ components:
             A wide image, when you chose one for this artist. Absent otherwise —
             nothing Tapedeck can reach supplies one.
           example: https://example.org/
+        image_url:
+          type:
+          - string
+          - 'null'
+          description: Their portrait. Only when one period was asked for by `key`.
+          example: https://example.org/cover.jpg
     PeriodCompany:
       type: object
       description: |-
@@ -36090,6 +37081,34 @@ components:
           format: int64
           description: Chained listens whose source reported no length.
           example: 1
+    PeriodLink:
+      type: object
+      required:
+      - key
+      - label
+      properties:
+        key:
+          type: string
+          example: nina simone|feeling good
+        label:
+          type: string
+          example: Living room
+    PeriodPersonality:
+      type: object
+      description: |-
+        Four leanings, each a share out of 100, and the two furthest from your
+        usual year in words.
+      required:
+      - headline
+      - leanings
+      properties:
+        headline:
+          type: string
+          example: Devoted, with a nocturnal streak
+        leanings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Leaning'
     PeriodTrack:
       type: object
       required:
@@ -36115,6 +37134,19 @@ components:
           type: integer
           format: int64
           example: 128
+        album:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The artist's album it was played from most, and its cover. Only when
+            one period was asked for by `key`.
+          example: I Put a Spell on You
+        image_url:
+          type:
+          - string
+          - 'null'
+          example: https://example.org/cover.jpg
     PeriodTracks:
       type: object
       required:
@@ -37621,6 +38653,7 @@ components:
       type: object
       description: The period before, for deltas.
       required:
+      - key
       - label
       - plays
       - hours
@@ -37630,6 +38663,9 @@ components:
       - tracks
       - sub
       properties:
+        key:
+          type: string
+          example: nina simone|feeling good
         label:
           type: string
           example: Living room
@@ -43743,6 +44779,7 @@ components:
       - in_history
       - shared
       - score
+      - in_crate
       properties:
         name:
           type: string
@@ -43779,6 +44816,12 @@ components:
             the lettered tile. Only ever set for your own artists — a "New to you"
             exemplar has none *(since v0.140.1)*.
           example: https://example.org/cover.jpg
+        in_crate:
+          type: boolean
+          description: |-
+            Already in your Crate, and not dismissed. Only ever true for "New to
+            you" *(since v0.144)*.
+          example: true
     SimilarArtists:
       type: object
       required:
@@ -46140,6 +47183,1836 @@ components:
             Libre.fm.
           default: false
           example: true
+    StatisticsAbout:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsItem'
+      - type: object
+        required:
+        - hours
+        - first
+        - last
+        - genres
+        - tracks
+        - albums
+        - artists
+        - all_time
+        - this_year
+        - share
+        - again
+        - repeats
+        - placed
+        - every_year
+        - start_day
+        - daily
+        - week_start
+        - top_albums
+        - top_artists
+        - top_tracks
+        - timezone
+        - capped
+        properties:
+          mbid:
+            type:
+            - string
+            - 'null'
+            description: |-
+              Its MusicBrainz ID: the artist, the release most of an album's listens
+              name, the recording or the label.
+            example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+          hours:
+            type: number
+            format: double
+            example: 12.5
+          first:
+            type: integer
+            format: int64
+            description: Unix seconds.
+            example: 1765520716
+          last:
+            type: integer
+            format: int64
+            example: 1765520716
+          genres:
+            type: array
+            items:
+              type: string
+              example: vocal jazz
+            description: The genres most of its listens carry, up to six.
+            example:
+            - vocal jazz
+          tracks:
+            type: integer
+            format: int64
+            description: Different ones on its listens.
+            example: 128
+          albums:
+            type: integer
+            format: int64
+            description: Editions of one release count once.
+            example: 128
+          artists:
+            type: integer
+            format: int64
+            example: 128
+          all_time:
+            $ref: '#/components/schemas/StatisticsStanding'
+            description: Over everything.
+          this_year:
+            $ref: '#/components/schemas/StatisticsStanding'
+            description: Since 1 January.
+          share:
+            type: number
+            format: double
+            description: |-
+              Its share of the plays of its kind, out of 100. A listen is a play of
+              everyone credited on it, and of every genre and label it has.
+            example: 0.42
+          again:
+            type: integer
+            format: int64
+            description: Plays of a track already heard before.
+            example: 1
+          repeats:
+            type: array
+            items:
+              $ref: '#/components/schemas/StatisticsRepeats'
+            description: The same, month by month from the first to the last.
+          placed:
+            type: array
+            items:
+              $ref: '#/components/schemas/StatisticsPlaced'
+            description: |-
+              The years it was among the five most played of its kind; years with
+              under 100 plays in all are left out.
+          every_year:
+            type: boolean
+            description: Played in every one of those years, when there are two or more.
+            example: true
+          start_day:
+            type: string
+            description: Its first day, and plays a day from there until today.
+            example: Start day
+          daily:
+            type: array
+            items:
+              type: integer
+              format: int64
+              example: 128
+            example:
+            - 128
+          week_start:
+            type: integer
+            format: int32
+            description: The first day of your week, 0 for Sunday.
+            example: 1
+            minimum: 0
+          top_albums:
+            type: array
+            items:
+              $ref: '#/components/schemas/StatisticsAboutAlbum'
+            description: Most played first. A list about itself is empty.
+          top_artists:
+            type: array
+            items:
+              $ref: '#/components/schemas/StatisticsPlayed'
+          top_tracks:
+            type: array
+            items:
+              $ref: '#/components/schemas/StatisticsPlayed'
+          timezone:
+            type: string
+            example: Europe/Berlin
+          capped:
+            type: boolean
+            example: false
+      description: Everything a page about one thing says.
+    StatisticsAboutAlbum:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsPlayed'
+      - type: object
+        required:
+        - heard
+        - editions
+        properties:
+          heard:
+            type: integer
+            format: int64
+            description: Different tracks heard of it.
+            example: 1
+          tracks:
+            type:
+            - integer
+            - 'null'
+            format: int64
+            description: |-
+              How many there are, when MusicBrainz has said and it is not fewer
+              than were heard.
+            example: 128
+          released:
+            type:
+            - string
+            - 'null'
+            description: 'When it first came out: `2013-05-17`, `2013-05` or `2013`.'
+            example: 2013-05-17
+          editions:
+            type: integer
+            format: int64
+            description: Differently named editions counted together.
+            example: 12
+      description: An album with its editions as one.
+    StatisticsAcrossYears:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsItem'
+      - type: object
+        required:
+        - by_year
+        - plays
+        properties:
+          by_year:
+            type: array
+            items:
+              type: integer
+              format: int64
+              example: 1
+            description: Plays in each counted year, in the order of `years`.
+            example:
+            - 1
+          plays:
+            type: integer
+            format: int64
+            description: The sum of `by_year`.
+            example: 128
+    StatisticsArrived:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsPlayed'
+      - type: object
+        required:
+        - first
+        properties:
+          first:
+            type: integer
+            format: int64
+            description: The very first listen, unix seconds.
+            example: 1765520716
+    StatisticsBack:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsItem'
+      - type: object
+        required:
+        - left
+        - returned
+        - days
+        properties:
+          left:
+            type: integer
+            format: int64
+            description: The last play before the gap, unix seconds.
+            example: 1
+          returned:
+            type: integer
+            format: int64
+            description: The play that ended it, unix seconds.
+            example: 1
+          days:
+            type: integer
+            format: int64
+            example: 30
+          with_track:
+            oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/StatisticsItem'
+              description: The track an artist came back with.
+    StatisticsBar:
+      type: object
+      required:
+      - key
+      - plays
+      properties:
+        key:
+          type: string
+          description: '`YYYY-MM-DD`, `YYYY-MM` or `YYYY`, as `bar` says.'
+          example: nina simone|feeling good
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        previous:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Plays in the matching day or month of the stretch before.
+          example: 12
+    StatisticsCalendar:
+      type: object
+      required:
+      - daily
+      - milestones
+      - hours
+      properties:
+        first_day:
+          type:
+          - string
+          - 'null'
+          description: The day of the first listen, `YYYY-MM-DD`. Absent without one.
+          example: 2026-12-12
+        daily:
+          type: array
+          items:
+            type: integer
+            format: int64
+            example: 128
+          description: Plays on every day from `first_day` to today, whatever the window.
+          example:
+          - 128
+        milestones:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsMilestones'
+          description: |-
+            The plays that made round numbers, at two spacings. Empty when the
+            history was too long to read whole (see `/api/v1/stats/tape`): the
+            count would start in the middle.
+        hours:
+          type: array
+          items:
+            type: array
+            items:
+              type: integer
+              format: int64
+              example: 21
+            example:
+            - 21
+          description: 'The window''s plays by hour: seven rows of 24, Monday first.'
+          example:
+          - - 21
+    StatisticsCloser:
+      type: object
+      description: One fact from each of the other tabs.
+      properties:
+        biggest_new:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/StatisticsPlayed'
+            description: The first-time artist played most.
+        back:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/StatisticsBack'
+            description: The latest artist back after a year or more.
+        milestone:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/StatisticsReached'
+            description: The latest round-number play.
+        era:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/StatisticsEraShare'
+            description: The era with the most plays, of those with a release year.
+    StatisticsCounted:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsItem'
+      - type: object
+        required:
+        - count
+        properties:
+          count:
+            type: integer
+            format: int64
+            example: 128
+      description: An item and a count that is not its plays; the list says of what.
+    StatisticsCuriousMonth:
+      type: object
+      required:
+      - month
+      - plays
+      - artists
+      - new
+      properties:
+        month:
+          type: string
+          description: '`YYYY-MM`.'
+          example: 2026-12
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        artists:
+          type: integer
+          format: int64
+          description: Different artists played.
+          example: 128
+        new:
+          type: integer
+          format: int64
+          description: Of `artists`, those never heard before this month.
+          example: 1
+    StatisticsDay:
+      type: object
+      description: One day, and the same date in the years before it.
+      required:
+      - day
+      - plays
+      - busiest
+      - artists
+      - albums
+      - tracks
+      - earlier
+      properties:
+        day:
+          type: string
+          description: '`YYYY-MM-DD`.'
+          example: 2026-12-12
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        busiest:
+          type: boolean
+          description: More plays than any other day.
+          example: true
+        artists:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsPlayed'
+        albums:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsPlayed'
+        tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsPlayed'
+        earlier:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsEarlierYear'
+          description: |-
+            Every earlier year back to the first listen, the nearest first; years
+            with nothing played on the date are there with 0 plays.
+    StatisticsDiscovery:
+      type: object
+      required:
+      - years
+      - curiosity
+      - most_curious
+      - most_loyal
+      - fresh
+      - stuck
+      - arrived
+      properties:
+        years:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsNewYear'
+          description: Every year with a listen, newest first, whatever the window.
+        curiosity:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsCuriousMonth'
+          description: |-
+            Every month from the first listen to now, whatever the window. A month
+            without a listen has 0 plays.
+        most_curious:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsExtreme'
+          description: |-
+            The months of at least 100 plays with the most different artists per
+            100 listens, most first.
+        most_loyal:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsExtreme'
+          description: And with the fewest, fewest first.
+        fresh:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsFreshMonth'
+          description: |-
+            The months with the most first-time artists. The month of the very
+            first listen is left out: everything in it was new.
+        stuck:
+          $ref: '#/components/schemas/StatisticsStuck'
+          description: What became, within the window, of the artists first heard in it.
+        arrived:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsArrived'
+          description: The window's most-played artists, in the order they were first heard.
+    StatisticsEarlierYear:
+      type: object
+      required:
+      - year
+      - plays
+      - artists
+      - albums
+      - tracks
+      properties:
+        year:
+          type: integer
+          format: int32
+          example: 1965
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        artists:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsPlayed'
+          description: The two most-played artists of the day, its album and its track.
+        albums:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsPlayed'
+        tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsPlayed'
+    StatisticsEra:
+      type: object
+      required:
+      - name
+      - plays
+      - pct
+      - albums
+      properties:
+        name:
+          type: string
+          description: '`2010s`, or `Before 1980`.'
+          example: Desk setup
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        pct:
+          type: integer
+          format: int64
+          description: A whole percentage of `known`.
+          example: 42
+        albums:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsPlayed'
+          description: Its three most-played albums.
+    StatisticsEraShare:
+      type: object
+      required:
+      - name
+      - pct
+      properties:
+        name:
+          type: string
+          description: '`2010s`, or `Before 1980`.'
+          example: Desk setup
+        pct:
+          type: integer
+          format: int64
+          description: A whole percentage of the plays with a release year.
+          example: 42
+    StatisticsEraYear:
+      type: object
+      required:
+      - year
+      - known
+      - plays
+      properties:
+        year:
+          type: integer
+          format: int32
+          example: 1965
+        known:
+          type: integer
+          format: int64
+          description: Plays with a release year.
+          example: 1
+        plays:
+          type: array
+          items:
+            type: integer
+            format: int64
+            example: 1
+          description: |-
+            Plays of each era, oldest first: before 1980, then the 1980s to the
+            2020s.
+          example:
+          - 1
+    StatisticsEras:
+      type: object
+      required:
+      - plays
+      - known
+      - years
+      - eras
+      - shift
+      - found
+      - oldies
+      properties:
+        plays:
+          type: integer
+          format: int64
+          description: |-
+            Plays in the window, and how many of them have a release year. Every
+            figure here is about the second.
+          example: 128
+        known:
+          type: integer
+          format: int64
+          example: 1
+        years:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsYearPlays'
+          description: Plays by release year, oldest first, years without any left out.
+        eras:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsEra'
+          description: The eras from newest to oldest, those without plays left out.
+        shift:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsEraYear'
+          description: Each era's plays in each year of listening, whatever the window.
+        found:
+          $ref: '#/components/schemas/StatisticsFound'
+          description: Albums heard for the first time, against when they came out.
+        oldies:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsOldie'
+          description: |-
+            Artists with 50 plays or more whose average play is furthest back,
+            over the whole history.
+    StatisticsEveryYear:
+      type: object
+      required:
+      - all_total
+      - all
+      - missed_one
+      properties:
+        all_total:
+          type: integer
+          format: int64
+          description: How many were played in every counted year.
+          example: 1
+        all:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsAcrossYears'
+          description: The most played of them, at most 12. Empty with a single year.
+        missed_one:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsAcrossYears'
+          description: |-
+            The most played of those that missed exactly one, at most 6. Empty
+            under three years.
+    StatisticsExtreme:
+      type: object
+      required:
+      - month
+      - per_hundred
+      - mostly
+      properties:
+        month:
+          type: string
+          description: '`YYYY-MM`.'
+          example: 2026-12
+        per_hundred:
+          type: integer
+          format: int64
+          description: Different artists per 100 listens, a whole number.
+          example: 1
+        mostly:
+          $ref: '#/components/schemas/StatisticsItem'
+          description: Who was played most.
+    StatisticsFound:
+      type: object
+      description: |-
+        How old albums were when they were first heard. An album whose release date
+        nobody knows, or known only to the year when that decides nothing, is in
+        `albums` alone.
+      required:
+      - albums
+      - known
+      - ages
+      - years
+      - day_one
+      - oldest
+      properties:
+        albums:
+          type: integer
+          format: int64
+          description: Albums first heard in the window, and how many of them have an age.
+          example: 128
+        known:
+          type: integer
+          format: int64
+          example: 1
+        ages:
+          type: array
+          items:
+            type: integer
+            format: int64
+            example: 1
+          description: |-
+            Of `known`: on the release day; within a week; a month; a year; 1 to 5
+            years; 5 to 10; 10 to 20; 20 to 40; over 40.
+          example:
+          - 1
+        years:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsFoundYear'
+          description: The same for each year of listening, whatever the window.
+        day_one:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsFoundAlbum'
+          description: |-
+            First heard in the window within a week of coming out, the most played
+            first.
+        oldest:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsFoundAlbum'
+          description: First heard in the window the longest after coming out.
+    StatisticsFoundAlbum:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsPlayed'
+        description: Over the whole history.
+      - type: object
+        required:
+        - released
+        - days
+        properties:
+          released:
+            type: string
+            description: '`2013-05-17`, `2013-05` or `2013`, as much as is known.'
+            example: 2013-05-17
+          days:
+            type: integer
+            format: int64
+            description: From then to the first listen.
+            example: 30
+    StatisticsFoundYear:
+      type: object
+      required:
+      - year
+      - known
+      - albums
+      properties:
+        year:
+          type: integer
+          format: int32
+          example: 1965
+        known:
+          type: integer
+          format: int64
+          example: 1
+        albums:
+          type: array
+          items:
+            type: integer
+            format: int64
+            example: 1
+          description: |-
+            Albums within a month of coming out, within a year, 1 to 5 years, 5 to
+            20 and over 20.
+          example:
+          - 1
+    StatisticsFresh:
+      type: object
+      required:
+      - repeats
+      - first_plays
+      - new_artists
+      - went_back
+      properties:
+        repeats:
+          type: integer
+          format: int64
+          description: Of the window's plays, those of a track played before, at any time.
+          example: 12
+        first_plays:
+          type: integer
+          format: int64
+          description: Tracks played for the first time ever.
+          example: 128
+        new_artists:
+          type: integer
+          format: int64
+          description: Artists heard for the first time ever.
+          example: 12
+        went_back:
+          type: integer
+          format: int64
+          description: Of `new_artists`, those played on a second day.
+          example: 1
+    StatisticsFreshMonth:
+      type: object
+      required:
+      - month
+      - new
+      - top
+      properties:
+        month:
+          type: string
+          description: '`YYYY-MM`.'
+          example: 2026-12
+        new:
+          type: integer
+          format: int64
+          example: 1
+        top:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsPlayed'
+          description: The three of them played most, that month.
+    StatisticsItem:
+      type: object
+      description: An artist, album or track, with what it takes to show it and open it.
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          description: The artist, the album, or the track's title.
+          example: Desk setup
+        artist:
+          type:
+          - string
+          - 'null'
+          description: An album's or a track's primary artist. Absent on an artist.
+          example: Nina Simone
+        artist_credit:
+          type:
+          - string
+          - 'null'
+          description: Everyone credited on a track, `"; "`-joined, when there is more than one.
+          example: Nina Simone
+        album:
+          type:
+          - string
+          - 'null'
+          description: The album a track was last heard on.
+          example: I Put a Spell on You
+        album_artist:
+          type:
+          - string
+          - 'null'
+          description: Who that album is filed under, which opens it.
+          example: Nina Simone
+        image_url:
+          type:
+          - string
+          - 'null'
+          description: The cover, or the artist's picture.
+          example: https://example.org/cover.jpg
+    StatisticsLabel:
+      type: object
+      required:
+      - mbid
+      - name
+      - plays
+      - hours
+      - albums
+      - last
+      - artists
+      - top
+      properties:
+        mbid:
+          type: string
+          example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+        name:
+          type: string
+          example: Desk setup
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        hours:
+          type: number
+          format: double
+          description: Over the listens with a known length, one decimal place.
+          example: 12.5
+        albums:
+          type: integer
+          format: int64
+          description: Different albums played.
+          example: 128
+        last:
+          type: integer
+          format: int64
+          description: The last play in the window, unix seconds.
+          example: 1765520716
+        artists:
+          type: array
+          items:
+            type: string
+            example: Nina Simone
+          description: Who its albums are filed under, the two most played.
+          example:
+          - Nina Simone
+        top:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsItem'
+          description: Its three most-played albums.
+    StatisticsLabels:
+      type: object
+      required:
+      - known
+      - total
+      - rows
+      properties:
+        known:
+          type: integer
+          format: int64
+          description: Listens in the window whose album has a label.
+          example: 1
+        total:
+          type: integer
+          format: int64
+          description: How many labels there are.
+          example: 128
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsLabel'
+          description: Most plays first.
+    StatisticsLength:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsItem'
+      - type: object
+        required:
+        - seconds
+        properties:
+          seconds:
+            type: integer
+            format: int64
+            example: 245
+    StatisticsLibrary:
+      type: object
+      required:
+      - loves
+      - skipped
+      - format_known
+      - lossless
+      properties:
+        first_listen:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The very first listen, unix seconds. All time, not ranged.
+          example: 1
+        loves:
+          type: integer
+          format: int64
+          description: Loved tracks, albums and artists. All time, not ranged.
+          example: 12
+        skipped:
+          type: integer
+          format: int64
+          description: Skips, which no other figure counts.
+          example: 128
+        format_known:
+          type: integer
+          format: int64
+          description: Listens whose format is known.
+          example: 1
+        lossless:
+          type: integer
+          format: int64
+          description: Of `format_known`, lossless or DSD.
+          example: 1
+        longest:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/StatisticsLength'
+        shortest:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/StatisticsLength'
+            description: Leaving out anything under 30 seconds.
+    StatisticsMilestones:
+      type: object
+      required:
+      - every
+      - next
+      - to_go
+      - reached
+      properties:
+        every:
+          type: integer
+          format: int64
+          description: Every this many plays.
+          example: 1
+        next:
+          type: integer
+          format: int64
+          description: The next one, and the plays left to it.
+          example: 1
+        to_go:
+          type: integer
+          format: int64
+          example: 1
+        reached:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsReached'
+          description: Newest first, at most 12.
+    StatisticsMonth:
+      type: object
+      description: Plays and hours in one local month.
+      required:
+      - month
+      - plays
+      - hours
+      properties:
+        month:
+          type: string
+          description: '`YYYY-MM`.'
+          example: 2026-12
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        hours:
+          type: number
+          format: double
+          example: 12.5
+    StatisticsNamed:
+      type: object
+      required:
+      - name
+      - plays
+      - hours
+      properties:
+        name:
+          type: string
+          example: Desk setup
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        hours:
+          type: number
+          format: double
+          description: Over the listens with a known length, one decimal place.
+          example: 12.5
+    StatisticsNewOf:
+      type: object
+      description: How many of a year's artists, albums or tracks were first heard in it.
+      required:
+      - new
+      - total
+      properties:
+        new:
+          type: integer
+          format: int64
+          example: 1
+        total:
+          type: integer
+          format: int64
+          description: Of this many played that year.
+          example: 128
+        top:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/StatisticsPlayed'
+            description: The new one played most, that year.
+    StatisticsNewYear:
+      type: object
+      required:
+      - year
+      - artists
+      - albums
+      - tracks
+      properties:
+        year:
+          type: integer
+          format: int32
+          example: 1965
+        artists:
+          $ref: '#/components/schemas/StatisticsNewOf'
+        albums:
+          $ref: '#/components/schemas/StatisticsNewOf'
+        tracks:
+          $ref: '#/components/schemas/StatisticsNewOf'
+    StatisticsOldie:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsPlayed'
+      - type: object
+        required:
+        - average
+        - last
+        properties:
+          average:
+            type: integer
+            format: int64
+            description: The average date of all their plays, unix seconds.
+            example: 1
+          last:
+            type: integer
+            format: int64
+            example: 1765520716
+    StatisticsOneHit:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsPlayed'
+      - type: object
+        required:
+        - track
+        properties:
+          track:
+            $ref: '#/components/schemas/StatisticsItem'
+            description: The song.
+    StatisticsOverview:
+      type: object
+      required:
+      - totals
+      - bar
+      - bars
+      - artists
+      - albums
+      - tracks
+      - genre_total
+      - genres
+      - rising
+      - falling
+      - rhythm
+      - fresh
+      - library
+      - closer
+      properties:
+        totals:
+          $ref: '#/components/schemas/StatisticsTotals'
+        previous:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/StatisticsTotals'
+            description: |-
+              The same counts for the stretch before: the whole calendar period
+              before a calendar period, so a running year is held against all of the
+              last one. Absent for all time.
+        bar:
+          type: string
+          description: 'What each of `bars` is: `day`, `month` or `year`.'
+          example: Bar
+        bars:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsBar'
+          description: Plays over the window, oldest first, empty ones included, up to today.
+        artists:
+          $ref: '#/components/schemas/StatisticsRanked'
+        albums:
+          $ref: '#/components/schemas/StatisticsRanked'
+        tracks:
+          $ref: '#/components/schemas/StatisticsRanked'
+        genre_total:
+          type: integer
+          format: int64
+          description: Different genres played.
+          example: 1
+        genres:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsNamed'
+          description: The five most played.
+        rising:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsTrend'
+          description: |-
+            Artists with more plays than in the stretch before, by how many more.
+            Only artists with at least 5 plays in one of the two. Empty for all
+            time.
+        falling:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsTrend'
+          description: Artists with fewer, by how many fewer.
+        rhythm:
+          $ref: '#/components/schemas/StatisticsRhythm'
+        fresh:
+          $ref: '#/components/schemas/StatisticsFresh'
+        library:
+          $ref: '#/components/schemas/StatisticsLibrary'
+        closer:
+          $ref: '#/components/schemas/StatisticsCloser'
+    StatisticsPeak:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsItem'
+      - type: object
+        required:
+        - plays
+        - from
+        - to
+        properties:
+          plays:
+            type: integer
+            format: int64
+            example: 128
+          from:
+            type: string
+            description: The first and last of the seven days, `YYYY-MM-DD`.
+            example: 2026-12-12
+          to:
+            type: string
+            example: To
+    StatisticsPlaced:
+      type: object
+      required:
+      - place
+      - years
+      properties:
+        place:
+          type: integer
+          format: int64
+          description: 1 to 5.
+          example: 1
+        years:
+          type: array
+          items:
+            type: integer
+            format: int32
+            example: 1965
+          description: Oldest first. The current year counts as it stands.
+          example:
+          - 1965
+    StatisticsPlayed:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsItem'
+      - type: object
+        required:
+        - plays
+        - hours
+        properties:
+          plays:
+            type: integer
+            format: int64
+            example: 128
+          hours:
+            type: number
+            format: double
+            description: Over the listens with a known length, one decimal place.
+            example: 12.5
+      description: An item and how much it was played.
+    StatisticsRanked:
+      type: object
+      description: |-
+        The same chart ranked both ways: the top five by hours are not the top
+        five by plays in another order.
+      required:
+      - by_plays
+      - by_hours
+      properties:
+        by_plays:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsPlayed'
+        by_hours:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsPlayed'
+    StatisticsRanking:
+      type: object
+      required:
+      - total
+      - rows
+      - capped
+      properties:
+        total:
+          type: integer
+          format: int64
+          description: How many there are in all.
+          example: 128
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsRankingRow'
+        capped:
+          type: boolean
+          example: false
+    StatisticsRankingRow:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsPlayed'
+      - type: object
+        required:
+        - place
+        properties:
+          place:
+            type: integer
+            format: int64
+            description: The same plays are the same place.
+            example: 1
+          mbid:
+            type:
+            - string
+            - 'null'
+            description: A label's, which opens it.
+            example: 1c5f3e4a-8b2d-4f6e-9a7c-3d2b1e0f9a8b
+    StatisticsReached:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsItem'
+        description: The track it was.
+      - type: object
+        required:
+        - play
+        - at
+        properties:
+          play:
+            type: integer
+            format: int64
+            description: Which play it was.
+            example: 1
+          at:
+            type: integer
+            format: int64
+            description: Unix seconds.
+            example: 1765520716
+    StatisticsRepeats:
+      type: object
+      required:
+      - month
+      - plays
+      - again
+      properties:
+        month:
+          type: string
+          description: '`YYYY-MM`.'
+          example: 2026-12
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        again:
+          type: integer
+          format: int64
+          description: Those of a track played before, ever.
+          example: 1
+    StatisticsReportTape:
+      type: object
+      required:
+      - key
+      - start
+      - plays
+      - hours
+      - artists
+      - new_artists
+      - rank
+      - family
+      properties:
+        key:
+          type: string
+          description: 'The report''s key: `2026-08`, `2026-W31` or `2026`.'
+          example: nina simone|feeling good
+        start:
+          type: string
+          description: Its first day, `YYYY-MM-DD`.
+          example: 2026-12-12
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        hours:
+          type: number
+          format: double
+          example: 12.5
+        artists:
+          type: integer
+          format: int64
+          example: 128
+        new_artists:
+          type: integer
+          format: int64
+          description: Artists never played before it.
+          example: 12
+        rank:
+          type: integer
+          format: int64
+          description: By plays among all of its kind, 1 the most.
+          example: 1
+        top:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/StatisticsPlayed'
+            description: The artist played most.
+        family:
+          type: string
+          description: |-
+            The genre family of that artist, over the whole history: `french`,
+            `pop`, `tamil`, `rock` or `other`, as on the artists' rack.
+          example: Family
+    StatisticsReturning:
+      type: object
+      required:
+      - years
+      - thin_years
+      - artists
+      - albums
+      - tracks
+      - back_artists
+      - back_albums
+      - back_tracks
+      - waves
+      - peak_artists
+      - peak_albums
+      - peak_tracks
+      - weeks
+      - regulars
+      - deep
+      - one_hit
+      properties:
+        years:
+          type: array
+          items:
+            type: integer
+            format: int32
+            example: 1965
+          description: |-
+            The years counted below, oldest first: those with at least 100 plays.
+            Whatever the window, as are the three grids.
+          example:
+          - 1965
+        thin_years:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsYearPlays'
+          description: The years left out, with how many plays each has.
+        artists:
+          $ref: '#/components/schemas/StatisticsEveryYear'
+        albums:
+          $ref: '#/components/schemas/StatisticsEveryYear'
+        tracks:
+          $ref: '#/components/schemas/StatisticsEveryYear'
+        back_artists:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsBack'
+          description: |-
+            Heard in the window for the first time in a year or more, the newest
+            return first.
+        back_albums:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsBack'
+        back_tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsBack'
+        waves:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsYearWaves'
+          description: |-
+            Each year's six most-played artists, month by month, oldest first.
+            Every year with a listen, whatever the window.
+        peak_artists:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsPeak'
+          description: The most plays of one artist in any seven days in a row.
+        peak_albums:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsPeak'
+        peak_tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsPeak'
+        weeks:
+          type: integer
+          format: int64
+          description: Weeks in the window, by your week start.
+          example: 12
+        regulars:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsCounted'
+          description: Heard in the most of those weeks.
+        deep:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsCounted'
+          description: The artists with the most different tracks played.
+        one_hit:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsOneHit'
+          description: Artists with one song in your whole history, by its plays.
+    StatisticsRhythm:
+      type: object
+      required:
+      - per_day
+      - peak_hour_plays
+      properties:
+        per_day:
+          type: number
+          format: double
+          description: Plays per calendar day, one decimal place, days without any included.
+          example: 0.5
+        busiest_day:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/DayPlays'
+        busiest_week:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/BusiestWeek'
+            description: By your week start; a week the window cuts counts its part.
+        longest_streak:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Streak'
+        current_streak:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Streak'
+            description: Over the whole history. A run that ended yesterday still counts.
+        peak_hour:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: 0 to 23, the hour with the most plays. Absent without a play.
+          example: 1
+        peak_hour_plays:
+          type: integer
+          format: int64
+          example: 128
+    StatisticsShares:
+      type: object
+      description: A breakdown and what it is a breakdown of.
+      required:
+      - known
+      - rows
+      properties:
+        known:
+          type: integer
+          format: int64
+          description: 'Listens the breakdown knows about: the sum of `rows`'' plays.'
+          example: 1
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsNamed'
+          description: Most plays first.
+    StatisticsSound:
+      type: object
+      required:
+      - plays
+      - genre_total
+      - genres
+      - languages
+      - formats
+      - declared
+      - services
+      - players
+      - chains
+      - labels
+      properties:
+        plays:
+          type: integer
+          format: int64
+          description: Listens in the window.
+          example: 128
+        genre_total:
+          type: integer
+          format: int64
+          description: Different genres played.
+          example: 1
+        genres:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsNamed'
+          description: |-
+            The hundred most played. One listen carries several, so these are
+            plays that carry the genre and never add up to `plays`.
+        breadth:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/Breadth'
+            description: |-
+              How evenly they are spread, and how much of the genre map they reach.
+              Absent until the genre map has been fetched.
+        languages:
+          $ref: '#/components/schemas/StatisticsShares'
+          description: Languages, over the listens that have one.
+        formats:
+          $ref: '#/components/schemas/StatisticsShares'
+          description: |-
+            `DSD`, `Lossless`, `Lossy` and `Vinyl and tape`, over the listens
+            whose format somebody reported.
+        declared:
+          type: integer
+          format: int64
+          description: |-
+            Listens with no format reported, but one declared by a rule or a
+            listening profile. Left out of `formats`.
+          example: 1
+        services:
+          $ref: '#/components/schemas/StatisticsShares'
+          description: Music services, over the listens whose client named one.
+        players:
+          $ref: '#/components/schemas/StatisticsShares'
+          description: The players and apps it was played in, over the listens that named one.
+        chains:
+          $ref: '#/components/schemas/StatisticsShares'
+          description: Your signal chains, over the listens that went through one.
+        labels:
+          $ref: '#/components/schemas/StatisticsLabels'
+          description: The eight labels most played.
+    StatisticsStanding:
+      type: object
+      required:
+      - plays
+      - rank
+      - of
+      properties:
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        rank:
+          type: integer
+          format: int64
+          description: |-
+            By plays among everything of its kind, 1 the most; the same plays are
+            the same place. 0 without plays.
+          example: 1
+        of:
+          type: integer
+          format: int64
+          description: How many were played at all.
+          example: 1
+    StatisticsStuck:
+      type: object
+      required:
+      - new
+      - again
+      - ten_plays
+      - fifty_plays
+      - hundred_plays
+      properties:
+        new:
+          type: integer
+          format: int64
+          description: Artists first heard in the window.
+          example: 1
+        again:
+          type: integer
+          format: int64
+          description: Of them, played on a second day.
+          example: 1
+        ten_plays:
+          type: integer
+          format: int64
+          example: 128
+        fifty_plays:
+          type: integer
+          format: int64
+          example: 128
+        hundred_plays:
+          type: integer
+          format: int64
+          example: 128
+    StatisticsTape:
+      type: object
+      description: The history as a strip of months, and what the chosen window holds.
+      required:
+      - range
+      - plays
+      - hours
+      - months
+      - timezone
+      - capped
+      properties:
+        range:
+          type: string
+          description: The window, as it was asked for.
+          example: month
+        from:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The window's first and last day, `YYYY-MM-DD`; the last is today while
+            it runs. Absent when nothing has been played at all.
+          example: 2026-12-12
+        to:
+          type:
+          - string
+          - 'null'
+          example: To
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        hours:
+          type: number
+          format: double
+          example: 12.5
+        months:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsMonth'
+          description: |-
+            Every month from the January of the first listen to the December of
+            this year, empty ones included.
+        first_listen:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The first listen, unix seconds.
+          example: 1
+        timezone:
+          type: string
+          description: The IANA zone days are bucketed in.
+          example: Europe/Berlin
+        capped:
+          type: boolean
+          description: |-
+            True when the history was longer than this server reads in one pass;
+            the oldest listens are the ones left out.
+          example: false
+    StatisticsTapes:
+      type: object
+      required:
+      - unit
+      - tapes
+      - years
+      - timezone
+      - capped
+      properties:
+        unit:
+          type: string
+          description: '`month` or `week`.'
+          example: hours
+        tapes:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsReportTape'
+          description: |-
+            Oldest first, periods without plays left out. A week starts on Monday,
+            as in a report.
+        years:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsReportTape'
+          description: The calendar years they fall in, oldest first.
+        timezone:
+          type: string
+          example: Europe/Berlin
+        capped:
+          type: boolean
+          example: false
+    StatisticsTotals:
+      type: object
+      description: The five headline counts.
+      required:
+      - plays
+      - hours
+      - artists
+      - albums
+      - tracks
+      properties:
+        plays:
+          type: integer
+          format: int64
+          example: 128
+        hours:
+          type: number
+          format: double
+          description: Over the listens with a known length, one decimal place.
+          example: 12.5
+        artists:
+          type: integer
+          format: int64
+          description: Everyone credited.
+          example: 128
+        albums:
+          type: integer
+          format: int64
+          example: 128
+        tracks:
+          type: integer
+          format: int64
+          description: One song on two albums is one track.
+          example: 128
+    StatisticsTrend:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsItem'
+      - type: object
+        required:
+        - plays
+        - previous
+        properties:
+          plays:
+            type: integer
+            format: int64
+            example: 128
+          previous:
+            type: integer
+            format: int64
+            example: 12
+          change_pct:
+            type:
+            - integer
+            - 'null'
+            format: int64
+            description: A whole percentage of `previous`; absent when there was nothing before.
+            example: 42
+    StatisticsYearPlays:
+      type: object
+      required:
+      - year
+      - plays
+      properties:
+        year:
+          type: integer
+          format: int32
+          example: 1965
+        plays:
+          type: integer
+          format: int64
+          example: 128
+    StatisticsYearWave:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsPlayed'
+      - type: object
+        required:
+        - months
+        properties:
+          months:
+            type: array
+            items:
+              type: integer
+              format: int64
+              example: 12
+            description: Plays in each month, January first.
+            example:
+            - 12
+    StatisticsYearWaves:
+      type: object
+      required:
+      - year
+      - artists
+      properties:
+        year:
+          type: integer
+          format: int32
+          example: 1965
+        artists:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsYearWave'
     StatsCompare:
       type: object
       description: The period against the one before it.
@@ -46199,7 +49072,7 @@ components:
       properties:
         range:
           type: string
-          description: 'The range asked for: `week`, `month`, `last30`, `year` or `all`.'
+          description: The range as it was asked for.
           example: month
         timezone:
           type: string
@@ -47809,6 +50682,14 @@ components:
             top-tracks, where it can be someone else — a soloist's concerto filed
             under its composer — and is what opens the album; null on an album page.
           example: Nina Simone
+        track_artist:
+          type:
+          - string
+          - 'null'
+          description: |-
+            The first artist of the track's own listens, which with the title
+            names the track.
+          example: Track artist
         origin_url:
           type:
           - string

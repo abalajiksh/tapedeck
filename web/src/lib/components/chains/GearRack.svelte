@@ -347,7 +347,7 @@
 		font: inherit; font-size: 13px; font-weight: 600; padding: 6px 13px; border-radius: 999px; cursor: pointer;
 	}
 	.chip:hover { color: var(--td-text); border-color: var(--td-accent); }
-	.chip.on { background: var(--td-accent); border-color: var(--td-accent); color: var(--td-on-accent); }
+	.chip.on { background: var(--td-panel); border-color: transparent; color: var(--td-label); }
 	.chip .glyph { display: inline-flex; opacity: 0.85; }
 	.n { font-size: 11.5px; font-weight: 500; opacity: 0.7; margin-left: 2px; font-variant-numeric: tabular-nums; }
 	.tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
@@ -357,7 +357,7 @@
 		font: inherit; font-size: 12.5px; padding: 6px 12px; border-radius: 999px;
 		display: inline-flex; align-items: center; gap: 6px;
 	}
-	.seg button.on { background: var(--td-accent); color: var(--td-on-accent); }
+	.seg button.on { background: var(--td-panel); color: var(--td-label); }
 	.sortsel { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--td-muted); }
 	.sortsel select, .find {
 		font: inherit; font-size: 12.5px; color: var(--td-text);

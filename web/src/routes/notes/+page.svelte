@@ -385,8 +385,7 @@
 		// is the context that makes it worth reading, and this page has none of
 		// it. Same reasoning as a listen note opening against its listen.
 		if (note.period) {
-			const at = note.period.unit;
-			window.location.href = `/reports?unit=${at}`;
+			window.location.href = `/reports/${note.period.key}`;
 		}
 		// A pin is read where the line is. Editing it in a box with no lyric
 		// round it would be editing a footnote with the page torn out — the
@@ -695,7 +694,7 @@
 			</div>
 
 			{#if loading}
-				<div style="display:flex;justify-content:center;padding:14px;"><div class="spin" style="width:18px;height:18px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
+				<div style="display:flex;justify-content:center;padding:14px;"><div class="spin" style="width:18px;height:18px;"></div></div>
 			{:else if !notes.length && filtering}
 				<p style="font-size:13px;color:var(--td-muted);margin:0;">
 					Nothing matches that.
@@ -1039,7 +1038,7 @@
 		color: var(--td-muted-2);
 		cursor: pointer;
 	}
-	.mode.on { background: var(--td-accent); color: #fbf5ea; }
+	.mode.on { background: var(--td-panel); color: var(--td-label); }
 
 	/* "Lines you've written about" */
 	.pinrow {
@@ -1184,7 +1183,7 @@
 		border-radius: 999px;
 	}
 	.fchip:hover { color: var(--td-text); }
-	.fchip.on { background: var(--td-accent); border-color: var(--td-accent); color: #fbf5ea; }
+	.fchip.on { background: var(--td-panel); border-color: transparent; color: var(--td-label); }
 
 	.sortsel { width: auto; padding: 4px 8px; font-size: 12px; border-radius: 999px; }
 
@@ -1199,6 +1198,5 @@
 	}
 
 	.seg-btn { border: 1px solid var(--td-border); background: transparent; cursor: pointer; color: var(--td-nav-fg); font-size: 13px; padding: 7px 16px; border-radius: 999px; font-family: inherit; }
-	.seg-btn.on { background: var(--td-accent); border-color: var(--td-accent); color: #fbf5ea; }
-	.spin { animation: td-spin 0.7s linear infinite; }
+	.seg-btn.on { background: var(--td-panel); border-color: transparent; color: var(--td-label); }
 </style>

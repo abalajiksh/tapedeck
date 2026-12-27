@@ -196,7 +196,7 @@
 </div>
 
 {#if loading}
-	<div style="display:flex;justify-content:center;padding:80px;"><div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div></div>
+	<div style="display:flex;justify-content:center;padding:80px;"><div class="spin"></div></div>
 {:else}
 	{#if scriptPaused}
 		<div class="panel" role="status" style="border-radius:18px;padding:12px 18px;margin-bottom:18px;font-size:13.5px;">
@@ -413,9 +413,6 @@
 	}
 	.reel.rolling.reverse {
 		animation-direction: reverse;
-	}
-	.spin {
-		animation: td-spin 0.7s linear infinite;
 	}
 	/* The dashboard had no route to the charts at all; the redesign puts a
 	   "view full charts" affordance here. */

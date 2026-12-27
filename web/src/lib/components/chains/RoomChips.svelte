@@ -69,9 +69,9 @@
 		border-color: var(--td-accent);
 	}
 	.room.on {
-		background: var(--td-accent);
-		border-color: var(--td-accent);
-		color: var(--td-on-accent);
+		background: var(--td-panel);
+		border-color: transparent;
+		color: var(--td-label);
 	}
 	.c {
 		font-size: 11.5px;

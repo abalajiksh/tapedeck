@@ -30,7 +30,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import { api, type LovedRow, type NotForMe } from '#lib/api.js';
-	import { openAlbum, openArtist } from '#lib/entities.js';
+	import { openAlbum, openArtist, openTrack } from '#lib/entities.js';
 	import CoverArt from '#lib/components/CoverArt.svelte';
 	import ToTop from '#lib/components/ToTop.svelte';
 
@@ -110,6 +110,7 @@
 
 	function openMark(m: NotForMe) {
 		if (m.kind === 'release') return openAlbum(m.artist_name, m.name);
+		if (m.kind === 'recording') return openTrack({ name: m.name, artist: m.artist_name });
 		return openArtist(m.artist_name);
 	}
 
@@ -121,14 +122,11 @@
 		});
 	});
 
-	/** A love opens the thing itself: a record for a track or an album, the
-	 *  artist otherwise. Mirrors the "a track row always opens the record it's
-	 *  on" rule the rest of the app follows. */
+	/** A love opens the thing itself. */
 	function open(r: LovedRow) {
 		if (r.entity.kind === 'artist') return openArtist(r.entity.name);
 		if (r.entity.kind === 'release') return openAlbum(r.entity.artist_name, r.entity.name);
-		if (r.album) return openAlbum(r.entity.artist_name, r.album);
-		return openArtist(r.entity.artist_name);
+		return openTrack({ name: r.entity.name, artist: r.entity.artist_name, album: r.album });
 	}
 
 	const KIND_LABEL: Record<string, string> = {
@@ -380,11 +378,6 @@
 
 <style>
 	.seg.hide { visibility: hidden; }
-	.spin {
-		width: 22px; height: 22px; border: 2px solid var(--td-track);
-		border-top-color: var(--td-accent); border-radius: 50%;
-		animation: td-spin 0.7s linear infinite;
-	}
 	.page-head {
 		display: flex; align-items: flex-end; justify-content: space-between;
 		gap: 16px; flex-wrap: wrap; margin-bottom: 20px;
@@ -423,14 +416,14 @@
 		border: none; background: transparent; cursor: pointer; color: var(--td-nav-fg);
 		font-size: 12.5px; padding: 6px 14px; border-radius: 999px; font-family: inherit;
 	}
-	.seg-btn.on { background: var(--td-accent); color: #fbf5ea; }
+	.seg-btn.on { background: var(--td-panel); color: var(--td-label); }
 	.chips { display: flex; gap: 7px; flex-wrap: wrap; }
 	.chip {
 		border: 1px solid var(--td-border); background: transparent; color: var(--td-muted);
 		border-radius: 999px; padding: 6px 13px; font-size: 12.5px; font-weight: 600;
 		cursor: pointer; font-family: inherit;
 	}
-	.chip.on { background: var(--td-accent); border-color: var(--td-accent); color: #fff; }
+	.chip.on { background: var(--td-panel); border-color: transparent; color: var(--td-label); }
 	.left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 	/* The equaliser's green, Love's orange's other half (#184). */
 	.chip.nfm { display: inline-flex; align-items: center; gap: 6px; color: var(--td-accent-2); border-color: var(--td-accent-2); }

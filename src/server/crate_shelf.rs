@@ -242,6 +242,8 @@ struct CrateAddBody {
 /// history is refused with its play count**: that is not a suggestion, it
 /// is rediscovery, and letting it through would turn the crate into a
 /// worse copy of a screen that already exists.
+///
+/// Adding something you had dismissed opens it again *(since v0.144)*.
 #[utoipa::path(
     post,
     path = "/api/v1/crate",
@@ -275,7 +277,14 @@ async fn add(
     };
 
     match file(&state, user.user_id, &body.rec, &origin, None).await {
-        Ok((id, created)) => (StatusCode::OK, Json(CrateFiled { id, created })).into_response(),
+        Ok((id, created)) => {
+            if !created {
+                if let Err(e) = state.db.reopen_recommendation(user.user_id, id).await {
+                    return err(500, e.to_string());
+                }
+            }
+            (StatusCode::OK, Json(CrateFiled { id, created })).into_response()
+        }
         Err(refusal) => err(400, refusal.for_reader(&body.rec.artist, body.rec.name.as_deref())),
     }
 }

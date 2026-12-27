@@ -2744,10 +2744,10 @@
 		align-items: center;
 		gap: 7px;
 	}
-	.seg-btn.on { background: var(--td-accent); color: #fff; }
+	.seg-btn.on { background: var(--td-panel); color: var(--td-label); }
 	.count {
 		background: var(--td-accent-hi);
-		color: #fff;
+		color: var(--td-on-accent);
 		font-size: 11px;
 		border-radius: 999px;
 		padding: 1px 7px;

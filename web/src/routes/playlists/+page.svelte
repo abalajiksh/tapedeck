@@ -657,7 +657,7 @@
 	.pick.on { border-color: var(--td-accent); background: var(--td-surface2); }
 
 	.fmt { border: 1px solid var(--td-border); background: transparent; cursor: pointer; color: var(--td-muted-2); font: inherit; font-size: 12.5px; padding: 5px 14px; border-radius: 999px; }
-	.fmt.on { background: var(--td-accent); border-color: var(--td-accent); color: #fbf5ea; }
+	.fmt.on { background: var(--td-panel); border-color: transparent; color: var(--td-label); }
 
 	.preview { margin: 0; background: var(--td-panel); color: #e9dcc4; border-radius: 12px; padding: 14px; font-family: ui-monospace, monospace; font-size: 11.5px; line-height: 1.5; max-height: 170px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
 

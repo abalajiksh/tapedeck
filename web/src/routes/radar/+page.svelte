@@ -350,7 +350,7 @@
 		border: none; background: transparent; cursor: pointer; color: var(--td-nav-fg);
 		font: inherit; font-size: 12.5px; padding: 6px 14px; border-radius: 999px;
 	}
-	.seg-btn.on { background: var(--td-accent); color: var(--td-on-accent); }
+	.seg-btn.on { background: var(--td-panel); color: var(--td-label); }
 	.sec { margin: 22px 0 12px; }
 	.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 14px; }
 	.card { border-radius: 22px; padding: 16px; display: flex; gap: 14px; }

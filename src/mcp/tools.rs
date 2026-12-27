@@ -1038,6 +1038,7 @@ pub async fn call(
                 artist: arg_str(args, "artist"),
                 album: arg_str(args, "album"),
                 track: arg_str(args, "track"),
+                exact: None,
                 after: arg_i64(args, "after"),
                 before: arg_i64(args, "before"),
                 social: arg_bool(args, "social"),
@@ -1100,6 +1101,7 @@ pub async fn call(
 
         "period_report" => {
             let q = crate::server::reports::ReportQuery {
+                key: None,
                 unit: arg_str(args, "unit"),
                 limit: Some(arg_i64(args, "limit").unwrap_or(1).clamp(1, 12) as usize),
                 offset: arg_i64(args, "offset").map(|o| o.max(0) as usize),

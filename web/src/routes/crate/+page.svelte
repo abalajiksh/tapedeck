@@ -12,24 +12,31 @@
 	import { api } from '#lib/api.js';
 	import type { CrateEntry } from '#lib/api.js';
 	import { formatDateTime } from '#lib/utils.js';
+	import { errorText } from '#lib/errors.js';
 
 	let entries = $state<CrateEntry[]>([]);
 	let landed = $state(0);
 	let loading = $state(true);
+	/** Why the crate could not be read. Not the same thing as an empty one. */
+	let error = $state('');
 	let filter = $state<'open' | 'landed' | 'all'>('open');
 
-	onMount(async () => {
+	async function start() {
+		loading = true;
 		await load();
 		loading = false;
-	});
+	}
+	onMount(start);
 
 	async function load() {
 		try {
 			const r = await api.getCrate();
 			entries = r.crate;
 			landed = r.landed;
+			error = '';
 		} catch (e) {
 			console.error(e);
+			error = errorText(e);
 		}
 	}
 
@@ -100,6 +107,12 @@
 
 {#if loading}
 	<div class="spin"></div>
+{:else if error}
+	<div class="panel empty" role="alert">
+		<p>The crate could not be loaded.</p>
+		<p class="dim">{error}</p>
+		<button class="btn btn-secondary" style="margin-top:14px;" onclick={start}>Try again</button>
+	</div>
 {:else if !entries.length}
 	<div class="panel empty">
 		<p>The crate is empty.</p>
@@ -238,11 +251,5 @@
 	}
 	.empty { border-radius: 18px; padding: 28px; text-align: center; }
 	.dim { font-size: 13px; color: var(--td-muted-2); }
-	.spin {
-		width: 22px; height: 22px; border: 2px solid var(--td-track);
-		border-top-color: var(--td-accent); border-radius: 50%;
-		margin: 40px auto; animation: spin 0.8s linear infinite;
-	}
-	@keyframes spin { to { transform: rotate(360deg); } }
-	@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+	.spin { margin: 40px auto; }
 </style>

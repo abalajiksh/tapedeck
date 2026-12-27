@@ -85,7 +85,7 @@
 	}
 	.head span {
 		writing-mode: vertical-rl; transform: rotate(180deg); font-size: 12px; font-weight: 600;
-		color: var(--td-on-accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 136px;
+		color: var(--td-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 136px;
 	}
 	.body { position: relative; }
 	.decade { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--td-border); }

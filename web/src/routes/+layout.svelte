@@ -92,6 +92,8 @@
 	/** The tab of a group the path is on. Most specific wins, so
 	 *  /playlists/saved is "Playlists" and not also "Playlist Lab". */
 	function tabFor(p: string, g: Group): string | null {
+		// The whole ranking is what Top Charts shows the top of.
+		if (onPath(p, '/ranking')) p = '/charts';
 		let best: string | null = null;
 		for (const t of g.tabs) if (onPath(p, t.href) && (!best || t.href.length > best.length)) best = t.href;
 		return best;
@@ -219,7 +221,7 @@
 	{@render children?.()}
 {:else if phase === 'loading'}
 	<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;">
-		<div class="spin" style="width:22px;height:22px;border:2px solid var(--td-track);border-top-color:var(--td-accent);border-radius:50%;"></div>
+		<div class="spin"></div>
 	</div>
 {:else if phase === 'error'}
 	<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;">
@@ -404,7 +406,7 @@
 		padding: 0 6px;
 		border-radius: 999px;
 		background: var(--td-accent);
-		color: #fbf5ea;
+		color: var(--td-on-accent);
 		font-size: 11.5px;
 		font-weight: 700;
 		line-height: 20px;
@@ -447,8 +449,5 @@
 	.theme-toggle:hover {
 		background: var(--td-nav-hover);
 		color: var(--td-text);
-	}
-	.spin {
-		animation: td-spin 0.7s linear infinite;
 	}
 </style>

@@ -26,12 +26,16 @@ pub struct ScrobblesQuery {
     /// Rows to skip.
     #[param(minimum = 0, default = 0)]
     pub offset: Option<i64>,
-    /// Exact artist, as stored.
+    /// Anyone credited, as a substring, in any case.
     pub artist: Option<String>,
-    /// Exact album, as stored.
+    /// The album, as a substring, in any case.
     pub album: Option<String>,
-    /// Exact track title, as stored.
+    /// The track's title, as a substring, in any case.
     pub track: Option<String>,
+    /// Match `artist` and `track` whole instead: one track's listens and no
+    /// other's *(since v0.144)*. `artist` is then the listen's first artist.
+    #[param(default = false)]
+    pub exact: Option<bool>,
     /// Unix seconds, inclusive.
     pub after: Option<i64>,
     /// Unix seconds, inclusive.
@@ -64,10 +68,14 @@ pub struct ScrobblesQuery {
 
 impl ScrobblesQuery {
     fn filter(&self) -> crate::db::HistoryFilter {
+        let exact = self.exact == Some(true);
+        let of = |v: &Option<String>, on: bool| v.clone().filter(|_| on);
         crate::db::HistoryFilter {
-            artist: self.artist.clone(),
+            artist: of(&self.artist, !exact),
             album: self.album.clone(),
-            track: self.track.clone(),
+            track: of(&self.track, !exact),
+            is_artist: of(&self.artist, exact),
+            is_track: of(&self.track, exact),
             after: self.after,
             before: self.before,
             social: self.social,
@@ -1599,8 +1607,13 @@ async fn personality(
 #[into_params(parameter_in = Query)]
 pub struct GraphsQuery {
     /// The window, rolling back from now: `week`, `month` (or `last30`),
-    /// `year`, or `all`, the default. Anything else is a 400.
-    #[param(pattern = "^(week|month|last30|year|all)$", default = "all")]
+    /// `year`, or `all`, the default. Since v0.144 also `d7`, `this_year`
+    /// (from 1 January) and one calendar period by its key: `2025`,
+    /// `2026-08`, `2026-W31`. Anything else is a 400.
+    #[param(
+        pattern = "^(d7|week|month|last30|year|this_year|all|[0-9]{4}|[0-9]{4}-(0[1-9]|1[0-2])|[0-9]{4}-W[0-9]{2})$",
+        default = "all"
+    )]
     pub range: Option<String>,
 }
 
@@ -1638,12 +1651,15 @@ pub async fn stats_graphs(
     Query(scope): Query<SourceScope>,
 ) -> impl IntoResponse {
     let src = scope.source();
-    let range = match q.range.as_deref() {
-        Some(r @ ("week" | "month" | "last30" | "year")) => r.to_string(),
-        None | Some("all") => "all".to_string(),
-        Some(_) => return bad_request("range must be week, month, last30, year or all"),
+    let tz = user_tz(&state, user.user_id).await;
+    let now = chrono::Utc::now().timestamp();
+    let (range, after, before) = match q.range.as_deref() {
+        Some(r @ ("week" | "month" | "year")) => (r.to_string(), range_after(Some(r)), None),
+        r => match crate::statistics::Window::parse(r, now, tz) {
+            Some(w) => (w.key, w.start, w.before),
+            None => return bad_request(crate::statistics::RANGES),
+        },
     };
-    let after = range_after(Some(&range));
     let rows = match state.db.graph_rows(user.user_id, state.analytics_row_cap, &src).await {
         Ok(r) => r,
         Err(e) => {
@@ -1652,18 +1668,16 @@ pub async fn stats_graphs(
         }
     };
     let capped = rows.len() as i64 >= state.analytics_row_cap;
-    let tz = user_tz(&state, user.user_id).await;
     let gap = state
         .db
         .session_gap(user.user_id)
         .await
         .or_warn("graphs: session gap")
         .unwrap_or(crate::sittings::DEFAULT_GAP_SECS);
-    let now = chrono::Utc::now().timestamp();
     // Synchronous work over the whole history: off the async workers, for the
     // reason `reports` gives — four of them on a Pi.
     match tokio::task::spawn_blocking(move || {
-        crate::graphs::compute(&rows, &range, after, None, now, tz, capped, gap)
+        crate::graphs::compute(&rows, &range, after, before, now, tz, capped, gap)
     })
     .await
     {
@@ -1961,6 +1975,8 @@ async fn bulk_set_chain_matching(
         artist: b.artist,
         album: b.album,
         track: b.track,
+        is_artist: None,
+        is_track: None,
         after: b.after,
         before: b.before,
         social: b.social,

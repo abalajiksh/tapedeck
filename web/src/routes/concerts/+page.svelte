@@ -193,7 +193,7 @@
 		border: none; background: transparent; cursor: pointer; color: var(--td-nav-fg);
 		font: inherit; font-size: 12.5px; padding: 6px 14px; border-radius: 999px;
 	}
-	.seg-btn.on { background: var(--td-accent); color: #fbf5ea; }
+	.seg-btn.on { background: var(--td-panel); color: var(--td-label); }
 	h3 span, .dim { color: var(--td-muted); font-weight: 400; font-size: 13px; }
 	.empty { padding: 44px; text-align: center; display: grid; gap: 12px; justify-items: center; color: var(--td-muted); }
 	.empty .h-display { color: var(--td-text); }

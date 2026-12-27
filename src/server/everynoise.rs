@@ -1159,6 +1159,96 @@ pub async fn genre_neighbours(
         .into_response()
 }
 
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AroundQuery {
+    pub genre: String,
+}
+
+/// What borders one genre.
+#[derive(Serialize, ToSchema)]
+pub struct GenreAround {
+    /// False when Every Noise doesn't know the genre, or the map was never
+    /// read: the rest is empty.
+    pub on_map: bool,
+    /// Bordering genres you already play, nearest first.
+    pub near: Vec<GenrePlays>,
+    /// **Not your music**: artists Every Noise files under this genre that you
+    /// have never played, the most prominent first. Say so wherever they are
+    /// shown.
+    pub exemplar_artists: Vec<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct GenrePlays {
+    pub name: String,
+    pub plays: i64,
+}
+
+const AROUND_EXEMPLARS: usize = 12;
+
+/// What borders one genre.
+///
+/// Scope: `read` *(since v0.144)*. Every Noise's neighbours of a genre that
+/// are in your history, and, kept apart from them, artists of that genre who
+/// are not.
+#[utoipa::path(
+    get,
+    path = "/api/v1/genre-map/around",
+    tag = "Genre map",
+    security(("apiToken" = ["read"]), ("sessionCookie" = [])),
+    params(AroundQuery),
+    responses(
+        (status = 200, description = "OK.", body = GenreAround),
+        (status = 400, response = crate::openapi::BadRequest),
+        (status = 401, response = Unauthorized),
+        (status = 403, response = Forbidden),
+    )
+)]
+pub async fn genre_around(
+    State(state): State<Arc<AppState>>,
+    ReadAuth { user }: ReadAuth,
+    axum::extract::Query(q): axum::extract::Query<AroundQuery>,
+) -> axum::response::Response {
+    use crate::everynoise::store::genre_key;
+    let mut out = GenreAround { on_map: false, near: Vec::new(), exemplar_artists: Vec::new() };
+    let found = async {
+        let slugs = state.everynoise.slugs_for(std::slice::from_ref(&q.genre)).await?;
+        let Some(slug) = slugs.get(&genre_key(&q.genre)).cloned() else { return Ok(()) };
+        out.on_map = true;
+        let mut edges =
+            state.everynoise.neighbours_of(std::slice::from_ref(&slug), "nearby").await?;
+        edges.sort_by_key(|e| e.6);
+        let counts = state.db.genre_play_counts(user.user_id, None, &Default::default()).await?;
+        out.near = edges
+            .iter()
+            .filter_map(|(_, _, name, ..)| {
+                let key = genre_key(name);
+                let (name, plays) = counts.iter().find(|(n, _)| genre_key(n) == key)?;
+                Some(GenrePlays { name: name.clone(), plays: *plays })
+            })
+            .collect();
+        let exemplars = state
+            .everynoise
+            .exemplars_for(std::slice::from_ref(&slug), AROUND_EXEMPLARS * 3)
+            .await?;
+        for name in exemplars.into_values().flatten() {
+            if out.exemplar_artists.len() == AROUND_EXEMPLARS {
+                break;
+            }
+            if state.db.artist_plays(user.user_id, &name).await? == 0 {
+                out.exemplar_artists.push(name);
+            }
+        }
+        Ok::<(), sqlx::Error>(())
+    }
+    .await;
+    match found {
+        Ok(()) => Json(out).into_response(),
+        Err(e) => super::read_failed("the genre map", &e).into_response(),
+    }
+}
+
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
     status,
@@ -1168,7 +1258,8 @@ pub async fn genre_neighbours(
     cancel,
     genre_map,
     genre_trajectory,
-    genre_neighbours
+    genre_neighbours,
+    genre_around
 ))]
 pub struct Api;
 
@@ -1183,6 +1274,7 @@ pub fn create_everynoise_router() -> Router<Arc<AppState>> {
         .route("/api/v1/genre-map", get(genre_map))
         .route("/api/v1/genre-map/trajectory", get(genre_trajectory))
         .route("/api/v1/genre-map/neighbours", get(genre_neighbours))
+        .route("/api/v1/genre-map/around", get(genre_around))
 }
 
 #[cfg(test)]
