@@ -44,6 +44,8 @@ const PODIUM: i64 = 5;
 const TOP_ALBUMS: usize = 60;
 const TOP_ARTISTS: usize = 24;
 const TOP_TRACKS: usize = 10;
+/// A label's page has a view of its tracks, as long as the one of its albums.
+const LABEL_TRACKS: usize = TOP_ALBUMS;
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[schema(as = StatisticsStanding)]
@@ -139,6 +141,7 @@ pub struct About {
     /// Most played first. A list about itself is empty.
     pub top_albums: Vec<AboutAlbum>,
     pub top_artists: Vec<Played>,
+    /// At most 10, and 60 of a label.
     pub top_tracks: Vec<Played>,
     pub timezone: String,
     pub capped: bool,
@@ -439,6 +442,7 @@ pub fn about(h: &History, subject: Subject, want: &Named, releases: &Releases) -
         },
         top_tracks: match subject {
             Subject::Track => Vec::new(),
+            Subject::Label => top(Kind::Track, LABEL_TRACKS),
             _ => top(Kind::Track, TOP_TRACKS),
         },
         timezone: h.tz.name().to_string(),
@@ -608,6 +612,21 @@ mod tests {
         assert_eq!(one.mbid.as_deref(), Some("r3"));
         let r = ranking(&h, &window("all", T0), Subject::Label, &known, false, (0, 9));
         assert_eq!((r.total, r.rows[0].mbid.as_deref()), (1, Some("l1")));
+    }
+
+    #[test]
+    fn a_label_lists_more_tracks_than_other_pages() {
+        let rows = (0..70).map(|i| StatRow {
+            mbid_release: Some("r1".into()),
+            ..row(T0 + i, "A", &format!("t{i}"), Some("Box"))
+        });
+        let h = history(rows.collect(), T0 + DAY);
+        let known = Releases::from([("r1".to_string(), release("Box", "g1", 70))]);
+        let label = Named { mbid: "l1".into(), ..Default::default() };
+        let l = about(&h, Subject::Label, &label, &known).unwrap();
+        assert_eq!((l.tracks, l.top_tracks.len()), (70, LABEL_TRACKS));
+        let a = about(&h, Subject::Artist, &want("A", ""), &known).unwrap();
+        assert_eq!(a.top_tracks.len(), TOP_TRACKS);
     }
 
     #[test]

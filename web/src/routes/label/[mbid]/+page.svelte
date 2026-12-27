@@ -17,7 +17,9 @@
 
 	let mbid = $derived(page.params.mbid ?? '');
 	const label = load(() => mbid, () => api.getStatsAbout('label', { mbid }));
+	const VIEWS = [{ k: 'albums', label: 'Albums' }, { k: 'artists', label: 'Artists' }, { k: 'tracks', label: 'Tracks' }];
 	let show = $state('albums');
+	/** Albums or tracks before "Show the … most played". */
 	const FEW = 12;
 	let all = $state(false);
 	let span = $state('all');
@@ -29,11 +31,16 @@
 		{ value: n(a.this_year.plays), name: `${one(a.this_year.plays, 'play')} in ${new Date().getFullYear()}` },
 		{ value: n(a.albums), name: one(a.albums, 'album') },
 		{ value: n(a.artists), name: one(a.artists, 'artist') },
+		{ value: n(a.tracks), name: one(a.tracks, 'track') },
 		{ value: cap(daysAgo(a.last)), name: 'last played' }
 	];
 </script>
 
 <svelte:head><title>{label.data ? `${label.data.name} — Tapedeck` : 'Label — Tapedeck'}</title></svelte:head>
+
+{#snippet more(count: number)}
+	{#if count > FEW}<p class="more"><button class="s-link" onclick={() => (all = !all)}>{all ? 'Show fewer' : `Show the ${count} most played`}</button></p>{/if}
+{/snippet}
 
 <p class="up"><a class="s-link" href="/ranking?kind=labels">All labels</a></p>
 <Loads of={label} what="this label">
@@ -44,8 +51,8 @@
 		</Head>
 		<Figures figures={figures(a)} />
 		<section class="s-sec">
-			<div class="s-head"><h2>{show === 'albums' ? 'Albums' : 'Artists'}</h2>
-				<Seg options={[{ k: 'albums', label: 'Albums' }, { k: 'artists', label: 'Artists' }]} bind:value={show} label="Show" /></div>
+			<div class="s-head"><h2>{VIEWS.find((v) => v.k === show)?.label}</h2>
+				<Seg options={VIEWS} bind:value={show} onchange={() => (all = false)} label="Show" /></div>
 			{#if show === 'albums'}
 				<ul class="s-list wall">
 					{#each all ? a.top_albums : a.top_albums.slice(0, FEW) as r (`${r.artist}\u001f${r.name}`)}
@@ -57,7 +64,14 @@
 						</li>
 					{/each}
 				</ul>
-				{#if a.top_albums.length > FEW}<p class="more"><button class="s-link" onclick={() => (all = !all)}>{all ? 'Show fewer' : `Show the ${a.top_albums.length} most played`}</button></p>{/if}
+				{@render more(a.top_albums.length)}
+			{:else if show === 'tracks'}
+				<ul class="s-list">
+					{#each all ? a.top_tracks : a.top_tracks.slice(0, FEW) as r (`${r.artist}\u001f${r.name}`)}
+						<ItemRow item={r} kind="track" bar={r.plays / a.top_tracks[0].plays}><span class="s-num s-b">{n(r.plays)}</span></ItemRow>
+					{/each}
+				</ul>
+				{@render more(a.top_tracks.length)}
 			{:else}
 				<ul class="s-list">
 					{#each a.top_artists as r (r.name)}

@@ -47319,6 +47319,7 @@ components:
             type: array
             items:
               $ref: '#/components/schemas/StatisticsPlayed'
+            description: At most 10, and 60 of a label.
           timezone:
             type: string
             example: Europe/Berlin
