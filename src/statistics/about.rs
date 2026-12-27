@@ -44,6 +44,8 @@ const PODIUM: i64 = 5;
 const TOP_ALBUMS: usize = 60;
 const TOP_ARTISTS: usize = 24;
 const TOP_TRACKS: usize = 10;
+/// A label's page has a view of its tracks, as long as the one of its albums.
+const LABEL_TRACKS: usize = TOP_ALBUMS;
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[schema(as = StatisticsStanding)]
@@ -139,6 +141,7 @@ pub struct About {
     /// Most played first. A list about itself is empty.
     pub top_albums: Vec<AboutAlbum>,
     pub top_artists: Vec<Played>,
+    /// At most 10, and 60 of a label.
     pub top_tracks: Vec<Played>,
     pub timezone: String,
     pub capped: bool,
@@ -332,14 +335,22 @@ pub fn about(h: &History, subject: Subject, want: &Named, releases: &Releases) -
     let (first, last) = (*mine.first()?, *mine.last()?);
     let tally = of.tally(&h.listens);
 
+    // A repeat is of a track heard before anywhere: an album's opener is no
+    // news to whoever had the single.
+    let mut heard = vec![false; h.tracks.len()];
     let mut seen = HashSet::new();
     let mut months: Vec<(i64, i64)> = vec![(0, 0); (last.month - first.month + 1).max(1) as usize];
     let mut daily = vec![0i64; (h.today().max(last.day) - first.day + 1) as usize];
     let mut artists = HashSet::new();
-    for l in &mine {
+    for l in &h.listens {
+        let again = std::mem::replace(&mut heard[l.track as usize], true);
+        if !of.on(l).contains(&id) {
+            continue;
+        }
         let m = &mut months[(l.month - first.month) as usize];
         m.0 += 1;
-        m.1 += i64::from(!seen.insert(l.track));
+        m.1 += i64::from(again);
+        seen.insert(l.track);
         daily[(l.day - first.day) as usize] += 1;
         artists.extend(h.credits(l).iter().copied());
     }
@@ -431,6 +442,7 @@ pub fn about(h: &History, subject: Subject, want: &Named, releases: &Releases) -
         },
         top_tracks: match subject {
             Subject::Track => Vec::new(),
+            Subject::Label => top(Kind::Track, LABEL_TRACKS),
             _ => top(Kind::Track, TOP_TRACKS),
         },
         timezone: h.tz.name().to_string(),
@@ -556,6 +568,21 @@ mod tests {
     }
 
     #[test]
+    fn a_song_known_from_the_single_is_a_repeat_on_the_album() {
+        let h = history(
+            vec![
+                row(T0, "A", "x", Some("Single")),
+                row(T0 + DAY, "A", "x", Some("Album")),
+                row(T0 + 2 * DAY, "A", "y", Some("Album")),
+            ],
+            T0 + 3 * DAY,
+        );
+        let a = about(&h, Subject::Album, &want("Album", "A"), &Releases::new()).unwrap();
+        assert_eq!((a.all_time.plays, a.tracks, a.again), (2, 2, 1));
+        assert_eq!(a.repeats.iter().map(|m| (m.plays, m.again)).collect::<Vec<_>>(), [(2, 1)]);
+    }
+
+    #[test]
     fn editions_are_one_album_and_its_tracks_are_counted_once() {
         let on = |i: i64, title: &str, album: &str, mbid: &str| StatRow {
             mbid_release: Some(mbid.into()),
@@ -585,6 +612,21 @@ mod tests {
         assert_eq!(one.mbid.as_deref(), Some("r3"));
         let r = ranking(&h, &window("all", T0), Subject::Label, &known, false, (0, 9));
         assert_eq!((r.total, r.rows[0].mbid.as_deref()), (1, Some("l1")));
+    }
+
+    #[test]
+    fn a_label_lists_more_tracks_than_other_pages() {
+        let rows = (0..70).map(|i| StatRow {
+            mbid_release: Some("r1".into()),
+            ..row(T0 + i, "A", &format!("t{i}"), Some("Box"))
+        });
+        let h = history(rows.collect(), T0 + DAY);
+        let known = Releases::from([("r1".to_string(), release("Box", "g1", 70))]);
+        let label = Named { mbid: "l1".into(), ..Default::default() };
+        let l = about(&h, Subject::Label, &label, &known).unwrap();
+        assert_eq!((l.tracks, l.top_tracks.len()), (70, LABEL_TRACKS));
+        let a = about(&h, Subject::Artist, &want("A", ""), &known).unwrap();
+        assert_eq!(a.top_tracks.len(), TOP_TRACKS);
     }
 
     #[test]

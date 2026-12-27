@@ -96,7 +96,13 @@ export interface StatsDiscovery {
 }
 
 export interface StatAcross extends StatItem { by_year: number[]; plays: number }
-export interface StatEveryYear { all_total: number; all: StatAcross[]; missed_one: StatAcross[] }
+export interface StatEveryYear {
+	all_total: number;
+	all: StatAcross[];
+	missed_one: StatAcross[];
+	missed_two: StatAcross[];
+	missed_three: StatAcross[];
+}
 export interface StatPeak extends StatItem { plays: number; from: string; to: string }
 export interface StatCounted extends StatItem { count: number }
 export interface StatsReturning {

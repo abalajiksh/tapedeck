@@ -87,7 +87,7 @@
 		<section>
 			<div class="s-head"><div><h2>Every year</h2>
 				<p class="s-mu">
-					{#if d.years.length > 1}Who you have played in each year since {d.years[0]}, and who only just missed.
+					{#if d.years.length > 1}Who you have played in each year since {d.years[0]}, and who missed three at most.
 					{:else}This starts with a second year of at least 100 plays.{/if}
 					{#if d.thin_years.length}{listed(d.thin_years.map((t) => `${t.year} has ${n(t.plays)}`))} plays, too few to count.{/if}
 				</p></div>
@@ -95,7 +95,9 @@
 			{#if d.years.length > 1}
 				<h3 class="s-h3">All {word(d.years.length)} years{g.all_total > g.all.length ? `, the top ${g.all.length} of ${n(g.all_total)}` : ''}</h3>
 				{#if g.all.length}{@render grid(g.all, d.years)}{:else}<p class="s-mu">No {TITLE[every].toLowerCase()} was played in every one.</p>{/if}
-				{#if g.missed_one.length}<h3 class="s-h3 missed">Missed one year</h3>{@render grid(g.missed_one, d.years)}{/if}
+				{#each [g.missed_one, g.missed_two, g.missed_three] as rows, i}
+					{#if rows.length}<h3 class="s-h3 missed">Missed {word(i + 1)} {i ? 'years' : 'year'}</h3>{@render grid(rows, d.years)}{/if}
+				{/each}
 			{/if}
 		</section>
 
