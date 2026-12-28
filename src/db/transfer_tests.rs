@@ -187,10 +187,19 @@ async fn an_instance_moves_whole_and_goes_on_from_there() {
         .unwrap();
     let e = migrate(&from, &spare, key(), &o).await.unwrap_err();
     assert!(e.contains("rooms.from_the_future"), "{e}");
+    // A whole table it doesn't know is only in the way when it holds something.
     for sql in [
         "ALTER TABLE rooms DROP COLUMN from_the_future",
-        "ALTER TABLE rooms DROP COLUMN created_at",
+        "CREATE TABLE user_sources_new (id INTEGER, url TEXT)",
     ] {
+        sqlx::query(sql).execute(&mut *conn).await.unwrap();
+    }
+    let dry = Options { dry_run: true, ..o.clone() };
+    assert_eq!(migrate(&from, &spare, key(), &dry).await.unwrap().0, moved);
+    sqlx::query("INSERT INTO user_sources_new VALUES (1, 'x')").execute(&mut *conn).await.unwrap();
+    let e = migrate(&from, &spare, key(), &o).await.unwrap_err();
+    assert!(e.contains("user_sources_new.id, user_sources_new.url"), "{e}");
+    for sql in ["DROP TABLE user_sources_new", "ALTER TABLE rooms DROP COLUMN created_at"] {
         sqlx::query(sql).execute(&mut *conn).await.unwrap();
     }
     let e = migrate(&from, &spare, key(), &o).await.unwrap_err();
