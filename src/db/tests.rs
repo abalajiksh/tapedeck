@@ -13744,6 +13744,7 @@ async fn chart_ties_rank_by_key_at_any_limit() {
 /// it was heard on: the WiiM joins the artists in one string, and a song moved
 /// to it partway through is only seen from there on.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_app_and_the_renderer_it_plays_on_are_one_listen() {
     let db = testdb().await;
     let uid = db.create_user("two-routes", None, "pw", "user").await.unwrap();
