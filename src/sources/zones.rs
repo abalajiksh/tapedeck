@@ -141,6 +141,10 @@ struct Zone {
     moves: bool,
     /// We were watching when it began.
     saw_start: bool,
+    /// The first song since the player was idle or out of reach, on one that
+    /// hides its playhead. The sound may have been moved there partway through,
+    /// so `started_at` can be late. See `db::found_under_way`.
+    joined: bool,
     banked: bool,
     /// The title before this one, for a change reported in two halves.
     before: Option<String>,
@@ -175,6 +179,7 @@ impl Zone {
             last_pos: now.position_ms,
             moves: false,
             saw_start,
+            joined: false,
             banked: false,
             before: None,
             ticked_at: at,
@@ -244,6 +249,7 @@ impl Zone {
     fn track(&self, tag: &str) -> Option<ZoneTrack> {
         let mut play = self.now.play.clone()?;
         play.timestamp = self.started_at.max(0) as u64;
+        let tag = if self.joined && tag == "scrobble" { "joined" } else { tag };
         play.source_id =
             format!("{}-{}-{tag}-{}", play.source_name, self.now.zone, self.started_at);
         Some(ZoneTrack {
@@ -381,7 +387,8 @@ impl Clock {
                 Some(i) if next.playing && !next.stream => pos.min((at - i).max(0)),
                 _ => 0,
             };
-            self.zones.insert(id, Zone::new(next, at, watched, credit));
+            let joined = next.playhead_hidden && !next.stream;
+            self.zones.insert(id, Zone { joined, ..Zone::new(next, at, watched, credit) });
             return true;
         };
         let was_shown = z.stopped_at.is_none();
@@ -440,7 +447,8 @@ impl Clock {
                 let since = z.pending_ms;
                 let pos = next.position_ms.unwrap_or(0) as i64;
                 let credit = if next.playing && !next.stream { pos.min(since) } else { 0 };
-                let mut fresh = Zone::new(next, at, true, credit);
+                let joined = (resumed || lost) && next.playhead_hidden && !next.stream;
+                let mut fresh = Zone { joined, ..Zone::new(next, at, true, credit) };
                 fresh.before = before;
                 *z = fresh;
                 true
@@ -954,6 +962,15 @@ mod tests {
         on(&mut c, "Fresh", 920, 940);
         on(&mut c, "Last", 945, 950);
         assert_eq!(titles(&c.skipped), ["Skipped", "Fresh"]);
+        // The first song after a silence may have been moved there partway.
+        c.report(vec![], at(955));
+        c.tick(at(2_000));
+        on(&mut c, "Moved", 2_005, 2_200);
+        on(&mut c, "Following", 2_205, 2_400);
+        let under_way: Vec<bool> =
+            c.ready.iter().map(|t| crate::db::found_under_way(&t.play.source_id)).collect();
+        assert_eq!(titles(&c.ready), ["Whole", "Moved", "Following"]);
+        assert_eq!(under_way, [false, true, false]);
     }
 
     #[test]
