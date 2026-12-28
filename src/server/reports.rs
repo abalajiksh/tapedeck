@@ -44,7 +44,7 @@ use super::auth::ReadAuth;
 use super::models::ErrorResponse;
 use super::AppState;
 use crate::db::ReportRow;
-use crate::openapi::{Forbidden, Unauthorized};
+use crate::openapi::{BadRequest, Forbidden, Unauthorized};
 
 fn err(code: u16, msg: impl Into<String>) -> axum::response::Response {
     let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
@@ -58,7 +58,10 @@ pub struct ReportQuery {
     /// the unit. `unit`, `limit` and `offset` are then not read, `periods`
     /// is empty when nothing was played in it, and pictures are filled in.
     /// *(since v0.144)*
-    #[param(pattern = "^[0-9]{4}(-(0[1-9]|1[0-2])|-W[0-9]{2})?$", example = "2026-08")]
+    #[param(
+        pattern = "^[0-9]{4}(-(0[1-9]|1[0-2])|-W(0[1-9]|[1-4][0-9]|5[0-3]))?$",
+        example = "2026-08"
+    )]
     pub key: Option<String>,
     /// `week`, `month` (default) or `year`.
     #[param(pattern = "^(week|month|year)$", default = "month")]
@@ -734,6 +737,7 @@ struct Bucket {
     params(ReportQuery),
     responses(
         (status = 200, description = "OK.", body = Reports),
+        (status = 400, response = BadRequest),
         (status = 401, response = Unauthorized),
         (status = 403, response = Forbidden),
     )
@@ -743,15 +747,16 @@ pub async fn reports(
     ReadAuth { user }: ReadAuth,
     Query(q): Query<ReportQuery>,
 ) -> impl IntoResponse {
+    // Checked beside a key too, which then decides the unit.
+    let Some(asked) = Unit::parse(q.unit.as_deref()) else {
+        return err(400, "unit must be week, month or year");
+    };
     let unit = match q.key.as_deref() {
-        None => Unit::parse(q.unit.as_deref()),
+        None => asked,
         Some(key) => match Unit::of_key(key) {
-            Some(unit) => Some(unit),
+            Some(unit) => unit,
             None => return err(400, format!("{key} is not a year, a month or a week")),
         },
-    };
-    let Some(unit) = unit else {
-        return err(400, "unit must be week, month or year");
     };
     let mut limit = match super::bounded("limit", q.limit.map(|n| n as i64), 12, 1..=60) {
         Ok(n) => n as usize,

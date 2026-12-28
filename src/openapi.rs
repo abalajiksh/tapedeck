@@ -1579,6 +1579,31 @@ mod tests {
         );
     }
 
+    /// A pattern that takes a week takes only 01 to 53. The weekly
+    /// Schemathesis run sent `2238-W62`, which the spec allowed and the
+    /// handler refuses.
+    #[test]
+    fn a_week_in_a_pattern_is_one_a_year_can_have() {
+        let root = serde_json::to_value(super::document()).unwrap();
+        let mut nodes = Vec::new();
+        schema_nodes(&root, String::new(), &mut nodes);
+        let mut weeks = 0;
+        for (at, node) in nodes {
+            let Some(p) = node.get("pattern").and_then(Value::as_str) else { continue };
+            let re = regex::Regex::new(p).unwrap_or_else(|e| panic!("{at}: pattern {p}: {e}"));
+            // One that takes any text at all says nothing about weeks.
+            if !re.is_match("2026-W31") || re.is_match("2026-Wxx") {
+                continue;
+            }
+            weeks += 1;
+            for no in ["2026-W00", "2026-W54", "2026-W62", "2026-W99"] {
+                assert!(!re.is_match(no), "{at}: {p} takes {no}");
+            }
+            assert!(re.is_match("2026-W53"), "{at}: {p} refuses the 53rd week");
+        }
+        assert!(weeks >= 10, "only {weeks} patterns with a week found");
+    }
+
     /// The checker above fails what it should, or the test using it proves
     /// nothing.
     #[test]
