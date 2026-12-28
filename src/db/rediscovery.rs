@@ -597,18 +597,14 @@ impl Database {
             .map(|(id, _)| id)
             .collect();
         // A track heard on any of those chains is not "never on this gear".
-        // No chain has it: nothing is excluded.
-        let heard_on_it = if on_gear.is_empty() {
+        // No chain has it: nothing is excluded. Asked of each group, which is
+        // a track already: looking every listen up in the others took a minute
+        // on 17,000 of them.
+        let not_on_it = if on_gear.is_empty() {
             String::new()
         } else {
             format!(
-                "AND NOT EXISTS (
-                      SELECT 1 FROM scrobbles s2
-                       WHERE s2.user_id = s.user_id AND s2.skipped = FALSE
-                         AND LOWER(TRIM(s2.title)) = LOWER(TRIM(s.title))
-                         AND LOWER(TRIM(s2.artist)) = LOWER(TRIM(s.artist))
-                         AND s2.chain_id IN ({})
-                    )",
+                "AND MAX(CASE WHEN s.chain_id IN ({}) THEN 1 ELSE 0 END) = 0",
                 vec!["?"; on_gear.len()].join(", ")
             )
         };
@@ -618,10 +614,9 @@ impl Database {
                     {COVER_PICK} AS cover_pick
                FROM scrobbles s
               WHERE s.user_id = ? AND s.skipped = FALSE
-                {heard_on_it}
               GROUP BY LOWER(TRIM(s.title)), LOWER(TRIM(s.artist))
-             HAVING COUNT(*) > 1
-              ORDER BY COUNT(*) DESC
+             HAVING COUNT(*) > 1 {not_on_it}
+              ORDER BY COUNT(*) DESC, LOWER(TRIM(s.title)), LOWER(TRIM(s.artist))
               LIMIT ?"
         );
         let stmt = crate::sql!(&raw);
