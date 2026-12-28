@@ -2581,6 +2581,39 @@ mod tests {
         );
     }
 
+    /// The duplicate check's artist and time rules, on Postgres' own `LOWER`,
+    /// `LIKE` and typed parameters: a renderer's copy joins the app's.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn a_renderers_copy_of_a_play_is_the_same_listen_on_postgres() {
+        let url = fresh("renderer_copy").await;
+        let db =
+            Database::new(&url, Arc::new(SecretBox::test_key())).await.unwrap_or_else(die("open"));
+        let uid = db.create_user("two", None, "pw", "user").await.unwrap_or_else(die("user"));
+        let save = |title: &str, artist: &str, at: u64, source: &str, tag: &str| {
+            let id = format!("{source}-uuid:FF98-{tag}-{at}");
+            let mut p =
+                crate::models::Play::new(title.into(), artist.into(), at, id, source.into());
+            p.duration = Some(221);
+            let db = &db;
+            async move {
+                let d = crate::db::ListenDisposition::LIVE;
+                db.save_scrobble(uid, &p, None, None, None, None, None, None, None, d)
+                    .await
+                    .unwrap_or_else(die("save"))
+            }
+        };
+        let t0 = 1_700_000_000;
+        assert!(save("우산", "Epik High", t0, "app", "scrobble").await);
+        assert!(!save("우산", "Epik High, Younha", t0 + 4, "upnp", "scrobble").await);
+        assert!(save("Two", "Ólafur, 50% Off", t0 + 1_083, "upnp", "joined").await);
+        assert!(!save("Two", "Ólafur", t0 + 1_000, "app", "scrobble").await);
+        assert!(save("Three", "A", t0 + 2_000, "app", "scrobble").await);
+        assert!(!save("Three", "A", t0 + 2_083, "upnp", "joined").await);
+        assert!(save("Three", "B", t0 + 2_005, "app", "scrobble").await);
+        assert!(save("Three", "A", t0 + 2_300, "upnp", "joined").await);
+    }
+
     /// v0.139.0's one-time requeue on Postgres: the cache deletes, the
     /// correlated UPDATE and the marker written in the same transaction.
     #[tokio::test]

@@ -13740,6 +13740,60 @@ async fn chart_ties_rank_by_key_at_any_limit() {
     assert_eq!(long, ["Aa", "Bb", "Cc", "Dd", "Ee", "Ff", "Gg", "Hh"]);
 }
 
+/// Two songs stored twice on 2026-12-25, once by an app and once by the WiiM
+/// it was heard on: the WiiM joins the artists in one string, and a song moved
+/// to it partway through is only seen from there on.
+#[tokio::test]
+async fn an_app_and_the_renderer_it_plays_on_are_one_listen() {
+    let db = testdb().await;
+    let uid = db.create_user("two-routes", None, "pw", "user").await.unwrap();
+    let t0 = 1_700_000_000u64;
+    let app = |title: &str, artist: &str, at: u64| {
+        let mut p = Play { duration: Some(221), ..play(title, artist, at) };
+        p.source_name = "ingest:Sonora".into();
+        p.source_id = format!("ingest-1-{at}-{title}");
+        p
+    };
+    let wiim = |title: &str, artist: &str, at: u64, tag: &str| {
+        let mut p = app(title, artist, at);
+        p.source_name = "upnp".into();
+        p.source_id = format!("upnp-uuid:FF98-8DF4-{tag}-{at}");
+        p
+    };
+    let save = |p: Play| {
+        let db = &db;
+        async move {
+            let d = ListenDisposition::LIVE;
+            db.save_scrobble(uid, &p, None, None, None, None, None, None, None, d).await.unwrap()
+        }
+    };
+    // Whichever comes first is kept, and the other is the same play.
+    assert!(save(app("One", "Epik High", t0)).await);
+    assert!(!save(wiim("One", "Epik High, Younha", t0 + 4, "scrobble")).await);
+    assert!(save(wiim("Two", "Epik High, Younha", t0 + 1_000, "scrobble")).await);
+    assert!(!save(app("Two", "Epik High", t0 + 996)).await);
+    // Moved to the WiiM 83 s in, reported in either order.
+    assert!(save(app("Three", "Epitone Project", t0 + 2_000)).await);
+    assert!(!save(wiim("Three", "Epitone Project, Jinwoo Lee", t0 + 2_083, "joined")).await);
+    assert!(save(wiim("Four", "Epitone Project", t0 + 3_083, "joined")).await);
+    assert!(!save(app("Four", "Epitone Project", t0 + 3_000)).await);
+
+    // Another song of the same name, by somebody the credit doesn't lead with.
+    assert!(save(app("One", "Epik", t0 + 10)).await);
+    assert!(save(app("One", "Younha", t0 + 12)).await);
+    assert!(save(app("Same", "100%", t0 + 4_000)).await);
+    assert!(save(app("Same", "100 Gecs, Others", t0 + 4_005)).await);
+    // Seen from its start, so 83 s later is another play.
+    assert!(save(app("Five", "A", t0 + 5_000)).await);
+    assert!(save(wiim("Five", "A", t0 + 5_083, "scrobble")).await);
+    // Under way, but after the first play was over.
+    assert!(save(app("Six", "A", t0 + 6_000)).await);
+    assert!(save(wiim("Six", "A", t0 + 6_230, "joined")).await);
+    // And the WiiM's own two plays are two, however it found the second.
+    assert!(save(wiim("Seven", "A", t0 + 7_000, "scrobble")).await);
+    assert!(save(wiim("Seven", "A", t0 + 7_150, "joined")).await);
+}
+
 /// The same play from two paths — a scrobbling app and the Plex server it
 /// streams from — where the app's copy landed first with no format. The
 /// server's copy is still a duplicate, but its format fills the kept row

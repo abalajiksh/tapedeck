@@ -7,12 +7,16 @@
 //! * whatever it is sent over AirPlay it describes as `audio/mpeg`, beside
 //!   its own fields saying 44.1 kHz, 16 bits and 900 kbit/s;
 //! * its AirPlay playhead ran two and a quarter minutes ahead, then stood at
-//!   the end while the rest of the track played.
+//!   the end while the rest of the track played;
+//! * it calls everything sent over AirPlay a `musicTrack`, the sound of a
+//!   video too, and says nothing of the app it came from.
 
 use super::description::Renderer;
 use super::TIMEOUT;
 use crate::sources::egress::Egress;
 use crate::sources::zones::ZoneReading;
+use regex::Regex;
+use std::sync::LazyLock;
 
 const AIRPLAY: &str = "wiimu_airplay";
 
@@ -35,6 +39,28 @@ pub fn correct(reading: &mut ZoneReading) {
         reading.position_ms = None;
         reading.playhead_hidden = true;
     }
+}
+
+/// `E15 - …`, `Episode 3: …`, `S2 E15`, `S1:E3 …`, `Season 2, Episode 5`. A
+/// number alone is not enough without a season: "E11" could be a song.
+static EPISODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?ix)^\s*(?:
+            s(?:eason)?\s*\d{1,3}\s*[:.,\-–—]?\s*e(?:p\.?|pisode)?\s*\d{1,4}\b
+          | e(?:p\.?|pisode)?\s*\d{1,4}\s*[:\-–—]\s*\S
+        )",
+    )
+    .expect("the episode pattern")
+});
+
+/// The sound of a series sent over AirPlay, as Crunchyroll's comes: the show
+/// as the artist, "E15 - An Unsettling Feeling" as the title and no album.
+/// No album on its own proves nothing: some music apps send none either.
+pub fn is_an_episode(reading: &ZoneReading) -> bool {
+    reading.item == AIRPLAY
+        && reading.play.as_ref().is_some_and(|p| {
+            p.album.as_deref().is_none_or(|a| a.trim().is_empty()) && EPISODE.is_match(&p.title)
+        })
 }
 
 #[cfg(test)]
@@ -83,6 +109,58 @@ mod tests {
         assert_eq!(mp3(reading(&wiim(), "PLAYING", &file, None).unwrap()), said);
         let other = Renderer::for_tests(AT);
         assert_eq!(mp3(reading(&other, "PLAYING", &position(AIRPLAY), None).unwrap()), said);
+    }
+
+    /// Crunchyroll's episodes, scrobbled on 2026-12-28: the WiiM's own answer
+    /// for one of them, then other names in the answer captured for music.
+    #[test]
+    fn an_episode_sent_over_airplay_is_no_listen() {
+        let text = include_str!("../../fixtures/upnp/wiim-airplay-episode-position-info.xml");
+        let node = xml::parse(text).find("GetPositionInfoResponse").unwrap().clone();
+        assert!(reading(&wiim(), "PLAYING", &node, None).is_none());
+        let mut other = wiim();
+        other.model = Some("Another".into());
+        let play = reading(&other, "PLAYING", &node, None).unwrap().play.unwrap();
+        assert_eq!((play.title.as_str(), play.album), ("E15 - An Unsettling Feeling", None));
+
+        let sent = |uri: &str, title: &str, album: &str| {
+            let text = include_str!("../../fixtures/upnp/wiim-airplay-position-info.xml")
+                .replace(AIRPLAY, uri)
+                .replace("title&gt;Tone&", &format!("title&gt;{title}&"))
+                .replace("The Signals", "That Time I Got Reincarnated as a Slime")
+                .replace("Codec Matrix", album)
+                .replace("00:04:29", "00:23:59");
+            let node = xml::parse(&text).find("GetPositionInfoResponse").unwrap().clone();
+            reading(&wiim(), "PLAYING", &node, None).map(|z| z.play.unwrap().title)
+        };
+        for title in [
+            "E13 - New Companions",
+            "E15 - An Unsettling Feeling",
+            "S2 E15 - An Unsettling Feeling",
+            "S02E15",
+            "S1:E3 The Third",
+            "Season 2, Episode 5",
+            "Episode 12: The Twelfth",
+            "Ep. 7 – The Seventh",
+        ] {
+            assert_eq!(sent(AIRPLAY, title, ""), None, "{title}");
+        }
+        for title in [
+            "Tone",
+            "E11",
+            "E 1999 Eternal",
+            "Episode",
+            "Eleven - Live",
+            "S.O.S.",
+            "Season 2",
+            "7 - Seven",
+            "Everything 4 - Me",
+        ] {
+            assert_eq!(sent(AIRPLAY, title, "").as_deref(), Some(title), "no album, but a song");
+        }
+        let title = "E15 - An Unsettling Feeling";
+        assert!(sent(AIRPLAY, title, "Season Two (Soundtrack)").is_some(), "it is on a record");
+        assert!(sent("http://192.0.2.9/e15.flac", title, "").is_some(), "a file somebody chose");
     }
 
     /// It says `keep-alive`, answers once and hangs up.

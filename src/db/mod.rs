@@ -1305,6 +1305,34 @@ pub fn is_listen_time(ts: i64) -> bool {
 /// check is what reads it.
 pub const PLEX_HISTORY_PREFIX: &str = "plex-hist-";
 
+/// Whether a play was found under way by a player that hides its playhead, by
+/// the `-joined-<seconds>` its `source_id` then ends in (`sources::zones`).
+///
+/// Its time is when it was first seen, not when it began: a phone's song moved
+/// to a WiiM over AirPlay 83 s in was stored once by the app at its start and
+/// once by the renderer (2026-12-25). So another source's copy is the same play
+/// when either falls within the other's length.
+pub(crate) fn found_under_way(source_id: &str) -> bool {
+    source_id.rsplit('-').nth(1) == Some("joined")
+}
+
+/// What stands between the first of several artists and the next, where a
+/// source joined them in one string. Too common in real names to cut a credit
+/// on (`split_credit` leaves them), but enough to see that two reports of one
+/// title in the same minute name the same first artist.
+const JOINED_BY: [&str; 4] = [", ", " & ", "; ", " / "];
+
+/// "Epik High" of "Epik High, Younha": every start of `artist` that ends
+/// where another name follows.
+pub(crate) fn leading_artists(artist: &str) -> Vec<&str> {
+    JOINED_BY
+        .iter()
+        .flat_map(|by| artist.match_indices(by))
+        .map(|(at, _)| artist[..at].trim())
+        .filter(|a| !a.is_empty())
+        .collect()
+}
+
 /// The longest play a history row is looked back over: further back than
 /// this, a stored row cannot still have been playing. A bound for the index
 /// range only; each candidate is held to its own length.
