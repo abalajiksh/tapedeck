@@ -424,10 +424,18 @@ impl LyricsClient {
         // romanised in the user's own files. Kept beside the held words rather
         // than replacing them: the tags stay what a note quotes, and the
         // companion is what romanization is made from.
-        for col in ["native_plain TEXT", "native_synced TEXT", "native_lrclib_id INTEGER"] {
+        for col in ["native_plain TEXT", "native_synced TEXT", "native_lrclib_id BIGINT"] {
             let stmt = format!("ALTER TABLE lyrics_cache ADD COLUMN {col}");
             let _ = sqlx::query(&crate::sql!(&stmt)).execute(&self.pool).await;
         }
+        // It was INTEGER until v0.143.0, which is 32 bits on Postgres: read as
+        // an i64 it failed, and every companion there went unused.
+        #[cfg(feature = "postgres")]
+        sqlx::query(&crate::sql!(
+            "ALTER TABLE lyrics_cache ALTER COLUMN native_lrclib_id TYPE BIGINT",
+        ))
+        .execute(&self.pool)
+        .await?;
         // Whose library the shared words came out of, so the reader can tell
         // a listener's own words from someone else's (#137).
         let _ = sqlx::query(&crate::sql!(
