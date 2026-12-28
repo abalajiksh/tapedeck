@@ -1611,7 +1611,7 @@ pub struct GraphsQuery {
     /// (from 1 January) and one calendar period by its key: `2025`,
     /// `2026-08`, `2026-W31`. Anything else is a 400.
     #[param(
-        pattern = "^(d7|week|month|last30|year|this_year|all|[0-9]{4}|[0-9]{4}-(0[1-9]|1[0-2])|[0-9]{4}-W[0-9]{2})$",
+        pattern = "^(d7|week|month|last30|year|this_year|all|[0-9]{4}|[0-9]{4}-(0[1-9]|1[0-2])|[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3]))$",
         default = "all"
     )]
     pub range: Option<String>,
