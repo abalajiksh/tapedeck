@@ -663,7 +663,12 @@ impl Database {
         // start, so past the end of the play before it by more than the
         // window whenever the track is longer than twice the window.
         let mid_play = play.source_id.starts_with(super::PLEX_HISTORY_PREFIX);
-        let lookback = if mid_play { super::LONGEST_PLAY_SECS } else { 0 };
+        // A renderer that found the song under way is late by as much as had
+        // been played. See `found_under_way`; a stored one is looked for within
+        // this play's own length.
+        let under_way = super::found_under_way(&play.source_id);
+        let lookback = if mid_play || under_way { super::LONGEST_PLAY_SECS } else { 0 };
+        let ahead = play.duration.map_or(0, |d| (d as i64).min(super::LONGEST_PLAY_SECS));
         // **The artist is not a reliable join key, and requiring it to match
         // exactly is what let Plex double-scrobble compilations.**
         //
@@ -709,6 +714,10 @@ impl Database {
         // ListenBrainz: 3,399 copies attached to the following repeat instead
         // of their own play.
         //
+        // **One name can lead the other.** An app that sends a list is stored
+        // under its first artist, while a renderer sends "Epik High, Younha" as
+        // one string that is not cut. So either may be the start of the other.
+        //
         // What this deliberately does **not** do is drop the artist entirely.
         // Two different songs sharing a title within the same minute is rare
         // but real (two covers back to back), and silently swallowing the
@@ -729,12 +738,36 @@ impl Database {
         let primary = done.play.artist;
         let joined = done.joined.unwrap_or_else(|| primary.clone());
         let placeholders = VARIOUS_ARTISTS_KEYS.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+        let heads: Vec<String> =
+            super::leading_artists(sent).into_iter().map(str::to_string).collect();
+        let escaped =
+            |a: &str| a.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let mut whole = vec![escaped(sent)];
+        if !primary.trim().eq_ignore_ascii_case(sent.trim()) {
+            whole.push(escaped(&primary));
+        }
+        let led_by: Vec<String> = whole
+            .iter()
+            .filter(|w| !w.is_empty())
+            .flat_map(|w| super::JOINED_BY.iter().map(move |by| format!("{w}{by}%")))
+            .collect();
+        let mut leads = String::new();
+        for _ in &heads {
+            leads.push_str(" OR LOWER(TRIM(artist)) = LOWER(?)");
+        }
+        for _ in &led_by {
+            leads.push_str(" OR LOWER(TRIM(artist)) LIKE LOWER(?) ESCAPE '\\'");
+        }
         let sql = format!(
             "SELECT id FROM scrobbles
               WHERE user_id = ?
                 AND skipped = ?
-                AND timestamp BETWEEN ? - ? - ? AND ? + ?
+                AND timestamp BETWEEN ? - ? - ? AND ? + ? + ?
                 AND (? = FALSE OR timestamp + COALESCE(duration, 0) + ? >= ?)
+                AND (? = FALSE OR timestamp >= ? - ?
+                  OR (source_name <> ? AND timestamp + COALESCE(duration, 0) >= ?))
+                AND (timestamp <= ? + ?
+                  OR (source_name <> ? AND source_id LIKE '%-joined-%'))
                 AND (LOWER(TRIM(title)) IN (LOWER(TRIM(?)), LOWER(TRIM(?)))
                   OR LOWER(TRIM(sent_title)) IN (LOWER(TRIM(?)), LOWER(TRIM(?))))
                 AND (
@@ -744,6 +777,7 @@ impl Database {
                    OR LOWER(TRIM(artist)) IN ({ph})
                    OR ? IN ({ph})
                    OR (? IS NOT NULL AND mbid_recording = ?)
+                   {leads}
                 )
                 AND (? IS NULL OR source_name <> ?)
                 AND (? = FALSE OR NOT (source_name = 'import'
@@ -762,9 +796,18 @@ impl Database {
             .bind(lookback)
             .bind(timestamp)
             .bind(window)
+            .bind(ahead)
             .bind(mid_play)
             .bind(window)
             .bind(timestamp)
+            .bind(under_way)
+            .bind(timestamp)
+            .bind(window)
+            .bind(&play.source_name)
+            .bind(timestamp)
+            .bind(timestamp)
+            .bind(window)
+            .bind(&play.source_name)
             .bind(&play.title)
             .bind(&done.play.title)
             .bind(&play.title)
@@ -779,9 +822,11 @@ impl Database {
         for k in VARIOUS_ARTISTS_KEYS {
             q = q.bind(*k);
         }
+        q = q.bind(&play.mbid_recording).bind(&play.mbid_recording);
+        for a in heads.iter().chain(&led_by) {
+            q = q.bind(a);
+        }
         let hits: Vec<(i64,)> = q
-            .bind(&play.mbid_recording)
-            .bind(&play.mbid_recording)
             .bind(exclude_source)
             .bind(exclude_source)
             .bind(spare_relayed_copies)
@@ -927,7 +972,7 @@ impl Database {
     }
     pub async fn get_pending_scrobbles(&self) -> Result<Vec<PendingScrobble>, sqlx::Error> {
         let records: Vec<ScrobbleRecord> = sqlx::query_as::<_, ScrobbleRecord>(&crate::sql!(
-            "SELECT * FROM scrobbles WHERE status = 'pending' ORDER BY timestamp ASC",
+            "SELECT * FROM scrobbles WHERE status = 'pending' ORDER BY timestamp ASC, id",
         ))
         .fetch_all(&self.pool)
         .await?;
@@ -1280,7 +1325,7 @@ impl Database {
             "SELECT MAX(sa.name) AS artist, COUNT(*) AS plays
              FROM scrobble_artists sa JOIN scrobbles s ON s.id = sa.scrobble_id
              WHERE s.user_id = ? AND s.skipped = FALSE AND sa.artist_key LIKE '%' || ? || '%'
-             GROUP BY sa.artist_key ORDER BY plays DESC LIMIT ?"
+             GROUP BY sa.artist_key ORDER BY plays DESC, sa.artist_key LIMIT ?"
         ))
         .bind(user_id)
         .bind(&needle)
@@ -1300,7 +1345,7 @@ impl Database {
                     OR id IN (SELECT scrobble_id FROM scrobble_artists
                                WHERE artist_key LIKE '%' || ? || '%'))
              GROUP BY LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist)))
-             ORDER BY plays DESC LIMIT ?"
+             ORDER BY plays DESC, LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist))) LIMIT ?"
         ))
         .bind(user_id)
         .bind(q.trim())
@@ -1326,7 +1371,7 @@ impl Database {
                         OR LOWER(title) LIKE '%' || ? || '%'
                         OR id IN (SELECT scrobble_id FROM scrobble_artists
                                    WHERE artist_key LIKE '%' || ? || '%'))
-                 GROUP BY LOWER(title), LOWER(artist) ORDER BY plays DESC LIMIT ?"
+                 GROUP BY LOWER(title), LOWER(artist) ORDER BY plays DESC, LOWER(title), LOWER(artist) LIMIT ?"
             ))
             .bind(user_id)
             .bind(q.trim())
@@ -1495,7 +1540,7 @@ impl Database {
                FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE
               GROUP BY LOWER(TRIM(artist)), LOWER(TRIM(title))
-              ORDER BY plays DESC"
+              ORDER BY plays DESC, LOWER(TRIM(artist)), LOWER(TRIM(title))"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)

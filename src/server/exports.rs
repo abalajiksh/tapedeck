@@ -474,7 +474,7 @@ pub fn create_exports_router() -> Router<Arc<AppState>> {
         .route("/api/v1/import/unnamed/:id", delete(dismiss_song))
 }
 
-#[cfg(all(test, not(feature = "postgres")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -495,15 +495,13 @@ mod tests {
     }
 
     async fn db() -> (Database, i64) {
-        let n = rand::random::<u64>();
-        let path = std::env::temp_dir().join(format!("td-exports-{n:x}.db"));
-        let url = format!("sqlite:{}?mode=rwc", path.display());
-        let db = Database::new(&url, Arc::new(crate::crypto::SecretBox::test_key())).await.unwrap();
+        let db = crate::db::testing::testdb().await;
         let uid = db.create_user("ash", None, "x", "user").await.unwrap();
         (db, uid)
     }
 
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn plays_nobody_is_named_for_wait_and_become_listens_when_somebody_is() {
         let (db, uid) = db().await;
         let plays = [
@@ -525,6 +523,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_song_left_out_stays_out() {
         let (db, uid) = db().await;
         let first = heard("apple-1", "Flowers", 1_751_203_356, false);
@@ -540,6 +539,7 @@ mod tests {
     /// The whole job against a MusicBrainz that answers with a real search:
     /// it names the song only one artist fits and offers the others.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn an_import_asks_who_made_what_it_was_not_told() {
         let app = Router::new().route(
             "/recording",
@@ -554,7 +554,7 @@ mod tests {
             rate_limit_per_second: 100,
             ..Default::default()
         };
-        let cache = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let cache = crate::db::testing::empty_pool().await;
         let mb = MusicBrainzClient::new(config, cache).await.unwrap();
 
         let (db, uid) = db().await;

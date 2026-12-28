@@ -2397,30 +2397,19 @@ mod tests {
         assert!(p.artists.is_none());
     }
 
-    // These run the real import against a scratch SQLite file, so like
-    // `db::tests` they are compiled out of the Postgres build, where
-    // `Database` is a Postgres pool and a `sqlite:` URL is refused.
-    #[cfg(not(feature = "postgres"))]
-    async fn scratch_db() -> Database {
-        scratch_db_at().await.0
-    }
+    use crate::db::testing::testdb as scratch_db;
 
     /// A scratch database and its URL, for a test that reads columns
     /// `ScrobbleRecord` does not carry.
-    #[cfg(not(feature = "postgres"))]
     async fn scratch_db_at() -> (Database, String) {
-        let path =
-            std::env::temp_dir().join(format!("td-import-{}-{}.db", std::process::id(), job_id()));
-        let url = format!("sqlite:{}?mode=rwc", path.display());
-        let db = Database::new(&url, Arc::new(crate::crypto::SecretBox::test_key())).await.unwrap();
-        (db, url)
+        let url = crate::db::testing::empty_url().await;
+        (crate::db::testing::database_at(&url).await, url)
     }
 
     /// Every listen, skips included, oldest first: time, title, source,
     /// skipped, Spotify id, time heard.
-    #[cfg(not(feature = "postgres"))]
     async fn held_rows(url: &str) -> Vec<HeldRow> {
-        let pool = sqlx::SqlitePool::connect(url).await.unwrap();
+        let pool = crate::db::testing::pool_at(url).await;
         let rows = sqlx::query_as::<_, HeldRow>(&crate::sql!(
             "SELECT timestamp, title, source_name, skipped, spotify_track_id, listened_ms, duration
                FROM scrobbles ORDER BY timestamp, id",
@@ -2432,7 +2421,6 @@ mod tests {
         rows
     }
 
-    #[cfg(not(feature = "postgres"))]
     #[derive(Debug, PartialEq, sqlx::FromRow)]
     struct HeldRow {
         timestamp: i64,
@@ -2444,7 +2432,6 @@ mod tests {
         duration: Option<i64>,
     }
 
-    #[cfg(not(feature = "postgres"))]
     fn zipped(name: &str, body: &str) -> Vec<u8> {
         use std::io::Write;
         let mut buf = std::io::Cursor::new(Vec::<u8>::new());
@@ -2457,7 +2444,6 @@ mod tests {
         buf.into_inner()
     }
 
-    #[cfg(not(feature = "postgres"))]
     async fn listens(db: &Database, uid: i64) -> Vec<(i64, String, Option<String>)> {
         let mut rows = db.get_all_scrobbles(uid).await.unwrap();
         rows.sort_by_key(|r| r.id);
@@ -2466,8 +2452,8 @@ mod tests {
 
     /// The path a person takes: both real archives through the real runners,
     /// in both orders. Either way the play is held once, at its start.
-    #[cfg(not(feature = "postgres"))]
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn the_same_play_from_both_archives_is_one_listen_in_either_order() {
         let spotify = zipped(
             "Spotify Extended Streaming History/Streaming_History_Audio_2024.json",
@@ -2493,8 +2479,8 @@ mod tests {
     /// A history the old importer doubled: the Spotify play, and the relayed
     /// copy filed at its end under `import`. Re-importing the archive must not
     /// add a third; the repair then removes the copy and keeps what it knew.
-    #[cfg(not(feature = "postgres"))]
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_history_imported_before_the_fix_is_repaired_not_tripled() {
         let db = scratch_db().await;
         let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -2550,8 +2536,8 @@ mod tests {
     /// The archive alone, imported before and again after the fix: the old row
     /// is at the play's end, a whole play from where the listen now lands,
     /// and only the key it was filed under can find it.
-    #[cfg(not(feature = "postgres"))]
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn re_importing_an_archive_finds_what_the_old_importer_wrote() {
         let db = scratch_db().await;
         let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -2596,7 +2582,6 @@ mod tests {
 
     /// One Spotify export row. `ts` is the end of the play, as the export
     /// writes it.
-    #[cfg(not(feature = "postgres"))]
     fn spotify_row(ts: &str, ms_played: u64, title: &str, track: &str, reason_end: &str) -> String {
         format!(
             r#"{{"ts": "{ts}", "platform": "android", "ms_played": {ms_played},
@@ -2607,7 +2592,6 @@ mod tests {
         )
     }
 
-    #[cfg(not(feature = "postgres"))]
     fn spotify_export(rows: &[String]) -> Vec<u8> {
         zipped(
             "Spotify Extended Streaming History/Streaming_History_Audio_2024.json",
@@ -2617,7 +2601,6 @@ mod tests {
 
     /// A listen as a live client relaying Spotify's recently-played endpoint
     /// submits it: `played_at`, the end of the play, as `listened_at`.
-    #[cfg(not(feature = "postgres"))]
     async fn live_at_end(db: &Database, uid: i64, end: i64, title: &str) {
         let mut p = play(end, title.into(), "Clara Luciani".into(), None, None);
         p.source_id = format!("ingest-{uid}-{end}-{title}");
@@ -2629,7 +2612,6 @@ mod tests {
         db.import_listen_detailed(uid, &p, false, provenance).await.unwrap();
     }
 
-    #[cfg(not(feature = "postgres"))]
     fn job_status(reg: &ImportRegistry, id: &str) -> String {
         reg.lock().unwrap().get(id).unwrap().status.clone()
     }
@@ -2640,8 +2622,8 @@ mod tests {
     /// sits on the second play's start — so the second play's own copy is
     /// left out, and the second play must still be imported rather than
     /// swallowed by the first's copy.
-    #[cfg(not(feature = "postgres"))]
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_spotify_export_finds_live_listens_stamped_at_the_end() {
         let (db, url) = scratch_db_at().await;
         let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -2693,8 +2675,8 @@ mod tests {
     /// copies are `db::relayed`'s to remove, which keeps the play at its
     /// start. Matched at import instead, the copy would be kept at its end and
     /// the repair would never see the pair.
-    #[cfg(not(feature = "postgres"))]
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn an_old_relayed_copy_is_left_for_the_repair() {
         let db = scratch_db().await;
         let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -2715,8 +2697,8 @@ mod tests {
     /// GitHub issue 2. Back, back, next: three skips of one track a few
     /// seconds apart are three rows, each with its own key, and the summary
     /// accounts for every one of them.
-    #[cfg(not(feature = "postgres"))]
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn distinct_skips_of_one_track_are_not_merged() {
         let (db, url) = scratch_db_at().await;
         let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -2739,8 +2721,8 @@ mod tests {
     /// no track length — a Deezer export's shape: the time is stored apart
     /// from the length, under half a minute is a skip, an explicit `skipped`
     /// wins, and re-importing over listens held without it fills it in.
-    #[cfg(not(feature = "postgres"))]
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn listened_ms_is_imported_apart_from_the_length() {
         let line = |ts: i64, title: &str, info: &str| {
             format!(
@@ -2804,8 +2786,8 @@ mod tests {
     /// account, gives back the same listens with the same details — length,
     /// everyone credited, identifiers, the audio format — and the skips, still
     /// skips.
-    #[cfg(not(feature = "postgres"))]
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_tapedeck_export_reimports_with_its_details_and_its_skips() {
         use crate::models::{AudioQuality, ListenDisposition};
         let db = scratch_db().await;
@@ -2903,8 +2885,8 @@ mod tests {
     /// export never saw the track finish, so it has no length and its
     /// thirty-second floor calls a minute a listen; the relayed copy knows the
     /// track runs 3:14, and by half-or-four-minutes a minute is a skip.
-    #[cfg(not(feature = "postgres"))]
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_spotify_play_and_its_relayed_copy_agree_in_either_order() {
         const HEARD: &str = "60000";
         let spotify =
@@ -2950,7 +2932,6 @@ mod tests {
     /// A Spotify export and a ListenBrainz archive relaying it, imported into
     /// two fresh databases in the two orders, each file then imported again:
     /// every row of each, oldest first. The second pass must change nothing.
-    #[cfg(not(feature = "postgres"))]
     async fn both_orders(export: &str, archive: &str) -> [Vec<HeldRow>; 2] {
         async fn from_export(db: &Database, uid: i64, export: &str) {
             let mut claimed = HashSet::new();
@@ -2994,8 +2975,8 @@ mod tests {
     /// export guess the track is 0:30, so thirty seconds is a listen; the
     /// relayed copy has Spotify's own 3:14, by which it is a skip. Spotify's
     /// figure decides, and takes the guess's place, whichever came first.
-    #[cfg(not(feature = "postgres"))]
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn spotifys_own_length_beats_the_exports_guess_in_either_order() {
         let export = SPOTIFY_ROW
             .replace("191430", "30000")
@@ -3016,8 +2997,8 @@ mod tests {
     /// though over half of the 194 whole seconds stored. The export knows no
     /// length here, so the verdict comes from the relayed copy's figure, in
     /// its milliseconds, whichever came first.
-    #[cfg(not(feature = "postgres"))]
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_merged_spotify_play_is_judged_in_milliseconds() {
         let export = SPOTIFY_ROW.replace("191430", "97100");
         let archive = RELAYED_LINE.replace(r#""ms_played": 191430"#, r#""ms_played": 97100"#);
@@ -3036,8 +3017,8 @@ mod tests {
     /// begin in one second, so they share the play's key. Both are kept, the
     /// listen as a listen, and the relayed copy of the listen finds the
     /// listen, whichever file came first.
-    #[cfg(not(feature = "postgres"))]
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn two_plays_begun_in_one_second_are_both_kept_in_either_order() {
         let false_start = r#"{"ts": "2024-04-15T02:27:29Z", "platform": "android", "ms_played": 212,
             "master_metadata_track_name": "La grenade", "master_metadata_album_artist_name": "Clara Luciani",

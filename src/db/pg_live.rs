@@ -548,6 +548,88 @@ mod tests {
         assert_eq!(upgraded, reference, "an upgraded chain_bindings differs from a fresh one");
     }
 
+    /// A database whose text sorts by the server's alphabet, which is every one
+    /// made before v0.144.0, comes out sorting as a new one does: rows, unique
+    /// indexes and triggers intact, and somebody else's table left alone.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn an_older_postgres_database_comes_to_sort_by_bytes() {
+        /// Our text columns that don't sort by bytes.
+        async fn other(pool: &sqlx::PgPool) -> Vec<(String, String)> {
+            sqlx::query_as(
+                "SELECT c.relname::text, a.attname::text
+                   FROM pg_class c
+                   JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0
+                   JOIN pg_collation l ON l.oid = a.attcollation
+                  WHERE c.relkind = 'r' AND c.relnamespace = current_schema()::regnamespace
+                    AND a.atttypid = 'text'::regtype AND l.collname <> 'C'
+                  ORDER BY 1, 2",
+            )
+            .fetch_all(pool)
+            .await
+            .unwrap()
+        }
+        async fn indexes(pool: &sqlx::PgPool) -> Vec<String> {
+            sqlx::query_scalar(
+                "SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() ORDER BY 1",
+            )
+            .fetch_all(pool)
+            .await
+            .unwrap()
+        }
+        let url = fresh("byte_order").await;
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new"));
+        let me = db.setup_admin("tester", None, "not-a-real-hash").await.unwrap();
+        insert_chain(&db, me, "Ünal").await;
+        drop(db);
+
+        let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.unwrap();
+        assert_eq!(other(&pool).await, [], "a new database");
+        let made = indexes(&pool).await;
+        let columns: Vec<(String, String)> = sqlx::query_as(
+            "SELECT table_name::text, column_name::text FROM information_schema.columns
+              WHERE table_schema = current_schema() AND data_type = 'text'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert!(columns.len() > 300, "only {}", columns.len());
+        for (t, c) in &columns {
+            sqlx::query(&format!(
+                "ALTER TABLE \"{t}\" ALTER COLUMN \"{c}\" TYPE TEXT COLLATE \"default\""
+            ))
+            .execute(&pool)
+            .await
+            .unwrap_or_else(die("back to the server's alphabet"));
+        }
+        sqlx::query("CREATE TABLE somebody_elses (name TEXT)").execute(&pool).await.unwrap();
+        assert_eq!(other(&pool).await.len(), columns.len() + 1);
+
+        let db = Database::new(&url, Arc::new(SecretBox::test_key()))
+            .await
+            .unwrap_or_else(die("Database::new over an older database"));
+        assert_eq!(other(&pool).await, [("somebody_elses".to_string(), "name".to_string())]);
+        assert_eq!(indexes(&pool).await, made, "an index is missing or another one");
+        let chain: String =
+            sqlx::query_scalar("SELECT name FROM signal_chains").fetch_one(&pool).await.unwrap();
+        assert_eq!(chain, "Ünal");
+        let triggers: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pg_trigger
+              WHERE NOT tgisinternal AND tgrelid = 'scrobbles'::regclass",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(triggers, 2);
+        // Startup asks this before the change too, on the same connection.
+        for _ in 0..5 {
+            db.get_app_setting("anything").await.unwrap_or_else(die("a statement from before"));
+        }
+        drop(db);
+    }
+
     /// A v0.131 Postgres database — no facet columns on `scrobbles` — opened
     /// by v0.132.0 gains them, shaped exactly as a fresh install's, with its
     /// listens intact and the classifier's work list reading them. Fresh
@@ -2581,6 +2663,39 @@ mod tests {
         );
     }
 
+    /// The duplicate check's artist and time rules, on Postgres' own `LOWER`,
+    /// `LIKE` and typed parameters: a renderer's copy joins the app's.
+    #[tokio::test]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
+    async fn a_renderers_copy_of_a_play_is_the_same_listen_on_postgres() {
+        let url = fresh("renderer_copy").await;
+        let db =
+            Database::new(&url, Arc::new(SecretBox::test_key())).await.unwrap_or_else(die("open"));
+        let uid = db.create_user("two", None, "pw", "user").await.unwrap_or_else(die("user"));
+        let save = |title: &str, artist: &str, at: u64, source: &str, tag: &str| {
+            let id = format!("{source}-uuid:FF98-{tag}-{at}");
+            let mut p =
+                crate::models::Play::new(title.into(), artist.into(), at, id, source.into());
+            p.duration = Some(221);
+            let db = &db;
+            async move {
+                let d = crate::db::ListenDisposition::LIVE;
+                db.save_scrobble(uid, &p, None, None, None, None, None, None, None, d)
+                    .await
+                    .unwrap_or_else(die("save"))
+            }
+        };
+        let t0 = 1_700_000_000;
+        assert!(save("우산", "Epik High", t0, "app", "scrobble").await);
+        assert!(!save("우산", "Epik High, Younha", t0 + 4, "upnp", "scrobble").await);
+        assert!(save("Two", "Ólafur, 50% Off", t0 + 1_083, "upnp", "joined").await);
+        assert!(!save("Two", "Ólafur", t0 + 1_000, "app", "scrobble").await);
+        assert!(save("Three", "A", t0 + 2_000, "app", "scrobble").await);
+        assert!(!save("Three", "A", t0 + 2_083, "upnp", "joined").await);
+        assert!(save("Three", "B", t0 + 2_005, "app", "scrobble").await);
+        assert!(save("Three", "A", t0 + 2_300, "upnp", "joined").await);
+    }
+
     /// v0.139.0's one-time requeue on Postgres: the cache deletes, the
     /// correlated UPDATE and the marker written in the same transaction.
     #[tokio::test]
@@ -2699,7 +2814,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs a real Postgres"]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
     async fn concerts_work_on_postgres() {
         use crate::db::concerts::{ActDraft, ConcertDraft, SongDraft, SOURCE};
         let url = fresh("concerts").await;

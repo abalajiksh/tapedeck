@@ -461,7 +461,7 @@ impl Database {
     /// Whether any import job is running now, for anyone (#177).
     async fn import_running(&self) -> Result<bool, sqlx::Error> {
         let row: Option<(i64,)> = sqlx::query_as(&crate::sql!(
-            "SELECT 1 FROM import_jobs WHERE state = 'running' LIMIT 1"
+            "SELECT id FROM import_jobs WHERE state = 'running' LIMIT 1"
         ))
         .fetch_optional(&self.pool)
         .await?;
@@ -475,7 +475,7 @@ impl Database {
     }
     pub async fn list_imports(&self, user_id: i64) -> Result<Vec<ImportHistoryRow>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
-            "SELECT * FROM import_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50",
+            "SELECT * FROM import_jobs WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 50",
         ))
         .bind(user_id)
         .fetch_all(&self.pool)

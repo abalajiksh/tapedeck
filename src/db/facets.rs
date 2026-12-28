@@ -344,7 +344,7 @@ impl Database {
         sqlx::query_as(&crate::sql!(
             "SELECT role, instrument FROM recording_performers
               WHERE artist_key = ? AND inferred = 0
-              GROUP BY role, instrument ORDER BY COUNT(*) DESC LIMIT 1"
+              GROUP BY role, instrument ORDER BY COUNT(*) DESC, role, instrument NULLS FIRST LIMIT 1"
         ))
         .bind(artist_key)
         .fetch_optional(&self.pool)
@@ -529,7 +529,11 @@ impl Database {
         limit: i64,
     ) -> Result<Vec<InsightRow>, sqlx::Error> {
         let (cond, mut binds) = Self::insight_where(user_id, crate::classify::CLASSICAL, f);
-        let order = if by_hours { "seconds DESC, plays DESC" } else { "plays DESC, seconds DESC" };
+        let order = if by_hours {
+            "seconds DESC, plays DESC, key"
+        } else {
+            "plays DESC, seconds DESC, key"
+        };
         let from = "scrobbles s JOIN recording_facts f ON f.fact_key = s.fact_key";
         let sql = match rank {
             "movements" => format!(
@@ -559,7 +563,7 @@ impl Database {
                    FROM {from} WHERE s.skipped = FALSE AND {cond}
                   GROUP BY f.piece_key, LOWER(TRIM(COALESCE(s.album, ''))),
                            LOWER(TRIM(COALESCE(s.album_filed_under, s.artist)))
-                  ORDER BY {order} LIMIT ?"
+                  ORDER BY {order}, album_artist LIMIT ?"
             ),
             "conductor" | "orchestra" | "ensemble" | "soloist" => {
                 let mut extra = String::from(" AND rp.role = ?");
@@ -635,7 +639,7 @@ impl Database {
                FROM scrobbles s JOIN recording_facts f ON f.fact_key = s.fact_key
                JOIN recording_performers rp ON rp.fact_key = s.fact_key
               WHERE s.skipped = FALSE AND {cond} AND rp.role = 'soloist' AND rp.instrument IS NOT NULL
-              GROUP BY rp.instrument ORDER BY n DESC LIMIT 12"
+              GROUP BY rp.instrument ORDER BY n DESC, rp.instrument LIMIT 12"
         );
         let stmt = crate::sql!(&sql);
         let mut q = sqlx::query_as(&stmt);
@@ -692,7 +696,11 @@ impl Database {
         limit: i64,
     ) -> Result<Vec<InsightRow>, sqlx::Error> {
         let (cond, mut binds) = Self::insight_where(user_id, flag, f);
-        let order = if by_hours { "seconds DESC, plays DESC" } else { "plays DESC, seconds DESC" };
+        let order = if by_hours {
+            "seconds DESC, plays DESC, key"
+        } else {
+            "plays DESC, seconds DESC, key"
+        };
         let sql = format!(
             "SELECT f.piece_key AS key, MAX(f.piece_title) AS name, MAX(s.artist) AS sub,
                     MAX(s.album) AS album, MAX(COALESCE(s.album_filed_under, s.artist)) AS album_artist,
@@ -721,7 +729,7 @@ impl Database {
                FROM scrobbles s JOIN recording_facts f ON f.fact_key = s.fact_key
               WHERE s.user_id = ? AND s.skipped = FALSE AND f.piece_key = ?
               GROUP BY LOWER(TRIM(s.artist))
-              ORDER BY plays DESC LIMIT ?"
+              ORDER BY plays DESC, LOWER(TRIM(s.artist)) LIMIT ?"
         );
         self.insight_rows(
             &sql,
@@ -748,7 +756,7 @@ impl Database {
                 AND (s.facets & ?) != 0 AND (s.facets & ?) = 0
                 AND s.album IS NOT NULL AND TRIM(s.album) != ''
               GROUP BY LOWER(TRIM(s.album)), LOWER(TRIM(COALESCE(s.album_filed_under, s.artist)))
-              ORDER BY plays DESC LIMIT ?"
+              ORDER BY plays DESC, LOWER(TRIM(s.album)), LOWER(TRIM(COALESCE(s.album_filed_under, s.artist))) LIMIT ?"
         );
         self.insight_rows(
             &sql,
@@ -780,7 +788,7 @@ impl Database {
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
                 AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
-              ORDER BY timestamp DESC LIMIT ?"
+              ORDER BY timestamp DESC, id DESC LIMIT ?"
         ))
         .bind(user_id)
         .bind(after)
@@ -1036,7 +1044,7 @@ impl Database {
                FROM scrobbles s JOIN recording_facts f ON f.fact_key = s.fact_key
                LEFT JOIN artist_dates d ON d.mbid = f.composer_mbid
               WHERE s.skipped = FALSE AND {cond}
-              GROUP BY f.piece_key"
+              GROUP BY f.piece_key ORDER BY f.piece_key"
         );
         let stmt = crate::sql!(&sql);
         let mut q = sqlx::query_as::<_, TimelineRow>(&stmt);
@@ -1063,7 +1071,7 @@ impl Database {
                FROM scrobble_artists sa JOIN scrobbles s ON s.id = sa.scrobble_id
                JOIN artist_dates d ON d.mbid = sa.mbid
               WHERE s.user_id = ? AND s.skipped = FALSE
-              GROUP BY d.mbid HAVING COUNT(*) >= ?"
+              GROUP BY d.mbid HAVING COUNT(*) >= ? ORDER BY d.mbid"
         ))
         .bind(user_id)
         .bind(min_plays)
@@ -1075,7 +1083,7 @@ impl Database {
                FROM scrobbles s JOIN recording_facts f ON f.fact_key = s.fact_key
                JOIN artist_dates d ON d.mbid = f.composer_mbid
               WHERE s.user_id = ? AND s.skipped = FALSE
-              GROUP BY d.mbid HAVING COUNT(*) >= ?"
+              GROUP BY d.mbid HAVING COUNT(*) >= ? ORDER BY d.mbid"
         ))
         .bind(user_id)
         .bind(min_plays)
@@ -1104,7 +1112,8 @@ impl Database {
               WHERE user_id = ? AND skipped = FALSE AND release_year IS NOT NULL AND release_year > 0
                 AND album IS NOT NULL AND TRIM(album) != ''
               GROUP BY LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist)))
-             HAVING COUNT(*) >= ?"
+             HAVING COUNT(*) >= ?
+              ORDER BY LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist)))"
         ))
         .bind(user_id)
         .bind(min_plays)
@@ -1121,7 +1130,7 @@ impl Database {
         sqlx::query_as(&crate::sql!(
             "SELECT mbid, name, kind, begin, end_date, ended, CAST(0 AS BIGINT) AS plays FROM artist_dates
               WHERE (? IS NOT NULL AND mbid = ?) OR LOWER(name) = LOWER(TRIM(?))
-              ORDER BY CASE WHEN mbid = ? THEN 0 ELSE 1 END LIMIT 1"
+              ORDER BY CASE WHEN mbid = ? THEN 0 ELSE 1 END, mbid LIMIT 1"
         ))
         .bind(mbid)
         .bind(mbid)

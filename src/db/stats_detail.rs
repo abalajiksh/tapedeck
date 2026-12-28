@@ -180,7 +180,7 @@ impl Database {
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
                 AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
-              ORDER BY timestamp"
+              ORDER BY timestamp, id"
         ))
         .bind(user_id)
         .bind(&src.music_service)
@@ -282,7 +282,7 @@ impl Database {
                 AND (? IS NULL OR media_player = ?)
                 AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                     AND duration >= ?
-                  ORDER BY duration {order}, timestamp DESC LIMIT 1"
+                  ORDER BY duration {order}, timestamp DESC, id DESC LIMIT 1"
             )))
             .bind(user_id)
             .bind(from)
@@ -466,7 +466,7 @@ impl Database {
                 AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium
                 AND sa.artist_key = ?
               GROUP BY LOWER(TRIM(s.title)), LOWER(TRIM(s.artist))
-              ORDER BY plays DESC, MAX(s.timestamp) DESC LIMIT 200"
+              ORDER BY plays DESC, MAX(s.timestamp) DESC, LOWER(TRIM(s.title)), LOWER(TRIM(s.artist)) LIMIT 200"
         ))
         .bind(user_id)
         .bind(from)
@@ -505,7 +505,7 @@ impl Database {
                 AND LOWER(TRIM(album)) = LOWER(TRIM(?))
                 AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?))
               GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
-              ORDER BY plays DESC, MAX(timestamp) DESC LIMIT 200"
+              ORDER BY plays DESC, MAX(timestamp) DESC, LOWER(TRIM(title)), LOWER(TRIM(artist)) LIMIT 200"
         ))
         .bind(user_id)
         .bind(from)

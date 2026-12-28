@@ -874,7 +874,7 @@ pub(crate) async fn check(db: Database) {
     let scores = || async {
         let rows: Vec<Row> = sqlx::query_as(&crate::sql!(
             "SELECT title, custom_score, custom_badge, custom_version FROM scrobbles
-              WHERE skipped = FALSE ORDER BY timestamp"
+              WHERE skipped = FALSE ORDER BY timestamp, id"
         ))
         .fetch_all(&db.pool)
         .await

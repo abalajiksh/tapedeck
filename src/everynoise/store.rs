@@ -660,23 +660,14 @@ impl EveryNoiseStore {
     }
 }
 
-// SQLite-backed, like `db::tests` — see the note there. Under
-// `--features postgres` these would need a live server.
-#[cfg(all(test, not(feature = "postgres")))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::everynoise::parse::Relation;
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    static N: AtomicU32 = AtomicU32::new(0);
 
     async fn store() -> EveryNoiseStore {
-        let n = N.fetch_add(1, Ordering::SeqCst);
-        let path = std::env::temp_dir().join(format!("td-en-{}-{}.db", std::process::id(), n));
-        for suffix in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-        }
-        EveryNoiseStore::open(&format!("sqlite:{}", path.display()), "").await.unwrap()
+        let url = crate::db::testing::empty_url().await;
+        EveryNoiseStore::open(&url, &url).await.unwrap()
     }
 
     fn genre(slug: &str, name: &str) -> Genre {
@@ -693,6 +684,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn the_queue_is_what_has_not_been_walked_yet() {
         let s = store().await;
         s.put_genres(&[genre("pop", "pop"), genre("soul", "soul")]).await.unwrap();
@@ -730,6 +722,7 @@ mod tests {
     /// a position. Matching is case-insensitive because tag capitalisation is
     /// not meaningful.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn genre_names_resolve_to_coordinates_regardless_of_case() {
         let s = store().await;
         s.put_genres(&[genre("deepfilthstep", "Deep Filthstep")]).await.unwrap();
@@ -746,6 +739,7 @@ mod tests {
     /// genre differently — and note `folk pop` goes the *other* way, so a rule
     /// that only stripped hyphens would still miss it.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn the_two_vocabularies_punctuate_differently() {
         let s = store().await;
         s.put_genres(&[
@@ -773,6 +767,7 @@ mod tests {
     /// A copy scraped before the column existed must gain it without a re-walk —
     /// that walk is two hours aimed at a frozen one-person site.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn an_older_copy_gains_loose_keys_without_rescraping() {
         let s = store().await;
         s.put_genres(&[genre("dancepop", "dance pop")]).await.unwrap();
@@ -802,6 +797,7 @@ mod tests {
     /// Re-scraping is how the data is refreshed, so a second write of the same
     /// genre must update it rather than fail or duplicate it.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn rescraping_replaces_rather_than_duplicates() {
         let s = store().await;
         s.put_genres(&[genre("pop", "pop")]).await.unwrap();

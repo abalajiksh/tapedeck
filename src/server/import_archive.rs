@@ -293,17 +293,14 @@ pub fn create_import_archive_router() -> Router<Arc<AppState>> {
     Router::new().route("/api/v1/import/archive", post(import_archive))
 }
 
-#[cfg(all(test, not(feature = "postgres")))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::exports::archive::pack;
     use crate::exports::Heard;
 
     async fn world() -> (Database, i64, MusicBrainzClient) {
-        let n = rand::random::<u64>();
-        let path = std::env::temp_dir().join(format!("td-import-archive-{n:x}.db"));
-        let url = format!("sqlite:{}?mode=rwc", path.display());
-        let db = Database::new(&url, Arc::new(crate::crypto::SecretBox::test_key())).await.unwrap();
+        let db = crate::db::testing::testdb().await;
         let uid = db.create_user("ash", None, "x", "user").await.unwrap();
         // Nothing listens there: a lookup is a refusal, never the network.
         let config = crate::musicbrainz::MusicBrainzConfig {
@@ -312,7 +309,7 @@ mod tests {
             rate_limit_per_second: 100,
             ..Default::default()
         };
-        let cache = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let cache = crate::db::testing::empty_pool().await;
         (db, uid, MusicBrainzClient::new(config, cache).await.unwrap())
     }
 
@@ -346,6 +343,7 @@ mod tests {
         "reason_start": "trackdone", "reason_end": "trackdone", "skipped": false}]"#;
 
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_spotify_play_is_one_listen_by_either_door_in_either_order() {
         let entries = spotify::parse(&[SPOTIFY_ROW]).entries;
         assert_eq!(entries.len(), 1);
@@ -369,6 +367,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn an_apple_song_with_no_artist_waits_and_a_bad_line_costs_itself() {
         let (db, uid, mb) = world().await;
         let play = |key: &str, artist: Option<&str>, at| Heard {
@@ -397,6 +396,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_rockbox_log_keeps_its_skips() {
         let (db, uid, mb) = world().await;
         let log = "#AUDIOSCROBBLER/1.1\n#TZ/UTC\n#CLIENT/Rockbox h1n1\n\
@@ -416,6 +416,7 @@ mod tests {
     /// More than one batch, over two files, so the reader and the inserter
     /// take turns.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn listens_arrive_whole_across_batches_and_files() {
         let (db, uid, mb) = world().await;
         let part = |from: i64, n: i64| -> String {

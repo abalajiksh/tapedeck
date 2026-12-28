@@ -189,6 +189,9 @@ fn reading(
         },
     };
     if wiim::is_one(r) {
+        if wiim::is_an_episode(&out) {
+            return None;
+        }
         wiim::correct(&mut out);
     }
     Some(out)

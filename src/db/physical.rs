@@ -67,7 +67,7 @@ impl Database {
                       LIMIT 1) AS cover_thumb
                FROM physical_releases r
               WHERE r.user_id = ? AND (? IS NULL OR r.kind = ?)
-              ORDER BY r.artist COLLATE NOCASE, r.title COLLATE NOCASE"
+              ORDER BY r.artist COLLATE NOCASE, r.title COLLATE NOCASE, r.id"
         ))
         .bind(user_id)
         .bind(kind)
@@ -1074,6 +1074,7 @@ impl Database {
                         totals.get(&b.0).unwrap_or(&0).cmp(totals.get(&a.0).unwrap_or(&0))
                     })
                     .then(b.1.cmp(&a.1))
+                    .then_with(|| a.0.cmp(&b.0))
             });
             let (primary, primary_plays) = credits[0].clone();
             let folding: Vec<(String, i64)> = credits[1..].to_vec();
@@ -1098,7 +1099,7 @@ impl Database {
                 b.folding.iter().map(|f| f.1).sum::<i64>(),
                 a.folding.iter().map(|f| f.1).sum::<i64>(),
             );
-            x.cmp(&y)
+            x.cmp(&y).then_with(|| (&a.title, &a.album).cmp(&(&b.title, &b.album)))
         });
         Ok(out)
     }
@@ -1159,7 +1160,7 @@ impl Database {
                     company, COALESCE(album_filed_under, artist) AS album_filed_under
              FROM scrobbles
              WHERE user_id = ? AND skipped = FALSE
-             ORDER BY timestamp ASC LIMIT ?",
+             ORDER BY timestamp ASC, id LIMIT ?",
         ))
         .bind(user_id)
         .bind(limit)
@@ -1186,7 +1187,7 @@ impl Database {
                 "SELECT timestamp, artist, title, album, genres, release_year
                    FROM scrobbles
                   WHERE user_id = ? AND skipped = FALSE
-                  ORDER BY timestamp DESC LIMIT ?"
+                  ORDER BY timestamp DESC, id DESC LIMIT ?"
             ))
             .bind(user_id)
             .bind(limit)
@@ -1217,7 +1218,7 @@ impl Database {
             "SELECT r.title, r.artist, p.side, COUNT(*) AS spins
              FROM physical_plays p JOIN physical_releases r ON r.id = p.release_id
              WHERE p.user_id = ? AND p.played_at >= ? AND p.played_at < ?
-             GROUP BY r.id, p.side ORDER BY spins DESC, r.title"
+             GROUP BY r.id, p.side ORDER BY spins DESC, r.title, r.id, p.side"
         ))
         .bind(user_id)
         .bind(from)
@@ -1279,7 +1280,7 @@ impl Database {
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
                 AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
-                 ORDER BY timestamp DESC LIMIT ?"
+                 ORDER BY timestamp DESC, id DESC LIMIT ?"
             ))
             .bind(user_id)
             .bind(after)
@@ -1305,7 +1306,7 @@ impl Database {
     ) -> Result<Vec<(i64, String, Option<String>, Option<String>)>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
             "SELECT id, title, album, mbid_recording FROM scrobbles
-             WHERE language IS NULL AND skipped = FALSE ORDER BY timestamp DESC LIMIT ?"
+             WHERE language IS NULL AND skipped = FALSE ORDER BY timestamp DESC, id DESC LIMIT ?"
         ))
         .bind(limit)
         .fetch_all(&self.pool)
@@ -1655,7 +1656,7 @@ impl Database {
                 AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
                 AND (? IS NULL OR s.media_player = ?)
                 AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium
-              GROUP BY LOWER(g.value) ORDER BY plays DESC"
+              GROUP BY LOWER(g.value) ORDER BY plays DESC, LOWER(g.value)"
         ))
         .bind(user_id)
         .bind(after)
@@ -1692,7 +1693,7 @@ impl Database {
                     json_each(s.genres) g
               WHERE s.user_id = ? AND s.skipped = FALSE AND s.genres IS NOT NULL
               GROUP BY LOWER(g.value), sa.artist_key
-              ORDER BY plays DESC"
+              ORDER BY plays DESC, LOWER(g.value), sa.artist_key"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -1777,7 +1778,7 @@ impl Database {
     ) -> Result<Vec<(i64, String, String, Option<String>)>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
             "SELECT id, title, artist, album FROM scrobbles
-             WHERE genres IS NULL AND skipped = FALSE ORDER BY timestamp DESC LIMIT ?"
+             WHERE genres IS NULL AND skipped = FALSE ORDER BY timestamp DESC, id DESC LIMIT ?"
         ))
         .bind(limit)
         .fetch_all(&self.pool)
@@ -1982,7 +1983,7 @@ impl Database {
               WHERE isrc IS NULL AND skipped = FALSE
                 AND mbid_recording IS NOT NULL AND TRIM(mbid_recording) != ''
               GROUP BY mbid_recording
-              ORDER BY MAX(timestamp) DESC
+              ORDER BY MAX(timestamp) DESC, mbid_recording
               LIMIT ?"
         ))
         .bind(limit)
@@ -2022,7 +2023,7 @@ impl Database {
     ) -> Result<Vec<(i64, String, String, Option<String>)>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
             "SELECT id, title, artist, album FROM scrobbles
-             WHERE release_year IS NULL AND skipped = FALSE ORDER BY timestamp DESC LIMIT ?"
+             WHERE release_year IS NULL AND skipped = FALSE ORDER BY timestamp DESC, id DESC LIMIT ?"
         ))
         .bind(limit)
         .fetch_all(&self.pool)
@@ -2121,7 +2122,7 @@ impl Database {
                        AND l.url IS NULL
                        AND COALESCE(l.deezer_after, 0) > ?
                        AND COALESCE(l.musicbrainz_after, 0) > ?)
-              ORDER BY s.timestamp DESC LIMIT ?"
+              ORDER BY s.timestamp DESC, s.id DESC LIMIT ?"
         )))
         .bind(now)
         .bind(now)
@@ -2344,7 +2345,7 @@ impl Database {
                FROM scrobble_artists sa JOIN scrobbles s ON s.id = sa.scrobble_id
               WHERE s.user_id = ? AND s.skipped = FALSE AND s.timestamp >= ?
                 AND sa.artist_key {NOT_VARIOUS}
-              GROUP BY sa.artist_key ORDER BY cnt DESC LIMIT 1"
+              GROUP BY sa.artist_key ORDER BY cnt DESC, sa.artist_key LIMIT 1"
         )))
         .bind(user_id)
         .bind(now - 30 * 86400)

@@ -1323,33 +1323,18 @@ pub(crate) mod lyrics_queue_check {
 mod tests {
     use super::*;
 
-    #[cfg(not(feature = "postgres"))]
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn the_lyrics_backfill_walks_newest_first_past_answered_tracks() {
-        let path = std::env::temp_dir().join(format!("td-lyrics-queue-{}.db", std::process::id()));
-        for suffix in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-        }
-        let db = Database::new(
-            &format!("sqlite:{}", path.display()),
-            std::sync::Arc::new(crate::crypto::SecretBox::test_key()),
-        )
-        .await
-        .unwrap();
-        // On SQLite the lyrics cache lives in its own database; a second file
-        // stands in for it.
-        let aux =
-            std::env::temp_dir().join(format!("td-lyrics-queue-cache-{}.db", std::process::id()));
-        for suffix in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{}", aux.display(), suffix));
-        }
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(2)
-            .connect_with(
-                sqlx::sqlite::SqliteConnectOptions::new().filename(&aux).create_if_missing(true),
-            )
-            .await
-            .unwrap();
+        let url = crate::db::testing::empty_url().await;
+        let db = crate::db::testing::database_at(&url).await;
+        // The lyrics cache is a file of its own on SQLite, and beside the rest
+        // on Postgres.
+        let pool = if cfg!(feature = "postgres") {
+            crate::db::testing::pool_at(&url).await
+        } else {
+            crate::db::testing::empty_pool().await
+        };
         super::lyrics_queue_check::walk(&db, pool).await;
     }
 

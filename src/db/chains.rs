@@ -86,7 +86,7 @@ impl Database {
     }
     pub async fn get_chains(&self, user_id: i64) -> Result<Vec<SignalChain>, sqlx::Error> {
         let rows: Vec<ChainRow> = sqlx::query_as(&crate::sql!(&format!(
-            "SELECT {} FROM signal_chains s WHERE s.user_id = ? ORDER BY s.name ASC",
+            "SELECT {} FROM signal_chains s WHERE s.user_id = ? ORDER BY s.name ASC, s.id",
             Self::CHAIN_COLUMNS
         )))
         .bind(user_id)
@@ -424,7 +424,7 @@ impl Database {
             "INSERT INTO chain_bindings (user_id, identifier, interface, chain_id, last_seen, hits)
              VALUES (?, ?, ?, NULL, ?, 1)
              ON CONFLICT(user_id, identifier) DO UPDATE SET
-                hits = hits + 1, last_seen = excluded.last_seen,
+                hits = chain_bindings.hits + 1, last_seen = excluded.last_seen,
                 interface = COALESCE(excluded.interface, chain_bindings.interface)",
         ))
         .bind(user_id)

@@ -467,7 +467,18 @@ impl Source {
                 env!("CARGO_PKG_VERSION"),
             ));
         }
-        let extra: Vec<_> = have.difference(&want).collect();
+        let mut extra: Vec<_> = have.difference(&want).collect();
+        // A table of ours that an old upgrade left behind empty has nothing in
+        // it to leave behind.
+        let unknown: BTreeSet<&str> =
+            extra.iter().map(|(t, _)| t.as_str()).filter(|t| table(t).is_none()).collect();
+        let mut empty = BTreeSet::new();
+        for t in unknown {
+            if self.is_empty(t).await? {
+                empty.insert(t);
+            }
+        }
+        extra.retain(|(t, _)| !empty.contains(t.as_str()));
         if !extra.is_empty() {
             return Err(format!(
                 "the source holds something this version doesn't know and would leave behind: {}. \
@@ -476,6 +487,36 @@ impl Source {
             ));
         }
         self.check_references().await
+    }
+
+    /// Whether a table this build doesn't know has no rows, in whichever store
+    /// it is.
+    async fn is_empty(&mut self, name: &str) -> Result<bool, Fail> {
+        let quoted = name.replace('"', "\"\"");
+        let any = format!("SELECT EXISTS (SELECT 1 FROM \"{quoted}\")");
+        if let Self::Postgres(c) = self {
+            return sqlx::query_scalar::<_, bool>(&any)
+                .fetch_one(&mut **c)
+                .await
+                .map(|any| !any)
+                .map_err(text);
+        }
+        for store in [Store::Main, Store::Cache, Store::Genres] {
+            let Some(c) = self.sqlite(store) else { continue };
+            let here: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
+            )
+            .bind(name)
+            .fetch_one(&mut *c)
+            .await
+            .map_err(text)?;
+            if here > 0
+                && sqlx::query_scalar::<_, i64>(&any).fetch_one(&mut *c).await.map_err(text)? > 0
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Rows pointing at something that is gone. Neither backend would take

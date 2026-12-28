@@ -1386,10 +1386,8 @@ mod tests {
     }
 
     /// Three copies on a server with two libraries, answering only by id.
-    #[cfg(not(feature = "postgres"))]
     struct ByIds;
 
-    #[cfg(not(feature = "postgres"))]
     #[async_trait::async_trait]
     impl PlaylistTarget for ByIds {
         async fn search_tracks(
@@ -1425,23 +1423,13 @@ mod tests {
     /// A track played from the server is known by the id its listen carries,
     /// and that copy is in one library: a push limited to the other must search
     /// there, not take it (#213). A copy chosen by hand is held to the same.
-    #[cfg(not(feature = "postgres"))]
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn an_id_from_the_history_counts_only_in_its_own_library() {
-        use crate::db::{Database, RememberedMatch};
+        use crate::db::RememberedMatch;
         use crate::models::{ListenDisposition, Play};
 
-        let path = std::env::temp_dir().join(format!(
-            "td-known-{}-{}.db",
-            std::process::id(),
-            rand::random::<u32>()
-        ));
-        let db = Database::new(
-            &format!("sqlite:{}", path.display()),
-            Arc::new(crate::crypto::SecretBox::test_key()),
-        )
-        .await
-        .unwrap();
+        let db = crate::db::testing::testdb().await;
         let me = db.create_user("mara", None, "x", "user").await.unwrap();
         let heard = Play::new(
             "Sampler One".into(),

@@ -245,7 +245,7 @@ impl Database {
                 AND skipped = FALSE
                 AND mbid_recording IS NOT NULL AND TRIM(mbid_recording) != ''
               GROUP BY mbid_recording
-              ORDER BY MAX(timestamp) DESC
+              ORDER BY MAX(timestamp) DESC, mbid_recording
               LIMIT ?"
         ))
         .bind(limit)
@@ -366,7 +366,7 @@ impl Database {
               WHERE skipped = FALSE AND mbid_release IS NOT NULL AND TRIM(mbid_release) != ''
                 AND mbid_release_group IS NULL
               GROUP BY mbid_release
-              ORDER BY MAX(timestamp) DESC
+              ORDER BY MAX(timestamp) DESC, mbid_release
               LIMIT ?"
         ))
         .bind(limit)
@@ -469,7 +469,7 @@ impl Database {
                 AND (mbid_recording IS NULL OR TRIM(mbid_recording) = '')
                 AND (mbid_release IS NULL OR TRIM(mbid_release) = '')
               GROUP BY LOWER(TRIM(artist)), LOWER(TRIM(album))
-              ORDER BY MAX(timestamp) DESC
+              ORDER BY MAX(timestamp) DESC, LOWER(TRIM(artist)), LOWER(TRIM(album))
               LIMIT ?"
         ))
         .bind(limit)
@@ -571,7 +571,8 @@ impl Database {
             "SELECT MAX(artist), MAX(album), COUNT(*), MAX(timestamp) FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE AND credit_source = 'album-miss'
               GROUP BY LOWER(TRIM(artist)), LOWER(TRIM(album))
-              ORDER BY COUNT(*) DESC, MAX(timestamp) DESC"
+              ORDER BY COUNT(*) DESC, MAX(timestamp) DESC, LOWER(TRIM(artist)),
+                       LOWER(TRIM(album)) NULLS FIRST"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -862,7 +863,7 @@ impl Database {
         let rows: Vec<(String,)> = sqlx::query_as(&crate::sql!(
             "SELECT sa.mbid FROM scrobble_artists sa JOIN scrobbles s ON s.id = sa.scrobble_id
               WHERE s.skipped = FALSE AND sa.mbid IS NOT NULL AND TRIM(sa.mbid) != ''
-              GROUP BY sa.mbid ORDER BY COUNT(*) DESC LIMIT ?"
+              GROUP BY sa.mbid ORDER BY COUNT(*) DESC, sa.mbid LIMIT ?"
         ))
         .bind(limit)
         .fetch_all(&self.pool)
@@ -881,7 +882,7 @@ impl Database {
             "SELECT mbid_recording FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE AND LOWER(artist) = LOWER(?)
                 AND LOWER(title) = LOWER(?) AND TRIM(COALESCE(mbid_recording, '')) <> ''
-              GROUP BY mbid_recording ORDER BY COUNT(*) DESC LIMIT 1"
+              GROUP BY mbid_recording ORDER BY COUNT(*) DESC, mbid_recording LIMIT 1"
         ))
         .bind(user_id)
         .bind(artist)
@@ -900,7 +901,7 @@ impl Database {
             "SELECT sa.mbid FROM scrobble_artists sa JOIN scrobbles s ON s.id = sa.scrobble_id
               WHERE s.user_id = ? AND s.skipped = FALSE AND sa.artist_key = ?
                 AND sa.mbid IS NOT NULL AND TRIM(sa.mbid) != ''
-              GROUP BY sa.mbid ORDER BY COUNT(*) DESC LIMIT 1"
+              GROUP BY sa.mbid ORDER BY COUNT(*) DESC, sa.mbid LIMIT 1"
         ))
         .bind(user_id)
         .bind(Database::artist_key(artist))

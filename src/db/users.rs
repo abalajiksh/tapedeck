@@ -714,7 +714,7 @@ impl Database {
             "SELECT t.id, t.name, t.scopes, t.created_at, t.last_used_at, t.default_chain_id,
                     t.imports_are_live, c.name AS default_chain_name, t.equipment_id
              FROM tokens t LEFT JOIN signal_chains c ON c.id = t.default_chain_id
-             WHERE t.user_id = ? ORDER BY t.created_at ASC",
+             WHERE t.user_id = ? ORDER BY t.created_at ASC, t.id",
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -796,7 +796,7 @@ impl Database {
         sqlx::query_as(&crate::sql!(
             "SELECT source_name, COUNT(*) AS plays FROM scrobbles
              WHERE user_id = ? AND skipped = FALSE
-             GROUP BY source_name ORDER BY plays DESC"
+             GROUP BY source_name ORDER BY plays DESC, source_name"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -955,7 +955,7 @@ impl Database {
                     (SELECT COUNT(*) FROM mcp_audit a WHERE a.connection_id = c.id) AS calls
              FROM mcp_connections c
              WHERE user_id = ? AND revoked_at IS NULL
-             ORDER BY created_at DESC",
+             ORDER BY created_at DESC, id DESC",
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
