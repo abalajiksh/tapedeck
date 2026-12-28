@@ -1639,26 +1639,11 @@ impl std::fmt::Display for LyricsError {
     }
 }
 
-#[cfg(all(test, not(feature = "postgres")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    async fn testpool() -> Pool<Db> {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static N: AtomicU32 = AtomicU32::new(0);
-        let n = N.fetch_add(1, Ordering::SeqCst);
-        let path = std::env::temp_dir().join(format!("td-lyrics-{}-{}.db", std::process::id(), n));
-        for suffix in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-        }
-        sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(2)
-            .connect_with(
-                sqlx::sqlite::SqliteConnectOptions::new().filename(&path).create_if_missing(true),
-            )
-            .await
-            .unwrap()
-    }
+    use crate::db::testing::empty_pool as testpool;
 
     fn record(id: i64, plain: &str) -> LrcResponse {
         LrcResponse {
@@ -1681,6 +1666,7 @@ mod tests {
     /// lost. And the case that made it urgent — library words (a Plex tag)
     /// arriving on the next poll — must not quietly undo the pick.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_chosen_record_is_credited_to_lrclib_and_kept() {
         let pool = testpool().await;
         let c = LyricsClient::new(pool, HOME).await.unwrap();
@@ -1720,6 +1706,7 @@ mod tests {
     /// no romanization; an original-script companion that lines up does, line
     /// for line; and one that stops lining up is not used.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_companion_romanizes_words_held_in_latin_letters() {
         let pool = testpool().await;
         let c = LyricsClient::new(pool, HOME).await.unwrap();
@@ -1764,6 +1751,7 @@ mod tests {
     /// id of the record they replace — or *Other versions* would mark that
     /// record "held now" over a Plex lyric.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn library_words_drop_the_lrclib_id_they_replace() {
         let pool = testpool().await;
         let c = LyricsClient::new(pool, HOME).await.unwrap();
@@ -1787,6 +1775,7 @@ mod tests {
     /// own, labelled with their own server; a third, with none, reads one of
     /// theirs labelled as another listener's, never with a server's name.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn each_listener_reads_their_own_library_first() {
         let c = LyricsClient::new(testpool().await, HOME).await.unwrap();
         c.remember_library(1, "Elvis", "Hound Dog", Some("emby words".into()), None, "Emby")
@@ -1815,6 +1804,7 @@ mod tests {
     /// Keeping another listener's words makes a copy that stays when theirs
     /// change, still labelled as theirs; the keeper's own library still wins.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn kept_words_stay_and_your_own_library_still_wins() {
         let c = LyricsClient::new(testpool().await, HOME).await.unwrap();
         c.remember_library(1, "A", "t", Some("first".into()), None, "Emby").await.unwrap();
@@ -1833,6 +1823,7 @@ mod tests {
     /// LRCLIB having nothing never erases a library's words, and a listener
     /// who chose the shared words is not put back on their library by a poll.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_miss_keeps_library_words_and_a_choice_outlives_a_poll() {
         let c = LyricsClient::new(testpool().await, HOME).await.unwrap();
         c.remember_library(1, "A", "t", Some("library".into()), None, "Plex").await.unwrap();
@@ -1849,6 +1840,7 @@ mod tests {
     /// Nothing shared, but another listener's library has words: they are
     /// offered, labelled. A miss of your own library is believed for a day.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn another_listeners_copy_answers_when_nothing_is_shared() {
         let c = LyricsClient::new(testpool().await, HOME).await.unwrap();
         c.remember_library(1, "A", "t", Some("theirs".into()), None, "Emby").await.unwrap();
@@ -1868,6 +1860,7 @@ mod tests {
     /// the reader simply credits the wrong party under words that are not ours,
     /// which is the whole reason the column exists.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_fetched_lyric_says_where_it_came_from() {
         let c = LyricsClient {
             http: crate::outbound::builder().build().unwrap(),
@@ -1897,6 +1890,7 @@ mod tests {
     /// title and primary artist, and only when the record fits (the
     /// v0.139.0 matcher): the same title by someone else is not taken.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_decorated_title_is_found_loosely_and_only_when_it_fits() {
         use axum::{extract::Query, http::Uri, response::IntoResponse, Json, Router};
         use std::collections::HashMap;
@@ -1973,6 +1967,7 @@ mod tests {
     /// lock*, which is what this asserts, and it fails against that spelling
     /// with a gap of about zero.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn two_lookups_at_once_are_still_spaced_apart() {
         let c = std::sync::Arc::new(LyricsClient {
             http: crate::outbound::builder().build().unwrap(),
@@ -2012,6 +2007,7 @@ mod tests {
     /// so this cannot later be "tidied" into returning `None` for zero rows —
     /// which would make every fresh instance report itself broken.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn an_unreadable_lyrics_cache_is_not_an_empty_one() {
         let pool = testpool().await;
         let c = LyricsClient::new(pool.clone(), HOME).await.unwrap();

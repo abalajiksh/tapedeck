@@ -223,14 +223,11 @@ pub async fn carry_over(db: &Database, sources: &Sources) -> Vec<&'static str> {
     keys
 }
 
-// Against a SQLite file; the code is the same on Postgres.
-#[cfg(all(test, not(feature = "postgres")))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::SecretBox;
     use std::collections::HashMap;
     use std::path::PathBuf;
-    use std::sync::Arc;
 
     struct Dir(PathBuf);
     impl Drop for Dir {
@@ -244,8 +241,7 @@ mod tests {
             std::env::temp_dir().join(format!("td-credentials-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let url = format!("sqlite:{}?mode=rwc", dir.join("t.db").display());
-        let db = Database::new(&url, Arc::new(SecretBox::test_key())).await.unwrap();
+        let db = crate::db::testing::testdb().await;
         let env: HashMap<_, _> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         let sources = Sources { kdl_path: dir.join("tapedeck.kdl"), env, ..Default::default() };
         (Dir(dir), db, sources)
@@ -257,6 +253,7 @@ mod tests {
 
     /// Environment, then the file, then the row.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn the_environment_wins_then_the_file_then_the_row() {
         let (_d, db, mut s) = fixture("order", &[("TIDAL_CLIENTID", "env")]).await;
         db.set_app_setting("tidal_client_id", "row").await.unwrap();
@@ -272,6 +269,7 @@ mod tests {
 
     /// Copied once, the row kept, and a value cleared afterwards stays cleared.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn stored_values_are_carried_once_and_do_not_come_back() {
         let (_d, db, s) = fixture("carry", &[]).await;
         db.set_app_setting("discogs_key", "k").await.unwrap();
@@ -298,6 +296,7 @@ mod tests {
 
     /// Without a file a save goes where it always went.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn without_a_file_a_save_stays_in_the_database() {
         let (_d, db, s) = fixture("nofile", &[]).await;
         put(&db, &s, &[(EVERYNOISE_CONTACT, " me@example.com ".into())]).await.unwrap();
@@ -311,6 +310,7 @@ mod tests {
     /// The sidecars moved in v0.143.0. Their rows are carried like the rest,
     /// and a variable now beats a stored value.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn the_sidecars_rows_are_carried_and_the_environment_wins() {
         let (_d, db, mut s) = fixture("sidecars", &[]).await;
         db.set_app_setting("amai_url", "http://10.0.0.1:8000").await.unwrap();

@@ -327,8 +327,7 @@ fn filter_bearing_fragments() -> BTreeSet<String> {
 /// OpenAPI drift test records, which had to filter out `.route(` occurrences in
 /// its own string literals.
 ///
-/// `tests.rs` and `pg_live.rs` go with it: both are `#[cfg(test)]`-only and
-/// hold fixtures rather than production queries, so scanning them reports the
+/// The test files go with it: they are `#[cfg(test)]`-only and hold fixtures rather than production queries, so scanning them reports the
 /// test's own SQL as an application defect.
 fn db_sources() -> Vec<(PathBuf, String)> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/db");
@@ -338,7 +337,10 @@ fn db_sources() -> Vec<(PathBuf, String)> {
         if p.extension().is_some_and(|e| e == "rs")
             && !matches!(
                 p.file_name().and_then(|n| n.to_str()),
-                Some("guards.rs") | Some("tests.rs") | Some("pg_live.rs")
+                Some("guards.rs")
+                    | Some("tests.rs")
+                    | Some("sqlite_tests.rs")
+                    | Some("pg_live.rs")
             )
         {
             let src = std::fs::read_to_string(&p).expect("read db source");
@@ -635,7 +637,7 @@ mod tests {
     /// nobody may be running, so nothing else in the tree notices. This is a
     /// textual scan for the same reason the OpenAPI route drift test is one.
     ///
-    /// `migrate.rs` and `tests.rs` are exempt because both are compiled out
+    /// `migrate.rs` and `sqlite_tests.rs` are exempt because both are compiled out
     /// under `--features postgres`, so their queries cannot reach it.
     #[test]
     fn every_query_goes_through_the_dialect() {
@@ -650,7 +652,7 @@ mod tests {
                 "transfer_tests.rs",
                 "SQLite files made by hand, compiled out under --features postgres",
             ),
-            ("tests.rs", "SQLite-backed fixtures, compiled out under --features postgres"),
+            ("sqlite_tests.rs", "about SQLite itself, compiled out under --features postgres"),
         ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();

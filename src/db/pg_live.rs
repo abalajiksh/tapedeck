@@ -2699,7 +2699,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs a real Postgres"]
+    #[ignore = "needs TAPEDECK_TEST_POSTGRES_URL and a reachable server"]
     async fn concerts_work_on_postgres() {
         use crate::db::concerts::{ActDraft, ConcertDraft, SongDraft, SOURCE};
         let url = fresh("concerts").await;

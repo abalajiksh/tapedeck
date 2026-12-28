@@ -685,7 +685,6 @@ impl Drop for Placed {
     }
 }
 
-// SQLite files, so this build's only; `pg_live` has the Postgres side.
-#[cfg(all(test, not(feature = "postgres")))]
+#[cfg(test)]
 #[path = "archive_tests.rs"]
 mod tests;

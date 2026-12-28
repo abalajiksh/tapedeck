@@ -661,25 +661,18 @@ impl Database {
     }
 }
 
-#[cfg(all(test, not(feature = "postgres")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
     async fn testdb() -> (Database, i64) {
-        let path = std::env::temp_dir().join(format!(
-            "td-radio-{}-{}.db",
-            std::process::id(),
-            rand::random::<u32>()
-        ));
-        let db =
-            Database::new(&format!("sqlite:{}", path.display()), Arc::new(SecretBox::test_key()))
-                .await
-                .unwrap();
+        let db = crate::db::testing::testdb().await;
         let uid = db.create_user("ashwin", None, "x", "admin").await.unwrap();
         (db, uid)
     }
 
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn presets_append_refuse_duplicates_and_stay_with_their_owner() {
         let (db, me) = testdb().await;
         let other = db.create_user("guest", None, "x", "user").await.unwrap();
@@ -720,6 +713,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_restart_closes_open_sessions_at_their_last_line() {
         let (db, me) = testdb().await;
         let p = db
@@ -766,6 +760,7 @@ mod tests {
     /// lock and SQLite failed it at once with "database is locked", whatever
     /// the busy timeout (#141). Begun IMMEDIATE, they queue on the timeout.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn concurrent_preset_edits_wait_rather_than_fail() {
         let (db, me) = testdb().await;
         let soma = db
@@ -796,6 +791,7 @@ mod tests {
     /// A web station sits on the same row as FM and DAB, one per stream, and
     /// only its own fields are changed by the web editor.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_web_station_is_a_preset_of_its_own() {
         let (db, me) = testdb().await;
         let other = db.create_user("guest", None, "x", "user").await.unwrap();
@@ -857,6 +853,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_user_with_radio_history_can_still_be_deleted() {
         let (db, _) = testdb().await;
         let gone = db.create_user("leaving", None, "x", "user").await.unwrap();

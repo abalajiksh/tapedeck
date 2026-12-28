@@ -1889,7 +1889,7 @@ struct CAAImage {
     front: bool,
 }
 
-#[cfg(all(test, not(feature = "postgres")))]
+#[cfg(test)]
 mod identity_tests {
     use super::*;
 
@@ -1951,13 +1951,13 @@ mod identity_tests {
     }
 }
 
-#[cfg(all(test, not(feature = "postgres")))]
+#[cfg(test)]
 mod refusal_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     async fn client(user_agent: &str, api_base_url: &str) -> MusicBrainzClient {
-        let pool: Pool<Db> = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let pool = crate::db::testing::empty_pool().await;
         let c = MusicBrainzClient::new(
             MusicBrainzConfig {
                 api_base_url: api_base_url.to_string(),
@@ -1999,6 +1999,7 @@ mod refusal_tests {
     const BUSY: &str = "503 Service Unavailable\r\nRetry-After: 0";
 
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_busy_service_is_asked_again_and_then_left_alone() {
         for (answers, status, times) in [
             (&[BUSY, BUSY, "200 OK"][..], 200, 3),
@@ -2025,6 +2026,7 @@ mod refusal_tests {
     /// contact configured must generate *no traffic at all*, since traffic is
     /// what got the last one blocked.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_placeholder_contact_makes_no_request_at_all() {
         // Nothing listens on port 1, so a request that *is* made fails
         // immediately and loudly rather than making this test wait out a
@@ -2045,6 +2047,7 @@ mod refusal_tests {
     /// the guard could refuse everything and the test above would still pass,
     /// which is the shape that silently disables enrichment forever.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_configured_contact_is_allowed_through_to_the_network() {
         let c =
             client(&user_agent_for(Some("someone@example-host.test")), "http://127.0.0.1:1/ws/2")
@@ -3547,7 +3550,7 @@ mod recording_identity_tests {
 }
 
 /// The tiers `recording_identity` reads, against a real client.
-#[cfg(all(test, not(feature = "postgres")))]
+#[cfg(test)]
 mod identity_lookup_tests {
     use super::*;
 
@@ -3555,7 +3558,7 @@ mod identity_lookup_tests {
 
     /// No contact, an unreachable API: only the cache can answer.
     async fn client() -> MusicBrainzClient {
-        let pool: Pool<Db> = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let pool = crate::db::testing::empty_pool().await;
         let c = MusicBrainzClient::new(
             MusicBrainzConfig {
                 api_base_url: "http://127.0.0.1:1/ws/2".into(),
@@ -3573,6 +3576,7 @@ mod identity_lookup_tests {
     }
 
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn a_cached_recording_is_named_with_its_credit() {
         let c = client().await;
         let facts = RecordingFacts { title: "Get Lucky".into(), ..Default::default() };
@@ -3604,6 +3608,7 @@ mod identity_lookup_tests {
     /// Nothing cached, no mirror, no contact: "can't tell", and no request.
     /// That `None` is what lets the edit through as before.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn an_instance_that_cannot_ask_cannot_tell() {
         let c = client().await;
         assert_eq!(c.recording_identity(GET_LUCKY).await, None);
@@ -3612,6 +3617,7 @@ mod identity_lookup_tests {
     /// A cached title with no cached credit still decides; the message just
     /// names no one.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn the_title_decides_without_a_credit() {
         let c = client().await;
         let facts = RecordingFacts { title: "Get Lucky".into(), ..Default::default() };
@@ -3622,6 +3628,7 @@ mod identity_lookup_tests {
     }
 
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn something_that_is_not_an_mbid_is_never_looked_up() {
         let c = client().await;
         assert_eq!(c.recording_identity("not-an-id").await, None);

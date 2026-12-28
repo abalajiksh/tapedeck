@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::BTreeMap;
 
 /// Three empty files in a folder of their own.
 fn place(name: &str) -> (PathBuf, Place) {
@@ -57,7 +56,8 @@ async fn tables_txt_is_the_schema() {
         .fetch_all(pool)
         .await
         .unwrap();
-        let mut needs: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut needs: std::collections::BTreeMap<String, BTreeSet<String>> =
+            std::collections::BTreeMap::new();
         for (n,) in &names {
             let refs: Vec<(String,)> =
                 sqlx::query_as("SELECT DISTINCT \"table\" FROM pragma_foreign_key_list(?)")

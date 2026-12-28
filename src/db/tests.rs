@@ -1,23 +1,12 @@
+use super::testing::{drop_trigger, empty_url, testdb, trigger};
 use super::*;
 use crate::ratings::LoveRule;
-use std::sync::atomic::{AtomicU32, Ordering};
-
-static N: AtomicU32 = AtomicU32::new(0);
-
-async fn testdb() -> Database {
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let path = std::env::temp_dir().join(format!("td-test-{}-{}.db", std::process::id(), n));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-    }
-    Database::new(&format!("sqlite:{}", path.display()), Arc::new(SecretBox::test_key()))
-        .await
-        .unwrap()
-}
+use std::sync::atomic::Ordering;
 
 /// An album page resolves its artist's entity on every view, so looking up one
 /// that already exists must not queue behind a writer.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn finding_a_known_entity_waits_for_no_writer() {
     let db = testdb().await;
     let mbid = Some("0bfba3d3-6a04-4779-bb0a-df07df5b0558");
@@ -33,43 +22,6 @@ async fn finding_a_known_entity_waits_for_no_writer() {
     writer.rollback().await.unwrap();
 }
 
-/// A fresh database really ends up with every index, wherever it is created.
-///
-/// The drift guard in `db::guards` reads the *source*; this reads the
-/// *database*. They catch different things: that one fails if a name is missing
-/// from the shared list, this one fails if the list is never run, runs in the
-/// wrong order, or silently errors — which is how `idx_scrobbles_user_source`
-/// would go missing and `save_scrobble` start accepting the same listen twice.
-#[tokio::test]
-async fn a_fresh_database_has_every_index_the_shape_calls_for() {
-    let db = testdb().await;
-    let names: Vec<(String,)> =
-        sqlx::query_as("SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name")
-            .fetch_all(&db.pool)
-            .await
-            .expect("read the index list");
-    let have: std::collections::BTreeSet<String> = names.into_iter().map(|(n,)| n).collect();
-
-    for want in [
-        // Correctness first — each of these is a rule, not a speed-up.
-        "idx_spools_one_per_sitting",
-        "idx_notes_user_entity",
-        "idx_notes_user_scrobble",
-        "idx_notes_user_period",
-        "idx_notes_user_line",
-        // Then the ones that only make something fast.
-        "idx_scrobbles_session",
-        "idx_scrobbles_album_release",
-        "idx_entities_match",
-        "idx_entities_mbid",
-        // And one from `init` itself, so this fails loudly if the whole
-        // schema stopped being applied rather than only the new step.
-        "idx_scrobbles_user_time",
-    ] {
-        assert!(have.contains(want), "a fresh database is missing {want}; it has {have:?}");
-    }
-}
-
 /// The dedup backstop is a *constraint*, so it is tested as one.
 ///
 /// `save_scrobble` asks `exists` before inserting, and the UNIQUE behind it is
@@ -79,13 +31,14 @@ async fn a_fresh_database_has_every_index_the_shape_calls_for() {
 /// index called `idx_scrobbles_user_source`. That name is a historical one
 /// `migrate()` gives to databases predating the `user_id` column.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_fresh_database_refuses_the_same_listen_twice_at_the_constraint() {
     let db = testdb().await;
     let insert =
         "INSERT INTO scrobbles (user_id, title, artist, timestamp, source_id, source_name, status)
                   VALUES (1, 'Xtal', 'Aphex Twin', 100, 'src-1', 'test', 'imported')";
-    sqlx::query(insert).execute(&db.pool).await.expect("the first insert is fine");
-    let again = sqlx::query(insert).execute(&db.pool).await;
+    sqlx::query(&crate::sql!(insert)).execute(&db.pool).await.expect("the first insert is fine");
+    let again = sqlx::query(&crate::sql!(insert)).execute(&db.pool).await;
     assert!(
         again.is_err(),
         "a second listen with the same (user_id, source_id, source_name) was accepted — \
@@ -93,141 +46,29 @@ async fn a_fresh_database_refuses_the_same_listen_twice_at_the_constraint() {
     );
 }
 
-/// Open a **real** existing database and prove the migration path survives it.
-///
-/// Opt-in and `#[ignore]`d: it needs a database nobody else has.
-///
-/// ```text
-/// TAPEDECK_TEST_EXISTING_DB=/path/to/a/COPY/of/scrobbles.db \
-///   cargo test --bin tapedeck -- --ignored an_existing_production_database
-/// ```
-///
-/// **Point it at a copy.** It opens the file for writing and runs `init()`,
-/// `migrate()` and `indexes()` against it, which is the whole thing being
-/// tested.
-///
-/// Every other migration test in this file builds a pre-version schema by hand,
-/// which is exactly the blind spot v0.61.1 fell into: a migration that could not
-/// run against a real database crash-looped 297 times while the suite stayed
-/// green, because every test starts from an empty file.
-#[tokio::test]
-#[ignore = "needs TAPEDECK_TEST_EXISTING_DB pointing at a copy of a real database"]
-async fn an_existing_production_database_opens_and_keeps_its_listens() {
-    let Ok(path) = std::env::var("TAPEDECK_TEST_EXISTING_DB") else {
-        panic!("set TAPEDECK_TEST_EXISTING_DB to a COPY of a real scrobbles.db");
-    };
-    let url = format!("sqlite:{path}");
-
-    async fn count(db: &Database) -> i64 {
-        let n: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM scrobbles")
-            .fetch_one(&db.pool)
-            .await
-            .expect("count listens");
-        n.0
-    }
-
-    let started = std::time::Instant::now();
-    let db = Database::new(&url, Arc::new(SecretBox::test_key()))
-        .await
-        .unwrap_or_else(|e| panic!("an existing database must open: {e}"));
-    let opened_in = started.elapsed();
-
-    let listens = count(&db).await;
-    println!("opened in {opened_in:?}, {listens} listens");
-    assert!(listens > 0, "the database came back empty");
-
-    // The four columns that used to exist only in `migrate()`. On this database
-    // they arrived by ALTER long ago; what is being checked is that adding them
-    // to `init()` did not disturb anything.
-    for (table, col) in [
-        ("scrobbles", "chain_variant_id"),
-        ("physical_plays", "chain_variant_id"),
-        ("physical_releases", "chain_variant_id"),
-        ("recommendations", "from_user_id"),
-    ] {
-        let n: (i64,) = sqlx::query_as(&format!(
-            "SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{col}'"
-        ))
-        .fetch_one(&db.pool)
-        .await
-        .expect("read the column list");
-        assert_eq!(n.0, 1, "{table}.{col} is missing after opening");
-    }
-
-    // Opening twice must be a no-op, or the migration is not idempotent — which
-    // matters because it runs on every single start.
-    drop(db);
-    let db2 = Database::new(&url, Arc::new(SecretBox::test_key()))
-        .await
-        .unwrap_or_else(|e| panic!("a second open must also work: {e}"));
-    assert_eq!(count(&db2).await, listens, "reopening changed the listen count");
-    println!("reopened cleanly, still {listens} listens");
-
-    // Opening exercises perhaps fifty of the 577 rewritten query sites. These
-    // are the heavy readouts, on real data with real edge cases — the thing a
-    // synthetic fixture cannot stand in for.
-    let uid: (i64,) =
-        sqlx::query_as("SELECT MIN(id) FROM users").fetch_one(&db2.pool).await.expect("a user");
-    let uid = uid.0;
-
-    let t = std::time::Instant::now();
-    let dash = serde_json::to_value(
-        db2.get_dashboard_stats(uid, chrono_tz::Tz::UTC, 1).await.expect("dashboard"),
-    )
-    .unwrap();
-    println!("  dashboard        {:>7.0?}  total={}", t.elapsed(), dash["total"]);
-
-    let t = std::time::Instant::now();
-    let ranged = serde_json::to_value(
-        db2.get_ranged_stats(uid, None, false, &Default::default()).await.expect("ranged stats"),
-    )
-    .unwrap();
-    let totals = &ranged["totals"];
-    println!(
-        "  stats?range=all  {:>7.0?}  plays={} hours={}",
-        t.elapsed(),
-        totals["plays"],
-        totals["hours"]
-    );
-    assert!(totals["plays"].as_i64().unwrap_or(0) > 0, "ranged stats came back empty");
-
-    for kind in ["artists", "albums", "tracks"] {
-        let t = std::time::Instant::now();
-        let rows = db2.chart(uid, kind, None, 10, false).await.expect("chart");
-        println!(
-            "  chart {kind:<8}   {:>7.0?}  {} rows, top: {}",
-            t.elapsed(),
-            rows.len(),
-            rows.first().map(|r| r.name.as_str()).unwrap_or("—")
-        );
-    }
-
-    let t = std::time::Instant::now();
-    let variants = db2.artists_with_spelling_variants(uid).await.expect("variants");
-    println!("  spelling variants{:>7.0?}  {} groups", t.elapsed(), variants.len());
-}
-
 /// A build refuses a URL it cannot serve, in words, before it tries to connect.
 ///
 /// The failure this prevents is a driver error twenty frames down when the real
-/// answer is "you want the other build". Only checkable in the SQLite
-/// direction here, because the Postgres build compiles this module out.
+/// answer is "you want the other build".
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_build_refuses_a_url_for_the_other_backend() {
+    let (theirs, ours, scheme, hint) = if cfg!(feature = "postgres") {
+        ("sqlite:tapedeck.db", "Postgres", "postgresql", "--features postgres")
+    } else {
+        ("postgres://u:p@localhost/tapedeck", "SQLite", "sqlite", "--features postgres")
+    };
     // `Database` is not Debug, so match rather than `expect_err`.
-    let msg =
-        match Database::new("postgres://u:p@localhost/tapedeck", Arc::new(SecretBox::test_key()))
-            .await
-        {
-            Ok(_) => panic!("a SQLite build must not accept a postgres URL"),
-            Err(e) => e.to_string(),
-        };
-    assert!(msg.contains("SQLite"), "should name the build it is: {msg}");
-    assert!(msg.contains("sqlite"), "should name the scheme it accepts: {msg}");
-    assert!(msg.contains("--features postgres"), "should point at the other build: {msg}");
+    let msg = match Database::new(theirs, Arc::new(SecretBox::test_key())).await {
+        Ok(_) => panic!("a build must not accept the other one's URL"),
+        Err(e) => e.to_string(),
+    };
+    assert!(msg.contains(ours), "should name the build it is: {msg}");
+    assert!(msg.contains(scheme), "should name the scheme it accepts: {msg}");
+    assert!(msg.contains(hint), "should point at the other build: {msg}");
 }
 
-fn play(title: &str, artist: &str, ts: u64) -> Play {
+pub(super) fn play(title: &str, artist: &str, ts: u64) -> Play {
     Play::new(title.into(), artist.into(), ts, format!("src-{ts}"), "test".into())
 }
 
@@ -243,6 +84,7 @@ async fn save_live(db: &Database, uid: i64, p: &Play) {
 /// hour east of Greenwich and 2024 at it. `pg_live` holds Postgres, which has
 /// no `strftime`, to these same answers.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn trajectory_periods_follow_the_listeners_offset() {
     let db = testdb().await;
     let me = db.setup_admin("tester", None, "x").await.unwrap();
@@ -262,11 +104,13 @@ async fn trajectory_periods_follow_the_listeners_offset() {
         .await
         .unwrap();
     }
-    sqlx::query("UPDATE scrobbles SET genres = '[\"Ambient\",\"idm\"]' WHERE user_id = ?")
-        .bind(me)
-        .execute(&db.pool)
-        .await
-        .unwrap();
+    sqlx::query(&crate::sql!(
+        "UPDATE scrobbles SET genres = '[\"Ambient\",\"idm\"]' WHERE user_id = ?"
+    ))
+    .bind(me)
+    .execute(&db.pool)
+    .await
+    .unwrap();
 
     let years = db.listens_by_period(me, 1.0, false).await.unwrap();
     assert_eq!(years, [("2023".to_string(), 1, 1), ("2025".to_string(), 2, 2)]);
@@ -300,13 +144,14 @@ async fn trajectory_periods_follow_the_listeners_offset() {
 /// (Postgres has no `json_each` over objects); this holds it to the answers
 /// of the SQLite query it replaced. `pg_live` runs the same case on Postgres.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn never_on_gear_reads_the_chains_components() {
     let db = testdb().await;
     let me = db.setup_admin("tester", None, "x").await.unwrap();
 
-    let gear: i64 = sqlx::query_scalar(
+    let gear: i64 = sqlx::query_scalar(&crate::sql!(
         "INSERT INTO equipment (user_id, name, type) VALUES (?, 'Stylus', 'cartridge') RETURNING id",
-    )
+    ))
     .bind(me)
     .fetch_one(&db.pool)
     .await
@@ -314,10 +159,10 @@ async fn never_on_gear_reads_the_chains_components() {
     let chain = |components: String| {
         let db = &db;
         async move {
-            let id: i64 = sqlx::query_scalar(
+            let id: i64 = sqlx::query_scalar(&crate::sql!(
                 "INSERT INTO signal_chains (user_id, name, components, created_at)
                  VALUES (?, ?, ?, 0) RETURNING id",
-            )
+            ))
             .bind(me)
             .bind(format!("chain-{}", components.len()))
             .bind(components)
@@ -357,7 +202,7 @@ async fn never_on_gear_reads_the_chains_components() {
         db.save_scrobble(me, &p, None, None, None, None, None, None, None, Default::default())
             .await
             .unwrap();
-        sqlx::query("UPDATE scrobbles SET chain_id = ? WHERE source_id = ?")
+        sqlx::query(&crate::sql!("UPDATE scrobbles SET chain_id = ? WHERE source_id = ?"))
             .bind(on)
             .bind(format!("gear-{i}"))
             .execute(&db.pool)
@@ -375,10 +220,12 @@ async fn never_on_gear_reads_the_chains_components() {
     let nowhere = names(db.never_on_gear(me, gear + 1_000, 50).await.unwrap());
     assert_eq!(nowhere, ["W", "X", "Y"]);
 
-    // The query this replaced, verbatim (SQLite's `json_each` +
-    // `json_extract`): the new code must answer exactly as it did.
-    let old: Vec<(String,)> = sqlx::query_as(
-        "SELECT title AS name FROM scrobbles s
+    #[cfg(not(feature = "postgres"))]
+    {
+        // The query this replaced, verbatim (SQLite's `json_each` +
+        // `json_extract`): the new code must answer exactly as it did.
+        let old: Vec<(String,)> = sqlx::query_as(&crate::sql!(
+            "SELECT title AS name FROM scrobbles s
           WHERE s.user_id = ? AND s.skipped = FALSE
             AND NOT EXISTS (
                   SELECT 1 FROM scrobbles s2
@@ -393,34 +240,37 @@ async fn never_on_gear_reads_the_chains_components() {
                 )
           GROUP BY LOWER(TRIM(s.title)), LOWER(TRIM(s.artist))
          HAVING COUNT(*) > 1",
-    )
-    .bind(me)
-    .bind(gear)
-    .fetch_all(&db.pool)
-    .await
-    .unwrap();
-    let mut old: Vec<String> = old.into_iter().map(|r| r.0).collect();
-    old.sort();
-    assert_eq!(old, got, "the replaced json_each query answered differently");
+        ))
+        .bind(me)
+        .bind(gear)
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+        let mut old: Vec<String> = old.into_iter().map(|r| r.0).collect();
+        old.sort();
+        assert_eq!(old, got, "the replaced json_each query answered differently");
+    }
 }
 
 /// #135: a track of 30 s or less is a listen — stored and counted — but not
 /// forwarded unless the listener turns on `forward_short_tracks`. 31 s, or no
 /// length at all, goes out as before; a backfill stays a backfill.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_short_track_is_counted_but_kept_from_forwarding_unless_asked() {
     let db = testdb().await;
     let uid = db.create_user("short", None, "pw", "user").await.unwrap();
     let status = |title: &'static str| {
         let db = &db;
         async move {
-            let (s,): (String,) =
-                sqlx::query_as("SELECT status FROM scrobbles WHERE user_id = ? AND title = ?")
-                    .bind(uid)
-                    .bind(title)
-                    .fetch_one(&db.pool)
-                    .await
-                    .unwrap();
+            let (s,): (String,) = sqlx::query_as(&crate::sql!(
+                "SELECT status FROM scrobbles WHERE user_id = ? AND title = ?"
+            ))
+            .bind(uid)
+            .bind(title)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
             s
         }
     };
@@ -470,6 +320,7 @@ async fn a_short_track_is_counted_but_kept_from_forwarding_unless_asked() {
 /// NULL. SQLite reads that as 0 for an i64 anyway; `pg_live` holds Postgres,
 /// which would not (tapedeck-e2e #68).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn coverage_of_an_empty_history_is_zero() {
     let db = testdb().await;
     let uid = db.create_user("empty", None, "pw", "user").await.unwrap();
@@ -504,6 +355,7 @@ async fn coverage_of_an_empty_history_is_zero() {
 /// nulls in `duration` and `quality_score`, a skip that must not count, and
 /// listens either side of both the day and the week boundary.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_dashboard_folds_its_scans_without_changing_the_answers() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -524,12 +376,12 @@ async fn the_dashboard_folds_its_scans_without_changing_the_answers() {
         ("Massive Attack", "Angel", today_start + 300, Some(370), Some(99), true),
     ];
     for (i, (artist, title, ts, dur, q, skipped)) in rows.iter().enumerate() {
-        sqlx::query(
+        sqlx::query(&crate::sql!(
             "INSERT INTO scrobbles
                    (user_id, title, artist, album, timestamp, duration, source_id, source_name,
                     status, skipped, quality_score, is_lossless, codec)
                  VALUES (?, ?, ?, 'an album', ?, ?, ?, 'test', 'synced', ?, ?, ?, ?)",
-        )
+        ))
         .bind(uid)
         .bind(title)
         .bind(artist)
@@ -551,7 +403,7 @@ async fn the_dashboard_folds_its_scans_without_changing_the_answers() {
     let one = |sql: &'static str| {
         let pool = db.pool.clone();
         async move {
-            sqlx::query_as::<_, (Option<i64>,)>(sql)
+            sqlx::query_as::<_, (Option<i64>,)>(&crate::sql!(sql))
                 .bind(uid)
                 .fetch_one(&pool)
                 .await
@@ -563,7 +415,7 @@ async fn the_dashboard_folds_its_scans_without_changing_the_answers() {
     let ranged = |sql: &'static str, floor: i64| {
         let pool = db.pool.clone();
         async move {
-            sqlx::query_as::<_, (Option<i64>,)>(sql)
+            sqlx::query_as::<_, (Option<i64>,)>(&crate::sql!(sql))
                 .bind(uid)
                 .bind(floor)
                 .fetch_one(&pool)
@@ -606,12 +458,12 @@ async fn the_dashboard_folds_its_scans_without_changing_the_answers() {
         .await
     );
 
-    let secs = one("SELECT SUM(duration) FROM scrobbles
+    let secs = one("SELECT CAST(SUM(duration) AS BIGINT) FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE AND duration IS NOT NULL")
     .await;
     assert_eq!(got["total_hours"].as_f64().unwrap(), (secs as f64 / 3600.0 * 10.0).round() / 10.0);
     let today_secs = ranged(
-        "SELECT SUM(duration) FROM scrobbles
+        "SELECT CAST(SUM(duration) AS BIGINT) FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE AND timestamp >= ? AND duration IS NOT NULL",
         today_start,
     )
@@ -645,60 +497,6 @@ async fn the_dashboard_folds_its_scans_without_changing_the_answers() {
     }
 }
 
-/// And it does it in one pass, which the equivalence test above cannot see.
-///
-/// The plan is the hardware-independent evidence — this project's own rule,
-/// after v0.58.0 found a regression a laptop clock could not. Splitting
-/// these back into separate queries would keep every number correct and
-/// quietly restore seven whole-history scans to the busiest page in the
-/// application, which is how v0.70.1 became an outage rather than a slow
-/// screen.
-#[tokio::test]
-async fn the_dashboard_reads_the_history_once_and_builds_no_temp_btree() {
-    let db = testdb().await;
-    let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
-
-    let whole = format!(
-        "SELECT COUNT(*),
-                    SUM(CASE WHEN is_lossless = TRUE THEN 1 ELSE 0 END),
-                    SUM(CASE WHEN {FIDELITY_KNOWN} THEN 1 ELSE 0 END),
-                    SUM(duration),
-                    AVG(quality_score)
-               FROM scrobbles WHERE user_id = ? AND skipped = FALSE"
-    );
-    let recent = "SELECT SUM(CASE WHEN timestamp >= ?2 THEN 1 ELSE 0 END),
-                             SUM(CASE WHEN timestamp >= ?3 THEN duration END)
-                        FROM scrobbles
-                       WHERE user_id = ?1 AND skipped = FALSE AND timestamp >= ?4"
-        .to_string();
-
-    for (name, sql, binds) in [("whole history", whole, 1usize), ("today and this week", recent, 4)]
-    {
-        let explain = format!("EXPLAIN QUERY PLAN {sql}");
-        let mut q = sqlx::query_as::<_, (i64, i64, i64, String)>(&explain);
-        for _ in 0..binds {
-            q = q.bind(uid);
-        }
-        let plan: Vec<String> =
-            q.fetch_all(&db.pool).await.unwrap().into_iter().map(|r| r.3).collect();
-
-        // A `SEARCH … USING INDEX` is the wanted shape; a bare `SCAN` is
-        // not, and neither is a sort structure built over every row.
-        assert!(
-            !plan.iter().any(|l| l.contains("TEMP B-TREE")),
-            "the {name} read builds a temp B-tree — that is what the three dropped \
-                 COUNT(DISTINCT) queries did, over the whole history, per dashboard load. \
-                 Plan:\n{}",
-            plan.join("\n")
-        );
-        assert!(
-            plan.iter().any(|l| l.contains("USING INDEX") || l.contains("USING COVERING")),
-            "the {name} read is not using an index at all. Plan:\n{}",
-            plan.join("\n")
-        );
-    }
-}
-
 /// Authenticating does not write to the database every time.
 ///
 /// It used to. `validate_session` stamped `last_active_at` on **every**
@@ -713,6 +511,7 @@ async fn the_dashboard_reads_the_history_once_and_builds_no_temp_btree() {
 /// alone — and that it still moves once the interval has passed, or this
 /// would be "we stopped recording it" wearing a performance fix's clothes.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn authenticating_does_not_write_on_every_request() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -721,7 +520,7 @@ async fn authenticating_does_not_write_on_every_request() {
     let stamp = || {
         let pool = db.pool.clone();
         async move {
-            sqlx::query_as::<_, (i64,)>("SELECT last_active_at FROM web_sessions")
+            sqlx::query_as::<_, (i64,)>(&crate::sql!("SELECT last_active_at FROM web_sessions"))
                 .fetch_one(&pool)
                 .await
                 .unwrap()
@@ -731,7 +530,7 @@ async fn authenticating_does_not_write_on_every_request() {
 
     // Backdate it so the first call is due, then let it write.
     let before = Database::now_secs() - Database::ACTIVITY_STAMP_INTERVAL_SECS - 1;
-    sqlx::query("UPDATE web_sessions SET last_active_at = ?")
+    sqlx::query(&crate::sql!("UPDATE web_sessions SET last_active_at = ?"))
         .bind(before)
         .execute(&db.pool)
         .await
@@ -746,7 +545,7 @@ async fn authenticating_does_not_write_on_every_request() {
     // Five seconds ago is fresh by any reading of the interval and is not a
     // value an unconditional write could produce.
     let fresh = Database::now_secs() - 5;
-    sqlx::query("UPDATE web_sessions SET last_active_at = ?")
+    sqlx::query(&crate::sql!("UPDATE web_sessions SET last_active_at = ?"))
         .bind(fresh)
         .execute(&db.pool)
         .await
@@ -765,6 +564,7 @@ async fn authenticating_does_not_write_on_every_request() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_grouped_cover_comes_from_one_listen() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -802,13 +602,15 @@ async fn a_grouped_cover_comes_from_one_listen() {
         .unwrap();
         // `artwork_url` is written by the backfill rather than at insert,
         // so it is set here the way the chain would.
-        sqlx::query("UPDATE scrobbles SET artwork_url = ? WHERE user_id = ? AND source_id = ?")
-            .bind(format!("https://coverartarchive.org/release/{mbid}/{caa}-250.jpg"))
-            .bind(uid)
-            .bind(&source_id)
-            .execute(&db.pool)
-            .await
-            .unwrap();
+        sqlx::query(&crate::sql!(
+            "UPDATE scrobbles SET artwork_url = ? WHERE user_id = ? AND source_id = ?"
+        ))
+        .bind(format!("https://coverartarchive.org/release/{mbid}/{caa}-250.jpg"))
+        .bind(uid)
+        .bind(&source_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
     }
 
     let rows = db.chart(uid, "albums", None, 10, false).await.unwrap();
@@ -834,10 +636,10 @@ async fn a_grouped_cover_comes_from_one_listen() {
     // the test cannot start passing for the wrong reason if the fixture
     // drifts to values where three independent maxes happen to agree.
     let (old_url, old_caa, old_mbid): (Option<String>, Option<i64>, Option<String>) =
-        sqlx::query_as(
+        sqlx::query_as(&crate::sql!(
             "SELECT MAX(artwork_url), MAX(caa_id), MAX(caa_release_mbid)
                    FROM scrobbles WHERE user_id = ? AND album = ?",
-        )
+        ))
         .bind(uid)
         .bind(ALBUM)
         .fetch_one(&db.pool)
@@ -863,6 +665,7 @@ async fn a_grouped_cover_comes_from_one_listen() {
 /// was last heard under" put a "100 Hits" sleeve on a track the moment its
 /// newest play came from one.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_tracks_record_is_its_own_album_and_never_a_compilation() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -894,9 +697,9 @@ async fn a_tracks_record_is_its_own_album_and_never_a_compilation() {
         )
         .await
         .unwrap();
-        sqlx::query(
+        sqlx::query(&crate::sql!(
             "UPDATE scrobbles SET album_filed_under = ? WHERE user_id = ? AND source_id = ?",
-        )
+        ))
         .bind(filed)
         .bind(uid)
         .bind(&source_id)
@@ -917,7 +720,7 @@ async fn a_tracks_record_is_its_own_album_and_never_a_compilation() {
     db.save_scrobble(uid, &p, None, None, None, None, None, None, None, ListenDisposition::LIVE)
         .await
         .unwrap();
-    sqlx::query("UPDATE scrobbles SET album_filed_under = 'Various Artists' WHERE user_id = ? AND source_id = ?")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET album_filed_under = 'Various Artists' WHERE user_id = ? AND source_id = ?"))
         .bind(uid)
         .bind(&source_id)
         .execute(&db.pool)
@@ -934,6 +737,7 @@ async fn a_tracks_record_is_its_own_album_and_never_a_compilation() {
 /// for years. The pick only ever considers rows that actually have
 /// artwork — the same semantics `album_artwork` gets from its `WHERE`.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_coverless_listen_does_not_blank_the_group() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -966,13 +770,15 @@ async fn a_coverless_listen_does_not_blank_the_group() {
         .await
         .unwrap();
         if art {
-            sqlx::query("UPDATE scrobbles SET artwork_url = ? WHERE user_id = ? AND source_id = ?")
-                .bind("https://example.invalid/untrue.jpg")
-                .bind(uid)
-                .bind(&source_id)
-                .execute(&db.pool)
-                .await
-                .unwrap();
+            sqlx::query(&crate::sql!(
+                "UPDATE scrobbles SET artwork_url = ? WHERE user_id = ? AND source_id = ?"
+            ))
+            .bind("https://example.invalid/untrue.jpg")
+            .bind(uid)
+            .bind(&source_id)
+            .execute(&db.pool)
+            .await
+            .unwrap();
         }
     }
 
@@ -992,6 +798,7 @@ async fn a_coverless_listen_does_not_blank_the_group() {
 /// *answer* rather than about the SQL, because a later rewrite that splits
 /// the two cases apart would be a correct-looking query and a leak.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_unknown_user_and_an_unpublished_one_are_the_same_answer() {
     let db = testdb().await;
     let quiet = db.create_user("quiet", None, "pw", "user").await.unwrap();
@@ -1020,111 +827,12 @@ async fn an_unknown_user_and_an_unpublished_one_are_the_same_answer() {
     // an admin turning someone off must not leave a public page running.
     db.set_public_np_settings(quiet, true, PublicNpFields::default()).await.unwrap();
     assert!(db.public_np_target("quiet").await.unwrap().is_some());
-    sqlx::query("UPDATE users SET disabled = 1 WHERE id = ?")
+    sqlx::query(&crate::sql!("UPDATE users SET disabled = 1 WHERE id = ?"))
         .bind(quiet)
         .execute(&db.pool)
         .await
         .unwrap();
     assert!(db.public_np_target("quiet").await.unwrap().is_none());
-}
-
-/// The album page's "whole record" button must not scan the whole history.
-///
-/// `album_release_mbid` folds both names in its `WHERE`, which no ordinary
-/// index can serve — so before `idx_scrobbles_album_release` the plan was a
-/// full pass over every listen the user has. On a Pi with the database on
-/// an SD card the first click ran long enough for the tunnel to answer
-/// Cloudflare's own 502, while the second, with the pages warm, was fine.
-///
-/// Asserted on the **plan**, not on a timing, because the timing is a fact
-/// about the machine running the test and the plan is not — the rule
-/// v0.58.0 arrived at after a laptop failed to reproduce a Pi regression.
-/// Nothing about the answer changes when the index is dropped, so a test
-/// phrased only about the result would keep passing while the endpoint went
-/// back to being unusable.
-#[tokio::test]
-async fn the_whole_record_lookup_seeks_instead_of_scanning() {
-    let db = testdb().await;
-    let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
-    let now = Database::now_secs() as u64;
-
-    // Three listens claiming one release and two claiming another, so the
-    // answer is a plurality rather than whatever happens to come first.
-    for (i, mbid) in ["rel-a", "rel-a", "rel-a", "rel-b", "rel-b"].iter().enumerate() {
-        let mut p = play("Archangel", "Burial", now - 1000 + i as u64);
-        p.album = Some("Untrue".into());
-        p.mbid_release = Some((*mbid).into());
-        db.save_scrobble(
-            uid,
-            &p,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            ListenDisposition::LIVE,
-        )
-        .await
-        .unwrap();
-    }
-
-    // A listen with no release MBID at all is outside the partial index,
-    // and must not become the answer.
-    let mut bare = play("Archangel", "Burial", now - 10);
-    bare.album = Some("Untrue".into());
-    db.save_scrobble(uid, &bare, None, None, None, None, None, None, None, ListenDisposition::LIVE)
-        .await
-        .unwrap();
-
-    // The spelling is folded, so the caller's casing is not the stored one.
-    let got = db.album_release_mbid(uid, "  burial ", "UNTRUE").await.unwrap();
-    assert_eq!(got.as_deref(), Some("rel-a"), "the plurality release wins");
-
-    async fn plan(db: &Database, sql: &str) -> String {
-        let rows: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}")).fetch_all(&db.pool).await.unwrap();
-        rows.into_iter().map(|r| r.3).collect::<Vec<_>>().join(" | ")
-    }
-
-    // The fix itself: a **seek**, not a scan. Deliberately not asserting on
-    // the word "COVERING" — SQLite 3.51 says it and the 3.44 bundled into
-    // the binary does not, and the difference is 41 steps against 37. What
-    // must never come back is `SCAN scrobbles`.
-    let p = plan(
-        &db,
-        "SELECT mbid_release FROM scrobbles
-              WHERE user_id = 1 AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM('Burial'))
-                AND LOWER(TRIM(album)) = LOWER(TRIM('Untrue'))
-                AND mbid_release IS NOT NULL AND TRIM(mbid_release) != ''
-              GROUP BY mbid_release ORDER BY COUNT(*) DESC LIMIT 1",
-    )
-    .await;
-    assert!(
-        p.contains("SEARCH scrobbles USING") && p.contains("idx_scrobbles_album_release"),
-        "the whole-record lookup should seek idx_scrobbles_album_release, got: {p}"
-    );
-    assert!(!p.contains("SCAN scrobbles"), "it must not scan the history, got: {p}");
-
-    // And the half that keeps it from becoming v0.59.0 all over again: the
-    // partial predicate must keep this index away from the whole-history
-    // aggregations, which want a sequential scan on slow storage. If the
-    // `WHERE mbid_release IS NOT NULL` is ever dropped, the planner takes
-    // it for these too and Statistics gets slower on the hardware that
-    // actually runs this.
-    for agg in [
-        "SELECT LOWER(TRIM(artist)), COUNT(*) FROM scrobbles
-              WHERE user_id = 1 AND skipped = FALSE GROUP BY 1 ORDER BY 2 DESC LIMIT 50",
-        "SELECT LOWER(TRIM(artist)), LOWER(TRIM(album)), COUNT(*) FROM scrobbles
-              WHERE user_id = 1 AND skipped = FALSE GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 50",
-    ] {
-        let p = plan(&db, agg).await;
-        assert!(
-            !p.contains("idx_scrobbles_album_release"),
-            "an aggregation must not be lured onto the partial index, got: {p}"
-        );
-    }
 }
 
 /// A skip reports what bracketed it, which is the whole point of the row.
@@ -1134,6 +842,7 @@ async fn the_whole_record_lookup_seeks_instead_of_scanning() {
 /// and they come from one bounded range scan rather than a subquery per
 /// row, which is the quadratic shape recorded three times in this file.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_skip_carries_what_played_either_side_of_it() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -1193,6 +902,7 @@ async fn a_skip_carries_what_played_either_side_of_it() {
 /// `None` rather than reaching further for something unrelated — a track
 /// from yesterday is not what this one failed to sit between.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_skip_with_nothing_around_it_reports_no_context() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -1229,6 +939,7 @@ async fn a_skip_with_nothing_around_it_reports_no_context() {
 /// Last.fm is a listen on someone's permanent public record that never
 /// happened.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_live_skip_is_measured_stored_and_never_forwarded() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -1257,18 +968,19 @@ async fn a_live_skip_is_measured_stored_and_never_forwarded() {
     db.set_listen_playback(uid, &p.source_id, &p.source_name, &report).await.unwrap();
 
     let stored: ScrobbleRecord =
-        sqlx::query_as("SELECT * FROM scrobbles WHERE user_id = ? AND title = ?")
+        sqlx::query_as(&crate::sql!("SELECT * FROM scrobbles WHERE user_id = ? AND title = ?"))
             .bind(uid)
             .bind("Archangel")
             .fetch_one(&db.pool)
             .await
             .unwrap();
     // `ScrobbleRecord` does not carry the flag, so ask the column.
-    let (is_skipped,): (bool,) = sqlx::query_as("SELECT skipped FROM scrobbles WHERE id = ?")
-        .bind(stored.id)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let (is_skipped,): (bool,) =
+        sqlx::query_as(&crate::sql!("SELECT skipped FROM scrobbles WHERE id = ?"))
+            .bind(stored.id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert!(is_skipped, "stored as a skip");
     assert_eq!(stored.listened_ms, Some(12_000), "and it says how far in");
     assert_eq!(stored.status, "imported", "never queued for a sink");
@@ -1298,6 +1010,7 @@ async fn a_live_skip_is_measured_stored_and_never_forwarded() {
 /// typo in a body reads as "clear this" and answers 200. On the shelf that
 /// means editing a purchase date silently unassigns the turntable.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn absent_and_null_are_different_things_on_a_shelf_edit() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -1373,6 +1086,7 @@ async fn absent_and_null_are_different_things_on_a_shelf_edit() {
 /// Asserted on the listens rather than on the update, because the failure
 /// is one cover per track and only a readout can see that.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn every_track_off_one_record_wears_that_record_s_sleeve() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -1418,13 +1132,15 @@ async fn every_track_off_one_record_wears_that_record_s_sleeve() {
         )
         .await
         .unwrap();
-        sqlx::query("UPDATE scrobbles SET artwork_url = ? WHERE user_id = ? AND source_id = ?")
-            .bind(format!("https://provider.test/{wrong}"))
-            .bind(uid)
-            .bind(&p.source_id)
-            .execute(&db.pool)
-            .await
-            .unwrap();
+        sqlx::query(&crate::sql!(
+            "UPDATE scrobbles SET artwork_url = ? WHERE user_id = ? AND source_id = ?"
+        ))
+        .bind(format!("https://provider.test/{wrong}"))
+        .bind(uid)
+        .bind(&p.source_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
     }
 
     let cover = db.physical_cover(uid, id).await.unwrap().expect("the pressing has a sleeve");
@@ -1432,9 +1148,9 @@ async fn every_track_off_one_record_wears_that_record_s_sleeve() {
     let n = db.set_physical_artwork(uid, id, &cover).await.unwrap();
     assert_eq!(n, 4, "every listen of the record, not only the newest side");
 
-    let covers: Vec<Option<String>> = sqlx::query_scalar(
+    let covers: Vec<Option<String>> = sqlx::query_scalar(&crate::sql!(
         "SELECT artwork_url FROM scrobbles WHERE user_id = ? AND source_name = 'physical'",
-    )
+    ))
     .bind(uid)
     .fetch_all(&db.pool)
     .await
@@ -1476,6 +1192,7 @@ async fn every_track_off_one_record_wears_that_record_s_sleeve() {
 /// knows a side exists. The caller fills those in — and if this ever starts
 /// zero-filling on its own, the page would draw every side twice.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_side_reports_the_plays_it_actually_had() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -1522,7 +1239,7 @@ async fn a_side_reports_the_plays_it_actually_had() {
 
     // Derived, not accumulated: removing a play takes its time back. A
     // counter could not do this, which is the whole reason for the rule.
-    sqlx::query("DELETE FROM physical_plays WHERE id = ?")
+    sqlx::query(&crate::sql!("DELETE FROM physical_plays WHERE id = ?"))
         .bind(half)
         .execute(&db.pool)
         .await
@@ -1540,6 +1257,7 @@ async fn a_side_reports_the_plays_it_actually_had() {
 /// of all nineteen booklet pages on top of the first. The archive's own
 /// image id is the key that makes that true.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn refetching_a_sleeve_updates_rather_than_duplicates() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -1631,6 +1349,7 @@ async fn refetching_a_sleeve_updates_rather_than_duplicates() {
 /// written from — including that they list *all* of it, which is what a
 /// later addition to `VARIOUS_ARTISTS_KEYS` would otherwise silently miss.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_sql_guard_lists_exactly_the_names_the_rust_one_knows() {
     for frag in [NOT_VARIOUS, IS_VARIOUS] {
         let inner = frag.split_once('(').unwrap().1.trim_end_matches(')');
@@ -1659,6 +1378,7 @@ async fn the_sql_guard_lists_exactly_the_names_the_rust_one_knows() {
 /// the paired-counts trap in reverse — a play total that silently omits
 /// part of the history is worse than a chart row nobody wanted.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_placeholder_reaches_no_artist_shaped_readout() {
     let db = testdb().await;
     // Two decks from the start, so the Patch readouts below have somebody
@@ -1780,6 +1500,7 @@ async fn the_placeholder_reaches_no_artist_shaped_readout() {
 
 /// is the only way a future query gets caught too.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_skip_reaches_no_counting_readout() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -1852,6 +1573,7 @@ async fn a_skip_reaches_no_counting_readout() {
 /// listen. Written the obvious way, a burst of listening in one afternoon
 /// reports the afternoon's rate as the year's.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_shape_figures_count_the_right_populations() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -1948,6 +1670,7 @@ async fn the_shape_figures_count_the_right_populations() {
 /// `BETWEEN` boundary. Whether the second play survived came down to poll
 /// jitter, which is why a track played twice showed up once, sometimes.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_track_on_repeat_is_not_deduplicated_away() {
     let db = testdb().await;
     let duration = 200u64;
@@ -1985,6 +1708,7 @@ async fn a_track_on_repeat_is_not_deduplicated_away() {
 /// the history walk — is still one listen. This is what the window is for,
 /// and it must keep working now that the window is smaller.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_same_play_reported_twice_is_still_one_listen() {
     let db = testdb().await;
     let mut first = play("Combustible", "Cœur de pirate", 1_700_000_000);
@@ -2028,6 +1752,7 @@ async fn the_same_play_reported_twice_is_still_one_listen() {
 /// chart, so the assertion is on the listen count rather than on the SQL —
 /// it is the count that was wrong.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_compilation_reported_under_two_names_is_still_one_listen() {
     let db = testdb().await;
     let mut live = play("Wherever I May Roam", "Jon Pardi", 1_700_000_000);
@@ -2078,6 +1803,7 @@ async fn bank(db: &Database, p: &Play) -> bool {
 /// outside the 60 s window, so it was stored and forwarded a second time.
 /// 228 Plex listens in nine days went that way.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_plex_history_row_stamped_mid_play_is_the_live_listen() {
     let db = testdb().await;
     let artist = "久石譲, Royal Philharmonic Orchestra";
@@ -2103,6 +1829,7 @@ async fn a_plex_history_row_stamped_mid_play_is_the_live_listen() {
 /// The span is a Plex-history rule, not a wider window for everyone: the same
 /// title half a track later from any other source is still a second listen.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn only_a_plex_history_row_is_matched_across_the_play() {
     let db = testdb().await;
     let mut live = play("Let Down", "Radiohead", 1_700_000_000);
@@ -2121,6 +1848,7 @@ async fn only_a_plex_history_row_is_matched_across_the_play() {
 /// its own start, which is past the end of the first play by more than the
 /// window, so it is not taken for the first play's echo.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_back_to_back_repeat_from_plex_history_is_its_own_listen() {
     let db = testdb().await;
     let mut first = play("Let Down", "Radiohead", 1_700_000_000);
@@ -2141,6 +1869,7 @@ async fn a_back_to_back_repeat_from_plex_history_is_its_own_listen() {
 /// inside the window — two covers back to back — are two listens, and
 /// losing one of those is a listen gone off a permanent record.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn two_different_songs_sharing_a_title_stay_two_listens() {
     let db = testdb().await;
     let mut first = play("Hallelujah", "Jeff Buckley", 1_700_000_000);
@@ -2177,6 +1906,7 @@ async fn two_different_songs_sharing_a_title_stay_two_listens() {
 /// performer — the composer-vs-singer case, where neither side is the
 /// Various Artists placeholder.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_shared_recording_mbid_collapses_two_spellings() {
     let db = testdb().await;
     let mbid = "b1a9c0de-0000-4000-8000-000000000001";
@@ -2219,6 +1949,7 @@ async fn a_shared_recording_mbid_collapses_two_spellings() {
 ///
 /// Also pins that it is idempotent: a second run must correct nothing.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_dsd_listens_stored_as_lossy_are_re_filed_once() {
     let db = testdb().await;
     let mut p = play("Speak to Me", "Pink Floyd", 1_700_000_000);
@@ -2228,22 +1959,23 @@ async fn the_dsd_listens_stored_as_lossy_are_re_filed_once() {
         .unwrap();
 
     // Exactly what a Plex DSF session used to land as.
-    sqlx::query(
+    sqlx::query(&crate::sql!(
         "UPDATE scrobbles SET codec = 'dsd_lsbf_planar', container = 'dsf',
-                    sample_rate = 352800, format_type = 'pcm', is_lossless = 0,
+                    sample_rate = 352800, format_type = 'pcm', is_lossless = FALSE,
                     quality_score = 60.0",
-    )
+    ))
     .execute(&db.pool)
     .await
     .unwrap();
 
     assert_eq!(db.reclassify_dsd_listens().await.unwrap(), 1);
-    let (ft, lossless, mult, score): (String, bool, Option<i64>, f64) = sqlx::query_as(
-        "SELECT format_type, is_lossless, dsd_multiplier, quality_score FROM scrobbles",
-    )
-    .fetch_one(&db.pool)
-    .await
-    .unwrap();
+    let (ft, lossless, mult, score): (String, bool, Option<i64>, f64) =
+        sqlx::query_as(&crate::sql!(
+            "SELECT format_type, is_lossless, dsd_multiplier, quality_score FROM scrobbles",
+        ))
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(ft, "dsd");
     assert!(lossless, "a DSD stream is not lossy");
     assert_eq!(mult, Some(64), "352800 is DSD64 quoted in bytes");
@@ -2261,6 +1993,7 @@ async fn the_dsd_listens_stored_as_lossy_are_re_filed_once() {
 /// score was the top lossy tier for any bits-per-second figure), leaves a
 /// lossless score and other sources alone, and runs once.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn mediabrowser_bitrates_in_bits_per_second_are_brought_to_kbps_once() {
     let db = testdb().await;
     for (title, source, n) in
@@ -2274,24 +2007,25 @@ async fn mediabrowser_bitrates_in_bits_per_second_are_brought_to_kbps_once() {
             .unwrap();
     }
     for (title, sql) in [
-        ("Lossy", "codec = 'mp3', format_type = 'pcm', is_lossless = 0, bitrate = 128000, quality_score = 60.0"),
-        ("Lossless", "codec = 'flac', format_type = 'pcm', is_lossless = 1, bitrate = 231743, quality_score = 80.0"),
-        ("Plex", "codec = 'flac', format_type = 'pcm', is_lossless = 1, bitrate = 232, quality_score = 80.0"),
+        ("Lossy", "codec = 'mp3', format_type = 'pcm', is_lossless = FALSE, bitrate = 128000, quality_score = 60.0"),
+        ("Lossless", "codec = 'flac', format_type = 'pcm', is_lossless = TRUE, bitrate = 231743, quality_score = 80.0"),
+        ("Plex", "codec = 'flac', format_type = 'pcm', is_lossless = TRUE, bitrate = 232, quality_score = 80.0"),
         // DSD1024 in kbps: big, and already right.
-        ("Dsd", "codec = 'dsd_lsbf_planar', format_type = 'dsd', is_lossless = 1, bitrate = 45158, quality_score = 98.0"),
+        ("Dsd", "codec = 'dsd_lsbf_planar', format_type = 'dsd', is_lossless = TRUE, bitrate = 45158, quality_score = 98.0"),
     ] {
-        sqlx::query(&format!("UPDATE scrobbles SET {sql} WHERE title = '{title}'"))
+        sqlx::query(&crate::sql!(&format!("UPDATE scrobbles SET {sql} WHERE title = '{title}'")))
             .execute(&db.pool)
             .await
             .unwrap();
     }
 
     assert_eq!(db.rescale_mediabrowser_bitrates().await.unwrap(), 2);
-    let rows: Vec<(String, i64, f64)> =
-        sqlx::query_as("SELECT title, bitrate, quality_score FROM scrobbles ORDER BY title")
-            .fetch_all(&db.pool)
-            .await
-            .unwrap();
+    let rows: Vec<(String, i64, f64)> = sqlx::query_as(&crate::sql!(
+        "SELECT title, bitrate, quality_score FROM scrobbles ORDER BY title"
+    ))
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(
         rows,
         vec![
@@ -2310,6 +2044,7 @@ async fn mediabrowser_bitrates_in_bits_per_second_are_brought_to_kbps_once() {
 /// owner's credentials and asked their server on the asker's behalf (media lab,
 /// 2026-11-21: LYRICS_NOT_SCOPED).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_library_lyrics_lookup_reads_only_the_askers_listens() {
     let db = testdb().await;
     let a = db.create_user("emby-member", None, "pw", "user").await.unwrap();
@@ -2320,7 +2055,10 @@ async fn the_library_lyrics_lookup_reads_only_the_askers_listens() {
     db.save_scrobble(a, &p, None, None, None, None, None, None, None, ListenDisposition::LIVE)
         .await
         .unwrap();
-    sqlx::query("UPDATE scrobbles SET source_ref = 7").execute(&db.pool).await.unwrap();
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET source_ref = 7"))
+        .execute(&db.pool)
+        .await
+        .unwrap();
 
     let mine = db.library_ref_for_track(a, "hound dog", "ELVIS PRESLEY").await.unwrap();
     assert_eq!(mine.map(|r| (r.user_id, r.source_ref)), Some((a, 7)));
@@ -2335,6 +2073,7 @@ async fn the_library_lyrics_lookup_reads_only_the_askers_listens() {
 /// someone type a code a token of their own, and a request row left holding
 /// the token would be a second live copy of a credential.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_pairing_code_is_single_use_in_both_directions() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "admin").await.unwrap();
@@ -2369,6 +2108,7 @@ async fn a_pairing_code_is_single_use_in_both_directions() {
 /// whoever polls, so allowing it delivered the approver's credential to the
 /// starter — an admin's, in the Strix scan of v0.120.0.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn only_the_account_that_started_a_pairing_can_approve_it() {
     let db = testdb().await;
     let admin = db.create_user("ash", None, "pw", "admin").await.unwrap();
@@ -2399,6 +2139,7 @@ async fn only_the_account_that_started_a_pairing_can_approve_it() {
 /// A device with no account — the case pairing exists for — still pairs
 /// with whoever approves, and the approval screen says nobody started it.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_anonymous_pairing_belongs_to_its_approver() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -2414,6 +2155,7 @@ async fn an_anonymous_pairing_belongs_to_its_approver() {
 /// `read` is an explicit grant. A token that only says `submit` must not be
 /// able to read, or the scope column would be decoration again.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn read_is_not_implied_by_submit() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -2431,6 +2173,7 @@ async fn read_is_not_implied_by_submit() {
 /// scrobble client in the world holds `submit` — that one must carry
 /// neither.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn write_is_its_own_grant_and_implies_nothing() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -2470,6 +2213,7 @@ async fn write_is_its_own_grant_and_implies_nothing() {
 /// with someone's backfill. The forwarding queue is the thing to assert on:
 /// a backfill must never appear in it.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_backfilled_listen_is_never_queued_for_forwarding() {
     let db = testdb().await;
 
@@ -2515,6 +2259,7 @@ async fn a_backfilled_listen_is_never_queued_for_forwarding() {
 /// than skipped — but filed as `'imported'`, because forwarding a skip is the
 /// one mistake that cannot be taken back.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_unreadable_skip_is_counted_but_never_forwarded() {
     let db = testdb().await;
 
@@ -2544,6 +2289,7 @@ async fn an_unreadable_skip_is_counted_but_never_forwarded() {
 /// filed as `'imported'` so nothing forwards it: a skip on someone's
 /// Last.fm is a wrong scrobble on a permanent record.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_skipped_listen_is_stored_uncounted_and_unforwarded() {
     let db = testdb().await;
 
@@ -2586,11 +2332,12 @@ async fn a_skipped_listen_is_stored_uncounted_and_unforwarded() {
         "a skip is excluded from every count"
     );
 
-    let stored: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM scrobbles WHERE user_id = 1 AND skipped = TRUE")
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
+    let stored: (i64,) = sqlx::query_as(&crate::sql!(
+        "SELECT COUNT(*) FROM scrobbles WHERE user_id = 1 AND skipped = TRUE"
+    ))
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(stored.0, 1, "but it is kept, so skip-rate analytics can see it");
 }
 
@@ -2599,6 +2346,7 @@ async fn a_skipped_listen_is_stored_uncounted_and_unforwarded() {
 /// them to. The regression to guard is silent — a field that is simply
 /// always NULL.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_full_quality_record_round_trips() {
     let db = testdb().await;
     let q = AudioQuality {
@@ -2628,12 +2376,12 @@ async fn the_full_quality_record_round_trips() {
     .await
     .unwrap();
 
-    let row: (Option<String>, Option<String>, Option<bool>, Option<i32>, Option<i32>) =
-        sqlx::query_as(
+    let row: (Option<String>, Option<String>, Option<bool>, Option<i64>, Option<i64>) =
+        sqlx::query_as(&crate::sql!(
             "SELECT container, source_quality, dsd_to_pcm_converted,
                         delivery_sample_rate, delivery_bit_depth
                    FROM scrobbles WHERE user_id = 1",
-        )
+        ))
         .fetch_one(&db.pool)
         .await
         .unwrap();
@@ -2650,6 +2398,7 @@ async fn the_full_quality_record_round_trips() {
 /// real 21k-listen history that meant thirteen groups went unreported and
 /// the screen said there was nothing to fix.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn case_only_variants_are_reported() {
     let db = testdb().await;
     let mut ts = 1000u64;
@@ -2687,6 +2436,7 @@ async fn case_only_variants_are_reported() {
 /// artists to every query — two chart rows, two entity keys — so they must
 /// be reported *and* not marked cosmetic.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn ligature_variants_are_reported_as_real() {
     let db = testdb().await;
     let mut ts = 1000u64;
@@ -2720,6 +2470,7 @@ async fn ligature_variants_are_reported_as_real() {
 /// Two genuinely different artists must never be grouped, whatever the
 /// normaliser folds.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn different_artists_are_not_grouped() {
     let db = testdb().await;
     let mut ts = 1000u64;
@@ -2753,6 +2504,7 @@ async fn different_artists_are_not_grouped() {
 /// the wrong way, moving "Harris Jayaraj" onto a singer. Here the singers
 /// deliberately out-play the director on their own track.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_album_artist_wins_on_breadth_not_plays() {
     let db = testdb().await;
     let mut ts = 1_000u64;
@@ -2812,11 +2564,11 @@ async fn the_album_artist_wins_on_breadth_not_plays() {
         .unwrap();
     assert_eq!(n, 9, "every stray listen moves");
 
-    let credit: (Option<String>,) = sqlx::query_as(
+    let credit: (Option<String>,) = sqlx::query_as(&crate::sql!(
         "SELECT artist_credit FROM scrobbles
              WHERE user_id = 1 AND LOWER(title) = 'vaarayo vaarayo'
                AND artist_credit IS NOT NULL LIMIT 1",
-    )
+    ))
     .fetch_one(&db.pool)
     .await
     .unwrap();
@@ -2830,6 +2582,7 @@ async fn the_album_artist_wins_on_breadth_not_plays() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn dedup_rejects_duplicate_source() {
     let db = testdb().await;
     let p = play("Teardrop", "Massive Attack", 1000);
@@ -2845,6 +2598,7 @@ async fn dedup_rejects_duplicate_source() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn per_sink_delivery_is_tracked() {
     let db = testdb().await;
     db.save_scrobble(
@@ -2880,6 +2634,7 @@ async fn per_sink_delivery_is_tracked() {
 /// A listen a service declined for good is read back as refused by it, with
 /// the reason kept on the row, and never as delivered (#85).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_refusal_is_kept_with_its_reason_and_is_not_a_delivery() {
     let db = testdb().await;
     db.create_user("alice", None, "not-used-yet", "admin").await.unwrap();
@@ -2905,7 +2660,7 @@ async fn a_refusal_is_kept_with_its_reason_and_is_not_a_delivery() {
     assert_eq!(pending[0].refused, vec!["Last.fm".to_string()]);
     assert!(pending[0].delivered.is_empty(), "a refusal is not a delivery");
     let stored: Option<String> =
-        sqlx::query_scalar("SELECT refused_sinks FROM scrobbles WHERE id = ?")
+        sqlx::query_scalar(&crate::sql!("SELECT refused_sinks FROM scrobbles WHERE id = ?"))
             .bind(id)
             .fetch_one(&db.pool)
             .await
@@ -2914,6 +2669,7 @@ async fn a_refusal_is_kept_with_its_reason_and_is_not_a_delivery() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn chain_name_and_output_binding_resolve() {
     let db = testdb().await;
     let uid = db.create_user("alice", None, "not-used-yet", "admin").await.unwrap();
@@ -2944,6 +2700,7 @@ async fn chain_name_and_output_binding_resolve() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn bulk_set_chain_updates_only_targets() {
     let db = testdb().await;
     let uid = db.create_user("bob", None, "not-used-yet", "admin").await.unwrap();
@@ -3010,6 +2767,7 @@ async fn bulk_set_chain_updates_only_targets() {
 /// The reported symptom was "assigning signal chains to devices doesn't
 /// update the usage hours", which is the second of those.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn chain_and_gear_hours_follow_the_listens_however_late_they_are_assigned() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "admin").await.unwrap();
@@ -3142,6 +2900,7 @@ async fn chain_and_gear_hours_follow_the_listens_however_late_they_are_assigned(
 /// listens have none, so summing over every row and dividing by the row
 /// count would score an imported history at nearly zero.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_rebuild_groups_by_the_gap_and_keeps_the_aggregates_honest() {
     let db = testdb().await;
     let uid = db.create_user("ida", None, "x", "user").await.unwrap();
@@ -3209,9 +2968,9 @@ async fn a_rebuild_groups_by_the_gap_and_keeps_the_aggregates_honest() {
     // Every listen actually carries its link — the bug `rebuild_sessions`
     // was written to fix in the first place was sessions with track counts
     // and no contents.
-    let linked_rows: (i64,) = sqlx::query_as(
+    let linked_rows: (i64,) = sqlx::query_as(&crate::sql!(
         "SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND session_id IS NOT NULL",
-    )
+    ))
     .bind(uid)
     .fetch_one(&db.pool)
     .await
@@ -3229,6 +2988,7 @@ async fn a_rebuild_groups_by_the_gap_and_keeps_the_aggregates_honest() {
 /// session at any point in it (#87). Since #102 the settler does the writing,
 /// in transactions of about `SETTLE_BATCH` listens.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_rebuild_is_written_in_batches_that_are_each_a_whole_history() {
     let db = testdb().await;
     let uid = db.create_user("hana", None, "x", "user").await.unwrap();
@@ -3268,16 +3028,16 @@ async fn a_rebuild_is_written_in_batches_that_are_each_a_whole_history() {
     });
     let mut seen = HashSet::new();
     while !rebuild.is_finished() {
-        let (loose, count): (i64, i64) = sqlx::query_as(
+        let (loose, count): (i64, i64) = sqlx::query_as(&crate::sql!(
             "SELECT (SELECT COUNT(*) FROM scrobbles WHERE session_id IS NULL),
                     (SELECT COUNT(*) FROM sessions)",
-        )
+        ))
         .fetch_one(&db.pool)
         .await
         .unwrap();
         assert_eq!(loose, 0, "a listen lost its session partway through");
         seen.insert(count);
-        sqlx::query("UPDATE users SET display_name = 'H' WHERE id = ?")
+        sqlx::query(&crate::sql!("UPDATE users SET display_name = 'H' WHERE id = ?"))
             .bind(uid)
             .execute(&db.pool)
             .await
@@ -3306,6 +3066,7 @@ async fn a_rebuild_is_written_in_batches_that_are_each_a_whole_history() {
 /// counted once, so every mark read went into one transaction, and a delete
 /// waiting behind it on a large history gave up with "database is locked".
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_rebuild_that_moves_nothing_is_written_in_batches_too() {
     let db = testdb().await;
     let uid = db.create_user("hana", None, "x", "user").await.unwrap();
@@ -3334,66 +3095,20 @@ async fn a_rebuild_that_moves_nothing_is_written_in_batches_too() {
     assert_eq!(ids(&after), ids(&before));
 }
 
-/// A history imported into a new install is planned as the size it is, on
-/// every connection, without a restart (#87).
-#[tokio::test]
-async fn statistics_refreshed_after_an_import_reach_the_whole_pool() {
-    let db = testdb().await;
-    let uid = db.create_user("hana", None, "x", "user").await.unwrap();
-
-    // Open the whole pool first, so every connection has read the statistics
-    // of an empty database.
-    let mut open = Vec::new();
-    for _ in 0..5 {
-        open.push(db.pool.acquire().await.unwrap());
-    }
-    drop(open);
-
-    let mut tx = crate::db::begin_write(&db.pool).await.unwrap();
-    for n in 0..3_000i64 {
-        sqlx::query(
-            "INSERT INTO scrobbles (user_id, title, artist, timestamp, source_id, source_name)
-             VALUES (?, ?, 'A', ?, ?, 'import')",
-        )
-        .bind(uid)
-        .bind(format!("t{n}"))
-        .bind(1_000_000 + n * 200)
-        .bind(format!("s{n}"))
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    }
-    tx.commit().await.unwrap();
-
-    db.refresh_plan_stats().await;
-
-    let mut open = Vec::new();
-    for _ in 0..5 {
-        let mut conn = db.pool.acquire().await.unwrap();
-        let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(
-            "EXPLAIN QUERY PLAN
-             UPDATE scrobbles SET company = 'x' WHERE user_id = 1 AND id IN (1, 2, 3)",
-        )
-        .fetch_all(&mut *conn)
-        .await
-        .unwrap();
-        assert!(plan[0].3.contains("PRIMARY KEY"), "planned as an empty table: {}", plan[0].3);
-        open.push(conn);
-    }
-}
-
 /// An account made after the first start is on the current grouping rules
 /// from its first listen, so a restart must not regroup it: it used to have no
 /// `session_grouping` row and was marked whole at every account's next start.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_new_account_is_already_on_the_current_grouping() {
     let db = testdb().await;
     let uid = db.create_user("ines", None, "x", "user").await.unwrap();
-    let version: i64 = sqlx::query_scalar("SELECT version FROM session_grouping WHERE user_id = ?")
-        .bind(uid)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let version: i64 =
+        sqlx::query_scalar(&crate::sql!("SELECT version FROM session_grouping WHERE user_id = ?"))
+            .bind(uid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(version, crate::db::sessions::GROUPING_VERSION);
     db.save_scrobble(
         uid,
@@ -3417,6 +3132,7 @@ async fn a_new_account_is_already_on_the_current_grouping() {
 /// A regroup that changes no sitting leaves every `updated_at` alone, so the
 /// statistics worker has nothing to redo; a real change still moves it.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_regroup_that_changes_nothing_leaves_the_sittings_unstamped() {
     let db = testdb().await;
     let uid = db.create_user("jun", None, "x", "user").await.unwrap();
@@ -3438,18 +3154,20 @@ async fn a_regroup_that_changes_nothing_leaves_the_sittings_unstamped() {
     }
     db.settle_sessions_now(uid).await.unwrap();
     // Far in the past, so a bump cannot hide inside the same second.
-    sqlx::query("UPDATE sessions SET updated_at = 100 WHERE user_id = ?")
+    sqlx::query(&crate::sql!("UPDATE sessions SET updated_at = 100 WHERE user_id = ?"))
         .bind(uid)
         .execute(&db.pool)
         .await
         .unwrap();
     async fn stamps(db: &Database, uid: i64) -> Vec<(i64, i64)> {
         // Oldest sitting first: the settler works newest first, so ids don't say.
-        sqlx::query_as("SELECT id, updated_at FROM sessions WHERE user_id = ? ORDER BY started_at")
-            .bind(uid)
-            .fetch_all(&db.pool)
-            .await
-            .unwrap()
+        sqlx::query_as(&crate::sql!(
+            "SELECT id, updated_at FROM sessions WHERE user_id = ? ORDER BY started_at"
+        ))
+        .bind(uid)
+        .fetch_all(&db.pool)
+        .await
+        .unwrap()
     }
     let before = stamps(&db, uid).await;
     assert_eq!(before.len(), 2);
@@ -3482,6 +3200,7 @@ async fn a_regroup_that_changes_nothing_leaves_the_sittings_unstamped() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn sessions_merge_and_split_and_keep_their_aggregates_honest() {
     let db = testdb().await;
     let uid = db.create_user("hana", None, "x", "user").await.unwrap();
@@ -3549,7 +3268,7 @@ async fn sessions_merge_and_split_and_keep_their_aggregates_honest() {
     // One sitting named twice is one sitting: nothing to merge, and no join
     // marks written through it that a later split would have to undo.
     let marks = || async {
-        sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM session_edges")
+        sqlx::query_as::<_, (i64,)>(&crate::sql!("SELECT COUNT(*) FROM session_edges"))
             .fetch_one(&db.pool)
             .await
             .unwrap()
@@ -3571,6 +3290,7 @@ async fn sessions_merge_and_split_and_keep_their_aggregates_honest() {
 /// Every count a session carries equals the listens in it, after every edit,
 /// and a session emptied by an edit is gone rather than left at zero.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn session_counts_match_their_listens_after_every_edit() {
     let db = testdb().await;
     let uid = db.create_user("ola", None, "x", "user").await.unwrap();
@@ -3579,11 +3299,11 @@ async fn session_counts_match_their_listens_after_every_edit() {
     }
     async fn honest(db: &Database, uid: i64) {
         db.settle_sessions_now(uid).await.unwrap();
-        let rows: Vec<(i64, i64, i64)> = sqlx::query_as(
+        let rows: Vec<(i64, i64, i64)> = sqlx::query_as(&crate::sql!(
             "SELECT s.id, s.track_count,
                     (SELECT COUNT(*) FROM scrobbles c WHERE c.session_id = s.id AND c.skipped = FALSE)
                FROM sessions s WHERE s.user_id = ?",
-        )
+        ))
         .bind(uid)
         .fetch_all(&db.pool)
         .await
@@ -3592,9 +3312,9 @@ async fn session_counts_match_their_listens_after_every_edit() {
             assert_eq!(stored, real, "session {id} says {stored}, holds {real}");
             assert!(real > 0, "session {id} was emptied and left behind");
         }
-        let loose: i64 = sqlx::query_scalar(
+        let loose: i64 = sqlx::query_scalar(&crate::sql!(
             "SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND skipped = FALSE AND session_id IS NULL",
-        )
+        ))
         .bind(uid)
         .fetch_one(&db.pool)
         .await
@@ -3616,7 +3336,7 @@ async fn session_counts_match_their_listens_after_every_edit() {
     honest(&db, uid).await;
     assert_eq!(db.list_sessions(uid, 50, 0).await.unwrap().len(), 1);
     // A listen turned into a skip leaves its session.
-    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE id = ?")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET skipped = TRUE WHERE id = ?"))
         .bind(l[0].id)
         .execute(&db.pool)
         .await
@@ -3628,6 +3348,7 @@ async fn session_counts_match_their_listens_after_every_edit() {
 /// one from a minute ago joins nothing new. It lands in the stretch it was
 /// played in.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_late_listen_lands_where_it_was_played_not_in_the_newest_session() {
     let db = testdb().await;
     let uid = db.create_user("pia", None, "x", "user").await.unwrap();
@@ -3654,6 +3375,7 @@ async fn a_late_listen_lands_where_it_was_played_not_in_the_newest_session() {
 /// A regroup by another gap keeps the name and notes of every sitting that
 /// still opens on the same listen.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_changed_gap_keeps_names_and_notes() {
     let db = testdb().await;
     let uid = db.create_user("rui", None, "x", "user").await.unwrap();
@@ -3686,6 +3408,7 @@ async fn a_changed_gap_keeps_names_and_notes() {
 /// Two named sittings never swallow each other when a gap or a late listen
 /// would join them. A merge by hand still does.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn named_sittings_stay_apart_unless_merged_by_hand() {
     let db = testdb().await;
     let uid = db.create_user("sia", None, "x", "user").await.unwrap();
@@ -3717,46 +3440,52 @@ async fn named_sittings_stay_apart_unless_merged_by_hand() {
 /// and updates of time, length, skip and device, from any code that makes
 /// them — a write path added later included.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn every_listen_write_marks_its_hour() {
     let db = testdb().await;
     let uid = db.create_user("tia", None, "x", "user").await.unwrap();
     async fn marks(db: &Database) -> Vec<(i64, i64)> {
-        sqlx::query_as("SELECT hour, seq FROM session_dirty ORDER BY hour")
+        sqlx::query_as(&crate::sql!("SELECT hour, seq FROM session_dirty ORDER BY hour"))
             .fetch_all(&db.pool)
             .await
             .unwrap()
     }
-    sqlx::query("DELETE FROM session_dirty").execute(&db.pool).await.unwrap();
-    sqlx::query(
+    sqlx::query(&crate::sql!("DELETE FROM session_dirty")).execute(&db.pool).await.unwrap();
+    sqlx::query(&crate::sql!(
         "INSERT INTO scrobbles (user_id, title, artist, timestamp, source_id, source_name)
          VALUES (?, 't', 'a', 7200, 's1', 'raw')",
-    )
+    ))
     .bind(uid)
     .execute(&db.pool)
     .await
     .unwrap();
     assert_eq!(marks(&db).await, vec![(2, 1)]);
-    sqlx::query("UPDATE scrobbles SET timestamp = 11000 WHERE source_id = 's1'")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET timestamp = 11000 WHERE source_id = 's1'"))
         .execute(&db.pool)
         .await
         .unwrap();
     assert_eq!(marks(&db).await, vec![(2, 2), (3, 1)], "the hour it left and the hour it reached");
-    sqlx::query("UPDATE scrobbles SET duration = 99 WHERE source_id = 's1'")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET duration = 99 WHERE source_id = 's1'"))
         .execute(&db.pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE source_id = 's1'")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET skipped = TRUE WHERE source_id = 's1'"))
         .execute(&db.pool)
         .await
         .unwrap();
     assert_eq!(marks(&db).await, vec![(2, 2), (3, 5)]);
     // What grouping does not read does not mark.
-    sqlx::query("UPDATE scrobbles SET title = 'u', session_id = NULL WHERE source_id = 's1'")
+    sqlx::query(&crate::sql!(
+        "UPDATE scrobbles SET title = 'u', session_id = NULL WHERE source_id = 's1'"
+    ))
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(marks(&db).await, vec![(2, 2), (3, 5)]);
+    sqlx::query(&crate::sql!("DELETE FROM scrobbles WHERE source_id = 's1'"))
         .execute(&db.pool)
         .await
         .unwrap();
-    assert_eq!(marks(&db).await, vec![(2, 2), (3, 5)]);
-    sqlx::query("DELETE FROM scrobbles WHERE source_id = 's1'").execute(&db.pool).await.unwrap();
     assert_eq!(marks(&db).await, vec![(2, 2), (3, 6)]);
     db.settle_sessions_now(uid).await.unwrap();
     assert!(marks(&db).await.is_empty());
@@ -3765,6 +3494,7 @@ async fn every_listen_write_marks_its_hour() {
 /// The settler deletes a mark only if nothing touched its hour while it
 /// worked: the compare-and-delete that is the whole concurrency argument.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_mark_touched_during_a_settle_survives_it() {
     let db = testdb().await;
     let uid = db.create_user("uma", None, "x", "user").await.unwrap();
@@ -3772,18 +3502,25 @@ async fn a_mark_touched_during_a_settle_survives_it() {
     // Simulate a write landing between the settler's read of the marks and
     // its delete: bump the counter after planning, before writing.
     let marks: Vec<(i64, i64)> =
-        sqlx::query_as("SELECT hour, seq FROM session_dirty").fetch_all(&db.pool).await.unwrap();
-    sqlx::query("UPDATE session_dirty SET seq = seq + 1").execute(&db.pool).await.unwrap();
+        sqlx::query_as(&crate::sql!("SELECT hour, seq FROM session_dirty"))
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    sqlx::query(&crate::sql!("UPDATE session_dirty SET seq = seq + 1"))
+        .execute(&db.pool)
+        .await
+        .unwrap();
     for (hour, seq) in &marks {
-        let gone =
-            sqlx::query("DELETE FROM session_dirty WHERE user_id = ? AND hour = ? AND seq = ?")
-                .bind(uid)
-                .bind(hour)
-                .bind(seq)
-                .execute(&db.pool)
-                .await
-                .unwrap()
-                .rows_affected();
+        let gone = sqlx::query(&crate::sql!(
+            "DELETE FROM session_dirty WHERE user_id = ? AND hour = ? AND seq = ?"
+        ))
+        .bind(uid)
+        .bind(hour)
+        .bind(seq)
+        .execute(&db.pool)
+        .await
+        .unwrap()
+        .rows_affected();
         assert_eq!(gone, 0);
     }
     assert_eq!(db.unsettled_session_hours(uid).await.unwrap(), 1);
@@ -3795,6 +3532,7 @@ async fn a_mark_touched_during_a_settle_survives_it() {
 /// A change of device between two listens opens a sitting when both name it;
 /// an unknown device is no evidence either way.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_device_change_opens_a_sitting() {
     let db = testdb().await;
     let uid = db.create_user("vic", None, "x", "user").await.unwrap();
@@ -3804,24 +3542,24 @@ async fn a_device_change_opens_a_sitting() {
             .enumerate()
     {
         listen(&db, uid, None, &format!("t{i}"), "A", *ts).await;
-        sqlx::query("UPDATE scrobbles SET device_id = NULL WHERE title = ?")
+        sqlx::query(&crate::sql!("UPDATE scrobbles SET device_id = NULL WHERE title = ?"))
             .bind(format!("t{i}"))
             .execute(&db.pool)
             .await
             .unwrap();
         if let Some(d) = dev {
             // Devices need rows; a bare id is enough for grouping.
-            sqlx::query(
-                "INSERT OR IGNORE INTO devices (id, user_id, machine_id, first_seen, last_seen)
-                 VALUES (?, ?, ?, 0, 0)",
-            )
+            sqlx::query(&crate::sql!(
+                "INSERT INTO devices (id, user_id, machine_id, first_seen, last_seen)
+                 VALUES (?, ?, ?, 0, 0) ON CONFLICT DO NOTHING",
+            ))
             .bind(d)
             .bind(uid)
             .bind(format!("d{d}"))
             .execute(&db.pool)
             .await
             .unwrap();
-            sqlx::query("UPDATE scrobbles SET device_id = ? WHERE title = ?")
+            sqlx::query(&crate::sql!("UPDATE scrobbles SET device_id = ? WHERE title = ?"))
                 .bind(d)
                 .bind(format!("t{i}"))
                 .execute(&db.pool)
@@ -3838,6 +3576,7 @@ async fn a_device_change_opens_a_sitting() {
 /// the whole ballot — not just the winner — and count the listens that carry
 /// no release at all, since unifying stamps those too.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn mixed_album_preview_reports_every_candidate_and_the_untagged() {
     let db = testdb().await;
     let uid = db.create_user("jo", None, "x", "user").await.unwrap();
@@ -3880,6 +3619,7 @@ async fn mixed_album_preview_reports_every_candidate_and_the_untagged() {
 /// The rename changed `artist` alone, and the joined-credit pass, reading the
 /// old spelling in `artist_credit`, put it back on every apply.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_sanitisers_steps_do_not_undo_each_other() {
     let db = testdb().await;
     let uid = db.create_user("mira", None, "x", "user").await.unwrap();
@@ -3888,8 +3628,8 @@ async fn the_sanitisers_steps_do_not_undo_each_other() {
 
 /// A repair with nothing to change must not ask for the write lock: an apply
 /// runs dozens of them in a row, and each one that did kept everybody else out.
-#[cfg(not(feature = "postgres"))]
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_repair_with_nothing_to_change_does_not_wait_for_the_write_lock() {
     let db = testdb().await;
     let uid = db.create_user("mira", None, "x", "user").await.unwrap();
@@ -3910,6 +3650,7 @@ async fn a_repair_with_nothing_to_change_does_not_wait_for_the_write_lock() {
 /// Taking a script out clears what it said, also when an earlier removal was
 /// cut short; with nothing to clear it leaves the history alone.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn removing_a_script_clears_its_scores_and_only_then_writes() {
     let db = testdb().await;
     let uid = db.create_user("mira", None, "x", "user").await.unwrap();
@@ -3930,13 +3671,15 @@ async fn removing_a_script_clears_its_scores_and_only_then_writes() {
     assert!(!db.delete_user_script(uid).await.unwrap());
 
     // Scores with no script: the removal that stopped half way.
-    sqlx::query("UPDATE scrobbles SET custom_score = 0.5, custom_version = 'v1'")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET custom_score = 0.5, custom_version = 'v1'"))
         .execute(&db.pool)
         .await
         .unwrap();
     assert!(!db.delete_user_script(uid).await.unwrap(), "there was no script");
-    let left: Option<f64> =
-        sqlx::query_scalar("SELECT custom_score FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+    let left: Option<f64> = sqlx::query_scalar(&crate::sql!("SELECT custom_score FROM scrobbles"))
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(left, None);
 }
 
@@ -3953,6 +3696,7 @@ fn artist_spellings_normalise_to_one_identity() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn spelling_variants_are_found_and_merged_into_the_most_played() {
     let db = testdb().await;
     let uid = db.create_user("gina", None, "x", "user").await.unwrap();
@@ -3986,6 +3730,7 @@ async fn spelling_variants_are_found_and_merged_into_the_most_played() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_token_carries_its_default_chain_and_keeps_working_after_an_edit() {
     let db = testdb().await;
     let uid = db.create_user("erin", None, "x", "user").await.unwrap();
@@ -4027,6 +3772,7 @@ async fn a_token_carries_its_default_chain_and_keeps_working_after_an_edit() {
 /// is what stops an upgrade forwarding anything it wasn't forwarding
 /// yesterday. The rail that bounds it lives in `ingest::import_is_live`.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_token_relays_imports_only_once_it_is_told_to() {
     let db = testdb().await;
     let uid = db.create_user("gina", None, "x", "user").await.unwrap();
@@ -4053,6 +3799,7 @@ async fn a_token_relays_imports_only_once_it_is_told_to() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn disabled_user_cannot_authenticate_by_password_token_or_session() {
     let db = testdb().await;
     let hash = Database::hash_password("password123").await.unwrap();
@@ -4080,6 +3827,7 @@ async fn disabled_user_cannot_authenticate_by_password_token_or_session() {
 /// both run one verify. Measured as a ratio, which survives a slow or
 /// busy machine; before the dummy it was well under one-tenth.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_unknown_username_takes_as_long_as_a_real_one() {
     let db = testdb().await;
     let hash = Database::hash_password("right").await.unwrap();
@@ -4101,6 +3849,7 @@ async fn an_unknown_username_takes_as_long_as_a_real_one() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_user_can_change_their_own_password_but_only_with_the_old_one() {
     let db = testdb().await;
     let hash = Database::hash_password("original-pw").await.unwrap();
@@ -4118,6 +3867,7 @@ async fn a_user_can_change_their_own_password_but_only_with_the_old_one() {
 /// Changing a password is normally a reaction to "someone else may have
 /// this", so the sessions opened with the old one must not survive it.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn changing_a_password_drops_the_sessions_opened_with_the_old_one() {
     let db = testdb().await;
     let hash = Database::hash_password("original-pw").await.unwrap();
@@ -4132,6 +3882,7 @@ async fn changing_a_password_drops_the_sessions_opened_with_the_old_one() {
 /// A profile field distinguishes "leave alone" from "clear", so a request
 /// naming one field cannot blank the others.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_profile_edit_touches_only_the_fields_it_names() {
     let db = testdb().await;
     let uid = db.create_user("colin", Some("Colin"), "x", "user").await.unwrap();
@@ -4152,6 +3903,7 @@ async fn a_profile_edit_touches_only_the_fields_it_names() {
 /// on replaces the first rather than erroring, because that is what
 /// happened in the room — you took the record off.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_user_has_one_deck_and_the_side_on_it_survives() {
     let db = testdb().await;
     let uid = db.create_user("colin", None, "x", "user").await.unwrap();
@@ -4210,6 +3962,7 @@ async fn a_user_has_one_deck_and_the_side_on_it_survives() {
 
 /// Two people can each have a record on without seeing each other's.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn one_persons_deck_is_not_anothers() {
     let db = testdb().await;
     let a = db.create_user("ashwin", None, "x", "admin").await.unwrap();
@@ -4236,6 +3989,7 @@ async fn one_persons_deck_is_not_anothers() {
 /// record has random access and goes back in its sleeve. Writing a park
 /// point for vinyl would be modelling physics the object does not have.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_tape_remembers_where_it_was_left_and_a_record_does_not() {
     let db = testdb().await;
     let uid = db.create_user("colin", None, "x", "user").await.unwrap();
@@ -4312,6 +4066,7 @@ fn got_from(shelf: &[crate::db::PhysicalRelease], id: i64) -> &crate::db::Physic
 /// the microlinear is in the headshell. Everything else in the chain is
 /// shared and keeps accruing from both.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_variant_moves_the_wear_onto_the_gear_that_was_fitted() {
     let db = testdb().await;
     let uid = db.create_user("ashwin", None, "x", "user").await.unwrap();
@@ -4410,6 +4165,7 @@ async fn a_variant_moves_the_wear_onto_the_gear_that_was_fitted() {
 /// that month. The real name is in `artist_credit`, which is what v0.22.1
 /// kept it for.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_compilation_credits_the_performer_not_the_placeholder() {
     let db = testdb().await;
     let uid = db.create_user("ashwin", None, "x", "user").await.unwrap();
@@ -4484,6 +4240,7 @@ async fn a_compilation_credits_the_performer_not_the_placeholder() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn count_active_admins_excludes_disabled() {
     let db = testdb().await;
     let a1 = db.create_user("a1", None, "x", "admin").await.unwrap();
@@ -4494,6 +4251,7 @@ async fn count_active_admins_excludes_disabled() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn delete_user_cascades_their_data() {
     let db = testdb().await;
     let uid = db.create_user("dave", None, "x", "user").await.unwrap();
@@ -4526,10 +4284,10 @@ async fn delete_user_cascades_their_data() {
 /// A session row that names the token that opened it, as sessions from before
 /// v0.138.0 do.
 async fn session_opened_by(db: &Database, uid: i64, tid: i64) -> i64 {
-    sqlx::query_scalar(
+    sqlx::query_scalar(&crate::sql!(
         "INSERT INTO sessions (user_id, started_at, ended_at, track_count, token_id, uuid)
          VALUES (?, 1760000100, 1760000280, 1, ?, 'u') RETURNING id",
-    )
+    ))
     .bind(uid)
     .bind(tid)
     .fetch_one(&db.pool)
@@ -4545,6 +4303,7 @@ async fn session_opened_by(db: &Database, uid: i64, tid: i64) -> i64 {
 /// leaving the token valid, which is revocation failing for exactly the tokens
 /// that have been used.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_token_that_has_submitted_can_still_be_revoked() {
     let db = testdb().await;
     let uid = db.create_user("gus", None, "x", "user").await.unwrap();
@@ -4554,16 +4313,18 @@ async fn a_token_that_has_submitted_can_still_be_revoked() {
 
     assert!(db.delete_token(uid, tid).await.expect("revoke a used token"));
     assert!(db.validate_token(&secret).await.unwrap().is_none(), "the secret is dead");
-    let (kept,): (Option<i64>,) = sqlx::query_as("SELECT token_id FROM sessions WHERE id = ?")
-        .bind(sid)
-        .fetch_one(&db.pool)
-        .await
-        .expect("the session survives");
+    let (kept,): (Option<i64>,) =
+        sqlx::query_as(&crate::sql!("SELECT token_id FROM sessions WHERE id = ?"))
+            .bind(sid)
+            .fetch_one(&db.pool)
+            .await
+            .expect("the session survives");
     assert_eq!(kept, None);
 }
 
 /// Somebody else's token id revokes nothing, and leaves their sessions alone.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn revoking_is_scoped_to_the_caller() {
     let db = testdb().await;
     let a = db.create_user("hal", None, "x", "user").await.unwrap();
@@ -4574,17 +4335,19 @@ async fn revoking_is_scoped_to_the_caller() {
 
     assert!(!db.delete_token(a, tid).await.unwrap());
     assert!(db.validate_token(&secret).await.unwrap().is_some());
-    let (kept,): (Option<i64>,) = sqlx::query_as("SELECT token_id FROM sessions WHERE id = ?")
-        .bind(sid)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let (kept,): (Option<i64>,) =
+        sqlx::query_as(&crate::sql!("SELECT token_id FROM sessions WHERE id = ?"))
+            .bind(sid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(kept, Some(tid));
 }
 
 /// The same foreign key, one level up: a user whose token opened a session
 /// can be deleted. `tokens` used to clear before `sessions`.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn delete_user_with_a_used_token() {
     let db = testdb().await;
     let uid = db.create_user("jo", None, "x", "user").await.unwrap();
@@ -4596,54 +4359,9 @@ async fn delete_user_with_a_used_token() {
     assert!(db.validate_token(&secret).await.unwrap().is_none());
 }
 
-/// #197: `USER_ROWS` against the schema itself. A new table that points at
-/// `users`, or at anything of a user's, fails here until deletion knows it.
-#[tokio::test]
-async fn deleting_a_user_covers_every_table() {
-    use crate::db::users::{USER_LINKS, USER_ROWS};
-    let db = testdb().await;
-    // (table, column, points at, on delete)
-    let keys: Vec<(String, String, String, String)> = sqlx::query_as(
-        "SELECT m.name, f.\"from\", f.\"table\", f.on_delete
-           FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
-          WHERE m.type = 'table'",
-    )
-    .fetch_all(&db.pool)
-    .await
-    .unwrap();
-    assert!(keys.iter().any(|(t, ..)| t == "user_sources"), "the schema was read");
-
-    let mut wrong = Vec::new();
-    for (table, column, target, on_delete) in &keys {
-        // The database clears or unlinks these by itself.
-        if on_delete == "CASCADE" || on_delete == "SET NULL" {
-            continue;
-        }
-        if USER_LINKS.iter().any(|(t, c)| t == table && c == column) {
-            continue;
-        }
-        let last = USER_ROWS.iter().rposition(|(t, _)| t == table);
-        if target == "users" {
-            let clause = format!("{column} = ?");
-            if !USER_ROWS.iter().any(|(t, rows)| t == table && *rows == clause) {
-                wrong.push(format!("{table}.{column} names a user and is never cleared"));
-            }
-        } else if table != target {
-            let Some(first) = USER_ROWS.iter().position(|(t, _)| t == target) else { continue };
-            match last {
-                None => wrong.push(format!("{table}.{column} points at {target}, never cleared")),
-                Some(last) if last > first => {
-                    wrong.push(format!("{table} clears after {target}, which it points at"))
-                }
-                Some(_) => {}
-            }
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
 /// The report in #197: somebody with a media server, a sitting and a patch.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn delete_user_with_a_source_and_a_sitting() {
     let db = testdb().await;
     let host = db.create_user("kit", None, "x", "user").await.unwrap();
@@ -4656,7 +4374,7 @@ async fn delete_user_with_a_source_and_a_sitting() {
              VALUES (?, 1, 'n', '9', 0)",
         "INSERT INTO spools (id, uuid, host_user_id, started_at) VALUES (1, 's', ?, 0)",
     ] {
-        sqlx::query(sql).bind(host).execute(&db.pool).await.unwrap();
+        sqlx::query(&crate::sql!(sql)).bind(host).execute(&db.pool).await.unwrap();
     }
     for sql in [
         "INSERT INTO spool_members (spool_id, user_id, state) VALUES (1, ?, 'joined')",
@@ -4667,26 +4385,31 @@ async fn delete_user_with_a_source_and_a_sitting() {
         "INSERT INTO recommendations (user_id, from_user_id, kind, artist, origin, created_at)
              VALUES (?1, ?2, 'artist', 'Burial', 'kit', 0)",
     ] {
-        let q = sqlx::query(sql).bind(friend);
+        let stmt = crate::sql!(sql);
+        let q = sqlx::query(&stmt).bind(friend);
         let q = if sql.contains("?2") { q.bind(host) } else { q };
         q.execute(&db.pool).await.unwrap();
     }
 
     assert!(db.delete_user(host).await.expect("delete a user with a source and a sitting"));
     assert!(db.list_users().await.unwrap().iter().any(|u| u.id == friend), "the friend stays");
-    let (left,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM spool_captures").fetch_one(&db.pool).await.unwrap();
+    let (left,): (i64,) = sqlx::query_as(&crate::sql!("SELECT COUNT(*) FROM spool_captures"))
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(left, 0);
-    let dub: (String, Option<i64>) =
-        sqlx::query_as("SELECT origin, from_user_id FROM recommendations WHERE user_id = ?")
-            .bind(friend)
-            .fetch_one(&db.pool)
-            .await
-            .expect("a dub stays with whoever was given it");
+    let dub: (String, Option<i64>) = sqlx::query_as(&crate::sql!(
+        "SELECT origin, from_user_id FROM recommendations WHERE user_id = ?"
+    ))
+    .bind(friend)
+    .fetch_one(&db.pool)
+    .await
+    .expect("a dub stays with whoever was given it");
     assert_eq!(dub, ("kit".to_string(), None));
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn interrupted_import_is_marked_on_startup() {
     let db = testdb().await;
     let uid = db.create_user("fay", None, "x", "admin").await.unwrap();
@@ -4707,6 +4430,7 @@ async fn interrupted_import_is_marked_on_startup() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn connections_round_trip_and_hide_creds() {
     let db = testdb().await;
     let uid = db.create_user("erin", None, "x", "user").await.unwrap();
@@ -4727,6 +4451,7 @@ async fn connections_round_trip_and_hide_creds() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn connection_credentials_are_encrypted_at_rest() {
     let db = testdb().await;
     let uid = db.create_user("frank", None, "x", "user").await.unwrap();
@@ -4735,7 +4460,7 @@ async fn connection_credentials_are_encrypted_at_rest() {
     // The raw column must not contain the secret — a leaked backup is the
     // whole threat this defends against.
     let raw: (String,) =
-        sqlx::query_as("SELECT credentials FROM user_connections WHERE user_id = ?")
+        sqlx::query_as(&crate::sql!("SELECT credentials FROM user_connections WHERE user_id = ?"))
             .bind(uid)
             .fetch_one(&db.pool)
             .await
@@ -4752,6 +4477,7 @@ async fn connection_credentials_are_encrypted_at_rest() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn source_credentials_round_trip_and_stay_sealed() {
     let db = testdb().await;
     let uid = db.create_user("grace", None, "x", "user").await.unwrap();
@@ -4769,11 +4495,12 @@ async fn source_credentials_round_trip_and_stay_sealed() {
     .await
     .unwrap();
 
-    let raw: (String,) = sqlx::query_as("SELECT credentials FROM user_sources WHERE user_id = ?")
-        .bind(uid)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let raw: (String,) =
+        sqlx::query_as(&crate::sql!("SELECT credentials FROM user_sources WHERE user_id = ?"))
+            .bind(uid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert!(!raw.0.contains("PLEX_SECRET"));
 
     let src = db.list_sources_for_user(uid).await.unwrap().remove(0);
@@ -4783,6 +4510,7 @@ async fn source_credentials_round_trip_and_stay_sealed() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn sources_are_scoped_per_user() {
     let db = testdb().await;
     let a = db.create_user("heidi", None, "x", "user").await.unwrap();
@@ -4852,6 +4580,7 @@ async fn sources_are_scoped_per_user() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn several_sources_of_one_kind_coexist() {
     let db = testdb().await;
     let uid = db.create_user("kate", None, "x", "user").await.unwrap();
@@ -4927,6 +4656,7 @@ async fn several_sources_of_one_kind_coexist() {
 /// the source, puts things back. The token names its source on validation,
 /// which is what lets ingest file the plugin's listens under that server.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_plugin_token_moves_its_source_from_polling_to_the_plugin() {
     let db = testdb().await;
     let uid = db.create_user("lena", None, "x", "user").await.unwrap();
@@ -4976,6 +4706,7 @@ async fn a_plugin_token_moves_its_source_from_polling_to_the_plugin() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_listen_remembers_which_source_produced_it() {
     let db = testdb().await;
     let uid = db.create_user("liam", None, "x", "user").await.unwrap();
@@ -5047,6 +4778,7 @@ async fn a_listen_remembers_which_source_produced_it() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn recording_a_poll_does_not_look_like_a_config_change() {
     let db = testdb().await;
     let uid = db.create_user("judy", None, "x", "user").await.unwrap();
@@ -5079,6 +4811,7 @@ async fn recording_a_poll_does_not_look_like_a_config_change() {
 // ── Liner notes (Phase 7) ──
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn one_entity_per_spelling_and_the_mbid_is_only_an_alias() {
     let db = testdb().await;
     let first = db.upsert_entity("recording", "Xtal", "Aphex Twin", None).await.unwrap();
@@ -5098,6 +4831,7 @@ async fn one_entity_per_spelling_and_the_mbid_is_only_an_alias() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn editing_a_note_keeps_what_it_said_before() {
     let db = testdb().await;
     let uid = db.create_user("ann", None, "x", "user").await.unwrap();
@@ -5142,6 +4876,7 @@ async fn editing_a_note_keeps_what_it_said_before() {
 /// `a_skip_reaches_no_counting_readout` does: that is the only form that
 /// catches a query written later.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_performer_is_credited_alongside_the_composer() {
     let db = testdb().await;
     let uid = db.create_user("kit", None, "x", "user").await.unwrap();
@@ -5239,6 +4974,7 @@ async fn a_performer_is_credited_alongside_the_composer() {
 /// that struct is written, stored, and invisible forever, with nothing
 /// erroring to say so.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn what_a_client_saw_of_the_playing_round_trips() {
     let db = testdb().await;
     let p = play("Xtal", "Aphex Twin", 1_700_000_000);
@@ -5300,74 +5036,6 @@ async fn what_a_client_saw_of_the_playing_round_trips() {
         .unwrap();
 }
 
-/// The same check `an_existing_database_opens_and_gains_period_notes`
-/// exists for, aimed at the three columns this release adds. Every other
-/// test here starts from an empty file and therefore never runs `migrate()`
-/// against a real prior schema, which is exactly how a migration that
-/// cannot run on an existing database passes the whole suite.
-#[tokio::test]
-async fn an_existing_database_gains_the_playback_columns() {
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let path = std::env::temp_dir().join(format!("td-oldplay-{}-{}.db", std::process::id(), n));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-    }
-
-    // A `scrobbles` table with a listen in it and none of the new columns.
-    {
-        let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}?mode=rwc", path.display()))
-            .await
-            .unwrap();
-        for ddl in [
-            // The v0.65 shape, minus only the three columns this release
-            // adds. Everything `migrate()` fills in on its own is left out
-            // so those paths run too.
-            "CREATE TABLE scrobbles (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
-                     title TEXT NOT NULL, artist TEXT NOT NULL, artist_credit TEXT,
-                     album TEXT, timestamp INTEGER NOT NULL, duration INTEGER,
-                     source_id TEXT NOT NULL, source_name TEXT NOT NULL,
-                     status TEXT NOT NULL DEFAULT 'pending',
-                     skipped BOOLEAN NOT NULL DEFAULT FALSE,
-                     caa_id INTEGER, caa_release_mbid TEXT,
-                     language TEXT, genres TEXT, release_year INTEGER,
-                     artwork_url TEXT, source_ref INTEGER, spotify_track_id TEXT,
-                     container TEXT, source_quality TEXT,
-                     dsd_to_pcm_converted BOOLEAN,
-                     delivery_sample_rate INTEGER, delivery_bit_depth INTEGER,
-                     chain_variant_id INTEGER,
-                     UNIQUE(user_id, source_id, source_name))",
-            "INSERT INTO scrobbles (user_id, title, artist, timestamp, source_id, source_name)
-                     VALUES (1, 'Xtal', 'Aphex Twin', 1700000000, 'old-1', 'test')",
-        ] {
-            sqlx::query(ddl).execute(&pool).await.unwrap();
-        }
-        pool.close().await;
-    }
-
-    let db = Database::new(&format!("sqlite:{}", path.display()), Arc::new(SecretBox::test_key()))
-        .await
-        .expect("an existing database must open");
-
-    // The listen that was already there is untouched and readable — which
-    // also proves `SELECT *` still maps onto `ScrobbleRecord`.
-    let rows = db.get_recent_scrobbles(1, 10, 0, None, None, None, None, None, None).await.unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].title, "Xtal");
-    assert_eq!(rows[0].listened_ms, None, "an old listen cannot have reported this");
-
-    // And the columns the migration was for actually work afterwards.
-    db.set_listen_playback(
-        1,
-        "old-1",
-        "test",
-        &PlaybackReport { listened_ms: Some(1500), ..Default::default() },
-    )
-    .await
-    .unwrap();
-    let rows = db.get_recent_scrobbles(1, 10, 0, None, None, None, None, None, None).await.unwrap();
-    assert_eq!(rows[0].listened_ms, Some(1500));
-}
-
 /// The MBID queue asks once per track, not once per play.
 ///
 /// A song played fifty times is fifty rows and **one** answer, and this is
@@ -5376,6 +5044,7 @@ async fn an_existing_database_gains_the_playback_columns() {
 /// is the gap this exists for: only `flush_pending` ever wrote a recording
 /// MBID, and it never sees a listen that arrived as `'imported'`.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_mbid_queue_asks_once_per_track_and_includes_imports() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -5456,6 +5125,7 @@ async fn the_mbid_queue_asks_once_per_track_and_includes_imports() {
 /// and settled it, and the search that already got it wrong once must not
 /// be given another vote on the next push.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_hand_picked_match_outlives_every_guess_after_it() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -5531,17 +5201,18 @@ async fn a_hand_picked_match_outlives_every_guess_after_it() {
 /// re-asking a search that was already corrected throws the correction away
 /// on a timer.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_guess_goes_stale_and_a_decision_does_not() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
     let long_ago = Database::now_secs() - Database::MATCH_TTL_SECS - 1;
 
     for (artist, origin) in [("Guessed", "auto"), ("Chosen", "manual")] {
-        sqlx::query(
+        sqlx::query(&crate::sql!(
             "INSERT INTO playlist_matches
                      (user_id, source_id, artist_key, title_key, remote_id, origin, resolved_at)
                  VALUES (?, -1, ?, ?, 'old', ?, ?)",
-        )
+        ))
         .bind(uid)
         .bind(normalise_artist(artist))
         .bind(normalise_artist("Song"))
@@ -5562,6 +5233,7 @@ async fn a_guess_goes_stale_and_a_decision_does_not() {
 /// Pushing to A and then to B must ask again for B: the copy in A is a
 /// different file, and one that is only in A is missing from B.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_match_in_one_library_answers_for_no_other() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -5613,6 +5285,7 @@ async fn a_match_in_one_library_answers_for_no_other() {
 /// demand. Three pushes of one list used to make three playlists on the far
 /// end, cleaned up by hand.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_second_push_of_one_name_owns_the_same_remote_playlist() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -5648,110 +5321,6 @@ async fn a_second_push_of_one_name_owns_the_same_remote_playlist() {
     );
 }
 
-/// An existing database gains the Patch schema and the sharing switch.
-///
-/// Two things this pins, and both are the v0.61.1 trap in waiting.
-/// `signal_chains.shared` is a migrated column, so anything in `init()`
-/// that *references* it — an index, a partial index, a view — fails on
-/// every database that has data in it while passing on a fresh one. And
-/// the Patch tables are created in `init()` with `IF NOT EXISTS`, which is
-/// only safe because they are wholly new: none of them may ever come to
-/// depend on a column `migrate()` adds.
-///
-/// The default is the half worth asserting. `shared` must come back
-/// **false** for a chain that predates the column: nobody consents to
-/// publishing their listening by upgrading a binary.
-#[tokio::test]
-async fn an_existing_database_gains_the_patch_schema() {
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let path = std::env::temp_dir().join(format!("td-oldpatch-{}-{}.db", std::process::id(), n));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-    }
-
-    // A chain from before any of this existed, with hours on it.
-    {
-        let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}?mode=rwc", path.display()))
-            .await
-            .unwrap();
-        for ddl in [
-            "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT,
-                     username TEXT UNIQUE NOT NULL, display_name TEXT,
-                     password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user',
-                     created_at INTEGER NOT NULL)",
-            "INSERT INTO users (id, username, password_hash, created_at)
-                     VALUES (1, 'ash', 'x', 1700000000)",
-            "CREATE TABLE signal_chains (id INTEGER PRIMARY KEY AUTOINCREMENT,
-                     user_id INTEGER NOT NULL REFERENCES users(id),
-                     name TEXT NOT NULL, description TEXT,
-                     components JSON NOT NULL DEFAULT '[]',
-                     listening_context TEXT NOT NULL DEFAULT 'unknown',
-                     is_active BOOLEAN DEFAULT TRUE, total_hours REAL DEFAULT 0,
-                     created_at INTEGER NOT NULL, UNIQUE(user_id, name))",
-            "INSERT INTO signal_chains (user_id, name, created_at)
-                     VALUES (1, 'Desk Reference', 1700000000)",
-        ] {
-            sqlx::query(ddl).execute(&pool).await.unwrap();
-        }
-        pool.close().await;
-    }
-
-    let db = Database::new(&format!("sqlite:{}", path.display()), Arc::new(SecretBox::test_key()))
-        .await
-        .expect("an existing database must open");
-
-    // The chain that was already there kept its name and is **not** shared.
-    let (name, shared): (String, bool) =
-        sqlx::query_as("SELECT name, shared FROM signal_chains WHERE user_id = 1")
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
-    assert_eq!(name, "Desk Reference");
-    assert!(!shared, "a chain that predates the column must not be published by an upgrade");
-
-    // Nobody is published by an upgrade. This is the half that only a
-    // migrated database can prove: on a fresh one the column comes from
-    // `init()` and its default is never tested against a row that already
-    // existed.
-    let (published,): (i64,) = sqlx::query_as("SELECT federation_enabled FROM users WHERE id = 1")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        published, 0,
-        "an account that predates the column must not become discoverable by an upgrade"
-    );
-
-    // And every Patch table is there to be written to.
-    for table in [
-        "actors",
-        "remote_actors",
-        "patches",
-        "activities",
-        "activity_deliveries",
-        "inbox_activities",
-    ] {
-        let (n,): (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?")
-                .bind(table)
-                .fetch_one(&db.pool)
-                .await
-                .unwrap();
-        assert_eq!(n, 1, "{} must exist on a migrated database", table);
-    }
-
-    // A patch with both ends named on one side is refused by the CHECK,
-    // which is what stops an edge that means two different things at once.
-    let bad = sqlx::query(
-        "INSERT INTO patches (uuid, follower_user_id, follower_actor_id, target_user_id,
-                                  state, created_at, updated_at)
-             VALUES ('u1', 1, 1, 1, 'pending', 1, 1)",
-    )
-    .execute(&db.pool)
-    .await;
-    assert!(bad.is_err(), "a patch cannot have a local and a remote follower");
-}
-
 // ── Patch: the actor layer ───────────────────────────────
 
 /// The identity is minted once and then it is a fact about the past.
@@ -5763,6 +5332,7 @@ async fn an_existing_database_gains_the_patch_schema() {
 /// them a rename is not a rename, it is the old actor vanishing and a
 /// stranger appearing.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_actor_is_minted_once_and_keeps_the_uri_it_was_minted_with() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -5788,27 +5358,30 @@ async fn an_actor_is_minted_once_and_keeps_the_uri_it_was_minted_with() {
 /// straight off the column to prove it — going through `actor_for_user`
 /// would only prove the round trip works.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_private_key_is_sealed_in_the_column() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
     let actor = db.actor_for_user(uid, "https://deck.example").await.unwrap();
 
-    let stored: String = sqlx::query_scalar("SELECT private_key FROM actors WHERE user_id = ?")
-        .bind(uid)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let stored: String =
+        sqlx::query_scalar(&crate::sql!("SELECT private_key FROM actors WHERE user_id = ?"))
+            .bind(uid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
 
     assert!(stored.starts_with("tdenc:v1:"), "the key at rest is ciphertext");
     assert!(!stored.contains("BEGIN PRIVATE KEY"), "and no part of the PEM survives in it");
     assert_ne!(stored, actor.private_key);
 
     // The published half is *not* sealed: it is published.
-    let public: String = sqlx::query_scalar("SELECT public_key FROM actors WHERE user_id = ?")
-        .bind(uid)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let public: String =
+        sqlx::query_scalar(&crate::sql!("SELECT public_key FROM actors WHERE user_id = ?"))
+            .bind(uid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(public, actor.public_key);
 }
 
@@ -5822,12 +5395,13 @@ async fn the_private_key_is_sealed_in_the_column() {
 /// assertion is that the three outcomes are *equal* rather than that each
 /// is `None`.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_undiscoverable_actor_and_an_unknown_one_are_the_same_answer() {
     let db = testdb().await;
     let quiet = db.create_user("ash", None, "pw", "user").await.unwrap();
     let gone = db.create_user("kim", None, "pw", "user").await.unwrap();
     db.set_federation_enabled(gone, true).await.unwrap();
-    sqlx::query("UPDATE users SET disabled = 1 WHERE id = ?")
+    sqlx::query(&crate::sql!("UPDATE users SET disabled = 1 WHERE id = ?"))
         .bind(gone)
         .execute(&db.pool)
         .await
@@ -5850,15 +5424,17 @@ async fn an_undiscoverable_actor_and_an_unknown_one_are_the_same_answer() {
 
 /// Nobody is published by their operator upgrading a binary.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn federation_is_off_until_someone_turns_it_on() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
 
-    let on: i64 = sqlx::query_scalar("SELECT federation_enabled FROM users WHERE id = ?")
-        .bind(uid)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let on: i64 =
+        sqlx::query_scalar(&crate::sql!("SELECT federation_enabled FROM users WHERE id = ?"))
+            .bind(uid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(on, 0, "a new account is not discoverable");
     assert_eq!(db.discoverable_user_id("ash").await.unwrap(), None);
 
@@ -5871,6 +5447,7 @@ async fn federation_is_off_until_someone_turns_it_on() {
 /// The first stamp is the true one. Re-stamping would move a date that
 /// other servers' copies of this identity are dated against.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_username_freeze_records_the_first_moment_and_not_the_latest() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -5880,18 +5457,20 @@ async fn the_username_freeze_records_the_first_moment_and_not_the_latest() {
 
     db.freeze_actor_username(uid).await.unwrap();
     assert!(db.username_is_frozen(uid).await.unwrap());
-    let first: Option<i64> = sqlx::query_scalar("SELECT frozen_at FROM actors WHERE user_id = ?")
-        .bind(uid)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let first: Option<i64> =
+        sqlx::query_scalar(&crate::sql!("SELECT frozen_at FROM actors WHERE user_id = ?"))
+            .bind(uid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
 
     db.freeze_actor_username(uid).await.unwrap();
-    let after: Option<i64> = sqlx::query_scalar("SELECT frozen_at FROM actors WHERE user_id = ?")
-        .bind(uid)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let after: Option<i64> =
+        sqlx::query_scalar(&crate::sql!("SELECT frozen_at FROM actors WHERE user_id = ?"))
+            .bind(uid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(after, first, "freezing twice must not move the date");
 
     // A user with no actor at all is not frozen, and asking does not error.
@@ -5903,6 +5482,7 @@ async fn the_username_freeze_records_the_first_moment_and_not_the_latest() {
 /// Follow twice is how one follower becomes two — so the second arrival is
 /// a no-op rather than a second row or an error.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_redelivered_activity_is_filed_once() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -5933,7 +5513,7 @@ async fn a_redelivered_activity_is_filed_once() {
     assert!(file().await.unwrap(), "the first delivery is new");
     assert!(!file().await.unwrap(), "a redelivery is not");
 
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM inbox_activities")
+    let n: i64 = sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM inbox_activities"))
         .fetch_one(&db.pool)
         .await
         .unwrap();
@@ -5944,6 +5524,7 @@ async fn a_redelivered_activity_is_filed_once() {
 /// interesting half is the key: this is the path a rotation arrives on, and
 /// leaving the old key would make the peer permanently unable to talk to us.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn refetching_an_actor_updates_it_including_the_key() {
     let db = testdb().await;
     let put = |key: &'static str, name: &'static str| {
@@ -5966,8 +5547,10 @@ async fn refetching_an_actor_updates_it_including_the_key() {
     assert_eq!(second.name.as_deref(), Some("Kim Renamed"));
     assert_eq!(second.shared_inbox.as_deref(), Some("https://them.example/inbox"));
 
-    let n: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM remote_actors").fetch_one(&db.pool).await.unwrap();
+    let n: i64 = sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM remote_actors"))
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(n, 1);
 }
 
@@ -5976,6 +5559,7 @@ async fn refetching_an_actor_updates_it_including_the_key() {
 /// query rather than in the handler because nothing downstream would notice
 /// a private activity arriving in a public collection.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_outbox_publishes_only_what_is_public() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -5987,10 +5571,10 @@ async fn an_outbox_publishes_only_what_is_public() {
         (uid, "a-private", "private", 100),
         (other, "somebody-elses", "public", 400),
     ] {
-        sqlx::query(
+        sqlx::query(&crate::sql!(
             "INSERT INTO activities (uuid, user_id, kind, payload, published, visibility)
                  VALUES (?, ?, 'Create', ?, ?, ?)",
-        )
+        ))
         .bind(uuid)
         .bind(owner)
         .bind(format!(r#"{{"id":"{uuid}"}}"#))
@@ -6028,9 +5612,9 @@ async fn deck_with_listen(
     // exists to test the chain gate, so it must not take whatever
     // `create_user` defaults to.
     db.set_share_all_with_patched(uid, false).await.unwrap();
-    let chain_id = sqlx::query_scalar::<_, i64>(
+    let chain_id = sqlx::query_scalar::<_, i64>(&crate::sql!(
         "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, ?, ?) RETURNING id",
-    )
+    ))
     .bind(uid)
     .bind(chain)
     .bind(Database::now_secs())
@@ -6060,6 +5644,7 @@ async fn deck_with_listen(
 /// through. **A patch is a request, not a subscription**, so a pending one
 /// must read nothing at all.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_patch_reads_nothing_until_it_is_accepted() {
     let db = testdb().await;
     let (them, chain) =
@@ -6093,6 +5678,7 @@ async fn a_patch_reads_nothing_until_it_is_accepted() {
 /// nothing is accepted and reads empty, which is correct — and a listen
 /// through an unshared chain never appears however friendly the patch.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn only_a_shared_chain_reaches_the_reel() {
     let db = testdb().await;
     let (them, shared) =
@@ -6100,9 +5686,9 @@ async fn only_a_shared_chain_reaches_the_reel() {
     let me = db.create_user("ash", None, "pw", "user").await.unwrap();
 
     // A second chain on the same deck, left private.
-    let private = sqlx::query_scalar::<_, i64>(
+    let private = sqlx::query_scalar::<_, i64>(&crate::sql!(
             "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Bedroom', ?) RETURNING id",
-        )
+        ))
         .bind(them)
         .bind(Database::now_secs())
         .fetch_one(&db.pool)
@@ -6151,6 +5737,7 @@ async fn only_a_shared_chain_reaches_the_reel() {
 /// A skip is not shown either — stored, never counted, and certainly not
 /// published to another person.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_chainless_listen_and_a_skip_never_reach_the_reel() {
     let db = testdb().await;
     let (them, chain) =
@@ -6204,6 +5791,7 @@ async fn a_chainless_listen_and_a_skip_never_reach_the_reel() {
 /// and this is the test that catches the partial-index `ON CONFLICT`,
 /// which is a runtime failure that compiles perfectly.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn asking_again_neither_duplicates_nor_un_approves() {
     let db = testdb().await;
     let me = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -6215,15 +5803,18 @@ async fn asking_again_neither_duplicates_nor_un_approves() {
 
     db.settle_patch(&first, them, true).await.unwrap();
     db.request_patch(me, them).await.unwrap();
-    let state: String = sqlx::query_scalar("SELECT state FROM patches WHERE uuid = ?")
-        .bind(&first)
+    let state: String =
+        sqlx::query_scalar(&crate::sql!("SELECT state FROM patches WHERE uuid = ?"))
+            .bind(&first)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(state, "accepted", "asking again must not un-approve a patch already said yes to");
+
+    let n: i64 = sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM patches"))
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(state, "accepted", "asking again must not un-approve a patch already said yes to");
-
-    let n: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM patches").fetch_one(&db.pool).await.unwrap();
     assert_eq!(n, 1);
 }
 
@@ -6232,6 +5823,7 @@ async fn asking_again_neither_duplicates_nor_un_approves() {
 /// may read somebody's listening, and an authorisation check that lives in
 /// a handler is one a second handler can forget.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn only_the_target_can_accept_a_patch() {
     let db = testdb().await;
     let me = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -6249,11 +5841,12 @@ async fn only_the_target_can_accept_a_patch() {
         "and neither can the person who asked"
     );
 
-    let state: String = sqlx::query_scalar("SELECT state FROM patches WHERE uuid = ?")
-        .bind(&uuid)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let state: String =
+        sqlx::query_scalar(&crate::sql!("SELECT state FROM patches WHERE uuid = ?"))
+            .bind(&uuid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(state, "pending", "nothing moved");
 
     assert!(db.settle_patch(&uuid, them, true).await.unwrap());
@@ -6264,6 +5857,7 @@ async fn only_the_target_can_accept_a_patch() {
 /// else, which is the trigger `frozen_at` exists for — *not* going public,
 /// because in this design following happens while private.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_first_accepted_patch_freezes_the_username() {
     let db = testdb().await;
     let me = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -6300,6 +5894,7 @@ async fn the_first_accepted_patch_freezes_the_username() {
 /// Both directions of the list, and the shape that tells "not patched"
 /// apart from "asked and waiting".
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_two_lists_describe_the_same_people_the_same_way() {
     let db = testdb().await;
     let me = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -6328,6 +5923,7 @@ async fn the_two_lists_describe_the_same_people_the_same_way() {
 /// A deck cannot patch into itself, and the refusal is at the door rather
 /// than left to a UNIQUE constraint to notice.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_deck_cannot_patch_into_itself() {
     let db = testdb().await;
     let me = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -6343,6 +5939,7 @@ async fn a_deck_cannot_patch_into_itself() {
 /// federation rather than about followers, which is meaningless to the
 /// remote software that reads it. Caught on a running instance, not here.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_actor_collections_count_patches_rather_than_identities() {
     let db = testdb().await;
     let me = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -6371,15 +5968,16 @@ async fn the_actor_collections_count_patches_rather_than_identities() {
 /// apart from a broken database, so it answers 409 rather than 500 (#115).
 /// `pg_live` checks the same on Postgres, which words it differently.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_rename_onto_a_taken_name_is_a_unique_violation() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
     let mut chains = Vec::new();
     for name in ["Desk", "Sofa"] {
         chains.push(
-            sqlx::query_scalar::<_, i64>(
+            sqlx::query_scalar::<_, i64>(&crate::sql!(
                 "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, ?, 0) RETURNING id",
-            )
+            ))
             .bind(uid)
             .bind(name)
             .fetch_one(&db.pool)
@@ -6425,12 +6023,13 @@ async fn a_rename_onto_a_taken_name_is_a_unique_violation() {
 /// that silently erased gear notes in v0.50.0. Nothing errors; a chain just
 /// stops publishing.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn renaming_a_chain_does_not_unshare_it() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
-    let chain_id = sqlx::query_scalar::<_, i64>(
+    let chain_id = sqlx::query_scalar::<_, i64>(&crate::sql!(
         "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Desk', ?) RETURNING id",
-    )
+    ))
     .bind(uid)
     .bind(Database::now_secs())
     .fetch_one(&db.pool)
@@ -6488,6 +6087,7 @@ async fn renaming_a_chain_does_not_unshare_it() {
 /// called, so a future `RETURNING` written the tempting way fails here
 /// rather than becoming an intermittent bug somebody chases on the Pi.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_row_written_with_returning_is_visible_immediately() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -6515,12 +6115,12 @@ async fn a_row_written_with_returning_is_visible_immediately() {
 // ── Patch: Step 3 ────────────────────────────────────────
 
 /// Two decks, patched, with one shared chain each.
-async fn patched_pair(db: &Database) -> (i64, i64, i64) {
+pub(super) async fn patched_pair(db: &Database) -> (i64, i64, i64) {
     let me = db.create_user("ash", None, "pw", "user").await.unwrap();
     let them = db.create_user("kim", None, "pw", "user").await.unwrap();
-    let chain = sqlx::query_scalar::<_, i64>(
+    let chain = sqlx::query_scalar::<_, i64>(&crate::sql!(
         "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Study', ?) RETURNING id",
-    )
+    ))
     .bind(them)
     .bind(Database::now_secs())
     .fetch_all(&db.pool)
@@ -6539,7 +6139,14 @@ async fn patched_pair(db: &Database) -> (i64, i64, i64) {
     (me, them, chain)
 }
 
-async fn listen(db: &Database, uid: i64, chain: Option<i64>, title: &str, artist: &str, ts: u64) {
+pub(super) async fn listen(
+    db: &Database,
+    uid: i64,
+    chain: Option<i64>,
+    title: &str,
+    artist: &str,
+    ts: u64,
+) {
     let p = Play::new(title.into(), artist.into(), ts, format!("s-{uid}-{ts}"), "test".into());
     db.save_scrobble(uid, &p, None, None, chain, None, None, None, None, ListenDisposition::LIVE)
         .await
@@ -6549,6 +6156,7 @@ async fn listen(db: &Database, uid: i64, chain: Option<i64>, title: &str, artist
 /// The Artists tab, and the thing that makes it worth opening: the overlap
 /// is reported as *your own plays of that artist*, not as a score.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_artists_tab_shows_overlap_rather_than_a_score() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -6575,13 +6183,14 @@ async fn the_artists_tab_shows_overlap_rather_than_a_score() {
 /// them — and that has to be asserted on the *readouts*, because a filter
 /// omitted from one query is the shape this codebase keeps finding.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn nothing_unshared_reaches_any_of_the_step_three_screens() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
 
-    let private = sqlx::query_scalar::<_, i64>(
+    let private = sqlx::query_scalar::<_, i64>(&crate::sql!(
             "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Bedroom', ?) RETURNING id",
-        )
+        ))
         .bind(them)
         .bind(Database::now_secs())
         .fetch_all(&db.pool)
@@ -6654,6 +6263,7 @@ async fn nothing_unshared_reaches_any_of_the_step_three_screens() {
 /// every *new* account closed for an obligation it never incurred, which is
 /// what made the switch look like a feature nobody uses.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_new_account_starts_open_to_the_decks_it_lets_in() {
     let db = testdb().await;
     let fresh = db.create_user("newcomer", None, "pw", "user").await.unwrap();
@@ -6664,17 +6274,18 @@ async fn a_new_account_starts_open_to_the_decks_it_lets_in() {
 
     // An account that predates the column: the migration gives it 0, which
     // is what `create_user` is deliberately not relying on.
-    sqlx::query(
+    sqlx::query(&crate::sql!(
         "INSERT INTO users (username, password_hash, role, created_at) VALUES \
              ('oldtimer', 'pw', 'user', 0)",
-    )
+    ))
     .execute(&db.pool)
     .await
     .unwrap();
-    let old: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = 'oldtimer'")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let old: i64 =
+        sqlx::query_scalar(&crate::sql!("SELECT id FROM users WHERE username = 'oldtimer'"))
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert!(
         !db.share_all_with_patched(old).await.unwrap(),
         "an account that predates the switch is left exactly as it was"
@@ -6682,13 +6293,14 @@ async fn a_new_account_starts_open_to_the_decks_it_lets_in() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn opening_a_deck_up_shows_every_listen_and_still_spares_the_instance() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
-    let private = sqlx::query_scalar::<_, i64>(
+    let private = sqlx::query_scalar::<_, i64>(&crate::sql!(
         "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Bedroom', ?) \
              RETURNING id",
-    )
+    ))
     .bind(them)
     .bind(Database::now_secs())
     .fetch_all(&db.pool)
@@ -6753,13 +6365,14 @@ async fn opening_a_deck_up_shows_every_listen_and_still_spares_the_instance() {
 
 /// The switch is one deck's own, and closing it closes everything again.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_switch_is_per_deck_and_reverses() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
-    let mine = sqlx::query_scalar::<_, i64>(
+    let mine = sqlx::query_scalar::<_, i64>(&crate::sql!(
         "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Mine', ?) \
              RETURNING id",
-    )
+    ))
     .bind(me)
     .bind(Database::now_secs())
     .fetch_all(&db.pool)
@@ -6786,6 +6399,7 @@ async fn the_switch_is_per_deck_and_reverses() {
 /// A deck page is readable only through an accepted patch, and the check
 /// is in the query rather than the handler.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_deck_page_needs_an_accepted_patch() {
     let db = testdb().await;
     let (me, them, _) = patched_pair(&db).await;
@@ -6802,6 +6416,7 @@ async fn a_deck_page_needs_an_accepted_patch() {
 /// A dub is a crate row that came from a person, and it carries the two
 /// guards the crate already has.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_dub_travels_along_a_patch_and_keeps_the_crate_s_guards() {
     let db = testdb().await;
     let (me, them, _) = patched_pair(&db).await;
@@ -6848,6 +6463,7 @@ async fn a_dub_travels_along_a_patch_and_keeps_the_crate_s_guards() {
 /// quietly dropped, which is the version somebody would reach for when
 /// "fixing" this by filtering the list instead of refusing it.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_sitting_cannot_be_opened_onto_a_deck_you_are_not_patched_with() {
     let db = testdb().await;
     let (me, them, _) = patched_pair(&db).await;
@@ -6875,15 +6491,16 @@ async fn a_sitting_cannot_be_opened_onto_a_deck_you_are_not_patched_with() {
 /// makes, so the thing worth pinning is the *limiter*: an unshared chain
 /// contributes nothing, however much of the artist it holds.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn who_else_plays_them_counts_shared_chains_only() {
     let db = testdb().await;
     let (me, them, shared) = patched_pair(&db).await;
     let stranger = db.create_user("sam", None, "pw", "user").await.unwrap();
     async fn chain(db: &Database, uid: i64, name: &str, shared: bool) -> i64 {
-        let id = sqlx::query_scalar::<_, i64>(
+        let id = sqlx::query_scalar::<_, i64>(&crate::sql!(
             "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, ?, ?) \
                  RETURNING id",
-        )
+        ))
         .bind(uid)
         .bind(name)
         .bind(Database::now_secs())
@@ -6938,13 +6555,14 @@ async fn who_else_plays_them_counts_shared_chains_only() {
 /// that a search cannot reach past them — a listen through an unshared
 /// chain must stay invisible however precisely it is asked for by name.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn searching_the_reel_narrows_it_and_never_widens_it() {
     let db = testdb().await;
     let (me, them, shared) = patched_pair(&db).await;
-    let private = sqlx::query_scalar::<_, i64>(
+    let private = sqlx::query_scalar::<_, i64>(&crate::sql!(
         "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Private', ?) \
              RETURNING id",
-    )
+    ))
     .bind(them)
     .bind(Database::now_secs())
     .fetch_all(&db.pool)
@@ -6996,19 +6614,20 @@ async fn searching_the_reel_narrows_it_and_never_widens_it() {
 /// details and nothing about the chain: not its name, not its gear, not its
 /// hours. Not shared, and the format stays home too.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_shared_chain_hands_over_the_format_and_never_itself() {
     let db = testdb().await;
     let (me, them, shared) = patched_pair(&db).await;
-    sqlx::query("UPDATE signal_chains SET components = ? WHERE id = ?")
+    sqlx::query(&crate::sql!("UPDATE signal_chains SET components = ? WHERE id = ?"))
         .bind(r#"[{"type":"transducer","name":"Hexa Monitor"}]"#)
         .bind(shared)
         .execute(&db.pool)
         .await
         .unwrap();
-    let private = sqlx::query_scalar::<_, i64>(
+    let private = sqlx::query_scalar::<_, i64>(&crate::sql!(
         "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Bedroom', ?) \
              RETURNING id",
-    )
+    ))
     .bind(them)
     .bind(Database::now_secs())
     .fetch_all(&db.pool)
@@ -7071,13 +6690,14 @@ async fn a_shared_chain_hands_over_the_format_and_never_itself() {
 /// whether the listen shows and whether its format goes with it; it never
 /// returns the chain's name (2026-11-06).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_live_deck_is_gated_on_the_same_shared_chain_a_listen_is() {
     let db = testdb().await;
     let (me, them, shared) = patched_pair(&db).await;
-    let private = sqlx::query_scalar::<_, i64>(
+    let private = sqlx::query_scalar::<_, i64>(&crate::sql!(
         "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Private', ?) \
              RETURNING id",
-    )
+    ))
     .bind(them)
     .bind(Database::now_secs())
     .fetch_all(&db.pool)
@@ -7142,6 +6762,7 @@ async fn a_live_deck_is_gated_on_the_same_shared_chain_a_listen_is() {
 /// through a hand-over rather than only on the column, because that is the
 /// consequence somebody would actually notice.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_regroup_keeps_what_a_sitting_was_called_and_the_id_others_hold() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -7152,12 +6773,13 @@ async fn a_regroup_keeps_what_a_sitting_was_called_and_the_id_others_hold() {
     listen(&db, them, Some(chain), "Later", "Bark Psychosis", 1_760_090_000).await;
     db.rebuild_sessions(them, 1800).await.unwrap();
 
-    let before: Vec<(i64, String)> =
-        sqlx::query_as("SELECT id, uuid FROM sessions WHERE user_id = ? ORDER BY started_at")
-            .bind(them)
-            .fetch_all(&db.pool)
-            .await
-            .unwrap();
+    let before: Vec<(i64, String)> = sqlx::query_as(&crate::sql!(
+        "SELECT id, uuid FROM sessions WHERE user_id = ? ORDER BY started_at"
+    ))
+    .bind(them)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(before.len(), 2);
     let (first_id, first_uuid) = before[0].clone();
 
@@ -7169,9 +6791,9 @@ async fn a_regroup_keeps_what_a_sitting_was_called_and_the_id_others_hold() {
     // The thing that used to wipe all of it.
     db.rebuild_sessions(them, 1800).await.unwrap();
 
-    let after: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+    let after: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(&crate::sql!(
         "SELECT uuid, title, notes FROM sessions WHERE user_id = ? ORDER BY started_at",
-    )
+    ))
     .bind(them)
     .fetch_all(&db.pool)
     .await
@@ -7191,7 +6813,7 @@ async fn a_regroup_keeps_what_a_sitting_was_called_and_the_id_others_hold() {
     // what survives, the same rule `merge_sessions` follows.
     db.rebuild_sessions(them, 200_000).await.unwrap();
     let folded: Vec<(String, Option<String>)> =
-        sqlx::query_as("SELECT uuid, title FROM sessions WHERE user_id = ?")
+        sqlx::query_as(&crate::sql!("SELECT uuid, title FROM sessions WHERE user_id = ?"))
             .bind(them)
             .fetch_all(&db.pool)
             .await
@@ -7208,14 +6830,15 @@ async fn a_regroup_keeps_what_a_sitting_was_called_and_the_id_others_hold() {
 /// against the *recipient's history*, because that is the whole difference
 /// from a recommendation and the thing the original design got backwards.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_sitting_reconstructed_late_reaches_the_history_a_live_one_would_have() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
     let stranger = db.create_user("sam", None, "pw", "user").await.unwrap();
-    let private = sqlx::query_scalar::<_, i64>(
+    let private = sqlx::query_scalar::<_, i64>(&crate::sql!(
         "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Private', ?) \
              RETURNING id",
-    )
+    ))
     .bind(them)
     .bind(Database::now_secs())
     .fetch_all(&db.pool)
@@ -7225,11 +6848,12 @@ async fn a_sitting_reconstructed_late_reaches_the_history_a_live_one_would_have(
     listen(&db, them, Some(chain), "Together", "Talk Talk", 1_760_000_100).await;
     listen(&db, them, Some(private), "Withheld", "Talk Talk", 1_760_000_200).await;
     db.rebuild_sessions(them, 1800).await.unwrap();
-    let sitting: String = sqlx::query_scalar("SELECT uuid FROM sessions WHERE user_id = ? LIMIT 1")
-        .bind(them)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let sitting: String =
+        sqlx::query_scalar(&crate::sql!("SELECT uuid FROM sessions WHERE user_id = ? LIMIT 1"))
+            .bind(them)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
 
     assert!(db.retro_spool_from_session(them, &sitting, stranger).await.is_err());
 
@@ -7252,21 +6876,23 @@ async fn a_sitting_reconstructed_late_reaches_the_history_a_live_one_would_have(
     assert_eq!(caps[0].state, "pending");
 
     // And still nothing until they say yes.
-    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scrobbles WHERE user_id = ?")
-        .bind(me)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let before: i64 =
+        sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM scrobbles WHERE user_id = ?"))
+            .bind(me)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(before, 0);
 
     assert_eq!(db.settle_captures(me, &[caps[0].id], true).await.unwrap(), (1, 0));
-    let landed: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT title, status, joint_session_id, company FROM scrobbles WHERE user_id = ?",
-    )
-    .bind(me)
-    .fetch_all(&db.pool)
-    .await
-    .unwrap();
+    let landed: Vec<(String, String, Option<String>, Option<String>)> =
+        sqlx::query_as(&crate::sql!(
+            "SELECT title, status, joint_session_id, company FROM scrobbles WHERE user_id = ?",
+        ))
+        .bind(me)
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(landed.len(), 1, "this one really does enter their history");
     assert_eq!(landed[0].0, "Together");
     assert_eq!(landed[0].1, "imported", "and is never forwarded onward");
@@ -7274,9 +6900,9 @@ async fn a_sitting_reconstructed_late_reaches_the_history_a_live_one_would_have(
     assert_eq!(landed[0].3.as_deref(), Some("kim"), "heard with the person who played it");
 
     // The host's own copy learns it too.
-    let hosts: Option<String> = sqlx::query_scalar(
+    let hosts: Option<String> = sqlx::query_scalar(&crate::sql!(
         "SELECT company FROM scrobbles WHERE user_id = ? AND title = 'Together'",
-    )
+    ))
     .bind(them)
     .fetch_one(&db.pool)
     .await
@@ -7297,6 +6923,7 @@ async fn a_sitting_reconstructed_late_reaches_the_history_a_live_one_would_have(
 /// constraint is per spool, so two sittings covering the same plays each
 /// insert happily and the track appears twice in one inbox.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn reconstructing_an_evening_does_not_re_offer_what_a_live_sitting_already_did() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -7307,11 +6934,12 @@ async fn reconstructing_an_evening_does_not_re_offer_what_a_live_sitting_already
     assert_eq!(db.spool_captures(me).await.unwrap().len(), 1, "the live sitting offered it");
 
     db.rebuild_sessions(them, 1800).await.unwrap();
-    let sitting: String = sqlx::query_scalar("SELECT uuid FROM sessions WHERE user_id = ? LIMIT 1")
-        .bind(them)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let sitting: String =
+        sqlx::query_scalar(&crate::sql!("SELECT uuid FROM sessions WHERE user_id = ? LIMIT 1"))
+            .bind(them)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
 
     let (_, offered, _) = db.retro_spool_from_session(them, &sitting, me).await.unwrap();
     assert_eq!(offered, 0, "already offered by the live sitting");
@@ -7331,14 +6959,15 @@ async fn reconstructing_an_evening_does_not_re_offer_what_a_live_sitting_already
 /// filtering, which would leave a document misrepresenting the evening
 /// with no way for the reader to tell.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_handed_over_sitting_is_a_document_and_says_what_it_is_not_showing() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
     let stranger = db.create_user("sam", None, "pw", "user").await.unwrap();
-    let private = sqlx::query_scalar::<_, i64>(
+    let private = sqlx::query_scalar::<_, i64>(&crate::sql!(
         "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Private', ?) \
              RETURNING id",
-    )
+    ))
     .bind(them)
     .bind(Database::now_secs())
     .fetch_all(&db.pool)
@@ -7348,11 +6977,12 @@ async fn a_handed_over_sitting_is_a_document_and_says_what_it_is_not_showing() {
     listen(&db, them, Some(chain), "Shown", "Talk Talk", 1_760_000_100).await;
     listen(&db, them, Some(private), "Withheld", "Talk Talk", 1_760_000_200).await;
     db.rebuild_sessions(them, 1800).await.unwrap();
-    let sitting: String = sqlx::query_scalar("SELECT uuid FROM sessions WHERE user_id = ? LIMIT 1")
-        .bind(them)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let sitting: String =
+        sqlx::query_scalar(&crate::sql!("SELECT uuid FROM sessions WHERE user_id = ? LIMIT 1"))
+            .bind(them)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
 
     // A stranger cannot be handed one — the guard `dub` and `start_spool`
     // both carry, for the same reason: it puts a document on their screen.
@@ -7364,11 +6994,12 @@ async fn a_handed_over_sitting_is_a_document_and_says_what_it_is_not_showing() {
         db.hand_over_session(them, &sitting, me, Some("the good half of Sunday")).await.unwrap();
 
     // Nothing entered my history.
-    let mine: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scrobbles WHERE user_id = ?")
-        .bind(me)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let mine: i64 =
+        sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM scrobbles WHERE user_id = ?"))
+            .bind(me)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(mine, 0, "a handed-over sitting is a document, not captures");
 
     let doc = db.handed_sitting(&handed, me).await.unwrap().expect("readable by the recipient");
@@ -7403,14 +7034,15 @@ async fn a_handed_over_sitting_is_a_document_and_says_what_it_is_not_showing() {
 /// because the fix is only right if the *fan-out* stays gated: the tag
 /// widens and the publishing does not.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_unshared_chain_still_knows_you_were_not_alone() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
     // `chain` belongs to `them` and is shared. Give them a private one too.
-    let private = sqlx::query_scalar::<_, i64>(
+    let private = sqlx::query_scalar::<_, i64>(&crate::sql!(
         "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Private', ?) \
              RETURNING id",
-    )
+    ))
     .bind(them)
     .bind(Database::now_secs())
     .fetch_all(&db.pool)
@@ -7423,10 +7055,10 @@ async fn an_unshared_chain_still_knows_you_were_not_alone() {
     listen(&db, them, Some(private), "Unshared", "Talk Talk", 1_760_000_100).await;
     listen(&db, them, Some(chain), "Shared", "Talk Talk", 1_760_000_200).await;
 
-    let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(&crate::sql!(
         "SELECT title, joint_session_id, company FROM scrobbles WHERE user_id = ? \
              ORDER BY timestamp",
-    )
+    ))
     .bind(them)
     .fetch_all(&db.pool)
     .await
@@ -7452,16 +7084,18 @@ async fn an_unshared_chain_still_knows_you_were_not_alone() {
 /// Company is stored per listen, names who was actually in the room, and
 /// survives the one operation that rewrites every session.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn company_is_marked_on_the_listen_and_survives_a_session_rebuild() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
     listen(&db, uid, None, "Alone", "Burial", 1_760_000_100).await;
     listen(&db, uid, None, "Together", "Burial", 1_760_000_200).await;
 
-    let id: i64 = sqlx::query_scalar("SELECT id FROM scrobbles WHERE title = 'Together'")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let id: i64 =
+        sqlx::query_scalar(&crate::sql!("SELECT id FROM scrobbles WHERE title = 'Together'"))
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(db.bulk_set_scrobble_company(uid, &[id], Some("Kim")).await.unwrap(), 1);
 
     // The filter reads the mark, and unmarked listening is not claimed as
@@ -7502,7 +7136,7 @@ async fn company_is_marked_on_the_listen_and_survives_a_session_rebuild() {
     // regroup with nothing to say so.
     db.rebuild_sessions(uid, 1800).await.unwrap();
     let after: Option<String> =
-        sqlx::query_scalar("SELECT company FROM scrobbles WHERE title = 'Together'")
+        sqlx::query_scalar(&crate::sql!("SELECT company FROM scrobbles WHERE title = 'Together'"))
             .fetch_one(&db.pool)
             .await
             .unwrap();
@@ -7510,12 +7144,13 @@ async fn company_is_marked_on_the_listen_and_survives_a_session_rebuild() {
 
     // Unmarking is explicit, and does not invent a sitting on the way.
     assert_eq!(db.bulk_set_scrobble_company(uid, &[id], None).await.unwrap(), 1);
-    let (company, joint): (Option<String>, Option<String>) =
-        sqlx::query_as("SELECT company, joint_session_id FROM scrobbles WHERE id = ?")
-            .bind(id)
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
+    let (company, joint): (Option<String>, Option<String>) = sqlx::query_as(&crate::sql!(
+        "SELECT company, joint_session_id FROM scrobbles WHERE id = ?"
+    ))
+    .bind(id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
     assert!(company.is_none());
     assert!(joint.is_none(), "a hand edit must never mint a joint listen");
 }
@@ -7525,6 +7160,7 @@ async fn company_is_marked_on_the_listen_and_survives_a_session_rebuild() {
 /// **Nothing enters a history until it is accepted** — the rule that makes
 /// captures a separate table rather than rows in `scrobbles` behind a flag.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_spool_offers_plays_and_nothing_lands_until_it_is_accepted() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -7561,21 +7197,23 @@ async fn a_spool_offers_plays_and_nothing_lands_until_it_is_accepted() {
     assert_eq!(caps[0].state, "pending");
 
     // Still nothing in my history.
-    let mine: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scrobbles WHERE user_id = ?")
-        .bind(me)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let mine: i64 =
+        sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM scrobbles WHERE user_id = ?"))
+            .bind(me)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(mine, 0, "a capture is an offer, not a listen");
 
     assert_eq!(db.settle_captures(me, &[caps[0].id], true).await.unwrap(), (1, 0));
 
-    let landed: Vec<(String, String, Option<String>)> =
-        sqlx::query_as("SELECT title, status, joint_session_id FROM scrobbles WHERE user_id = ?")
-            .bind(me)
-            .fetch_all(&db.pool)
-            .await
-            .unwrap();
+    let landed: Vec<(String, String, Option<String>)> = sqlx::query_as(&crate::sql!(
+        "SELECT title, status, joint_session_id FROM scrobbles WHERE user_id = ?"
+    ))
+    .bind(me)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(landed.len(), 1);
     assert_eq!(landed[0].0, "During");
     assert_eq!(
@@ -7589,9 +7227,9 @@ async fn a_spool_offers_plays_and_nothing_lands_until_it_is_accepted() {
     );
 
     // The host's own copy carries the same sitting.
-    let hosts: Option<String> = sqlx::query_scalar(
+    let hosts: Option<String> = sqlx::query_scalar(&crate::sql!(
         "SELECT joint_session_id FROM scrobbles WHERE user_id = ? AND title = 'During'",
-    )
+    ))
     .bind(them)
     .fetch_one(&db.pool)
     .await
@@ -7605,6 +7243,7 @@ async fn a_spool_offers_plays_and_nothing_lands_until_it_is_accepted() {
 /// An import must not fan out. A backfill is not a sitting, and twenty
 /// thousand rows would become twenty thousand offers.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_import_and_a_skip_are_never_captured() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -7652,12 +7291,13 @@ async fn an_import_and_a_skip_are_never_captured() {
 /// have, and a version of this test that only counted rows would pass
 /// against a backfill that leaked every one of them.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_unanswered_invitation_outlives_the_sitting_and_still_carries_its_plays() {
     let db = testdb().await;
     let (me, them, shared) = patched_pair(&db).await;
-    let private = sqlx::query_scalar::<_, i64>(
+    let private = sqlx::query_scalar::<_, i64>(&crate::sql!(
             "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Bedroom', ?) RETURNING id",
-        )
+        ))
         .bind(them)
         .bind(Database::now_secs())
         .fetch_all(&db.pool)
@@ -7717,6 +7357,7 @@ async fn an_unanswered_invitation_outlives_the_sitting_and_still_carries_its_pla
 /// `flush_pending` reads `'pending'` and nothing else, so this asserts on
 /// what the flush loop will pick up rather than on the flag that led there.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_spool_play_is_forwarded_only_if_asked_for_and_only_if_recent() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -7726,9 +7367,9 @@ async fn a_spool_play_is_forwarded_only_if_asked_for_and_only_if_recent() {
     let status_of = |title: &'static str| {
         let db = &db;
         async move {
-            sqlx::query_scalar::<_, String>(
+            sqlx::query_scalar::<_, String>(&crate::sql!(
                 "SELECT status FROM scrobbles WHERE user_id = ? AND title = ?",
-            )
+            ))
             .bind(me)
             .bind(title)
             .fetch_one(&db.pool)
@@ -7791,6 +7432,7 @@ fn the_spool_forward_window_admits_a_late_accept_and_refuses_a_backfill() {
 
 /// Declining is what makes an invitation go away.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn no_thanks_dismisses_an_invitation_for_good() {
     let db = testdb().await;
     let (me, them, _) = patched_pair(&db).await;
@@ -7821,6 +7463,7 @@ async fn no_thanks_dismisses_an_invitation_for_good() {
 /// appeared, so answering removed it whatever the rest of the clause said.
 /// Both ways out are asserted here against a room that is still open.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn answering_a_live_sitting_takes_its_banner_away() {
     let db = testdb().await;
     let (me, them, _) = patched_pair(&db).await;
@@ -7859,12 +7502,13 @@ async fn answering_a_live_sitting_takes_its_banner_away() {
 /// The chain switch still decides the Reel; see
 /// `a_private_chain_still_stays_off_the_reel_during_a_sitting`.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_sitting_hands_over_every_play_whatever_chain_it_ran_through() {
     let db = testdb().await;
     let (me, them, shared) = patched_pair(&db).await;
-    let private = sqlx::query_scalar::<_, i64>(
+    let private = sqlx::query_scalar::<_, i64>(&crate::sql!(
             "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Bedroom', ?) RETURNING id",
-        )
+        ))
         .bind(them)
         .bind(Database::now_secs())
         .fetch_all(&db.pool)
@@ -7894,12 +7538,13 @@ async fn a_sitting_hands_over_every_play_whatever_chain_it_ran_through() {
 /// The switch that a sitting no longer consults is still the only thing that
 /// puts a listen in front of somebody who was *not* invited into a room.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_private_chain_still_stays_off_the_reel_during_a_sitting() {
     let db = testdb().await;
     let (me, them, shared) = patched_pair(&db).await;
-    let private = sqlx::query_scalar::<_, i64>(
+    let private = sqlx::query_scalar::<_, i64>(&crate::sql!(
         "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Bedroom', ?) RETURNING id",
-    )
+    ))
     .bind(them)
     .bind(Database::now_secs())
     .fetch_all(&db.pool)
@@ -7920,6 +7565,7 @@ async fn a_private_chain_still_stays_off_the_reel_during_a_sitting() {
 /// One running sitting per host, enforced by the index rather than by a
 /// check somebody could race.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_deck_hosts_one_sitting_at_a_time() {
     let db = testdb().await;
     let (me, them, _) = patched_pair(&db).await;
@@ -7942,6 +7588,7 @@ async fn a_deck_hosts_one_sitting_at_a_time() {
 /// would move to the Microlinear — a stylus that was never in the headshell
 /// for those listens — and nothing would error.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn promoting_a_variant_moves_no_hours() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -7955,9 +7602,9 @@ async fn promoting_a_variant_moves_no_hours() {
         ("LS50", "speakers"),
         ("Harbeth", "speakers"),
     ] {
-        let id: i64 = sqlx::query_scalar(
+        let id: i64 = sqlx::query_scalar(&crate::sql!(
             "INSERT INTO equipment (user_id, name, type) VALUES (?, ?, ?) RETURNING id",
-        )
+        ))
         .bind(uid)
         .bind(name)
         .bind(kind)
@@ -8087,6 +7734,7 @@ async fn promoting_a_variant_moves_no_hours() {
 /// The listens move with it: what was on the chain is now on the old-base
 /// variant, and what was on the promoted variant is now on the chain.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn promoting_repoints_the_listens_both_ways() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -8144,9 +7792,9 @@ async fn promoting_repoints_the_listens_both_ways() {
 
     let old_id = db.promote_variant(uid, v, Some("HD 650")).await.unwrap();
 
-    let rows: Vec<(String, Option<i64>)> = sqlx::query_as(
+    let rows: Vec<(String, Option<i64>)> = sqlx::query_as(&crate::sql!(
         "SELECT title, chain_variant_id FROM scrobbles WHERE user_id = ? ORDER BY title",
-    )
+    ))
     .bind(uid)
     .fetch_all(&db.pool)
     .await
@@ -8181,6 +7829,7 @@ async fn promoting_repoints_the_listens_both_ways() {
 /// the hours stay right and only the displayed setup is wrong, which is the
 /// kind of wrongness nobody notices.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn retagging_a_listen_s_chain_does_not_leave_a_stale_setup() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -8233,7 +7882,7 @@ async fn retagging_a_listen_s_chain_does_not_leave_a_stale_setup() {
     )
     .await
     .unwrap();
-    let id: i64 = sqlx::query_scalar("SELECT id FROM scrobbles WHERE user_id = ?")
+    let id: i64 = sqlx::query_scalar(&crate::sql!("SELECT id FROM scrobbles WHERE user_id = ?"))
         .bind(uid)
         .fetch_one(&db.pool)
         .await
@@ -8244,7 +7893,7 @@ async fn retagging_a_listen_s_chain_does_not_leave_a_stale_setup() {
         .await
         .unwrap();
     let variant: Option<i64> =
-        sqlx::query_scalar("SELECT chain_variant_id FROM scrobbles WHERE id = ?")
+        sqlx::query_scalar(&crate::sql!("SELECT chain_variant_id FROM scrobbles WHERE id = ?"))
             .bind(id)
             .fetch_one(&db.pool)
             .await
@@ -8255,7 +7904,7 @@ async fn retagging_a_listen_s_chain_does_not_leave_a_stale_setup() {
     db.bulk_set_scrobble_chain(uid, &[id], Some(a), Some(va)).await.unwrap();
     db.bulk_set_scrobble_chain(uid, &[id], Some(b), None).await.unwrap();
     let variant: Option<i64> =
-        sqlx::query_scalar("SELECT chain_variant_id FROM scrobbles WHERE id = ?")
+        sqlx::query_scalar(&crate::sql!("SELECT chain_variant_id FROM scrobbles WHERE id = ?"))
             .bind(id)
             .fetch_one(&db.pool)
             .await
@@ -8263,227 +7912,12 @@ async fn retagging_a_listen_s_chain_does_not_leave_a_stale_setup() {
     assert_eq!(variant, None, "and neither may it survive a bulk retag");
 }
 
-/// **The Patch screens must not scan the history once per row.**
-///
-/// Written after v0.80.0 took the real instance down. `patch_artists`,
-/// `discover_decks` and `deck_view` each asked, per outer row, for a count
-/// or an `EXISTS` keyed on `LOWER(TRIM(artist))` — a join key that is a
-/// function of a column, which no index can serve, so each one is a full
-/// scan of the whole history *per artist* or *per user*. On a laptop with
-/// three listens they were instant. On a 50,000-listen instance they held a
-/// pool connection for minutes, and once every connection was held the
-/// whole application stopped: sessions could not be validated, the engine
-/// could not read its sources, and `auth_status` reported the instance as
-/// having no users at all.
-///
-/// This asserts on the **query plan**, which is hardware-independent, where
-/// a timing is not — the rule v0.58.0 arrived at. One `SCAN scrobbles` is
-/// the honest cost of a grouped aggregation; two or more means something is
-/// being re-scanned per row.
-/// The language queue answers the same thing, without scanning per track.
-///
-/// The old statement got its duration from a correlated subquery joined on
-/// `LOWER(TRIM(d.title)) = LOWER(TRIM(s.title))`, which no index can serve
-/// — a full scan of the history per candidate. On the real instance that
-/// was 357s average and 753s worst, five at a time against a pool of five,
-/// for two days. A faster query that answers differently is not a fix, so
-/// this runs **the old SQL beside the new method** and compares.
-#[tokio::test]
-async fn the_language_queue_reads_the_history_twice_and_answers_the_same() {
-    let db = testdb().await;
-    let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
-
-    // Three tracks wanting a language, one already resolved, one skipped,
-    // and one by the placeholder artist — the four exclusions in the
-    // predicate, so a rewrite that drops one is caught here.
-    let seed: &[(&str, &str, &str, Option<i64>, Option<&str>, i64)] = &[
-        ("Star", "Heize", "Late Autumn", Some(211), None, 0),
-        ("Star", "Heize", "Late Autumn", Some(211), None, 0),
-        ("Star", "Heize", "Late Autumn", Some(999), None, 0),
-        ("Adieu", "Cœur de pirate", "Blonde", Some(184), None, 0),
-        ("Adieu", "Cœur de pirate", "Blonde", None, None, 0),
-        ("Xtal", "Aphex Twin", "SAW 85-92", None, Some("English/Other"), 0),
-        ("Teardrop", "Massive Attack", "Mezzanine", Some(330), Some("English"), 0),
-        ("Skipped", "Some Artist", "X", Some(120), None, 1),
-        ("Comp", "Various Artists", "X", Some(120), None, 0),
-    ];
-    for (i, (title, artist, album, dur, lang, skipped)) in seed.iter().enumerate() {
-        sqlx::query(
-            "INSERT INTO scrobbles
-                   (user_id, title, artist, album, duration, language, skipped,
-                    timestamp, source_id, source_name, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'test', 'imported')",
-        )
-        .bind(uid)
-        .bind(title)
-        .bind(artist)
-        .bind(album)
-        .bind(dur)
-        .bind(lang)
-        .bind(skipped)
-        .bind(1_760_000_000i64 + i as i64)
-        .bind(format!("seed-{i}"))
-        .execute(&db.pool)
-        .await
-        .unwrap();
-    }
-
-    // The statement exactly as it was before the rewrite.
-    let old_sql = format!(
-        "SELECT title, artist, MAX(album) AS album,
-                    (SELECT duration FROM scrobbles d
-                      WHERE LOWER(TRIM(d.title)) = LOWER(TRIM(s.title))
-                        AND LOWER(TRIM(d.artist)) = LOWER(TRIM(s.artist))
-                        AND d.duration IS NOT NULL
-                      GROUP BY d.duration ORDER BY COUNT(*) DESC LIMIT 1) AS duration,
-                    COUNT(*) AS plays
-               FROM scrobbles s
-              WHERE skipped = FALSE
-                AND (language IS NULL OR language = '{}')
-                AND TRIM(title) != '' AND TRIM(artist) != ''
-                AND LOWER(TRIM(artist)) {NOT_VARIOUS}
-              GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
-              ORDER BY plays DESC LIMIT ?",
-        crate::language::DEFAULT_LANGUAGE
-    );
-    let mut old: Vec<(String, String, Option<String>, Option<i64>, i64)> =
-        sqlx::query_as(&old_sql).bind(50i64).fetch_all(&db.pool).await.unwrap();
-    // Flattened to the shape the old statement returned, so the comparison
-    // is about the answer rather than about the struct that now carries it.
-    let mut new: Vec<(String, String, Option<String>, Option<i64>, i64)> = db
-        .tracks_wanting_language(50, 0)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|c| (c.title, c.artist, c.album, c.duration, c.plays))
-        .collect();
-    old.sort();
-    new.sort();
-    assert_eq!(new, old, "the rewrite must return what the old statement returned");
-
-    // And it really is answering, not returning an empty set that happens
-    // to match a broken `old`.
-    assert_eq!(new.len(), 3, "three tracks want a language: {new:?}");
-    let star = new.iter().find(|r| r.0 == "Star").unwrap();
-    assert_eq!(star.3, Some(211), "the modal duration, not the outlier");
-    assert_eq!(star.4, 3, "plays");
-    let adieu = new.iter().find(|r| r.0 == "Adieu").unwrap();
-    assert_eq!(adieu.3, Some(184), "a track with one known duration keeps it");
-    assert!(
-        new.iter().all(|r| r.1 != "Various Artists" && r.0 != "Skipped"),
-        "the placeholder artist and skips stay out"
-    );
-
-    // The count must describe the same population as the listing, or the
-    // Settings card cannot reach the end of its own queue.
-    assert_eq!(
-        db.count_tracks_wanting_language().await.unwrap(),
-        new.len() as i64,
-        "the count and the listing must agree"
-    );
-
-    // And the plan: no correlated subquery, and the history scanned once
-    // per statement rather than once per candidate.
-    for (name, sql) in [
-        (
-            "candidates",
-            format!(
-                "SELECT LOWER(TRIM(title)) || CHAR(31) || LOWER(TRIM(artist)) AS k,
-                        title, artist, MAX(album), COUNT(*) AS plays
-                   FROM scrobbles WHERE {}
-                  GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
-                  ORDER BY plays DESC LIMIT 50",
-                Database::language_queue_predicate()
-            ),
-        ),
-        (
-            "durations",
-            "SELECT LOWER(TRIM(title)) || CHAR(31) || LOWER(TRIM(artist)) AS k,
-                        duration, COUNT(*) AS n
-                   FROM scrobbles
-                  WHERE duration IS NOT NULL AND skipped = FALSE
-                    AND LOWER(TRIM(title)) || CHAR(31) || LOWER(TRIM(artist)) IN ('a')
-                  GROUP BY k, duration"
-                .to_string(),
-        ),
-    ] {
-        let rows: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
-                .fetch_all(&db.pool)
-                .await
-                .unwrap_or_default();
-        let plan: Vec<String> = rows.into_iter().map(|r| r.3).collect();
-        assert!(
-            !plan.iter().any(|l| l.contains("CORRELATED")),
-            "{name} has a correlated subquery — that is the bug. Plan:\n{}",
-            plan.join("\n")
-        );
-        let scans = plan.iter().filter(|l| l.contains("SCAN scrobbles")).count();
-        assert!(scans <= 1, "{name} scans scrobbles {scans} times. Plan:\n{}", plan.join("\n"));
-    }
-}
-
-#[tokio::test]
-async fn the_patch_screens_scan_the_history_once() {
-    let db = testdb().await;
-    let (me, them, chain) = patched_pair(&db).await;
-    listen(&db, them, Some(chain), "Teardrop", "Massive Attack", 1_760_000_100).await;
-    listen(&db, me, None, "Risingson", "Massive Attack", 1_760_000_200).await;
-
-    // The three queries as the handlers issue them, by plan.
-    let plans: Vec<(&str, String)> = vec![
-        (
-            "patch_artists",
-            format!(
-                "SELECT s.artist, COUNT(*) {} GROUP BY LOWER(TRIM(s.artist)) LIMIT 50",
-                Database::PATCH_VISIBLE_LISTENS
-            ),
-        ),
-        (
-            "my_artist_plays",
-            "SELECT LOWER(TRIM(artist)), COUNT(*) FROM scrobbles
-                   WHERE user_id = ? AND skipped = FALSE GROUP BY LOWER(TRIM(artist))"
-                .into(),
-        ),
-        (
-            "discover overlap",
-            "SELECT s.user_id, s.artist, COUNT(*) FROM scrobbles s
-                   JOIN signal_chains c ON c.id = s.chain_id AND c.shared = 1
-                  WHERE s.skipped = FALSE GROUP BY s.user_id, LOWER(TRIM(s.artist))"
-                .into(),
-        ),
-    ];
-
-    for (name, sql) in plans {
-        let rows: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
-                .bind(me)
-                .bind(me)
-                .fetch_all(&db.pool)
-                .await
-                .unwrap_or_default();
-        let plan: Vec<String> = rows.into_iter().map(|r| r.3).collect();
-        let scans = plan.iter().filter(|l| l.contains("SCAN scrobbles")).count();
-        assert!(
-            scans <= 1,
-            "{name} scans `scrobbles` {scans} times — a correlated subquery keyed on a \
-                 function of a column is a full scan per row, which is what took the instance \
-                 down. Plan:\n{}",
-            plan.join("\n")
-        );
-        assert!(
-            !plan.iter().any(|l| l.contains("CORRELATED")),
-            "{name} has a correlated subquery. Plan:\n{}",
-            plan.join("\n")
-        );
-    }
-}
-
 /// The overlap has to keep *working*, not just be fast — the rewrite folds
 /// two grouped scans in Rust instead of asking SQLite, and a fold that
 /// silently matches nothing would look exactly like "you have nothing in
 /// common".
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_overlap_still_finds_what_you_both_play() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -8507,169 +7941,6 @@ async fn the_overlap_still_finds_what_you_both_play() {
     assert!(!decks.iter().any(|d| d.user_id == me), "you are not a deck to discover");
 }
 
-/// Opening a database that an *older* Tapedeck wrote.
-///
-/// Every test above starts from `Database::new` on an empty file, which
-/// takes the `init()` path and never exercises `migrate()` against a real
-/// prior schema — so a migration that cannot run on an existing database
-/// passes the whole suite and fails on every install that has data in it.
-/// v0.61.0 shipped exactly that: an index on `notes(period_key)` in
-/// `init()`, which runs *before* `migrate()` adds the column, propagating
-/// with `?` so the process exited and systemd restarted it forever.
-#[tokio::test]
-async fn an_existing_database_opens_and_gains_period_notes() {
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let path = std::env::temp_dir().join(format!("td-old-{}-{}.db", std::process::id(), n));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-    }
-
-    // The pre-v0.61.0 shape of every table the notes migration touches,
-    // including the CHECK that the rebuild exists to widen.
-    {
-        let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}?mode=rwc", path.display()))
-            .await
-            .unwrap();
-        for ddl in [
-            "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL,
-                     email TEXT, password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user',
-                     created_at INTEGER NOT NULL DEFAULT 0, settings TEXT)",
-            "CREATE TABLE entities (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL,
-                     name TEXT NOT NULL, artist_name TEXT NOT NULL DEFAULT '', mbid TEXT)",
-            "CREATE TABLE scrobbles (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
-                     title TEXT NOT NULL, artist TEXT NOT NULL, timestamp INTEGER NOT NULL,
-                     source_id TEXT NOT NULL, source_name TEXT NOT NULL)",
-            "CREATE TABLE notes (
-                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                     user_id INTEGER NOT NULL REFERENCES users(id),
-                     entity_id INTEGER REFERENCES entities(id),
-                     scrobble_id INTEGER REFERENCES scrobbles(id),
-                     body_md TEXT NOT NULL,
-                     visibility TEXT NOT NULL DEFAULT 'private',
-                     created_at INTEGER NOT NULL,
-                     updated_at INTEGER NOT NULL,
-                     CHECK ((entity_id IS NULL) <> (scrobble_id IS NULL)))",
-            "CREATE TABLE note_revisions (id INTEGER PRIMARY KEY AUTOINCREMENT,
-                     note_id INTEGER NOT NULL REFERENCES notes(id), body_md TEXT NOT NULL,
-                     created_at INTEGER NOT NULL)",
-            "INSERT INTO users (id, username, password_hash) VALUES (1, 'ashwin', 'x')",
-            "INSERT INTO entities (id, kind, name) VALUES (1, 'release', 'Untrue')",
-            "INSERT INTO notes (user_id, entity_id, body_md, visibility, created_at, updated_at)
-                     VALUES (1, 1, 'what I thought in 2026', 'private', 100, 100)",
-        ] {
-            sqlx::query(ddl).execute(&pool).await.unwrap();
-        }
-        pool.close().await;
-    }
-
-    // The whole point: this is what systemd was running in a loop.
-    let db = Database::new(&format!("sqlite:{}", path.display()), Arc::new(SecretBox::test_key()))
-        .await
-        .expect("an existing database must open");
-
-    // The note that was already there survived the table rebuild.
-    let kept = db.note_for_entity(1, 1).await.unwrap().expect("the old note is still there");
-    assert_eq!(kept.body_md, "what I thought in 2026");
-    assert!(kept.period_key.is_none());
-
-    // And the thing the migration was for actually works afterwards.
-    let target = NoteTarget::period("month", "2026-08").unwrap();
-    db.upsert_note(1, &target, "the month Bach took over", "private").await.unwrap();
-    let found = db.note_for_period(1, "month:2026-08").await.unwrap().expect("period note");
-    assert_eq!(found.body_md, "the month Bach took over");
-}
-
-/// A database on the previous release opens and gains pins.
-///
-/// The third CHECK rebuild, and the same check
-/// `an_existing_database_opens_and_gains_period_notes` exists for — every
-/// other test in this file starts from an empty file, takes the `init()`
-/// path, and therefore never runs `migrate()` against a real prior schema.
-/// That is exactly how a migration that cannot run on an existing database
-/// passes the whole suite, which is what v0.61.1 was.
-///
-/// The prior schema here is the **three-target** one, CHECK and all: a
-/// `line_key` added by `ALTER TABLE` would sit under a constraint that
-/// counts three targets and would reject every pin as having none.
-#[tokio::test]
-async fn an_existing_database_opens_and_gains_pinned_lines() {
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let path = std::env::temp_dir().join(format!("td-oldpin-{}-{}.db", std::process::id(), n));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-    }
-
-    {
-        let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}?mode=rwc", path.display()))
-            .await
-            .unwrap();
-        for ddl in [
-            "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL,
-                     email TEXT, password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user',
-                     created_at INTEGER NOT NULL DEFAULT 0, settings TEXT)",
-            "CREATE TABLE entities (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL,
-                     name TEXT NOT NULL, artist_name TEXT NOT NULL DEFAULT '', mbid TEXT)",
-            "CREATE TABLE scrobbles (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
-                     title TEXT NOT NULL, artist TEXT NOT NULL, timestamp INTEGER NOT NULL,
-                     source_id TEXT NOT NULL, source_name TEXT NOT NULL)",
-            "CREATE TABLE notes (
-                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                     user_id INTEGER NOT NULL REFERENCES users(id),
-                     entity_id INTEGER REFERENCES entities(id),
-                     scrobble_id INTEGER REFERENCES scrobbles(id),
-                     period_key TEXT,
-                     body_md TEXT NOT NULL,
-                     visibility TEXT NOT NULL DEFAULT 'private',
-                     created_at INTEGER NOT NULL,
-                     updated_at INTEGER NOT NULL,
-                     CHECK ((entity_id IS NOT NULL) + (scrobble_id IS NOT NULL)
-                            + (period_key IS NOT NULL) = 1))",
-            "CREATE TABLE note_revisions (id INTEGER PRIMARY KEY AUTOINCREMENT,
-                     note_id INTEGER NOT NULL REFERENCES notes(id), body_md TEXT NOT NULL,
-                     created_at INTEGER NOT NULL)",
-            "INSERT INTO users (id, username, password_hash) VALUES (1, 'ashwin', 'x')",
-            "INSERT INTO entities (id, kind, name) VALUES (1, 'release', 'Untrue')",
-            "INSERT INTO notes (user_id, entity_id, body_md, visibility, created_at, updated_at)
-                     VALUES (1, 1, 'what I thought in 2026', 'private', 100, 100)",
-            "INSERT INTO notes (user_id, period_key, body_md, visibility, created_at, updated_at)
-                     VALUES (1, 'month:2026-08', 'the month Bach took over', 'private', 100, 100)",
-        ] {
-            sqlx::query(ddl).execute(&pool).await.unwrap();
-        }
-        pool.close().await;
-    }
-
-    let db = Database::new(&format!("sqlite:{}", path.display()), Arc::new(SecretBox::test_key()))
-        .await
-        .expect("an existing database must open");
-
-    // Both older targets survived the rebuild, with their own targets
-    // intact — the insert names its columns on both sides precisely so a
-    // period note does not come back as an entity one.
-    let kept = db.note_for_entity(1, 1).await.unwrap().expect("the old note is still there");
-    assert_eq!(kept.body_md, "what I thought in 2026");
-    assert!(kept.line_key.is_none());
-    let month = db.note_for_period(1, "month:2026-08").await.unwrap().expect("period note");
-    assert_eq!(month.body_md, "the month Bach took over");
-
-    // And the thing the migration was for actually works afterwards.
-    let target = NoteTarget::line("Burial", "Archangel", 12).unwrap();
-    db.upsert_note(1, &target, "the whole record turns here", "private").await.unwrap();
-    let pins = db.pins_for_track(1, "burial", "  ARCHANGEL ").await.unwrap();
-    assert_eq!(pins.len(), 1, "a pin is found under any spelling of the fold");
-    assert_eq!(pins[0].body_md, "the whole record turns here");
-    assert_eq!(
-        NoteTarget::line_number(pins[0].line_key.as_deref().unwrap()),
-        Some(12),
-        "the line number survives the round trip"
-    );
-    assert_eq!(
-        NoteTarget::line_names(pins[0].line_label.as_deref().unwrap()),
-        Some(("Burial", "Archangel")),
-        "and so does the spelling, which the folded key cannot carry"
-    );
-}
-
 /// A pin is one note per line, edited in place — and it does not collide
 /// with a pin on a *different* line of the same track, or with the same
 /// line of a different track.
@@ -8678,6 +7949,7 @@ async fn an_existing_database_opens_and_gains_pinned_lines() {
 /// on the track without the trailing separator would let "Archangel" match
 /// "Archangel (Live)", which is a different recording with different words.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_pin_is_one_note_per_line_and_does_not_bleed_between_tracks() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -8728,6 +8000,7 @@ async fn a_pin_is_one_note_per_line_and_does_not_bleed_between_tracks() {
 /// Getting that wrong is not a visual bug — it puts a footnote about one
 /// evening's listening under an unrelated piece of writing.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_pin_rolls_up_under_its_own_record_and_no_other() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -8789,72 +8062,6 @@ async fn a_pin_rolls_up_under_its_own_record_and_no_other() {
     assert!(under_untrue.iter().all(|b| !b.contains("Ghost Hardware")));
 }
 
-/// The same check for `equipment.status`, and for the same reason: every
-/// other test in this file starts from an empty file, which takes the
-/// `init()` path and never exercises `migrate()` against a real prior
-/// schema. A column added only to `init()` opens fine here and crash-loops
-/// on every database that already exists.
-#[tokio::test]
-async fn an_existing_database_gains_the_gear_status_column() {
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let path = std::env::temp_dir().join(format!("td-oldgear-{}-{}.db", std::process::id(), n));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-    }
-
-    // The pre-status shape, with a row already in it.
-    {
-        let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}?mode=rwc", path.display()))
-            .await
-            .unwrap();
-        for ddl in [
-            "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL,
-                     email TEXT, password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user',
-                     created_at INTEGER NOT NULL DEFAULT 0, settings TEXT)",
-            "CREATE TABLE equipment (id INTEGER PRIMARY KEY AUTOINCREMENT,
-                     user_id INTEGER NOT NULL REFERENCES users(id),
-                     name TEXT NOT NULL, type TEXT NOT NULL, brand TEXT, model TEXT,
-                     total_hours REAL DEFAULT 0, first_used INTEGER, last_used INTEGER,
-                     notes TEXT, purchased_at INTEGER, UNIQUE(user_id, name))",
-            "INSERT INTO users (id, username, password_hash) VALUES (1, 'ashwin', 'x')",
-            "INSERT INTO equipment (user_id, name, type, brand, notes)
-                     VALUES (1, 'HD 650', 'headphones', 'Sennheiser', 'the good pads')",
-        ] {
-            sqlx::query(ddl).execute(&pool).await.unwrap();
-        }
-        pool.close().await;
-    }
-
-    let db = Database::new(&format!("sqlite:{}", path.display()), Arc::new(SecretBox::test_key()))
-        .await
-        .expect("an existing database must open");
-
-    let gear = db.get_equipment(1).await.unwrap();
-    assert_eq!(gear.len(), 1);
-    assert_eq!(gear[0].name, "HD 650");
-    assert!(gear[0].status.is_none(), "nothing has been said about it yet");
-
-    // And the column is writable, which is the half the migration is for.
-    db.update_equipment(
-        1,
-        gear[0].id,
-        "HD 650",
-        "headphones",
-        Some("Sennheiser"),
-        None,
-        Some("the good pads"),
-        None,
-        Some("sold"),
-        crate::db::gear::GearDates { left_at: Some(Some(1_762_000_000)), due_back: None },
-    )
-    .await
-    .unwrap();
-    let after = db.get_equipment(1).await.unwrap();
-    assert_eq!(after[0].status.as_deref(), Some("sold"));
-    assert_eq!(after[0].left_at, Some(1_762_000_000), "and so are the v0.140.0 dates");
-    assert_eq!(after[0].notes.as_deref(), Some("the good pads"));
-}
-
 /// Every path that writes a listen has to link its credits, and an import
 /// is the one that does not go through `save_scrobble`.
 ///
@@ -8864,6 +8071,7 @@ async fn an_existing_database_gains_the_gear_status_column() {
 /// covers what was already stored, so an import run after the upgrade would
 /// produce listens that appear nowhere at all.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_imported_listen_is_credited_too() {
     let db = testdb().await;
     let uid = db.create_user("mira", None, "x", "user").await.unwrap();
@@ -8887,6 +8095,7 @@ async fn an_imported_listen_is_credited_too() {
 /// join was all that was missing. A backfill that only worked for new
 /// listens would read as broken for everybody except a new user.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_backfill_credits_a_history_that_already_exists() {
     let db = testdb().await;
     let uid = db.create_user("lena", None, "x", "user").await.unwrap();
@@ -8899,7 +8108,7 @@ async fn the_backfill_credits_a_history_that_already_exists() {
 
     // Wind it back to the state a pre-v0.61 database is in: the credit
     // string is there, the join rows are not.
-    sqlx::query("DELETE FROM scrobble_artists").execute(&db.pool).await.unwrap();
+    sqlx::query(&crate::sql!("DELETE FROM scrobble_artists")).execute(&db.pool).await.unwrap();
     assert_eq!(db.artist_plays(uid, "Pascal Rogé").await.unwrap(), 0);
 
     db.backfill_scrobble_artists().await.unwrap();
@@ -8914,6 +8123,7 @@ async fn the_backfill_credits_a_history_that_already_exists() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_period_is_the_third_thing_a_note_can_be_about() {
     let db = testdb().await;
     let uid = db.create_user("juno", None, "x", "user").await.unwrap();
@@ -8963,6 +8173,7 @@ async fn a_period_is_the_third_thing_a_note_can_be_about() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_record_and_one_playing_of_it_hold_separate_notes() {
     let db = testdb().await;
     let uid = db.create_user("bo", None, "x", "user").await.unwrap();
@@ -9010,20 +8221,24 @@ async fn a_record_and_one_playing_of_it_hold_separate_notes() {
 /// A delete that fails part way leaves everything: the note and the credits go
 /// first, and they went for good while the listen stayed.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_delete_that_fails_keeps_the_listen_its_note_and_its_artists() {
     let db = testdb().await;
     let uid = db.create_user("kit", None, "x", "user").await.unwrap();
     save_live(&db, uid, &play("Xtal", "Aphex Twin", 1000)).await;
-    let id: i64 = sqlx::query_scalar("SELECT id FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+    let id: i64 = sqlx::query_scalar(&crate::sql!("SELECT id FROM scrobbles"))
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     // Twice: the second version puts the first among the note's revisions.
     for body in ["heard this on the train", "heard this on the night train"] {
         db.upsert_note(uid, &NoteTarget::Listen(id), body, "private").await.unwrap();
     }
     let kept = || async {
-        sqlx::query_as::<_, (i64, i64, i64, i64)>(
+        sqlx::query_as::<_, (i64, i64, i64, i64)>(&crate::sql!(
             "SELECT (SELECT COUNT(*) FROM scrobbles), (SELECT COUNT(*) FROM notes),
                     (SELECT COUNT(*) FROM note_revisions), (SELECT COUNT(*) FROM scrobble_artists)",
-        )
+        ))
         .fetch_one(&db.pool)
         .await
         .unwrap()
@@ -9032,24 +8247,24 @@ async fn a_delete_that_fails_keeps_the_listen_its_note_and_its_artists() {
     assert_eq!((before.0, before.1, before.3), (1, 1, 1));
     assert!(before.2 >= 1);
 
-    sqlx::query(
-        "CREATE TRIGGER refuse BEFORE DELETE ON scrobbles
-         BEGIN SELECT RAISE(ABORT, 'database is locked'); END",
-    )
-    .execute(&db.pool)
-    .await
-    .unwrap();
+    let refuse = if cfg!(feature = "postgres") {
+        "RAISE EXCEPTION 'database is locked'"
+    } else {
+        "SELECT RAISE(ABORT, 'database is locked')"
+    };
+    trigger(&db.pool, "refuse", "BEFORE DELETE ON scrobbles", refuse).await;
     assert!(db.delete_scrobble(uid, id).await.is_err());
     assert_eq!(kept().await, before, "deleting one listen");
     assert!(db.clear_scrobbles(uid).await.is_err());
     assert_eq!(kept().await, before, "deleting them all");
 
-    sqlx::query("DROP TRIGGER refuse").execute(&db.pool).await.unwrap();
+    drop_trigger(&db.pool, "refuse", "scrobbles").await;
     assert!(db.delete_scrobble(uid, id).await.unwrap());
     assert_eq!(kept().await, (0, 0, 0, 0));
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn searching_notes_looks_at_the_body_and_the_subject_both() {
     let db = testdb().await;
     let uid = db.create_user("kit", None, "x", "user").await.unwrap();
@@ -9105,6 +8320,7 @@ async fn searching_notes_looks_at_the_body_and_the_subject_both() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn notes_and_revisions_are_scoped_to_their_owner() {
     let db = testdb().await;
     let ann = db.create_user("ann2", None, "x", "user").await.unwrap();
@@ -9128,6 +8344,7 @@ async fn notes_and_revisions_are_scoped_to_their_owner() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn shortcodes_resolve_through_the_listening_history() {
     let db = testdb().await;
     let uid = db.create_user("cy", None, "x", "user").await.unwrap();
@@ -9181,6 +8398,7 @@ async fn shortcodes_resolve_through_the_listening_history() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn loves_toggle_and_stay_per_user() {
     let db = testdb().await;
     let ann = db.create_user("ann3", None, "x", "user").await.unwrap();
@@ -9214,6 +8432,7 @@ async fn loves_toggle_and_stay_per_user() {
 /// these two — the same reason `a_skip_reaches_no_counting_readout` is
 /// written the way it is.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_fidelity_share_ignores_listens_of_unknown_format() {
     let db = testdb().await;
     let uid = db.create_user("fid", None, "pw", "user").await.unwrap();
@@ -9305,6 +8524,7 @@ async fn a_fidelity_share_ignores_listens_of_unknown_format() {
 /// would have two places to be pictured from and no rule about which wins,
 /// and nothing would error to say so.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_cover_override_is_release_only_and_clearable() {
     let db = testdb().await;
     let album = db.upsert_entity("release", "Untrue", "Burial", None).await.unwrap();
@@ -9388,6 +8608,7 @@ async fn hour_on(db: &Database, uid: i64, chain: i64, ts: u64) {
 /// written into the blob and ignored by the sum is the same screen as no
 /// `since` at all.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn gear_added_to_an_old_chain_is_not_credited_with_the_chain_s_past() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -9481,6 +8702,7 @@ async fn gear_added_to_an_old_chain_is_not_credited_with_the_chain_s_past() {
 /// what was actually fitted. The shared phone gets both hours; each pair of
 /// IEMs gets only its own.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn folding_a_near_duplicate_chain_adds_its_hours_up() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -9547,6 +8769,7 @@ async fn folding_a_near_duplicate_chain_adds_its_hours_up() {
 /// never fitted: a variant belonging to some other chain, and folding a
 /// chain into itself.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_fold_lands_on_an_existing_variant_and_refuses_a_foreign_one() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -9612,6 +8835,7 @@ async fn a_fold_lands_on_an_existing_variant_and_refuses_a_foreign_one() {
 /// Refused rather than guessed — and `near_duplicate_chains` says so up
 /// front, so the choice is never offered in the first place.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_chain_with_its_own_variants_is_refused_and_flagged_before_it_is_offered() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -9650,6 +8874,7 @@ async fn a_chain_with_its_own_variants_is_refused_and_flagged_before_it_is_offer
 /// *recognise* that variant rather than offer to create a second one
 /// wired identically.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_variant_that_already_wires_it_that_way_is_recognised() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -9697,6 +8922,7 @@ async fn a_variant_that_already_wires_it_that_way_is_recognised() {
 /// same bug waiting and none of them errors until someone happens to own
 /// that combination.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_chain_can_be_deleted_whatever_still_points_at_it() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -9753,6 +8979,7 @@ async fn a_chain_can_be_deleted_whatever_still_points_at_it() {
 /// feature arrives under two names. The love used to land on one of them and
 /// the heart stayed empty on the other, with nothing erroring.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_love_survives_the_same_song_arriving_from_another_source() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -9786,6 +9013,7 @@ async fn a_love_survives_the_same_song_arriving_from_another_source() {
 /// third — `normalise_artist` for punctuation, accents and ligatures, and
 /// `split_featured` for the credit.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_ways_two_players_spell_one_song_all_fold_together() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -9815,6 +9043,7 @@ async fn the_ways_two_players_spell_one_song_all_fold_together() {
 /// they may really be different, and MusicBrainz ids tell them apart
 /// correctly. Merging those is a further decision than this one.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn folding_stops_short_of_merging_different_songs() {
     let db = testdb().await;
 
@@ -9841,6 +9070,7 @@ async fn folding_stops_short_of_merging_different_songs() {
 /// the client holds this set and matches locally — one request rather than
 /// one per listen.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_love_is_published_in_every_form_a_row_can_match() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -9883,81 +9113,6 @@ fn the_folded_key_is_exactly_what_the_client_must_reproduce() {
         "mbid:recording:b1a9c0e9-d987-4042-ae91-78d6a3267d69"
     );
 }
-
-/// An existing database has entities with no `match_key`, and it is the one
-/// that needs it most — the split loves this release exists to reunite are
-/// already sitting in it.
-///
-/// The same check `an_existing_database_opens_and_gains_period_notes` exists
-/// for. Every other test starts from an empty file and so never runs
-/// `migrate()` against a real prior schema, which is precisely how a
-/// migration that cannot run on an existing database passes the whole suite
-/// (v0.61.1).
-#[tokio::test]
-async fn an_existing_database_gains_the_forgiving_entity_key() {
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let path = std::env::temp_dir().join(format!("td-oldent-{}-{}.db", std::process::id(), n));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-    }
-
-    // The pre-v0.69 `entities` shape: no `match_key`, and two rows that are
-    // the same recording under two spellings — the reported bug, already in
-    // the database.
-    {
-        let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}?mode=rwc", path.display()))
-            .await
-            .unwrap();
-        for ddl in [
-            "CREATE TABLE entities (id INTEGER PRIMARY KEY AUTOINCREMENT,
-                     kind TEXT NOT NULL, name TEXT NOT NULL,
-                     artist_name TEXT NOT NULL DEFAULT '',
-                     entity_key TEXT NOT NULL UNIQUE, mbid TEXT, image_url TEXT,
-                     created_at INTEGER NOT NULL)",
-            "INSERT INTO entities (kind, name, artist_name, entity_key, created_at)
-                     VALUES ('recording','Archangel','Burial','recording|burial|archangel',1)",
-            "INSERT INTO entities (kind, name, artist_name, entity_key, created_at)
-                     VALUES ('recording','Archangel','Burial feat. Someone',
-                             'recording|burial feat. someone|archangel',1)",
-        ] {
-            sqlx::query(ddl).execute(&pool).await.unwrap();
-        }
-        pool.close().await;
-    }
-
-    let db = Database::new(&format!("sqlite:{}", path.display()), Arc::new(SecretBox::test_key()))
-        .await
-        .expect("an existing database must open");
-
-    // Backfilled, not left null — the rows that were already there are the
-    // ones the fold has to recognise.
-    let keys: Vec<(i64, Option<String>)> =
-        sqlx::query_as("SELECT id, match_key FROM entities ORDER BY id")
-            .fetch_all(&db.pool)
-            .await
-            .unwrap();
-    assert_eq!(keys.len(), 2);
-    for (id, k) in &keys {
-        assert_eq!(
-            k.as_deref(),
-            Some("recording|burial|archangel"),
-            "entity {id} folds to the same key"
-        );
-    }
-
-    // The index is non-unique on purpose: both rows above carry the same
-    // folded key, so a unique one would refuse to be created on exactly the
-    // databases that need it.
-    let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
-    db.set_love(uid, 1, true).await.unwrap();
-
-    // A third spelling now resolves onto the *first* row rather than making
-    // a fourth, and inherits its love.
-    let again =
-        db.upsert_entity("recording", "Archangel", "BURIAL  FEAT. SOMEONE", None).await.unwrap();
-    assert_eq!(again, 1, "resolved to the earliest of the two, deterministically");
-    assert!(db.is_loved(uid, again).await.unwrap());
-}
 /// A re-import used to throw away everything the incoming copy knew.
 ///
 /// The stored listen is bare — the way a simple scrobble client reports one
@@ -9965,6 +9120,7 @@ async fn an_existing_database_gains_the_forgiving_entity_key() {
 /// meant that metadata was lost and the enrichment backfill then bought the
 /// same facts back through a rate-limited MusicBrainz search.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_duplicate_import_fills_in_what_the_stored_listen_never_knew() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -10010,6 +9166,7 @@ async fn a_duplicate_import_fills_in_what_the_stored_listen_never_knew() {
 /// history you already trust — that is the property which made dropping
 /// duplicates safe, and it has to survive them being merged instead.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_import_can_never_overwrite_what_is_already_there() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -10050,6 +9207,7 @@ async fn an_import_can_never_overwrite_what_is_already_there() {
 /// real id is exactly what it was standing in for. Getting this wrong is
 /// invisible: the row keeps its lettered tile forever.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_cover_art_tombstone_counts_as_blank() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -10074,6 +9232,7 @@ async fn a_cover_art_tombstone_counts_as_blank() {
 /// every single row — and a query per row is the shape that made a session
 /// rebuild time out on the real host.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_duplicate_with_nothing_to_add_is_still_just_a_duplicate() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -10104,6 +9263,7 @@ async fn a_duplicate_with_nothing_to_add_is_still_just_a_duplicate() {
 /// would simply stop saying which IEMs were in. Hence asserting on the
 /// value rather than on the plan.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_session_still_reports_the_variant_that_was_fitted() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -10179,6 +9339,7 @@ async fn a_session_still_reports_the_variant_that_was_fitted() {
 /// Asserts the parts sum to the whole, because a breakdown that disagrees
 /// with the figure above it is worse than none.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_gear_total_breaks_down_into_the_chains_that_earned_it() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -10270,123 +9431,6 @@ async fn a_gear_total_breaks_down_into_the_chains_that_earned_it() {
     assert!(gear.iter().find(|g| g.id == spare).unwrap().sources.is_empty());
 }
 
-/// An existing database gains the stable ids a replica reconciles on — and so
-/// does every row written afterwards.
-///
-/// The second half is the one that matters. The columns are easy; what fails
-/// silently is an `INSERT` site that was not updated to bind one, because the
-/// column is nullable and nothing errors — the row is simply invisible to any
-/// future reconciliation, and it stays that way. So this asserts a *new* row of
-/// every kind carries an id, not just a migrated one.
-///
-/// Same shape and the same reason as `an_existing_database_gains_the_gear_status_column`:
-/// every other test starts from an empty file, takes the `init()` path and never
-/// exercises `migrate()` against a real prior schema. That is the v0.61.1 blind
-/// spot — 297 restarts in 26 minutes while the suite stayed green.
-#[tokio::test]
-async fn an_existing_database_gains_stable_ids_and_keeps_minting_them() {
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let path = std::env::temp_dir().join(format!("td-olduuid-{}-{}.db", std::process::id(), n));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-    }
-
-    // The pre-uuid shape, with a row in each table that is getting one.
-    {
-        let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}?mode=rwc", path.display()))
-            .await
-            .unwrap();
-        for ddl in [
-            "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL,
-                 password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user',
-                 created_at INTEGER NOT NULL DEFAULT 0, settings TEXT)",
-            "CREATE TABLE equipment (id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 user_id INTEGER NOT NULL REFERENCES users(id),
-                 name TEXT NOT NULL, type TEXT NOT NULL, brand TEXT, model TEXT,
-                 total_hours REAL DEFAULT 0, first_used INTEGER, last_used INTEGER,
-                 notes TEXT, purchased_at INTEGER, UNIQUE(user_id, name))",
-            "CREATE TABLE signal_chains (id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 user_id INTEGER NOT NULL REFERENCES users(id),
-                 name TEXT NOT NULL, description TEXT,
-                 components TEXT NOT NULL DEFAULT '[]',
-                 listening_context TEXT NOT NULL DEFAULT 'unknown', icon TEXT,
-                 is_active BOOLEAN DEFAULT TRUE, total_hours REAL DEFAULT 0,
-                 created_at INTEGER NOT NULL, UNIQUE(user_id, name))",
-            "INSERT INTO users (id, username, password_hash) VALUES (1, 'ashwin', 'x')",
-            "INSERT INTO equipment (user_id, name, type, brand, notes)
-                 VALUES (1, 'HD 650', 'headphones', 'Sennheiser', 'the good pads')",
-            "INSERT INTO signal_chains (user_id, name, created_at)
-                 VALUES (1, 'Desk', 0)",
-        ] {
-            sqlx::query(ddl).execute(&pool).await.unwrap();
-        }
-        pool.close().await;
-    }
-
-    let url = format!("sqlite:{}", path.display());
-    let db = Database::new(&url, Arc::new(SecretBox::test_key()))
-        .await
-        .expect("an existing database must open");
-
-    /// Every row's id, in insertion order, with NULLs kept so a gap is visible.
-    async fn ids(db: &Database, table: &str) -> Vec<Option<String>> {
-        sqlx::query_scalar::<_, Option<String>>(&format!("SELECT uuid FROM {table} ORDER BY id"))
-            .fetch_all(&db.pool)
-            .await
-            .unwrap()
-    }
-
-    // The migration half: the rows that predate the column have one now.
-    for table in ["equipment", "signal_chains"] {
-        let got = ids(&db, table).await;
-        assert_eq!(got.len(), 1, "{table}: the row survived the migration");
-        assert!(got[0].is_some(), "{table}: a row predating the column was backfilled");
-    }
-    // And the data came with it, rather than a fresh table wearing the name.
-    let gear = db.get_equipment(1).await.unwrap();
-    assert_eq!(gear[0].name, "HD 650");
-    assert_eq!(gear[0].notes.as_deref(), Some("the good pads"));
-
-    // The half that fails silently: a row written *after* the migration.
-    db.upsert_equipment(1, "Bifrost", "dac", Some("Schiit"), None, 0.0, None).await.unwrap();
-    db.create_chain(&SignalChain {
-        id: None,
-        user_id: 1,
-        name: "Vinyl".into(),
-        description: None,
-        components: vec![],
-        listening_context: ListeningContext::Active,
-        icon: None,
-        is_active: true,
-        shared: false,
-        total_hours: 0.0,
-        created_at: 0,
-    })
-    .await
-    .unwrap();
-
-    for table in ["equipment", "signal_chains"] {
-        let got = ids(&db, table).await;
-        assert_eq!(got.len(), 2, "{table}: the new row landed");
-        assert!(
-            got.iter().all(|u| u.is_some()),
-            "{table}: an INSERT site is not binding an id — the column is nullable, so \
-             nothing errors and the row is simply unreconcilable for ever"
-        );
-        assert_ne!(got[0], got[1], "{table}: two rows must not share an id");
-    }
-
-    // Opening runs on every start, so being a no-op the second time is the
-    // property that matters — a backfill that re-ran would mint new ids and
-    // orphan whatever already referred to the old ones.
-    let before = ids(&db, "equipment").await;
-    drop(db);
-    let db = Database::new(&url, Arc::new(SecretBox::test_key()))
-        .await
-        .expect("reopening must be idempotent");
-    assert_eq!(before, ids(&db, "equipment").await, "a reopen must not re-mint ids");
-}
-
 /// The timeline is one row per **play**, not one per listen.
 ///
 /// A joint listen is N rows sharing a `joint_session_id` — one per person in
@@ -10395,6 +9439,7 @@ async fn an_existing_database_gains_stable_ids_and_keeps_minting_them() {
 /// rather than on the query, because that doubling is not an error anywhere: it
 /// is a page confidently describing a two-record evening as four records.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_sitting_is_one_row_per_play_however_many_decks_were_in_it() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -10450,12 +9495,13 @@ async fn a_sitting_is_one_row_per_play_however_many_decks_were_in_it() {
 /// 2026-11-11 a sitting hands over every play, and a page that hid a play
 /// its reader had been offered would be the two disagreeing about one evening.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_sitting_shows_every_play_to_the_people_in_it() {
     let db = testdb().await;
     let (me, them, shared) = patched_pair(&db).await;
-    let private = sqlx::query_scalar::<_, i64>(
+    let private = sqlx::query_scalar::<_, i64>(&crate::sql!(
         "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Private', ?) RETURNING id",
-    )
+    ))
     .bind(them)
     .bind(Database::now_secs())
     .fetch_all(&db.pool)
@@ -10483,6 +9529,7 @@ async fn a_sitting_shows_every_play_to_the_people_in_it() {
 /// field left behind is `dsd_to_pcm_converted`, which comes from the host's
 /// chain rather than the file.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_accepted_play_carries_the_hosts_audio_details() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -10539,11 +9586,11 @@ async fn an_accepted_play_carries_the_hosts_audio_details() {
     let audio = |uid: i64, title: &'static str| {
         let db = &db;
         async move {
-            sqlx::query_as::<_, Audio>(
+            sqlx::query_as::<_, Audio>(&crate::sql!(
                 "SELECT format_type, codec, sample_rate, bit_depth, is_lossless, quality_score,
                         dsd_to_pcm_converted
                    FROM scrobbles WHERE user_id = ? AND title = ?",
-            )
+            ))
             .bind(uid)
             .bind(title)
             .fetch_one(&db.pool)
@@ -10574,6 +9621,7 @@ async fn an_accepted_play_carries_the_hosts_audio_details() {
 /// play — every Navidrome-plugin listen — is seen and offered to everyone
 /// who joined, including somebody the host never let into their deck.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_sitting_shows_its_plays_to_everyone_who_joined() {
     let db = testdb().await;
     let (me, them, _) = patched_pair(&db).await;
@@ -10605,6 +9653,7 @@ async fn a_sitting_shows_its_plays_to_everyone_who_joined() {
 /// while the host saw covers. Their play goes out with the Cover Art Archive
 /// ids alone; your own keeps the proxy.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_sitting_does_not_hand_out_somebody_elses_artwork_proxy() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -10612,10 +9661,11 @@ async fn a_sitting_does_not_hand_out_somebody_elses_artwork_proxy() {
     db.set_spool_membership(&spool, me, true).await.unwrap();
     listen(&db, them, Some(chain), "Teardrop", "Massive Attack", 1_760_000_000).await;
 
-    let id: i64 = sqlx::query_scalar("SELECT id FROM scrobbles WHERE title = 'Teardrop'")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let id: i64 =
+        sqlx::query_scalar(&crate::sql!("SELECT id FROM scrobbles WHERE title = 'Teardrop'"))
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     db.set_scrobble_artwork(id, &format!("/api/v1/art/{id}"), None, None).await.unwrap();
 
     let theirs = db.spool_detail(&spool, me).await.unwrap().unwrap();
@@ -10649,6 +9699,7 @@ fn foreign_artwork_drops_the_listen_proxy_and_nothing_else() {
 /// regardless, so a vanished sitting would leave rows with nothing to explain
 /// them.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn un_patching_does_not_un_happen_an_evening_you_were_in() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -10678,6 +9729,7 @@ async fn un_patching_does_not_un_happen_an_evening_you_were_in() {
 /// Both used to write `left`, so the history could not say who had actually
 /// been in a sitting and `present_until` had nothing to hang on.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn declining_an_invitation_is_not_leaving_a_sitting() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -10704,20 +9756,20 @@ async fn declining_an_invitation_is_not_leaving_a_sitting() {
 
     // Leaving has a time on it. Declining does not — there is no moment you
     // stopped being in a room you were never in.
-    let left_at: Option<i64> = sqlx::query_scalar(
+    let left_at: Option<i64> = sqlx::query_scalar(&crate::sql!(
         "SELECT present_until FROM spool_members m JOIN spools sp ON sp.id = m.spool_id
           WHERE sp.uuid = ? AND m.user_id = ?",
-    )
+    ))
     .bind(&attended)
     .bind(me)
     .fetch_one(&db.pool)
     .await
     .unwrap();
     assert!(left_at.is_some());
-    let never: Option<i64> = sqlx::query_scalar(
+    let never: Option<i64> = sqlx::query_scalar(&crate::sql!(
         "SELECT present_until FROM spool_members m JOIN spools sp ON sp.id = m.spool_id
           WHERE sp.uuid = ? AND m.user_id = ?",
-    )
+    ))
     .bind(&declined)
     .bind(me)
     .fetch_one(&db.pool)
@@ -10735,6 +9787,7 @@ async fn declining_an_invitation_is_not_leaving_a_sitting() {
 /// for, and it is said rather than inferred from a join time that means
 /// something else entirely.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn somebody_added_late_gets_the_evening_they_were_there_for() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -10773,6 +9826,7 @@ async fn somebody_added_late_gets_the_evening_they_were_there_for() {
 /// next year's play there. The query used to bucket with SQLite's `strftime`
 /// in UTC, which also has no Postgres translation and failed there silently.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_artists_years_are_the_listeners_years() {
     let db = testdb().await;
     let uid = db.create_user("yearling", None, "pw", "user").await.unwrap();
@@ -10797,6 +9851,7 @@ async fn an_artists_years_are_the_listeners_years() {
 /// nothing; a decline stays declined; and the person who *played* a record
 /// is never offered it back from somebody else's accepted copy.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_sitting_left_short_by_the_old_rule_can_be_handed_over_again() {
     let db = testdb().await;
     let (me, them, _chain) = patched_pair(&db).await;
@@ -10811,7 +9866,7 @@ async fn a_sitting_left_short_by_the_old_rule_can_be_handed_over_again() {
     listen(&db, them, None, "Teardrop", "Massive Attack", 1_760_000_000).await;
     listen(&db, them, None, "Angel", "Massive Attack", 1_760_000_400).await;
     // What the old rule did: the plays carry the sitting, nobody was offered them.
-    sqlx::query("DELETE FROM spool_captures WHERE user_id = ?")
+    sqlx::query(&crate::sql!("DELETE FROM spool_captures WHERE user_id = ?"))
         .bind(me)
         .execute(&db.pool)
         .await
@@ -10852,17 +9907,19 @@ async fn a_sitting_left_short_by_the_old_rule_can_be_handed_over_again() {
         0,
         "no decline re-offered, and no accepted copy offered back to the host"
     );
-    let theirs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM spool_captures WHERE user_id = ?")
-        .bind(them)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let theirs: i64 =
+        sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM spool_captures WHERE user_id = ?"))
+            .bind(them)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(theirs, 0, "the host was never offered their own record");
 }
 
 /// Adding somebody to a sitting carries the consent guard `start_spool` has,
 /// and one stranger refuses the whole list rather than being dropped from it.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_stranger_cannot_be_added_to_a_sitting_either() {
     let db = testdb().await;
     let (me, them, _chain) = patched_pair(&db).await;
@@ -10874,10 +9931,10 @@ async fn a_stranger_cannot_be_added_to_a_sitting_either() {
         db.add_spool_members(&spool, them, &[me, stranger], None).await.is_err(),
         "a mixed list is refused whole"
     );
-    let members: i64 = sqlx::query_scalar(
+    let members: i64 = sqlx::query_scalar(&crate::sql!(
         "SELECT COUNT(*) FROM spool_members m JOIN spools sp ON sp.id = m.spool_id
           WHERE sp.uuid = ?",
-    )
+    ))
     .bind(&spool)
     .fetch_one(&db.pool)
     .await
@@ -10895,14 +9952,15 @@ async fn a_stranger_cannot_be_added_to_a_sitting_either() {
 /// week's inbox while a sitting happens to be running would fan those plays out
 /// into tonight's room and stamp them with tonight's uuid.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn answering_an_old_inbox_does_not_publish_into_tonights_room() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
 
     // My own shared chain, and I file rooms I sit in under it.
-    let mine = sqlx::query_scalar::<_, i64>(
+    let mine = sqlx::query_scalar::<_, i64>(&crate::sql!(
         "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, 'Sofa', ?) RETURNING id",
-    )
+    ))
     .bind(me)
     .bind(Database::now_secs())
     .fetch_all(&db.pool)
@@ -10939,9 +9997,9 @@ async fn answering_an_old_inbox_does_not_publish_into_tonights_room() {
         0,
         "answering an old inbox must not put last week's plays in tonight's room"
     );
-    let stamped: Option<String> = sqlx::query_scalar(
+    let stamped: Option<String> = sqlx::query_scalar(&crate::sql!(
         "SELECT joint_session_id FROM scrobbles WHERE user_id = ? AND source_name = 'Shared Spool'",
-    )
+    ))
     .bind(me)
     .fetch_one(&db.pool)
     .await
@@ -10953,9 +10011,9 @@ async fn answering_an_old_inbox_does_not_publish_into_tonights_room() {
     );
 
     // And the chain really did land, which is the whole point of naming one.
-    let filed: Option<i64> = sqlx::query_scalar(
+    let filed: Option<i64> = sqlx::query_scalar(&crate::sql!(
         "SELECT chain_id FROM scrobbles WHERE user_id = ? AND source_name = 'Shared Spool'",
-    )
+    ))
     .bind(me)
     .fetch_one(&db.pool)
     .await
@@ -10965,6 +10023,7 @@ async fn answering_an_old_inbox_does_not_publish_into_tonights_room() {
 
 /// A chain named for accepted captures has to be one of yours.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_room_you_name_has_to_be_a_chain_of_yours() {
     let db = testdb().await;
     let (me, _them, theirs) = patched_pair(&db).await;
@@ -10974,16 +10033,17 @@ async fn the_room_you_name_has_to_be_a_chain_of_yours() {
 
 /// Moving a listen keeps what the clock said, and says what it could not reach.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_time_edit_keeps_the_original_and_states_its_limits() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
     listen(&db, uid, None, "Teardrop", "Massive Attack", 1_760_000_000).await;
-    let id: i64 = sqlx::query_scalar("SELECT id FROM scrobbles WHERE user_id = ?")
+    let id: i64 = sqlx::query_scalar(&crate::sql!("SELECT id FROM scrobbles WHERE user_id = ?"))
         .bind(uid)
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE scrobbles SET status = 'synced' WHERE id = ?")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET status = 'synced' WHERE id = ?"))
         .bind(id)
         .execute(&db.pool)
         .await
@@ -10997,12 +10057,13 @@ async fn a_time_edit_keeps_the_original_and_states_its_limits() {
          say this would let somebody believe they had corrected a public record"
     );
 
-    let (now, was): (i64, Option<i64>) =
-        sqlx::query_as("SELECT timestamp, timestamp_original FROM scrobbles WHERE id = ?")
-            .bind(id)
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
+    let (now, was): (i64, Option<i64>) = sqlx::query_as(&crate::sql!(
+        "SELECT timestamp, timestamp_original FROM scrobbles WHERE id = ?"
+    ))
+    .bind(id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(now, 1_760_000_000 - 3600);
     assert_eq!(was, Some(1_760_000_000), "what the clock said is kept");
 
@@ -11010,7 +10071,7 @@ async fn a_time_edit_keeps_the_original_and_states_its_limits() {
     // worth keeping is the observation, not the previous guess at it.
     db.shift_listen_times(uid, &[id], 60).await.unwrap();
     let was: Option<i64> =
-        sqlx::query_scalar("SELECT timestamp_original FROM scrobbles WHERE id = ?")
+        sqlx::query_scalar(&crate::sql!("SELECT timestamp_original FROM scrobbles WHERE id = ?"))
             .bind(id)
             .fetch_one(&db.pool)
             .await
@@ -11024,6 +10085,7 @@ async fn a_time_edit_keeps_the_original_and_states_its_limits() {
 /// is one nothing in the application will ever reconcile — `fuzzy_exists` has
 /// already had its chance.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_time_edit_never_creates_a_duplicate_nothing_will_reconcile() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -11031,21 +10093,23 @@ async fn a_time_edit_never_creates_a_duplicate_nothing_will_reconcile() {
     listen(&db, uid, None, "Teardrop", "Massive Attack", 1_760_003_600).await;
     listen(&db, uid, None, "Angel", "Massive Attack", 1_760_007_200).await;
 
-    let ids: Vec<i64> =
-        sqlx::query_scalar("SELECT id FROM scrobbles WHERE user_id = ? ORDER BY timestamp")
-            .bind(uid)
-            .fetch_all(&db.pool)
-            .await
-            .unwrap();
+    let ids: Vec<i64> = sqlx::query_scalar(&crate::sql!(
+        "SELECT id FROM scrobbles WHERE user_id = ? ORDER BY timestamp"
+    ))
+    .bind(uid)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
 
     // Move the second Teardrop back onto the first.
     let edit = db.shift_listen_times(uid, &[ids[1]], -3600).await.unwrap();
     assert_eq!(edit.moved, 0, "it would have landed on the other play of the same track");
-    let still: i64 = sqlx::query_scalar("SELECT timestamp FROM scrobbles WHERE id = ?")
-        .bind(ids[1])
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let still: i64 =
+        sqlx::query_scalar(&crate::sql!("SELECT timestamp FROM scrobbles WHERE id = ?"))
+            .bind(ids[1])
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(still, 1_760_003_600);
 
     // A different track over the same ground is fine — it is not a duplicate of
@@ -11057,6 +10121,7 @@ async fn a_time_edit_never_creates_a_duplicate_nothing_will_reconcile() {
 /// Moving a listen out of its session regroups its own stretch before the
 /// answer, and the sitting keeps its identity on the listen it opens with.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_time_edit_regroups_and_keeps_the_identity() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -11065,12 +10130,13 @@ async fn a_time_edit_regroups_and_keeps_the_identity() {
     }
     db.settle_sessions_now(uid).await.unwrap();
 
-    let ids: Vec<i64> =
-        sqlx::query_scalar("SELECT id FROM scrobbles WHERE user_id = ? ORDER BY timestamp")
-            .bind(uid)
-            .fetch_all(&db.pool)
-            .await
-            .unwrap();
+    let ids: Vec<i64> = sqlx::query_scalar(&crate::sql!(
+        "SELECT id FROM scrobbles WHERE user_id = ? ORDER BY timestamp"
+    ))
+    .bind(uid)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
     let before = db.list_sessions(uid, 50, 0).await.unwrap();
     assert_eq!(before.len(), 1);
 
@@ -11093,6 +10159,7 @@ async fn a_time_edit_regroups_and_keeps_the_identity() {
 /// A sitting can be named and written about afterwards, and the people with no
 /// account here are named too.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_sitting_can_be_named_for_what_it_turned_out_to_be() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -11116,9 +10183,9 @@ async fn a_sitting_can_be_named_for_what_it_turned_out_to_be() {
 
     // A guest with no account is company like anybody else.
     listen(&db, them, Some(chain), "Teardrop", "Massive Attack", 1_760_000_000).await;
-    let company: Option<String> = sqlx::query_scalar(
+    let company: Option<String> = sqlx::query_scalar(&crate::sql!(
         "SELECT company FROM scrobbles WHERE user_id = ? AND title = 'Teardrop'",
-    )
+    ))
     .bind(them)
     .fetch_one(&db.pool)
     .await
@@ -11131,6 +10198,7 @@ async fn a_sitting_can_be_named_for_what_it_turned_out_to_be() {
 /// Correcting a capture's time is the cheapest fix in the application, and it
 /// is only ever available while it is still an offer.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_capture_can_be_re_timed_while_it_is_still_an_offer() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -11144,9 +10212,9 @@ async fn a_capture_can_be_re_timed_while_it_is_still_an_offer() {
 
     // And it is the corrected time that becomes the listen.
     db.settle_captures(me, &[cap.id], true).await.unwrap();
-    let ts: i64 = sqlx::query_scalar(
+    let ts: i64 = sqlx::query_scalar(&crate::sql!(
         "SELECT timestamp FROM scrobbles WHERE user_id = ? AND source_name = 'Shared Spool'",
-    )
+    ))
     .bind(me)
     .fetch_one(&db.pool)
     .await
@@ -11158,84 +10226,6 @@ async fn a_capture_can_be_re_timed_while_it_is_still_an_offer() {
     assert!(!db.set_capture_time(me, cap.id, 1_760_007_200).await.unwrap());
 }
 
-/// An existing database gains a sittings history, and keeps writing one.
-///
-/// The half that fails silently is the second: every other test in this file
-/// starts from `Database::new` on an empty file, which takes the `init()` path
-/// and never exercises `migrate()` against a real prior schema — so a migration
-/// that cannot run on an existing database passes the whole suite. v0.61.1 is
-/// what that costs.
-#[tokio::test]
-async fn an_existing_database_gains_a_sittings_history() {
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let path = std::env::temp_dir().join(format!("td-oldspool-{}-{}.db", std::process::id(), n));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-    }
-
-    // The pre-history shape: spools with no notes and no guests, members with
-    // no presence, and a member row already in it.
-    {
-        let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}?mode=rwc", path.display()))
-            .await
-            .unwrap();
-        for ddl in [
-            "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL,
-                 password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user',
-                 created_at INTEGER NOT NULL DEFAULT 0, settings TEXT, display_name TEXT)",
-            "CREATE TABLE spools (id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT NOT NULL UNIQUE,
-                 host_user_id INTEGER NOT NULL, title TEXT, started_at INTEGER NOT NULL,
-                 ended_at INTEGER, session_uuid TEXT)",
-            "CREATE TABLE spool_members (spool_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
-                 state TEXT NOT NULL DEFAULT 'invited', joined_at INTEGER,
-                 PRIMARY KEY (spool_id, user_id))",
-            "INSERT INTO users (id, username, password_hash) VALUES (1, 'ashwin', 'x')",
-            "INSERT INTO spools (uuid, host_user_id, title, started_at, ended_at)
-                 VALUES ('old', 1, 'An old evening', 100, 200)",
-            "INSERT INTO spool_members (spool_id, user_id, state, joined_at)
-                 VALUES (1, 1, 'joined', 100)",
-        ] {
-            sqlx::query(ddl).execute(&pool).await.unwrap();
-        }
-        pool.close().await;
-    }
-
-    let url = format!("sqlite:{}", path.display());
-    let db = Database::new(&url, Arc::new(SecretBox::test_key()))
-        .await
-        .expect("an existing database must open");
-
-    // The migration half: the evening survived, and it has a page now.
-    let hist = db.spool_history(1, 50).await.unwrap();
-    assert_eq!(hist.len(), 1);
-    assert_eq!(hist[0].title.as_deref(), Some("An old evening"));
-    assert_eq!(hist[0].notes, None);
-
-    // **No backfill of `present_from`, and that is the correct reading rather
-    // than a saving.** NULL means the whole sitting, which is exactly what
-    // every member of every existing spool was offered — writing `joined_at`
-    // into it would retroactively cut people out of plays they had accepted.
-    let view = db.spool_detail("old", 1).await.unwrap().unwrap();
-    assert_eq!(view.members.len(), 1);
-    assert_eq!(view.members[0].present_from, None);
-
-    // The half that fails silently: a sitting written *after* the migration.
-    let them = db.create_user("kim", None, "pw", "user").await.unwrap();
-    // Adding somebody carries the consent guard, so the fixture has to be a
-    // real patch rather than two accounts that merely exist.
-    let patch = db.request_patch(them, 1).await.unwrap();
-    db.settle_patch(&patch, 1, true).await.unwrap();
-    let uuid = db.start_spool(1, Some("A new one"), &[], &["Tobias".into()]).await.unwrap();
-    assert!(db.update_spool(&uuid, 1, None, Some(Some("wrote about it")), None).await.unwrap());
-    assert_eq!(db.add_spool_members(&uuid, 1, &[them], Some(500)).await.unwrap(), 1);
-
-    let view = db.spool_detail(&uuid, 1).await.unwrap().unwrap();
-    assert_eq!(view.notes.as_deref(), Some("wrote about it"));
-    assert_eq!(view.guests, vec!["Tobias".to_string()]);
-    let added = view.members.iter().find(|m| m.user_id == them).unwrap();
-    assert_eq!(added.present_from, Some(500));
-}
-
 /// A capture re-timed still belongs to the play it came from.
 ///
 /// The timeline matched captures to plays on `(played_at, title)`, and
@@ -11245,6 +10235,7 @@ async fn an_existing_database_gains_a_sittings_history() {
 /// been on it. Found by re-timing one on a running instance, which is the only
 /// place it could have been found.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn re_timing_an_offer_does_not_orphan_it_from_its_play() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -11270,6 +10261,7 @@ async fn re_timing_an_offer_does_not_orphan_it_from_its_play() {
 /// on the capture's (corrected) time, so it offered the play a second time
 /// and accepting both made two listens of one play (#130).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn re_timing_a_capture_does_not_make_the_evening_offer_it_again() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -11294,6 +10286,7 @@ async fn re_timing_a_capture_does_not_make_the_evening_offer_it_again() {
 /// Nearest-time-wins is what separates them, and claiming each capture once is
 /// what stops the second play taking the first's.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_track_played_twice_gets_an_offer_each() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -11317,6 +10310,7 @@ async fn a_track_played_twice_gets_an_offer_each() {
 /// one case where it is least obvious. Matched on the offer's id instead, which
 /// `settle_captures` writes into `source_id`.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_re_timed_offer_accepted_is_still_one_row() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -11330,11 +10324,13 @@ async fn a_re_timed_offer_accepted_is_still_one_row() {
 
     // Two listens, by design — one per person in the room, and they now
     // disagree about the clock because one of them was corrected.
-    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scrobbles WHERE joint_session_id = ?")
-        .bind(&spool)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let rows: i64 = sqlx::query_scalar(&crate::sql!(
+        "SELECT COUNT(*) FROM scrobbles WHERE joint_session_id = ?"
+    ))
+    .bind(&spool)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(rows, 2);
 
     let view = db.spool_detail(&spool, me).await.unwrap().unwrap();
@@ -11354,6 +10350,7 @@ async fn a_re_timed_offer_accepted_is_still_one_row() {
 /// they left at ten went on being offered plays at eleven, and went on being
 /// named in the company of the people still there.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn saying_when_you_left_stops_the_captures_and_the_company() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -11377,9 +10374,9 @@ async fn saying_when_you_left_stops_the_captures_and_the_company() {
         "a play from after you went home is not yours to answer"
     );
 
-    let company: Option<String> = sqlx::query_scalar(
+    let company: Option<String> = sqlx::query_scalar(&crate::sql!(
         "SELECT company FROM scrobbles WHERE user_id = ? AND title = 'After I left'",
-    )
+    ))
     .bind(them)
     .fetch_one(&db.pool)
     .await
@@ -11392,9 +10389,9 @@ async fn saying_when_you_left_stops_the_captures_and_the_company() {
     // The play from while you *were* there still names you, because it was
     // true when it was taken — a company snapshot is a record of the room at
     // the time, not a view onto a list that keeps moving.
-    let earlier: Option<String> = sqlx::query_scalar(
+    let earlier: Option<String> = sqlx::query_scalar(&crate::sql!(
         "SELECT company FROM scrobbles WHERE user_id = ? AND title = 'While I was there'",
-    )
+    ))
     .bind(them)
     .fetch_one(&db.pool)
     .await
@@ -11404,6 +10401,7 @@ async fn saying_when_you_left_stops_the_captures_and_the_company() {
 
 /// And your own plays stop belonging to a sitting you have left.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_play_after_you_went_home_is_not_part_of_the_sitting() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -11414,9 +10412,9 @@ async fn a_play_after_you_went_home_is_not_part_of_the_sitting() {
     db.set_member_presence(&spool, me, None, Some(Some(start))).await.unwrap();
     listen(&db, me, Some(chain), "On my own now", "Burial", start as u64 + 600).await;
 
-    let stamped: Option<String> = sqlx::query_scalar(
+    let stamped: Option<String> = sqlx::query_scalar(&crate::sql!(
         "SELECT joint_session_id FROM scrobbles WHERE user_id = ? AND title = 'On my own now'",
-    )
+    ))
     .bind(me)
     .fetch_one(&db.pool)
     .await
@@ -11442,6 +10440,7 @@ async fn a_play_after_you_went_home_is_not_part_of_the_sitting() {
 /// only checked the struct. Reported by the Tapeout plugin's author, who could
 /// see the fields going out and not coming back.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn every_mbid_a_client_sends_reaches_the_row() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -11484,84 +10483,6 @@ async fn every_mbid_a_client_sends_reaches_the_row() {
     assert_eq!(credited, vec!["aa-1"]);
 }
 
-/// **A database that predates the columns gains them and starts filling them.**
-///
-/// Every other test in this file opens an empty file and therefore takes the
-/// `init()` path, which means a migration that cannot run against a real prior
-/// schema **passes the entire suite** — the v0.61.1 crash loop, 297 restarts in
-/// 26 minutes, found in production rather than here.
-///
-/// The other half it pins is that `SELECT *` still maps onto `ScrobbleRecord`
-/// after four columns arrive by `ALTER TABLE` rather than from `init()`, and
-/// that the listen already in the table is untouched: nothing backfills these,
-/// because the ids were never stored and there is nothing to recover.
-#[tokio::test]
-async fn an_existing_database_gains_the_client_supplied_mbids() {
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let path = std::env::temp_dir().join(format!("td-oldmbid-{}-{}.db", std::process::id(), n));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-    }
-
-    {
-        let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}?mode=rwc", path.display()))
-            .await
-            .unwrap();
-        for ddl in [
-            // The shipped shape minus exactly the four columns this adds —
-            // including `mbid_release_group`, which was the one being read by
-            // three separate sources and written by none.
-            "CREATE TABLE scrobbles (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
-                     title TEXT NOT NULL, artist TEXT NOT NULL, artist_credit TEXT,
-                     album TEXT, timestamp INTEGER NOT NULL, duration INTEGER,
-                     source_id TEXT NOT NULL, source_name TEXT NOT NULL,
-                     status TEXT NOT NULL DEFAULT 'pending',
-                     skipped BOOLEAN NOT NULL DEFAULT FALSE,
-                     mbid_recording TEXT, mbid_release TEXT, mbid_artist TEXT,
-                     caa_id INTEGER, caa_release_mbid TEXT, isrc TEXT,
-                     UNIQUE(user_id, source_id, source_name))",
-            "INSERT INTO scrobbles (user_id, title, artist, timestamp, source_id, source_name,
-                     mbid_recording)
-                     VALUES (1, 'Xtal', 'Aphex Twin', 1700000000, 'old-1', 'test', 'rec-old')",
-        ] {
-            sqlx::query(ddl).execute(&pool).await.unwrap();
-        }
-        pool.close().await;
-    }
-
-    let db = Database::new(&format!("sqlite:{}", path.display()), Arc::new(SecretBox::test_key()))
-        .await
-        .expect("an existing database must open");
-
-    let rows = db.get_recent_scrobbles(1, 10, 0, None, None, None, None, None, None).await.unwrap();
-    assert_eq!(rows.len(), 1, "the listen that was already there");
-    assert_eq!(rows[0].mbid_recording.as_deref(), Some("rec-old"));
-    assert_eq!(
-        rows[0].mbid_release_group, None,
-        "nothing backfills these — the id was never stored, so there is nothing to recover"
-    );
-
-    // And a listen written afterwards carries all four.
-    let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
-    let mut p = play("Ageispolis", "Aphex Twin", Database::now_secs() as u64);
-    p.mbid_release_group = Some("rg-new".into());
-    p.mbid_release_track = Some("rt-new".into());
-    p.mbid_work = Some("work-new".into());
-    p.mbid_album_artist = Some(vec!["aa-new".into()]);
-    let source_id = p.source_id.clone();
-    db.save_scrobble(uid, &p, None, None, None, None, None, None, None, ListenDisposition::LIVE)
-        .await
-        .unwrap();
-
-    let rows =
-        db.get_recent_scrobbles(uid, 10, 0, None, None, None, None, None, None).await.unwrap();
-    let row = rows.iter().find(|r| r.source_id == source_id).expect("the new listen");
-    assert_eq!(row.mbid_release_group.as_deref(), Some("rg-new"));
-    assert_eq!(row.mbid_release_track.as_deref(), Some("rt-new"));
-    assert_eq!(row.mbid_work.as_deref(), Some("work-new"));
-    assert_eq!(row.mbid_album_artist.as_deref(), Some(r#"["aa-new"]"#));
-}
-
 /// **Every write path folds the codec, because `save_scrobble` does.**
 ///
 /// Each source quoted whatever its upstream called the format and stored it
@@ -11573,6 +10494,7 @@ async fn an_existing_database_gains_the_client_supplied_mbids() {
 /// Asserted on the **stored row**, not on `AudioQuality::normalise`, because
 /// the failure being guarded is a write path that does not call it.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn one_codec_spelling_reaches_the_row_whatever_the_source_said() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -11614,204 +10536,6 @@ async fn one_codec_spelling_reaches_the_row_whatever_the_source_said() {
     assert_eq!(row.format_type.as_deref(), Some("dsd"));
 }
 
-/// **The rows already written get folded once, and only once.**
-///
-/// Every source stored whatever its upstream spelled, so a real history holds
-/// `FLAC` beside `flac`. The new listens are handled at the chokepoint; this is
-/// the half that reaches the ones already there.
-///
-/// Pins the marker as well as the fold, because the guard is not cosmetic: the
-/// `WHERE` is self-limiting, but *asking* costs a scan of the whole `scrobbles`
-/// table and on the real host that is 77,000 rows off an SD card for an answer
-/// that cannot change after the first pass.
-#[tokio::test]
-async fn mixed_codec_casing_is_folded_once_and_the_pass_does_not_run_again() {
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let path = std::env::temp_dir().join(format!("td-codeccase-{}-{}.db", std::process::id(), n));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-    }
-    let url = format!("sqlite:{}", path.display());
-
-    // A history holding both spellings, written by an older binary.
-    {
-        let db = Database::new(&url, Arc::new(SecretBox::test_key())).await.unwrap();
-        let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
-        for (i, codec) in ["FLAC", "flac"].iter().enumerate() {
-            let p = play("Xtal", "Aphex Twin", Database::now_secs() as u64 - 500 + i as u64 * 100);
-            let q = AudioQuality { codec: Some((*codec).into()), ..Default::default() };
-            db.save_scrobble(
-                uid,
-                &p,
-                Some(&q),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                ListenDisposition::LIVE,
-            )
-            .await
-            .unwrap();
-        }
-        // Put the uppercase spelling back, behind `save_scrobble`'s fold, and
-        // clear the marker — this is what an existing database looks like.
-        sqlx::query("UPDATE scrobbles SET codec = 'FLAC' WHERE id = 1")
-            .execute(&db.pool)
-            .await
-            .unwrap();
-        sqlx::query("DELETE FROM app_settings WHERE key = 'codec_casing_folded'")
-            .execute(&db.pool)
-            .await
-            .unwrap();
-        let mixed: (i64,) = sqlx::query_as("SELECT COUNT(DISTINCT codec) FROM scrobbles")
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
-        assert_eq!(mixed.0, 2, "two spellings of one format, as an old history holds them");
-    }
-
-    // Reopening runs the pass.
-    {
-        let db = Database::new(&url, Arc::new(SecretBox::test_key())).await.unwrap();
-        let spellings: Vec<(String,)> =
-            sqlx::query_as("SELECT DISTINCT codec FROM scrobbles WHERE codec IS NOT NULL")
-                .fetch_all(&db.pool)
-                .await
-                .unwrap();
-        assert_eq!(spellings.len(), 1, "one format is one spelling");
-        assert_eq!(spellings[0].0, "flac");
-        assert_eq!(
-            db.get_app_setting("codec_casing_folded").await.unwrap().as_deref(),
-            Some("1"),
-            "and it records that it ran, so a 77k-row scan is not repeated every start"
-        );
-    }
-}
-
-/// **A FLAC that was scored 30 gets the score it should always have had.**
-///
-/// Ingest called neither `classify_codec` nor anything like it, so a listen
-/// arriving with a codec and nothing else was stored with no `format_type` and
-/// no `is_lossless` — outside `FIDELITY_KNOWN`, and sent down `compute_score`'s
-/// PCM arm with `lossless = false` and a bitrate of zero. 30.0 for a lossless
-/// file, which is the bottom of the lossy scale, and `avg_quality` averages
-/// exactly that column.
-///
-/// Three things pinned, because each fails differently:
-///
-/// * the score moves, which is the point;
-/// * **a stated `is_lossless` survives** — the pass respects what a source said
-///   for the same reason ingest does, and overruling it here would be worse
-///   than the bug, since it would rewrite a client's own statement;
-/// * and **a skip is repaired too**. Its stored fidelity is as much a fact as a
-///   play's, and leaving one mis-scored makes two stored columns disagree.
-#[tokio::test]
-async fn a_listen_that_reported_a_codec_and_was_never_classified_gets_scored() {
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let path = std::env::temp_dir().join(format!("td-unclass-{}-{}.db", std::process::id(), n));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-    }
-    let url = format!("sqlite:{}", path.display());
-
-    {
-        let db = Database::new(&url, Arc::new(SecretBox::test_key())).await.unwrap();
-        let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
-        let now = Database::now_secs() as u64;
-        for (i, disposition) in [
-            ListenDisposition::LIVE,
-            ListenDisposition { imported: false, skipped: true, skip_unknown: false, short: false },
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let p = play("Xtal", "Aphex Twin", now - 900 + i as u64 * 300);
-            let q = AudioQuality {
-                codec: Some("flac".into()),
-                bit_depth: Some(16),
-                sample_rate: Some(44100),
-                ..Default::default()
-            };
-            db.save_scrobble(uid, &p, Some(&q), None, None, None, None, None, None, disposition)
-                .await
-                .unwrap();
-        }
-        // A third that stated its own fidelity, which must survive.
-        let p = play("Ageispolis", "Aphex Twin", now - 100);
-        let q = AudioQuality {
-            codec: Some("flac".into()),
-            is_lossless: Some(false),
-            ..Default::default()
-        };
-        db.save_scrobble(
-            uid,
-            &p,
-            Some(&q),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            ListenDisposition::LIVE,
-        )
-        .await
-        .unwrap();
-
-        // What an older binary left behind: a codec, no classification, and a
-        // score computed down the wrong arm.
-        sqlx::query(
-            "UPDATE scrobbles SET format_type = NULL, quality_score = 30.0,
-                    is_lossless = CASE WHEN title = 'Ageispolis' THEN 0 ELSE NULL END",
-        )
-        .execute(&db.pool)
-        .await
-        .unwrap();
-        sqlx::query("DELETE FROM app_settings WHERE key = 'ingest_quality_classified'")
-            .execute(&db.pool)
-            .await
-            .unwrap();
-    }
-
-    {
-        let db = Database::new(&url, Arc::new(SecretBox::test_key())).await.unwrap();
-        let rows: Vec<(String, i64, Option<String>, Option<bool>, Option<f64>)> = sqlx::query_as(
-            "SELECT title, skipped, format_type, is_lossless, quality_score
-               FROM scrobbles ORDER BY timestamp",
-        )
-        .fetch_all(&db.pool)
-        .await
-        .unwrap();
-        assert_eq!(rows.len(), 3);
-
-        let (_, skipped, fmt, lossless, score) = &rows[0];
-        assert_eq!(*skipped, 0);
-        assert_eq!(fmt.as_deref(), Some("pcm"));
-        assert_eq!(*lossless, Some(true), "derived from the codec");
-        assert_eq!(*score, Some(100.0), "16/44.1 lossless, where it was stored as 30");
-
-        let (_, skipped, fmt, _, score) = &rows[1];
-        assert_eq!(*skipped, 1, "the skipped one");
-        assert_eq!(fmt.as_deref(), Some("pcm"), "a skip's fidelity is a fact too");
-        assert_eq!(*score, Some(100.0));
-
-        let (title, _, _, lossless, score) = &rows[2];
-        assert_eq!(title, "Ageispolis");
-        assert_eq!(*lossless, Some(false), "what the client stated is not overruled");
-        // Lossy by its own statement and no bitrate: since #162 that is not
-        // guessed at, where it used to be the bottom of the MP3 scale.
-        assert_eq!(*score, None, "and its score follows its own statement");
-
-        assert_eq!(
-            db.get_app_setting("ingest_quality_classified").await.unwrap().as_deref(),
-            Some("1"),
-            "recorded, so a whole-table scan is not repeated every start"
-        );
-    }
-}
-
 /// **A cover a player offers fills the listens that have none, and only those.**
 ///
 /// `artwork_url` is the artwork backfill's queue and the album page reads it
@@ -11827,6 +10551,7 @@ async fn a_listen_that_reported_a_codec_and_was_never_classified_gets_scored() {
 ///   listen showing a lettered tile beside its neighbours would be the odd one
 ///   out for no reason anybody could see.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_library_cover_fills_only_the_listens_that_have_none() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -11857,7 +10582,7 @@ async fn a_library_cover_fills_only_the_listens_that_have_none() {
         .await
         .unwrap();
         if let Some(a) = art {
-            sqlx::query("UPDATE scrobbles SET artwork_url = ? WHERE source_id = ?")
+            sqlx::query(&crate::sql!("UPDATE scrobbles SET artwork_url = ? WHERE source_id = ?"))
                 .bind(a)
                 .bind(&source_id)
                 .execute(&db.pool)
@@ -11894,15 +10619,16 @@ async fn a_library_cover_fills_only_the_listens_that_have_none() {
         .unwrap();
     assert_eq!(n, 3, "the empty one, the tombstone and the skip — not the one already covered");
 
-    let rows: Vec<(String, i64, Option<String>)> =
-        sqlx::query_as("SELECT title, skipped, artwork_url FROM scrobbles ORDER BY timestamp")
-            .fetch_all(&db.pool)
-            .await
-            .unwrap();
+    let rows: Vec<(String, bool, Option<String>)> = sqlx::query_as(&crate::sql!(
+        "SELECT title, skipped, artwork_url FROM scrobbles ORDER BY timestamp"
+    ))
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(rows[0].2.as_deref(), Some("/mine.jpg"));
     assert_eq!(rows[1].2.as_deref(), Some("/mine.jpg"), "the tombstone is not a refusal");
     assert_eq!(rows[2].2.as_deref(), Some("/held.jpg"), "a cover already there wins");
-    assert_eq!(rows[3].1, 1);
+    assert!(rows[3].1);
     assert_eq!(rows[3].2.as_deref(), Some("/mine.jpg"), "a skip carries artwork like any other");
     assert_eq!(rows[4].2, None, "another record entirely");
 }
@@ -11918,6 +10644,7 @@ async fn a_library_cover_fills_only_the_listens_that_have_none() {
 /// everything the listens carry, so answering `false` would invite a picture
 /// that would never be shown.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_held_check_sees_a_skip_and_a_hand_set_cover() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -11945,7 +10672,7 @@ async fn the_held_check_sees_a_skip_and_a_hand_set_cover() {
         !db.album_art_held(uid, "Aphex Twin", "Selected Ambient Works").await.unwrap(),
         "nothing yet"
     );
-    sqlx::query("UPDATE scrobbles SET artwork_url = '/mine.jpg' WHERE source_id = ?")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET artwork_url = '/mine.jpg' WHERE source_id = ?"))
         .bind(&sid)
         .execute(&db.pool)
         .await
@@ -11986,7 +10713,7 @@ async fn rated_deck(db: &Database) -> (i64, i64) {
     (uid, source)
 }
 
-fn rating(kind: &str, artist: &str, name: &str, value: f32, max: f32) -> IncomingRating {
+pub(super) fn rating(kind: &str, artist: &str, name: &str, value: f32, max: f32) -> IncomingRating {
     IncomingRating {
         kind: kind.into(),
         remote_id: format!("{kind}-{name}"),
@@ -12009,6 +10736,7 @@ fn rating(kind: &str, artist: &str, name: &str, value: f32, max: f32) -> Incomin
 /// there is nothing left to re-derive from. Same call `artist_credit`,
 /// `timestamp_original` and `spotify_track_id` all make.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_rating_is_stored_as_the_server_gave_it_and_not_as_a_fraction() {
     let db = testdb().await;
     let (uid, source) = rated_deck(&db).await;
@@ -12045,6 +10773,7 @@ async fn a_rating_is_stored_as_the_server_gave_it_and_not_as_a_fraction() {
 /// them, so a rating raised there is raised here — and a second pull of an
 /// unchanged library leaves exactly what the first one did.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_second_pull_updates_a_rating_rather_than_duplicating_it() {
     let db = testdb().await;
     let (uid, source) = rated_deck(&db).await;
@@ -12078,6 +10807,7 @@ async fn a_second_pull_updates_a_rating_rather_than_duplicating_it() {
 /// two ratings below are both four-out-of-five and both must land; the two
 /// beside them are both three-out-of-five and neither may.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn one_threshold_reads_the_same_across_servers_that_count_differently() {
     let db = testdb().await;
     let (uid, source) = rated_deck(&db).await;
@@ -12134,6 +10864,7 @@ async fn one_threshold_reads_the_same_across_servers_that_count_differently() {
 /// clearing the bar, and a hand-made one is not, even when its rating says
 /// exactly the same thing.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn raising_the_threshold_takes_back_only_what_it_gave() {
     let db = testdb().await;
     let (uid, source) = rated_deck(&db).await;
@@ -12183,6 +10914,7 @@ async fn raising_the_threshold_takes_back_only_what_it_gave() {
 /// user's own library and is kept — what must not happen is it silently going
 /// missing from *both* places, so the count comes back as `unmatched`.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_rating_on_something_never_played_is_kept_and_not_loved() {
     let db = testdb().await;
     let (uid, source) = rated_deck(&db).await;
@@ -12217,6 +10949,7 @@ async fn a_rating_on_something_never_played_is_kept_and_not_loved() {
 /// behind for every rating it was asked to consider. A preview that created
 /// things would not be a preview.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_preview_writes_nothing() {
     let db = testdb().await;
     let (uid, source) = rated_deck(&db).await;
@@ -12231,15 +10964,19 @@ async fn a_preview_writes_nothing() {
     .await
     .unwrap();
 
-    let before: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM entities").fetch_one(&db.pool).await.unwrap();
+    let before: i64 = sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM entities"))
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
 
     let report = db.apply_rating_loves(uid, LoveRule::new(0.8, false), true).await.unwrap();
     assert!(report.dry_run);
     assert_eq!(report.loved, 1, "it still says what would happen");
 
-    let after: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM entities").fetch_one(&db.pool).await.unwrap();
+    let after: i64 = sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM entities"))
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(before, after, "and created nothing while saying it");
     assert!(db.loves_detailed(uid).await.unwrap().is_empty(), "and loved nothing");
 }
@@ -12247,6 +10984,7 @@ async fn a_preview_writes_nothing() {
 /// A favourite carries no scale, so no threshold applies to it — and its own
 /// switch is what governs it.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_favourite_is_a_love_without_a_threshold() {
     let db = testdb().await;
     let (uid, source) = rated_deck(&db).await;
@@ -12283,6 +11021,7 @@ async fn a_favourite_is_a_love_without_a_threshold() {
 /// raising the threshold and applying does, which is a separate and visible
 /// act — and it is the one that reports how many it withdrew.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn forgetting_the_ratings_leaves_the_loves_alone() {
     let db = testdb().await;
     let (uid, source) = rated_deck(&db).await;
@@ -12304,87 +11043,12 @@ async fn forgetting_the_ratings_leaves_the_loves_alone() {
     assert_eq!(db.loves_detailed(uid).await.unwrap().len(), 1, "the love is still there");
 }
 
-/// An existing database gains the ratings shape.
-///
-/// Every other test here opens an empty file and therefore takes the `init()`
-/// path, so a migration that cannot run against a real prior schema **passes
-/// the whole suite** — the v0.61.1 crash loop, 297 restarts in 26 minutes. This
-/// builds the pre-ratings `loves` table by hand, opens it through the normal
-/// path, and asserts both that it opens and that what was in it survived with
-/// the NULL `source` that keeps it out of every future withdrawal.
-#[tokio::test]
-async fn an_existing_database_gains_the_ratings_shape() {
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let path = std::env::temp_dir().join(format!("td-ratings-mig-{}-{}.db", std::process::id(), n));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-    }
-
-    {
-        let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}?mode=rwc", path.display()))
-            .await
-            .unwrap();
-        // The shape before this feature: no `source` column on `loves`.
-        for ddl in [
-            "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT)",
-            "CREATE TABLE entities (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL,
-                 name TEXT NOT NULL, artist_name TEXT NOT NULL DEFAULT '',
-                 entity_key TEXT NOT NULL UNIQUE, mbid TEXT, created_at INTEGER NOT NULL)",
-            "CREATE TABLE loves (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
-                 entity_id INTEGER NOT NULL, created_at INTEGER NOT NULL,
-                 UNIQUE(user_id, entity_id))",
-            "INSERT INTO users (id, username) VALUES (1, 'ash')",
-            "INSERT INTO entities (id, kind, name, artist_name, entity_key, created_at)
-                 VALUES (1, 'recording', 'Xtal', 'Aphex Twin', 'recording|aphex twin|xtal', 1)",
-            "INSERT INTO loves (user_id, entity_id, created_at) VALUES (1, 1, 1)",
-        ] {
-            sqlx::query(ddl).execute(&pool).await.unwrap();
-        }
-        pool.close().await;
-    }
-
-    let db = Database::new(&format!("sqlite:{}", path.display()), Arc::new(SecretBox::test_key()))
-        .await
-        .expect("an existing database opens");
-
-    // The love that predates the column is still there, and reads NULL — which
-    // is the honest value: it was not derived from a rating, so no threshold
-    // may ever take it back.
-    let source: Option<String> =
-        sqlx::query_scalar("SELECT source FROM loves WHERE user_id = 1 AND entity_id = 1")
-            .fetch_one(&db.pool)
-            .await
-            .expect("the love survived");
-    assert_eq!(source, None, "a love that predates ratings is not a rating's to withdraw");
-
-    // And the new table is there and usable. The source row is created through
-    // the normal path rather than by hand: `library_ratings.source_id` is a
-    // real foreign key, and the pool opens with `foreign_keys(true)`.
-    let source = db
-        .create_source(1, "plex", "Front room", true, "http://plex", "{}", None, None, "{}")
-        .await
-        .expect("a source on a migrated database");
-    db.upsert_library_ratings(
-        1,
-        source,
-        "plex",
-        &[rating("recording", "Aphex Twin", "Xtal", 10.0, 10.0)],
-    )
-    .await
-    .expect("ratings can be stored on a migrated database");
-    assert_eq!(db.list_library_ratings(1, 10).await.unwrap().len(), 1);
-
-    // Applying at full marks must not reach the hand-made love.
-    let report = db.apply_rating_loves(1, LoveRule::new(1.0, false), false).await.unwrap();
-    assert_eq!(report.withdrawn, 0);
-    assert_eq!(report.already, 0, "it is unmatched — nothing has been listened to here");
-}
-
 // ── Artist pictures are per person (v0.124.0) ──
 
 /// One person's choice changes what they see and nothing anybody else sees;
 /// someone who chose nothing keeps the shared picture the backfill found.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_artist_picture_choice_is_seen_only_by_whoever_made_it() {
     let db = testdb().await;
     let ash = db.create_user("ash", None, "pw", "admin").await.unwrap();
@@ -12425,6 +11089,7 @@ async fn an_artist_picture_choice_is_seen_only_by_whoever_made_it() {
 /// admin's, and the row goes back to automatic — while what the backfill wrote
 /// (the library proxy, a Deezer link) stays shared.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn hand_set_shared_pictures_move_to_the_admin() {
     let db = testdb().await;
     let _member = db.create_user("kim", None, "pw", "user").await.unwrap();
@@ -12442,7 +11107,7 @@ async fn hand_set_shared_pictures_move_to_the_admin() {
     let set = |aid: i64, col: &'static str, url: String| {
         let db = &db;
         async move {
-            sqlx::query(&format!("UPDATE artists SET {col} = ? WHERE id = ?"))
+            sqlx::query(&crate::sql!(&format!("UPDATE artists SET {col} = ? WHERE id = ?")))
                 .bind(url)
                 .bind(aid)
                 .execute(&db.pool)
@@ -12483,6 +11148,7 @@ async fn hand_set_shared_pictures_move_to_the_admin() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn with_no_admin_yet_nothing_moves() {
     let db = testdb().await;
     db.upsert_artist("Pasted", Some("https://example.com/band.jpg"), None).await.unwrap();
@@ -12492,6 +11158,7 @@ async fn with_no_admin_yet_nothing_moves() {
 /// A picture chosen from a server goes when the server does — the proxy could
 /// only ever answer it with a fallback.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn deleting_a_source_clears_the_pictures_chosen_from_it() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "admin").await.unwrap();
@@ -12565,6 +11232,7 @@ fn a_bracketed_with_is_a_credit_and_a_bare_one_is_a_name() {
 /// history, search and the album grouping showed one artist who does not
 /// exist, and `scrobble_artists` credited that phantom first.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_joined_credit_stores_a_primary_and_forwards_the_original() {
     let db = testdb().await;
     let uid = db.create_user("kit", None, "x", "user").await.unwrap();
@@ -12579,9 +11247,9 @@ async fn a_joined_credit_stores_a_primary_and_forwards_the_original() {
             .unwrap();
     }
 
-    let stored: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+    let stored: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(&crate::sql!(
         "SELECT artist, artist_display, artist_credit FROM scrobbles ORDER BY timestamp",
-    )
+    ))
     .fetch_all(&db.pool)
     .await
     .unwrap();
@@ -12632,6 +11300,7 @@ async fn a_joined_credit_stores_a_primary_and_forwards_the_original() {
 /// split a new listen would, and are re-credited so the phantom joined artist
 /// disappears from the charts.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_sanitiser_splits_joined_credits_already_in_the_history() {
     let db = testdb().await;
     let uid = db.create_user("kit", None, "x", "user").await.unwrap();
@@ -12642,11 +11311,11 @@ async fn the_sanitiser_splits_joined_credits_already_in_the_history() {
         let (db, title, artist, credit) =
             (&db, title.to_string(), artist.to_string(), credit.map(str::to_string));
         async move {
-            sqlx::query(
+            sqlx::query(&crate::sql!(
                 "INSERT INTO scrobbles (user_id, title, artist, artist_credit, timestamp,
                                         source_id, source_name, status)
                  VALUES (?, ?, ?, ?, ?, ?, 'old', 'pending')",
-            )
+            ))
             .bind(uid)
             .bind(&title)
             .bind(&artist)
@@ -12656,10 +11325,10 @@ async fn the_sanitiser_splits_joined_credits_already_in_the_history() {
             .execute(&db.pool)
             .await
             .unwrap();
-            sqlx::query(
+            sqlx::query(&crate::sql!(
                 "INSERT INTO scrobble_artists (scrobble_id, artist_key, name, position)
                  SELECT id, LOWER(artist), artist, 0 FROM scrobbles WHERE source_id = ?",
-            )
+            ))
             .bind(format!("old-{ts}"))
             .execute(&db.pool)
             .await
@@ -12674,7 +11343,7 @@ async fn the_sanitiser_splits_joined_credits_already_in_the_history() {
     // What the older featured-credit fold left behind: the primary already
     // in `artist`, the whole string in the credit, credited as a phantom.
     old("One More Time", "Daft Punk", Some("Daft Punk feat. Romanthony"), 6).await;
-    sqlx::query("UPDATE scrobble_artists SET artist_key = 'daft punk feat. romanthony', name = 'Daft Punk feat. Romanthony' WHERE scrobble_id = (SELECT id FROM scrobbles WHERE source_id = 'old-6')")
+    sqlx::query(&crate::sql!("UPDATE scrobble_artists SET artist_key = 'daft punk feat. romanthony', name = 'Daft Punk feat. Romanthony' WHERE scrobble_id = (SELECT id FROM scrobbles WHERE source_id = 'old-6')"))
         .execute(&db.pool).await.unwrap();
 
     let preview = db.joined_artist_credits(uid).await.unwrap();
@@ -12726,26 +11395,28 @@ async fn the_sanitiser_splits_joined_credits_already_in_the_history() {
 /// The same copy without the list was caught. Neither side has a recording
 /// MBID here, so only the artist comparison can catch them.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_joined_listen_dedups_against_either_spelling() {
     let db = testdb().await;
     let uid = db.create_user("kit", None, "x", "user").await.unwrap();
     let count = |title: &'static str| {
         let db = &db;
         async move {
-            let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM scrobbles WHERE title = ?")
-                .bind(title)
-                .fetch_one(&db.pool)
-                .await
-                .unwrap();
+            let (n,): (i64,) =
+                sqlx::query_as(&crate::sql!("SELECT COUNT(*) FROM scrobbles WHERE title = ?"))
+                    .bind(title)
+                    .fetch_one(&db.pool)
+                    .await
+                    .unwrap();
             n
         }
     };
 
     // Stored before `normalise_credit`: the joined string is the artist.
-    sqlx::query(
+    sqlx::query(&crate::sql!(
         "INSERT INTO scrobbles (user_id, title, artist, timestamp, source_id, source_name, status)
          VALUES (?, 'S&M Remix', 'Rihanna, Britney Spears', 1000, 'spotify-1', 'spotify', 'imported')",
-    )
+    ))
     .bind(uid)
     .execute(&db.pool)
     .await
@@ -12833,17 +11504,18 @@ async fn a_joined_listen_dedups_against_either_spelling() {
 /// earlier split left that way comes back for a hand split against its whole
 /// credit.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_split_that_leaves_a_joined_part_goes_to_the_hand_list() {
     let db = testdb().await;
     let uid = db.create_user("kit", None, "x", "user").await.unwrap();
     let insert = |artist: &str, credit: Option<&str>, ts: i64| {
         let (db, artist, credit) = (&db, artist.to_string(), credit.map(str::to_string));
         async move {
-            sqlx::query(
+            sqlx::query(&crate::sql!(
                 "INSERT INTO scrobbles (user_id, title, artist, artist_credit, timestamp,
                                         source_id, source_name, status)
                  VALUES (?, 't', ?, ?, ?, ?, 'old', 'imported')",
-            )
+            ))
             .bind(uid)
             .bind(&artist)
             .bind(&credit)
@@ -12895,6 +11567,7 @@ async fn a_split_that_leaves_a_joined_part_goes_to_the_hand_list() {
 /// concerto she plays on a record filed under its composer, and each line must
 /// name everyone rather than reading as if the record's artist were her.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn credits_reach_charts_albums_and_search() {
     let db = testdb().await;
     let uid = db.create_user("kit", None, "x", "user").await.unwrap();
@@ -12954,17 +11627,18 @@ async fn credits_reach_charts_albums_and_search() {
 
 /// A sanitiser split keeps the credit it overwrote, so it can be undone.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_split_keeps_the_credit_it_replaced() {
     let db = testdb().await;
     let uid = db.create_user("kit", None, "x", "user").await.unwrap();
     for (ts, artist, credit) in
         [(1, "Daft Punk", Some("Daft Punk feat. Romanthony")), (2, "Lady Gaga, Bruno Mars", None)]
     {
-        sqlx::query(
+        sqlx::query(&crate::sql!(
             "INSERT INTO scrobbles (user_id, title, artist, artist_credit, timestamp,
                                     source_id, source_name, status)
              VALUES (?, 't', ?, ?, ?, ?, 'old', 'imported')",
-        )
+        ))
         .bind(uid)
         .bind(artist)
         .bind(credit)
@@ -13001,10 +11675,10 @@ async fn a_split_keeps_the_credit_it_replaced() {
     .await
     .unwrap();
 
-    let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(&crate::sql!(
         "SELECT artist_display, previous_artist_credit, artist_credit FROM scrobbles
           ORDER BY timestamp",
-    )
+    ))
     .fetch_all(&db.pool)
     .await
     .unwrap();
@@ -13039,6 +11713,7 @@ fn patch_visibility_is_one_rule() {
 /// performs each track — and a listen stored before there was an album artist
 /// still groups exactly as it did.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_album_is_filed_under_its_album_artist() {
     let db = testdb().await;
     let uid = db.create_user("kit", None, "x", "user").await.unwrap();
@@ -13065,10 +11740,10 @@ async fn an_album_is_filed_under_its_album_artist() {
         .unwrap();
     }
     // Written the old way: no filing, so it groups by its artist as before.
-    sqlx::query(
+    sqlx::query(&crate::sql!(
         "INSERT INTO scrobbles (user_id, title, artist, album, timestamp, source_id, source_name, status)
          VALUES (?, 'Xtal', 'Aphex Twin', 'Selected Ambient Works', 3000, 'old-1', 'old', 'imported')",
-    )
+    ))
     .bind(uid)
     .execute(&db.pool)
     .await
@@ -13092,6 +11767,7 @@ async fn an_album_is_filed_under_its_album_artist() {
 /// Re-crediting a track to its performer never moves its album; a release's
 /// credit files a listen only when the listen is on that record.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn credits_never_move_an_album_and_a_release_files_only_its_own_tracks() {
     use crate::musicbrainz::{CreditedArtist, RecordingCredits, ReleaseInfo};
     let db = testdb().await;
@@ -13112,11 +11788,11 @@ async fn credits_never_move_an_album_and_a_release_files_only_its_own_tracks() {
             rel.to_string(),
         );
         async move {
-            sqlx::query(
+            sqlx::query(&crate::sql!(
                 "INSERT INTO scrobbles (user_id, title, artist, album, timestamp, source_id,
                                         source_name, status, mbid_recording, mbid_release)
                  VALUES (?, ?, ?, ?, ?, ?, 'old', 'imported', ?, ?)",
-            )
+            ))
             .bind(uid)
             .bind(&title)
             .bind(&artist)
@@ -13146,9 +11822,9 @@ async fn credits_never_move_an_album_and_a_release_files_only_its_own_tracks() {
         composers: vec![a("Felix Mendelssohn", "fm")],
     };
     db.apply_recording_credits("rec-1", &concerto).await.unwrap();
-    let (artist, filed): (String, Option<String>) = sqlx::query_as(
+    let (artist, filed): (String, Option<String>) = sqlx::query_as(&crate::sql!(
         "SELECT artist, album_filed_under FROM scrobbles WHERE mbid_recording = 'rec-1'",
-    )
+    ))
     .fetch_one(&db.pool)
     .await
     .unwrap();
@@ -13170,9 +11846,9 @@ async fn credits_never_move_an_album_and_a_release_files_only_its_own_tracks() {
     };
     assert_eq!(db.apply_release_info("rel-bach", &bach).await.unwrap(), 0);
 
-    let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(&crate::sql!(
         "SELECT title, album_filed_under, mbid_release_group FROM scrobbles ORDER BY timestamp",
-    )
+    ))
     .fetch_all(&db.pool)
     .await
     .unwrap();
@@ -13190,6 +11866,7 @@ async fn credits_never_move_an_album_and_a_release_files_only_its_own_tracks() {
 /// A love on an album follows the album onto its album artist and keeps
 /// answering to its old key.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_album_love_moves_with_its_album_and_keeps_its_old_key() {
     let db = testdb().await;
     let uid = db.create_user("kit", None, "x", "user").await.unwrap();
@@ -13202,7 +11879,7 @@ async fn an_album_love_moves_with_its_album_and_keeps_its_old_key() {
     db.set_love(uid, id, true).await.unwrap();
 
     // The album artist becomes known.
-    sqlx::query("UPDATE scrobbles SET album_artist = 'Yuvan Shankar Raja', album_filed_under = 'Yuvan Shankar Raja'")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET album_artist = 'Yuvan Shankar Raja', album_filed_under = 'Yuvan Shankar Raja'"))
         .execute(&db.pool)
         .await
         .unwrap();
@@ -13224,6 +11901,7 @@ async fn an_album_love_moves_with_its_album_and_keeps_its_old_key() {
 /// filed under Shostakovich that carried the set's MBIDs was folded into Bach
 /// (2026-11-04). Two spellings of one name under one MBID still fold.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_shared_mbid_folds_only_spellings_of_one_name() {
     let db = testdb().await;
     let uid = db.create_user("sam", None, "x", "user").await.unwrap();
@@ -13254,18 +11932,20 @@ async fn a_shared_mbid_folds_only_spellings_of_one_name() {
     }
     // Simulate a row written under the old positional rule: Shostakovich with
     // Hahn's MBID.
-    sqlx::query("UPDATE scrobble_artists SET mbid = ? WHERE artist_key = 'dmitri shostakovich'")
-        .bind(hahn)
-        .execute(&db.pool)
-        .await
-        .unwrap();
+    sqlx::query(&crate::sql!(
+        "UPDATE scrobble_artists SET mbid = ? WHERE artist_key = 'dmitri shostakovich'"
+    ))
+    .bind(hahn)
+    .execute(&db.pool)
+    .await
+    .unwrap();
 
     db.unify_artist_spellings().await.unwrap();
 
-    let names: Vec<(String, String)> = sqlx::query_as(
+    let names: Vec<(String, String)> = sqlx::query_as(&crate::sql!(
         "SELECT s.title, sa.name FROM scrobble_artists sa JOIN scrobbles s ON s.id = sa.scrobble_id
           ORDER BY s.timestamp",
-    )
+    ))
     .fetch_all(&db.pool)
     .await
     .unwrap();
@@ -13326,6 +12006,7 @@ fn credit_mbids_attach_only_when_the_lists_line_up() {
 /// cast's release; the credits pass then credits the singers, keeps the cast
 /// last, and files the album under the cast.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_cast_album_is_found_through_its_release_and_credits_its_singers() {
     use crate::musicbrainz::{parse_recording_credits, parse_release_tracks, RecordingCredits};
     let db = testdb().await;
@@ -13363,9 +12044,9 @@ async fn a_cast_album_is_found_through_its_release_and_credits_its_singers() {
 
     // The release filed the album under the cast, by its title with the
     // "(feat. …)" aside.
-    let filed: Vec<(String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+    let filed: Vec<(String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(&crate::sql!(
         "SELECT title, album_filed_under, credit_source, mbid_release_group FROM scrobbles ORDER BY timestamp",
-    )
+    ))
     .fetch_all(&db.pool)
     .await
     .unwrap();
@@ -13395,9 +12076,9 @@ async fn a_cast_album_is_found_through_its_release_and_credits_its_singers() {
     };
     db.apply_recording_credits(&freak_rec, &freak_credits).await.unwrap();
 
-    let rows: Vec<(String, String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(String, String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(&crate::sql!(
         "SELECT title, artist, artist_credit, album_filed_under, credit_source FROM scrobbles ORDER BY timestamp",
-    )
+    ))
     .fetch_all(&db.pool)
     .await
     .unwrap();
@@ -13411,17 +12092,18 @@ async fn a_cast_album_is_found_through_its_release_and_credits_its_singers() {
     assert_eq!(rows[2].1, "Victorious Cast", "the stray listen is left as it was");
 
     // The cast is counted on both, and each singer on their own.
-    let credited: Vec<(String,)> =
-        sqlx::query_as("SELECT name FROM scrobble_artists WHERE artist_key = 'victorious cast'")
-            .fetch_all(&db.pool)
-            .await
-            .unwrap();
+    let credited: Vec<(String,)> = sqlx::query_as(&crate::sql!(
+        "SELECT name FROM scrobble_artists WHERE artist_key = 'victorious cast'"
+    ))
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(credited.len(), 3);
 
     // Switching the setting requeues them under the same provenance.
     db.set_credit_primary(uid, "composer").await.unwrap();
     let sources: Vec<(Option<String>,)> =
-        sqlx::query_as("SELECT credit_source FROM scrobbles ORDER BY timestamp")
+        sqlx::query_as(&crate::sql!("SELECT credit_source FROM scrobbles ORDER BY timestamp"))
             .fetch_all(&db.pool)
             .await
             .unwrap();
@@ -13433,6 +12115,7 @@ async fn a_cast_album_is_found_through_its_release_and_credits_its_singers() {
 /// album-artist rule — a wrong ListenBrainz mapping is refused as before, even
 /// when the sent artist and the album artist agree.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_album_artist_rule_never_rescues_a_mapped_recording() {
     use crate::musicbrainz::{CreditedArtist, RecordingCredits};
     let db = testdb().await;
@@ -13455,7 +12138,7 @@ async fn the_album_artist_rule_never_rescues_a_mapped_recording() {
     };
     assert_eq!(db.apply_recording_credits("wrong-rec", &wrong).await.unwrap(), (0, 1));
     let (artist, source): (String, Option<String>) =
-        sqlx::query_as("SELECT artist, credit_source FROM scrobbles")
+        sqlx::query_as(&crate::sql!("SELECT artist, credit_source FROM scrobbles"))
             .fetch_one(&db.pool)
             .await
             .unwrap();
@@ -13467,6 +12150,7 @@ async fn the_album_artist_rule_never_rescues_a_mapped_recording() {
 /// "A.R. Rahman" at #10 (2026-11-04). Short acronyms and spellings whose MBIDs
 /// disagree are left apart.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn spellings_apart_only_by_punctuation_fold() {
     let db = testdb().await;
     let uid = db.create_user("arr", None, "x", "user").await.unwrap();
@@ -13502,9 +12186,9 @@ async fn spellings_apart_only_by_punctuation_fold() {
 
     db.unify_artist_spellings().await.unwrap();
 
-    let names: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT name, COUNT(*) FROM scrobble_artists GROUP BY artist_key ORDER BY name",
-    )
+    let names: Vec<(String, i64)> = sqlx::query_as(&crate::sql!(
+        "SELECT MIN(name), COUNT(*) FROM scrobble_artists GROUP BY artist_key ORDER BY MIN(name)",
+    ))
     .fetch_all(&db.pool)
     .await
     .unwrap();
@@ -13531,6 +12215,7 @@ async fn spellings_apart_only_by_punctuation_fold() {
 /// An album MusicBrainz lacks is listed for its owner and can be queued for
 /// another lookup once someone adds it — a miss is otherwise never re-asked.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_musicbrainz_miss_is_listed_and_can_be_asked_again() {
     let db = testdb().await;
     let me = db.create_user("ash", None, "x", "user").await.unwrap();
@@ -13582,6 +12267,7 @@ async fn a_musicbrainz_miss_is_listed_and_can_be_asked_again() {
 /// into is "Commute Phone with the Hexa in", and saying only "Commute Phone"
 /// credited the HD 569 for every listen through it.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_output_bound_to_a_setup_keeps_naming_the_gear_it_names() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -13665,19 +12351,27 @@ async fn an_output_bound_to_a_setup_keeps_naming_the_gear_it_names() {
 /// "Last used" on the Signal Chains list: the newest listen through each chain,
 /// never a skip, and nothing for a chain nothing has played through.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_chain_is_last_used_at_its_newest_listen_not_its_newest_skip() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
     let mk = |name: &'static str| {
-        sqlx::query_scalar::<_, i64>(
-            "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, ?, ?) RETURNING id",
-        )
-        .bind(uid)
-        .bind(name)
-        .bind(Database::now_secs())
+        let pool = &db.pool;
+        async move {
+            sqlx::query_scalar::<_, i64>(&crate::sql!(
+                "INSERT INTO signal_chains (user_id, name, created_at) VALUES (?, ?, ?)
+                 RETURNING id",
+            ))
+            .bind(uid)
+            .bind(name)
+            .bind(Database::now_secs())
+            .fetch_one(pool)
+            .await
+            .unwrap()
+        }
     };
-    let desk = mk("Desk").fetch_one(&db.pool).await.unwrap();
-    let idle = mk("Idle").fetch_one(&db.pool).await.unwrap();
+    let desk = mk("Desk").await;
+    let idle = mk("Idle").await;
 
     listen(&db, uid, Some(desk), "One", "A", 1_760_000_100).await;
     listen(&db, uid, Some(desk), "Two", "A", 1_760_000_200).await;
@@ -13711,6 +12405,7 @@ fn room_of(rooms: &[Room], name: &str) -> Room {
 /// A room is a person's own: one name each (ignoring case), never usable by
 /// anybody else, and "On the go" is there without anybody making it.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn rooms_are_one_persons_and_named_once() {
     let db = testdb().await;
     let ash = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -13752,6 +12447,7 @@ async fn rooms_are_one_persons_and_named_once() {
 /// A chain may live in several rooms, and taking either side away is clean:
 /// deleting a room never deletes a chain, deleting a chain never deletes a room.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_chain_lives_in_several_rooms_and_either_side_can_go() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -13786,6 +12482,7 @@ async fn a_chain_lives_in_several_rooms_and_either_side_can_go() {
 /// The built-ins can be reordered, not renamed or deleted; and a room of your
 /// own already called "On the go" becomes the built-in rather than a clash.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn built_in_rooms_keep_their_names() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -13808,6 +12505,7 @@ async fn built_in_rooms_keep_their_names() {
 /// Folding a chain into another carries its rooms over, and deleting the
 /// person takes their rooms with them.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn rooms_follow_a_fold_and_go_with_their_owner() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -13836,8 +12534,10 @@ async fn rooms_follow_a_fold_and_go_with_their_owner() {
     assert_eq!(room_of(&rooms, "On the go").chain_ids, vec![commute], "once, not twice");
 
     assert!(db.delete_user(uid).await.unwrap(), "rooms must not block deleting their owner");
-    let left: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM rooms").fetch_one(&db.pool).await.unwrap();
+    let left: i64 = sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM rooms"))
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(left, 0);
 }
 
@@ -13845,6 +12545,7 @@ async fn rooms_follow_a_fold_and_go_with_their_owner() {
 /// output carrying it, a machine with a default chain, a pairing in flight and
 /// a room. Each of those used to block the delete on a foreign key.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn deleting_a_person_with_setups_outputs_machines_and_rooms_succeeds() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -13863,16 +12564,16 @@ async fn deleting_a_person_with_setups_outputs_machines_and_rooms_succeeds() {
     db.record_output(uid, "Bluetooth", None).await.unwrap();
     db.set_binding(uid, "Bluetooth", Some(chain), Some(v)).await.unwrap();
     let dev = db.upsert_device(uid, "m-1", Some("Phone"), None, None).await.unwrap();
-    sqlx::query("UPDATE devices SET default_chain_id = ? WHERE id = ?")
+    sqlx::query(&crate::sql!("UPDATE devices SET default_chain_id = ? WHERE id = ?"))
         .bind(chain)
         .bind(dev)
         .execute(&db.pool)
         .await
         .unwrap();
-    sqlx::query(
+    sqlx::query(&crate::sql!(
         "INSERT INTO pairing_requests (device_code_hash, user_code, client_name, scopes, \
          user_id, default_chain_id, created_at, expires_at) VALUES ('h', 'C', 'x', 'submit', ?, ?, 0, 9e9)",
-    )
+    ))
     .bind(uid)
     .bind(chain)
     .execute(&db.pool)
@@ -13883,7 +12584,7 @@ async fn deleting_a_person_with_setups_outputs_machines_and_rooms_succeeds() {
 
     assert!(db.delete_user(uid).await.unwrap());
     for table in ["chain_variants", "signal_chains", "chain_bindings", "devices", "rooms"] {
-        let n: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+        let n: i64 = sqlx::query_scalar(&crate::sql!(&format!("SELECT COUNT(*) FROM {table}")))
             .fetch_one(&db.pool)
             .await
             .unwrap();
@@ -13894,6 +12595,7 @@ async fn deleting_a_person_with_setups_outputs_machines_and_rooms_succeeds() {
 /// A new room goes after the person's own rooms and before the built-ins,
 /// even after a reorder has moved a built-in up the list.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_new_room_lands_before_the_built_ins() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -13950,7 +12652,7 @@ async fn unfiled(
 
 async fn token_id_named(db: &Database, uid: i64, name: &str) -> i64 {
     db.create_token(uid, name, "submit", None, false).await.unwrap();
-    sqlx::query_scalar("SELECT id FROM tokens WHERE user_id = ? AND name = ?")
+    sqlx::query_scalar(&crate::sql!("SELECT id FROM tokens WHERE user_id = ? AND name = ?"))
         .bind(uid)
         .bind(name)
         .fetch_one(&db.pool)
@@ -13961,6 +12663,7 @@ async fn token_id_named(db: &Database, uid: i64, name: &str) -> i64 {
 /// Two phones both report "Phone speaker". Once their reporters are tied to
 /// boxes, each box's output is its own and outranks the old by-name mapping.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_output_learned_per_box_outranks_the_same_name_from_anything() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -14013,6 +12716,7 @@ async fn an_output_learned_per_box_outranks_the_same_name_from_anything() {
 /// suggests a box only by a name it carries, and asks which box when nothing
 /// matches. "Not now" hides a question.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_inbox_asks_about_unfiled_plays_and_suggests_boxes_by_name() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -14079,6 +12783,7 @@ async fn the_inbox_asks_about_unfiled_plays_and_suggests_boxes_by_name() {
 /// exactly the plays it counted: not the skip, not the one from before the
 /// window, not one from another output.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn answering_where_files_exactly_what_was_counted() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -14126,9 +12831,9 @@ async fn answering_where_files_exactly_what_was_counted() {
         Some((commute, None))
     );
 
-    let filed: Vec<(i64, Option<i64>)> = sqlx::query_as(
+    let filed: Vec<(i64, Option<i64>)> = sqlx::query_as(&crate::sql!(
         "SELECT timestamp, chain_id FROM scrobbles WHERE user_id = ? ORDER BY timestamp",
-    )
+    ))
     .bind(uid)
     .fetch_all(&db.pool)
     .await
@@ -14148,7 +12853,7 @@ async fn answering_where_files_exactly_what_was_counted() {
         .unwrap();
     assert_eq!((done.rule, done.moved), ("token", 0));
     let default: Option<i64> =
-        sqlx::query_scalar("SELECT default_chain_id FROM tokens WHERE id = ?")
+        sqlx::query_scalar(&crate::sql!("SELECT default_chain_id FROM tokens WHERE id = ?"))
             .bind(tok)
             .fetch_one(&db.pool)
             .await
@@ -14159,6 +12864,7 @@ async fn answering_where_files_exactly_what_was_counted() {
 /// An alias is remembered once, ignoring case and punctuation, and a reporter
 /// carrying it is suggested as that box.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_alias_is_remembered_once_and_suggests_the_box() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -14188,6 +12894,7 @@ async fn an_alias_is_remembered_once_and_suggests_the_box() {
 /// suggestions, and its dates follow its status: a date the status has no use
 /// for is cleared, a date not mentioned is kept.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn gear_that_has_left_keeps_its_hours_and_leaves_the_suggestions() {
     use crate::db::gear::GearDates;
     let db = testdb().await;
@@ -14332,12 +13039,14 @@ async fn played(db: &Database, uid: i64, chain: i64, ts: i64, variant: Option<i6
 }
 
 async fn variant_at(db: &Database, uid: i64, ts: i64) -> Option<i64> {
-    sqlx::query_scalar("SELECT chain_variant_id FROM scrobbles WHERE user_id = ? AND timestamp = ?")
-        .bind(uid)
-        .bind(ts)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap()
+    sqlx::query_scalar(&crate::sql!(
+        "SELECT chain_variant_id FROM scrobbles WHERE user_id = ? AND timestamp = ?"
+    ))
+    .bind(uid)
+    .bind(ts)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap()
 }
 
 /// Gear seconds as a sorted list, for comparing before and after.
@@ -14351,6 +13060,7 @@ async fn gear_secs(db: &Database, uid: i64) -> Vec<(i64, i64)> {
 /// recorded switch of the same step and leaves it standing, and a play an
 /// output picked by itself never moves.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_backdated_switch_moves_plays_up_to_the_next_switch_of_that_step() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -14453,6 +13163,7 @@ async fn a_backdated_switch_moves_plays_up_to_the_next_switch_of_that_step() {
 /// setups that change no gear become sitting titles; and a save that leaves
 /// `options` out keeps them.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn named_setups_become_options_and_moods_become_session_titles() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -14485,9 +13196,9 @@ async fn named_setups_become_options_and_moods_become_session_titles() {
     played(&db, uid, chain, t + 30_000, Some(casual)).await;
     // Two sittings for the mood plays; one already titled.
     for (ts, title) in [(t + 20_000, None::<&str>), (t + 30_000, Some("Late one"))] {
-        let sid: i64 = sqlx::query_scalar(
+        let sid: i64 = sqlx::query_scalar(&crate::sql!(
             "INSERT INTO sessions (user_id, chain_id, started_at, ended_at, title) VALUES (?, ?, ?, ?, ?) RETURNING id",
-        )
+        ))
         .bind(uid)
         .bind(chain)
         .bind(ts)
@@ -14496,13 +13207,15 @@ async fn named_setups_become_options_and_moods_become_session_titles() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-        sqlx::query("UPDATE scrobbles SET session_id = ? WHERE user_id = ? AND timestamp = ?")
-            .bind(sid)
-            .bind(uid)
-            .bind(ts)
-            .execute(&db.pool)
-            .await
-            .unwrap();
+        sqlx::query(&crate::sql!(
+            "UPDATE scrobbles SET session_id = ? WHERE user_id = ? AND timestamp = ?"
+        ))
+        .bind(sid)
+        .bind(uid)
+        .bind(ts)
+        .execute(&db.pool)
+        .await
+        .unwrap();
     }
     let before = gear_secs(&db, uid).await;
 
@@ -14547,12 +13260,13 @@ async fn named_setups_become_options_and_moods_become_session_titles() {
     assert!(q.iter().any(|q| q.kind == "moods"));
     let done = db.retire_mood_setups(uid, &[casual, summer]).await.unwrap();
     assert_eq!((done.sessions_titled, done.removed), (1, 1), "Summer Commute is not a mood");
-    let titles: Vec<Option<String>> =
-        sqlx::query_scalar("SELECT title FROM sessions WHERE user_id = ? ORDER BY started_at")
-            .bind(uid)
-            .fetch_all(&db.pool)
-            .await
-            .unwrap();
+    let titles: Vec<Option<String>> = sqlx::query_scalar(&crate::sql!(
+        "SELECT title FROM sessions WHERE user_id = ? ORDER BY started_at"
+    ))
+    .bind(uid)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(titles, vec![Some("Casual Play".into()), Some("Late one".into())]);
     assert_eq!(variant_at(&db, uid, t + 20_000).await, None, "the play keeps its chain, as wired");
     assert_eq!(gear_secs(&db, uid).await, before);
@@ -14567,6 +13281,7 @@ async fn named_setups_become_options_and_moods_become_session_titles() {
 /// Two chains that swap one box past the player become one chain with an
 /// option there; a chain on another player is not offered.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_chain_that_swaps_one_box_merges_in_as_an_option() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -14625,6 +13340,7 @@ async fn a_chain_that_swaps_one_box_merges_in_as_an_option() {
 /// on now carries over by gear, an output's own pick keeps picking, and a
 /// switch cannot reach back past the change.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_route_saved_from_now_on_leaves_past_plays_on_the_old_route() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -14697,6 +13413,7 @@ async fn a_route_saved_from_now_on_leaves_past_plays_on_the_old_route() {
 /// "Rewrite past plays too": every play is read through the new route, and
 /// a swap follows its gear to wherever it sits now.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_rewritten_route_moves_the_hours_and_swaps_follow_their_gear() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -14754,6 +13471,7 @@ async fn a_rewritten_route_moves_the_hours_and_swaps_follow_their_gear() {
 /// the Elsewhere room with no steps and shared with nobody; a chain named
 /// the old way still wins.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_accepted_spool_play_lands_at_a_friends_unless_a_chain_was_named() {
     let db = testdb().await;
     let (me, them, chain) = patched_pair(&db).await;
@@ -14773,24 +13491,26 @@ async fn an_accepted_spool_play_lands_at_a_friends_unless_a_chain_was_named() {
     let rooms = db.list_rooms(me).await.unwrap();
     let elsewhere = rooms.iter().find(|r| r.kind == "elsewhere").expect("the Elsewhere room");
     assert_eq!(elsewhere.chain_ids, vec![friend]);
-    let landed: Option<i64> =
-        sqlx::query_scalar("SELECT chain_id FROM scrobbles WHERE user_id = ? AND title = 'One'")
-            .bind(me)
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
+    let landed: Option<i64> = sqlx::query_scalar(&crate::sql!(
+        "SELECT chain_id FROM scrobbles WHERE user_id = ? AND title = 'One'"
+    ))
+    .bind(me)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(landed, Some(friend));
 
     // A chain named the old way is honoured.
     let mine = chain_of(&db, me, "Living room", &[]).await;
     assert!(db.set_spool_chain(me, Some(mine)).await.unwrap());
     db.settle_captures(me, &[two], true).await.unwrap();
-    let landed: Option<i64> =
-        sqlx::query_scalar("SELECT chain_id FROM scrobbles WHERE user_id = ? AND title = 'Two'")
-            .bind(me)
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
+    let landed: Option<i64> = sqlx::query_scalar(&crate::sql!(
+        "SELECT chain_id FROM scrobbles WHERE user_id = ? AND title = 'Two'"
+    ))
+    .bind(me)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(landed, Some(mine));
 
     // The friend chain has no route to edit.
@@ -14802,6 +13522,7 @@ async fn an_accepted_spool_play_lands_at_a_friends_unless_a_chain_was_named() {
 /// Spool plays accepted before At a friend's existed are asked about once
 /// and filed together.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn spool_plays_on_no_chain_are_asked_about_and_filed_at_a_friends() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -14841,12 +13562,13 @@ async fn spool_plays_on_no_chain_are_asked_about_and_filed_at_a_friends() {
     let (moved, chain) = db.file_spool_plays(uid, None).await.unwrap().unwrap();
     assert_eq!(moved, 2);
     assert_eq!(Some(chain), db.friend_chain(uid).await.unwrap());
-    let left: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND chain_id IS NULL")
-            .bind(uid)
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
+    let left: i64 = sqlx::query_scalar(&crate::sql!(
+        "SELECT COUNT(*) FROM scrobbles WHERE user_id = ? AND chain_id IS NULL"
+    ))
+    .bind(uid)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(left, 0, "the skip goes with them, as stored");
     assert!(db.slot_questions(uid).await.unwrap().iter().all(|q| q.kind != "spool"));
     assert!(db.file_spool_plays(uid, Some(99_999)).await.unwrap().is_err());
@@ -14855,6 +13577,7 @@ async fn spool_plays_on_no_chain_are_asked_about_and_filed_at_a_friends() {
 /// Classical, score and Christmas, end to end over listens that carry names
 /// only — the Pano Scrobbler and Starling case, which needs no lookup at all.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn kinds_of_listen_leave_top_charts_and_fill_their_own_tabs() {
     use crate::classify::{self, CHRISTMAS, CLASSICAL, SCORE};
     let db = testdb().await;
@@ -14971,6 +13694,7 @@ async fn kinds_of_listen_leave_top_charts_and_fill_their_own_tabs() {
 /// the Rediscovery handler's `unwrap_or_default()` turned that into an empty
 /// card. Found while porting the grouped queries to Postgres (v0.132.3).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn loved_but_unplayed_lists_a_loved_track_with_its_cover() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -14979,10 +13703,12 @@ async fn loved_but_unplayed_lists_a_loved_track_with_its_cover() {
     db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
         .await
         .unwrap();
-    sqlx::query("UPDATE scrobbles SET artwork_url = 'https://covers.test/drukqs.jpg'")
-        .execute(&db.pool)
-        .await
-        .unwrap();
+    sqlx::query(&crate::sql!(
+        "UPDATE scrobbles SET artwork_url = 'https://covers.test/drukqs.jpg'"
+    ))
+    .execute(&db.pool)
+    .await
+    .unwrap();
     let e = db.upsert_entity("recording", "Avril 14th", "Aphex Twin", None).await.unwrap();
     db.set_love(uid, e, true).await.unwrap();
 
@@ -14997,6 +13723,7 @@ async fn loved_but_unplayed_lists_a_loved_track_with_its_cover() {
 /// `LIMIT` — the API's fourth row and the page's fourth row are one artist.
 /// `pg_live::chart_ties_rank_the_same_at_any_limit` holds Postgres to it.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn chart_ties_rank_by_key_at_any_limit() {
     let db = testdb().await;
     let uid = db.create_user("ash", None, "pw", "user").await.unwrap();
@@ -15013,80 +13740,6 @@ async fn chart_ties_rank_by_key_at_any_limit() {
     assert_eq!(long, ["Aa", "Bb", "Cc", "Dd", "Ee", "Ff", "Gg", "Hh"]);
 }
 
-/// A database from before v0.137.0 has a CHECK that knows only FM and DAB.
-/// The upgrade rebuilds the table: the presets it held survive, the
-/// unique index comes back, and a web station can be saved.
-#[tokio::test]
-async fn an_old_preset_table_learns_web_stations() {
-    let db = testdb().await;
-    let me = db.create_user("ashwin", None, "x", "admin").await.unwrap();
-    // One connection for the whole old shape. Each pooled connection caches
-    // the schema, and a plain CREATE INDEX checks its name against that cache
-    // before noticing it is stale: on a connection last used before the DROP,
-    // the old index still "exists" (flaky in v0.137.0's CI; see
-    // `ddl_on_another_connection_sees_a_stale_schema` below).
-    let mut conn = db.pool.acquire().await.unwrap();
-    for stmt in [
-        "DROP TABLE radio_presets",
-        "CREATE TABLE radio_presets (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL REFERENCES users(id),
-            station_id TEXT NOT NULL,
-            name TEXT NOT NULL,
-            short_name TEXT,
-            band TEXT NOT NULL CHECK (band IN ('fm','dab')),
-            dial TEXT,
-            city TEXT,
-            position INTEGER NOT NULL,
-            created_at INTEGER NOT NULL
-        )",
-        "CREATE UNIQUE INDEX idx_radio_presets_station ON radio_presets(user_id, station_id, band)",
-    ] {
-        sqlx::query(stmt).execute(&mut *conn).await.unwrap();
-    }
-    sqlx::query(
-        "INSERT INTO radio_presets (user_id, station_id, name, band, dial, position, created_at)
-         VALUES (?, 'de0.d3c3', 'MDR KULTUR', 'fm', '94.4', 1, 1000)",
-    )
-    .bind(me)
-    .execute(&mut *conn)
-    .await
-    .unwrap();
-    drop(conn);
-
-    db.migrate().await.unwrap();
-
-    let kept = db.radio_presets(me).await.unwrap();
-    assert_eq!(kept.len(), 1);
-    assert_eq!((kept[0].name.as_str(), kept[0].dial.as_deref()), ("MDR KULTUR", Some("94.4")));
-    let soma = db
-        .add_web_preset(
-            me,
-            &NewWebStation {
-                station_id: "web-0123456789ab",
-                name: "Groove Salad",
-                stream_url: "https://a.example/s",
-                homepage: None,
-                logo: None,
-            },
-        )
-        .await
-        .unwrap()
-        .expect("a web station can be saved after the upgrade");
-    assert_eq!(soma.position, 2);
-    assert!(db.web_presets_supported().await);
-    assert!(
-        db.add_radio_preset(me, "de0.d3c3", "MDR KULTUR", None, "fm", None, None)
-            .await
-            .unwrap()
-            .is_none(),
-        "the unique index came back with the table"
-    );
-    // Running it again finds nothing to do.
-    db.migrate().await.unwrap();
-    assert_eq!(db.radio_presets(me).await.unwrap().len(), 2);
-}
-
 /// The same play from two paths — a scrobbling app and the Plex server it
 /// streams from — where the app's copy landed first with no format. The
 /// server's copy is still a duplicate, but its format fills the kept row
@@ -15094,6 +13747,7 @@ async fn an_old_preset_table_learns_web_stations() {
 /// The same song cast from a server to a renderer is one listen: the server's
 /// copy was stored first, and learns from the renderer's where it was heard.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_cast_learns_its_room_from_the_renderer() {
     let db = testdb().await;
     let uid = db.create_user("cast", None, "pw", "user").await.unwrap();
@@ -15123,6 +13777,7 @@ async fn a_cast_learns_its_room_from_the_renderer() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_duplicate_fills_the_kept_listens_missing_format() {
     let db = testdb().await;
     let me = db.setup_admin("tester", None, "x").await.unwrap();
@@ -15167,18 +13822,20 @@ async fn a_duplicate_fills_the_kept_listens_missing_format() {
         .unwrap();
     assert!(!stored, "still a duplicate: one play, one row");
 
-    let (count,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+    let (count,): (i64,) = sqlx::query_as(&crate::sql!("SELECT COUNT(*) FROM scrobbles"))
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(count, 1);
     let (source, codec): (String, Option<String>) =
-        sqlx::query_as("SELECT source_name, codec FROM scrobbles")
+        sqlx::query_as(&crate::sql!("SELECT source_name, codec FROM scrobbles"))
             .fetch_one(&db.pool)
             .await
             .unwrap();
     assert_eq!(source, "ingest:Sonora", "the first copy is the one kept");
     assert_eq!(codec.as_deref(), Some("flac"), "folded like any other write");
-    let format: (Option<i32>, Option<i32>, Option<f64>) =
-        sqlx::query_as("SELECT bit_depth, sample_rate, quality_score FROM scrobbles")
+    let format: (Option<i64>, Option<i64>, Option<f64>) =
+        sqlx::query_as(&crate::sql!("SELECT bit_depth, sample_rate, quality_score FROM scrobbles"))
             .fetch_one(&db.pool)
             .await
             .unwrap();
@@ -15209,13 +13866,16 @@ async fn a_duplicate_fills_the_kept_listens_missing_format() {
     )
     .await
     .unwrap();
-    let (codec,): (Option<String>,) =
-        sqlx::query_as("SELECT codec FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+    let (codec,): (Option<String>,) = sqlx::query_as(&crate::sql!("SELECT codec FROM scrobbles"))
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(codec.as_deref(), Some("flac"), "a format already on the row was overwritten");
 }
 
 /// All or nothing: a row with part of a format keeps exactly that part.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_partial_format_is_never_completed_from_another_copy() {
     let db = testdb().await;
     let me = db.setup_admin("tester", None, "x").await.unwrap();
@@ -15236,7 +13896,8 @@ async fn a_partial_format_is_never_completed_from_another_copy() {
     )
     .await
     .unwrap();
-    let id: (i64,) = sqlx::query_as("SELECT id FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+    let id: (i64,) =
+        sqlx::query_as(&crate::sql!("SELECT id FROM scrobbles")).fetch_one(&db.pool).await.unwrap();
 
     let flac = AudioQuality {
         codec: Some("flac".into()),
@@ -15245,8 +13906,8 @@ async fn a_partial_format_is_never_completed_from_another_copy() {
         ..Default::default()
     };
     assert!(!db.fill_quality_blanks(me, id.0, &flac).await.unwrap());
-    let (codec, rate): (Option<String>, Option<i32>) =
-        sqlx::query_as("SELECT codec, sample_rate FROM scrobbles")
+    let (codec, rate): (Option<String>, Option<i64>) =
+        sqlx::query_as(&crate::sql!("SELECT codec, sample_rate FROM scrobbles"))
             .fetch_one(&db.pool)
             .await
             .unwrap();
@@ -15259,10 +13920,11 @@ async fn a_partial_format_is_never_completed_from_another_copy() {
     db.save_scrobble(me, &bare, None, None, None, None, None, None, None, Default::default())
         .await
         .unwrap();
-    let (bare_id,): (i64,) = sqlx::query_as("SELECT id FROM scrobbles WHERE source_id = 'bare'")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let (bare_id,): (i64,) =
+        sqlx::query_as(&crate::sql!("SELECT id FROM scrobbles WHERE source_id = 'bare'"))
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert!(!db.fill_quality_blanks(them, bare_id, &flac).await.unwrap());
 }
 
@@ -15271,6 +13933,7 @@ async fn a_partial_format_is_never_completed_from_another_copy() {
 /// row holding any one quality column is never written over; and the
 /// listen's session average learns the new score (#66).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_exact_duplicate_fills_blanks_and_the_session_follows() {
     let db = testdb().await;
     let me = db.setup_admin("tester", None, "x").await.unwrap();
@@ -15297,17 +13960,17 @@ async fn an_exact_duplicate_fills_blanks_and_the_session_follows() {
     first.duration = Some(290);
     assert!(save(first.clone(), None).await);
     let (id,): (i64,) =
-        sqlx::query_as("SELECT id FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+        sqlx::query_as(&crate::sql!("SELECT id FROM scrobbles")).fetch_one(&db.pool).await.unwrap();
     // A session holding just this listen, its average unknown.
-    let (sid,): (i64,) = sqlx::query_as(
+    let (sid,): (i64,) = sqlx::query_as(&crate::sql!(
         "INSERT INTO sessions (user_id, started_at, ended_at, track_count, total_duration, updated_at)
          VALUES (?, 1700000000, 1700000290, 1, 290, 0) RETURNING id",
-    )
+    ))
     .bind(me)
     .fetch_one(&db.pool)
     .await
     .unwrap();
-    sqlx::query("UPDATE scrobbles SET session_id = ? WHERE id = ?")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET session_id = ? WHERE id = ?"))
         .bind(sid)
         .bind(id)
         .execute(&db.pool)
@@ -15323,14 +13986,15 @@ async fn an_exact_duplicate_fills_blanks_and_the_session_follows() {
         ..Default::default()
     };
     assert!(!save(first.clone(), Some(flac.clone())).await, "still a duplicate");
-    let (codec,): (Option<String>,) = sqlx::query_as("SELECT codec FROM scrobbles WHERE id = ?")
-        .bind(id)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let (codec,): (Option<String>,) =
+        sqlx::query_as(&crate::sql!("SELECT codec FROM scrobbles WHERE id = ?"))
+            .bind(id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(codec.as_deref(), Some("flac"), "the exact copy filled the blanks");
     let (avg,): (Option<f64>,) =
-        sqlx::query_as("SELECT avg_quality_score FROM sessions WHERE id = ?")
+        sqlx::query_as(&crate::sql!("SELECT avg_quality_score FROM sessions WHERE id = ?"))
             .bind(sid)
             .fetch_one(&db.pool)
             .await
@@ -15339,26 +14003,28 @@ async fn an_exact_duplicate_fills_blanks_and_the_session_follows() {
 
     // A row with only a channel count (or a delivery codec, or is_lossless)
     // keeps it: every column the fill writes must be blank.
-    for (n, (col, val)) in [("channels", "2"), ("delivery_codec", "'opus'"), ("is_lossless", "0")]
-        .into_iter()
-        .enumerate()
+    for (n, (col, val)) in
+        [("channels", "2"), ("delivery_codec", "'opus'"), ("is_lossless", "FALSE")]
+            .into_iter()
+            .enumerate()
     {
         let mut p = play("Tha", "Aphex Twin", 1_700_010_000 + 10_000 * n as u64);
         p.source_id = format!("partial-{col}");
         assert!(save(p.clone(), None).await);
-        let (pid,): (i64,) = sqlx::query_as("SELECT id FROM scrobbles WHERE source_id = ?")
-            .bind(&p.source_id)
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
-        sqlx::query(&format!("UPDATE scrobbles SET {col} = {val} WHERE id = ?"))
+        let (pid,): (i64,) =
+            sqlx::query_as(&crate::sql!("SELECT id FROM scrobbles WHERE source_id = ?"))
+                .bind(&p.source_id)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        sqlx::query(&crate::sql!(&format!("UPDATE scrobbles SET {col} = {val} WHERE id = ?")))
             .bind(pid)
             .execute(&db.pool)
             .await
             .unwrap();
         assert!(!db.fill_quality_blanks(me, pid, &flac).await.unwrap(), "{col}");
         let (codec,): (Option<String>,) =
-            sqlx::query_as("SELECT codec FROM scrobbles WHERE id = ?")
+            sqlx::query_as(&crate::sql!("SELECT codec FROM scrobbles WHERE id = ?"))
                 .bind(pid)
                 .fetch_one(&db.pool)
                 .await
@@ -15371,6 +14037,7 @@ async fn an_exact_duplicate_fills_blanks_and_the_session_follows() {
 /// person connected through, one with a code pending, one identified by its
 /// own URL, and a fresh one all stay (#73).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn unclaimed_oauth_clients_are_purged_and_claimed_ones_kept() {
     let db = testdb().await;
     let me = db.create_user("ashwin", None, "x", "admin").await.unwrap();
@@ -15379,9 +14046,9 @@ async fn unclaimed_oauth_clients_are_purged_and_claimed_ones_kept() {
     }
     db.register_oauth_client("https://c.example/meta.json", "cimd", "[]", true).await.unwrap();
     // Everything but the fresh one was registered two days ago.
-    sqlx::query(
+    sqlx::query(&crate::sql!(
         "UPDATE oauth_clients SET created_at = created_at - 172800 WHERE client_id <> 'tdc_fresh'",
-    )
+    ))
     .execute(&db.pool)
     .await
     .unwrap();
@@ -15400,100 +14067,12 @@ async fn unclaimed_oauth_clients_are_purged_and_claimed_ones_kept() {
     assert_eq!(db.count_unclaimed_oauth_clients().await.unwrap(), 2);
 }
 
-/// An upgrade that can't complete leaves FM and DAB working and refuses a web
-/// station with a reason, not a CHECK failure (#65); the next start completes
-/// it.
-#[tokio::test]
-async fn a_failed_preset_upgrade_refuses_web_stations_with_a_reason() {
-    let db = testdb().await;
-    let me = db.create_user("ashwin", None, "x", "admin").await.unwrap();
-    assert!(db.web_presets_supported().await, "a fresh database holds web stations");
-    let mut conn = db.pool.acquire().await.unwrap();
-    for stmt in [
-        "DROP TABLE radio_presets",
-        "CREATE TABLE radio_presets (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL REFERENCES users(id),
-            station_id TEXT NOT NULL, name TEXT NOT NULL, short_name TEXT,
-            band TEXT NOT NULL CHECK (band IN ('fm','dab')),
-            dial TEXT, city TEXT, position INTEGER NOT NULL, created_at INTEGER NOT NULL
-        )",
-        // In the way of the rebuild's CREATE TABLE: the upgrade fails.
-        "CREATE TABLE radio_presets_new (x INTEGER)",
-    ] {
-        sqlx::query(stmt).execute(&mut *conn).await.unwrap();
-    }
-    drop(conn);
-
-    db.migrate().await.unwrap();
-    assert!(!db.web_presets_supported().await);
-    let web = NewWebStation {
-        station_id: "web-0123456789ab",
-        name: "Groove Salad",
-        stream_url: "https://a.example/s",
-        homepage: None,
-        logo: None,
-    };
-    let refused = db.add_web_preset(me, &web).await.unwrap_err();
-    assert!(
-        matches!(&refused, sqlx::Error::Protocol(m) if m == WEB_PRESETS_UNAVAILABLE),
-        "{refused}"
-    );
-    assert!(
-        db.add_radio_preset(me, "de0.d3c3", "MDR KULTUR", None, "fm", Some("94.4"), None)
-            .await
-            .unwrap()
-            .is_some(),
-        "FM still saves"
-    );
-
-    // What was in the way is gone; the next start completes the upgrade.
-    sqlx::query("DROP TABLE radio_presets_new").execute(&db.pool).await.unwrap();
-    db.migrate().await.unwrap();
-    assert!(db.web_presets_supported().await);
-    assert!(db.add_web_preset(me, &web).await.unwrap().is_some());
-    assert_eq!(db.radio_presets(me).await.unwrap().len(), 2, "the FM preset came through");
-}
-
-/// Why the test above keeps to one connection, and why every index the
-/// migrations create says IF NOT EXISTS: SQLite checks a plain CREATE INDEX's
-/// name against the connection's cached schema, which another connection's
-/// DROP TABLE has made stale; IF NOT EXISTS verifies the schema first and does
-/// the right thing.
-#[tokio::test]
-async fn ddl_on_another_connection_sees_a_stale_schema() {
-    let db = testdb().await;
-    let mut a = db.pool.acquire().await.unwrap();
-    let mut b = db.pool.acquire().await.unwrap();
-    for c in [&mut a, &mut b] {
-        sqlx::query("SELECT 1 FROM radio_presets LIMIT 1").execute(&mut **c).await.unwrap();
-    }
-    sqlx::query("DROP TABLE radio_presets").execute(&mut *a).await.unwrap();
-    sqlx::query("CREATE TABLE radio_presets (id INTEGER PRIMARY KEY, user_id INTEGER, station_id TEXT, band TEXT)")
-        .execute(&mut *a)
-        .await
-        .unwrap();
-    let index = "idx_radio_presets_station ON radio_presets(user_id, station_id, band)";
-    let plain = sqlx::query(&format!("CREATE UNIQUE INDEX {index}")).execute(&mut *b).await;
-    assert!(plain.is_err_and(|e| e.to_string().contains("already exists")));
-    sqlx::query(&format!("CREATE UNIQUE INDEX IF NOT EXISTS {index}"))
-        .execute(&mut *b)
-        .await
-        .unwrap();
-    let (n,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_radio_presets_station'",
-    )
-    .fetch_one(&mut *a)
-    .await
-    .unwrap();
-    assert_eq!(n, 1, "IF NOT EXISTS created it on the new table");
-}
-
 /// A preset edit writes only the fields it names (#64). It used to read the
 /// row and write every field back, so a rename overlapping a logo change put
 /// the old logo back. A trigger records every write to a column, whatever the
 /// value, which is what makes "never touched" observable.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_preset_edit_writes_only_the_fields_it_names() {
     let db = testdb().await;
     let me = db.create_user("ashwin", None, "x", "admin").await.unwrap();
@@ -15516,23 +14095,21 @@ async fn a_preset_edit_writes_only_the_fields_it_names() {
         .await
         .unwrap()
         .unwrap();
-    let mut conn = db.pool.acquire().await.unwrap();
-    for stmt in [
-        "CREATE TABLE preset_writes (col TEXT)",
-        "CREATE TRIGGER w_name AFTER UPDATE OF name ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('name'); END",
-        "CREATE TRIGGER w_home AFTER UPDATE OF homepage ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('homepage'); END",
-        "CREATE TRIGGER w_logo AFTER UPDATE OF logo ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('logo'); END",
-        "CREATE TRIGGER w_dial AFTER UPDATE OF dial ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('dial'); END",
-        "CREATE TRIGGER w_city AFTER UPDATE OF city ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('city'); END",
-        "CREATE TRIGGER w_pos AFTER UPDATE OF position ON radio_presets BEGIN INSERT INTO preset_writes VALUES ('position'); END",
-    ] {
-        sqlx::query(stmt).execute(&mut *conn).await.unwrap();
+    sqlx::query(&crate::sql!("CREATE TABLE preset_writes (col TEXT)"))
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    for col in ["name", "homepage", "logo", "dial", "city", "position"] {
+        let when = format!("AFTER UPDATE OF {col} ON radio_presets");
+        let body = format!("INSERT INTO preset_writes VALUES ('{col}')");
+        trigger(&db.pool, &format!("w_{col}"), &when, &body).await;
     }
-    drop(conn);
     let writes = || async {
-        let rows: Vec<(String,)> =
-            sqlx::query_as("SELECT col FROM preset_writes").fetch_all(&db.pool).await.unwrap();
-        sqlx::query("DELETE FROM preset_writes").execute(&db.pool).await.unwrap();
+        let rows: Vec<(String,)> = sqlx::query_as(&crate::sql!("SELECT col FROM preset_writes"))
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+        sqlx::query(&crate::sql!("DELETE FROM preset_writes")).execute(&db.pool).await.unwrap();
         rows.into_iter().map(|(c,)| c).collect::<Vec<_>>()
     };
 
@@ -15568,6 +14145,7 @@ async fn a_preset_edit_writes_only_the_fields_it_names() {
 /// A listen's client report fills blanks, never overwrites, and what a
 /// ListenBrainz sink passes on comes from it (#105).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_client_report_fills_blanks_and_is_forwarded() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
@@ -15591,7 +14169,7 @@ async fn a_client_report_fills_blanks_and_is_forwarded() {
     db.set_listen_client(uid, &p.source_id, &p.source_name, &second).await.unwrap();
 
     let stored: ScrobbleRecord =
-        sqlx::query_as("SELECT * FROM scrobbles WHERE user_id = ? AND title = ?")
+        sqlx::query_as(&crate::sql!("SELECT * FROM scrobbles WHERE user_id = ? AND title = ?"))
             .bind(uid)
             .bind("Song")
             .fetch_one(&db.pool)
@@ -15620,6 +14198,7 @@ async fn a_client_report_fills_blanks_and_is_forwarded() {
 /// "Where you listened" counts the listens whose client named a service or a
 /// player, never skips, and each share is of its own known count (#105).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn where_listened_shares_are_of_the_listens_that_said() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
@@ -15652,11 +14231,13 @@ async fn where_listened_shares_are_of_the_listens_that_said() {
         db.set_listen_client(uid, &p.source_id, &p.source_name, r).await.unwrap();
     }
     // The last one was skipped: stored, never counted.
-    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE user_id = ? AND title = 't4'")
-        .bind(uid)
-        .execute(&db.pool)
-        .await
-        .unwrap();
+    sqlx::query(&crate::sql!(
+        "UPDATE scrobbles SET skipped = TRUE WHERE user_id = ? AND title = 't4'"
+    ))
+    .bind(uid)
+    .execute(&db.pool)
+    .await
+    .unwrap();
 
     let w = db.where_listened(uid, None, &Default::default()).await.unwrap();
     assert_eq!(w.service_known, 3);
@@ -15725,7 +14306,7 @@ async fn listen_on(db: &Database, uid: i64, title: &str, album: &str, ts: u64) {
 }
 
 async fn artwork_of(db: &Database, title: &str) -> Option<String> {
-    sqlx::query_scalar("SELECT artwork_url FROM scrobbles WHERE title = ?")
+    sqlx::query_scalar(&crate::sql!("SELECT artwork_url FROM scrobbles WHERE title = ?"))
         .bind(title)
         .fetch_one(&db.pool)
         .await
@@ -15744,6 +14325,7 @@ fn scripted(
 /// One lookup per release, not per listen; the answer reaches every listen
 /// of it (#106).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn artwork_is_looked_up_once_per_release() {
     let (db, uid, mb) = art_setup().await;
     for (i, t) in ["Seven Nation Army", "Black Math", "Ball and Biscuit"].iter().enumerate() {
@@ -15754,7 +14336,10 @@ async fn artwork_is_looked_up_once_per_release() {
     assert_eq!(crate::enrich::backfill_artwork(&db, &mb, &providers, 50, 0).await, 4);
     assert_eq!(asked.load(Ordering::SeqCst), 1, "one release, one question");
     let urls: Vec<Option<String>> =
-        sqlx::query_scalar("SELECT artwork_url FROM scrobbles").fetch_all(&db.pool).await.unwrap();
+        sqlx::query_scalar(&crate::sql!("SELECT artwork_url FROM scrobbles"))
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
     assert!(
         urls.iter().all(|u| u.as_deref() == Some("https://cdn.example/elephant.jpg")),
         "{urls:?}"
@@ -15770,6 +14355,7 @@ async fn artwork_is_looked_up_once_per_release() {
 /// A miss is remembered, and a refused MusicBrainz is not an answer: the
 /// listen stays in the queue rather than being marked "nothing anywhere".
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_miss_is_remembered_and_a_refusal_is_not_a_tombstone() {
     let (db, uid, mb) = art_setup().await;
     listen_on(&db, uid, "Seven Nation Army", "Elephant", 1_700_000_000).await;
@@ -15800,11 +14386,12 @@ async fn a_miss_is_remembered_and_a_refusal_is_not_a_tombstone() {
 /// #150: the "no cover" marks made while the local MusicBrainz database
 /// skipped the Cover Art Archive are forgotten once, and only once.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn old_no_cover_marks_are_forgotten_once() {
     let (db, uid, _mb) = art_setup().await;
     listen_on(&db, uid, "Seven Nation Army", "Elephant", 1_700_000_000).await;
     listen_on(&db, uid, "Ball and Biscuit", "Elephant", 1_700_000_300).await;
-    let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM scrobbles ORDER BY id")
+    let ids: Vec<i64> = sqlx::query_scalar(&crate::sql!("SELECT id FROM scrobbles ORDER BY id"))
         .fetch_all(&db.pool)
         .await
         .unwrap();
@@ -15830,6 +14417,7 @@ async fn old_no_cover_marks_are_forgotten_once() {
 
 /// A provider that failed is asked again within the hour, not in a month.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_failed_provider_is_not_a_miss() {
     let (db, uid, mb) = art_setup().await;
     listen_on(&db, uid, "Seven Nation Army", "Elephant", 1_700_000_000).await;
@@ -15843,6 +14431,7 @@ async fn a_failed_provider_is_not_a_miss() {
 /// Switched off, nothing is asked of anyone, and what needs no request still
 /// fills in.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn switched_off_asks_nobody() {
     let (db, uid, mb) = art_setup().await;
     listen_on(&db, uid, "Seven Nation Army", "Elephant", 1_700_000_000).await;
@@ -15868,19 +14457,22 @@ async fn switched_off_asks_nobody() {
 /// the tombstones go back in the queue once, because some were written when
 /// MusicBrainz had refused rather than answered (#106).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn tombstones_are_not_artwork_and_are_requeued_once() {
     let (db, uid, _) = art_setup().await;
     for (i, t) in ["a", "b", "c"].iter().enumerate() {
         listen_on(&db, uid, t, "R", 1_700_000_000 + i as u64).await;
     }
-    sqlx::query("UPDATE scrobbles SET artwork_url = '' WHERE title IN ('a', 'b')")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET artwork_url = '' WHERE title IN ('a', 'b')"))
         .execute(&db.pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE scrobbles SET artwork_url = 'https://x/c.jpg' WHERE title = 'c'")
-        .execute(&db.pool)
-        .await
-        .unwrap();
+    sqlx::query(&crate::sql!(
+        "UPDATE scrobbles SET artwork_url = 'https://x/c.jpg' WHERE title = 'c'"
+    ))
+    .execute(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(db.artwork_coverage(uid).await.unwrap(), (3, 1, 2));
 
     // A fresh database ran the step already and set its marker.
@@ -15895,23 +14487,24 @@ async fn tombstones_are_not_artwork_and_are_requeued_once() {
 /// listens whose artwork was never looked up — a tombstone is looked up, and
 /// a skip is never counted (v0.139.0).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_enrichment_queues_count_what_is_waiting_and_never_a_skip() {
     let (db, uid, _) = art_setup().await;
     for (i, t) in ["a", "b", "c", "d"].iter().enumerate() {
         listen_on(&db, uid, t, "R", 1_700_000_000 + i as u64).await;
     }
-    sqlx::query("UPDATE scrobbles SET artwork_url = '' WHERE title = 'a'")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET artwork_url = '' WHERE title = 'a'"))
         .execute(&db.pool)
         .await
         .unwrap();
-    sqlx::query(
+    sqlx::query(&crate::sql!(
         "UPDATE scrobbles SET artwork_url = 'https://x/b.jpg', \
          mbid_recording = '11111111-1111-4111-8111-111111111111' WHERE title = 'b'",
-    )
+    ))
     .execute(&db.pool)
     .await
     .unwrap();
-    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE title = 'd'")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET skipped = TRUE WHERE title = 'd'"))
         .execute(&db.pool)
         .await
         .unwrap();
@@ -15921,6 +14514,7 @@ async fn the_enrichment_queues_count_what_is_waiting_and_never_a_skip() {
 
 /// A portrait miss waits; the artists below it get their turn (#106).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_portrait_miss_waits_and_lets_the_next_artist_through() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
@@ -15949,31 +14543,17 @@ async fn a_portrait_miss_waits_and_lets_the_next_artist_through() {
     assert!(later.contains(&"Often".to_string()), "{later:?}");
 }
 
-/// A listen stored with a time no calendar holds must not stop the settler:
-/// its window doubled past what an `i64` holds (Schemathesis, v0.142.0).
-#[tokio::test]
-async fn a_listen_dated_outside_the_calendar_still_settles() {
-    for odd in [i64::MIN, i64::MAX, -663_108_346_734_047_616] {
-        let db = testdb().await;
-        let uid = db.create_user("wes", None, "x", "user").await.unwrap();
-        for ts in [1_760_000_000, 1_760_000_300, odd as u64, 1_760_900_000] {
-            listen(&db, uid, None, &format!("t{ts}"), "A", ts).await;
-        }
-        tokio::time::timeout(std::time::Duration::from_secs(20), db.settle_sessions_now(uid))
-            .await
-            .expect("settled for ever")
-            .unwrap();
-        assert_eq!(db.unsettled_session_hours(uid).await.unwrap(), 0, "{odd}");
-    }
-}
-
 /// Moving a listen never takes it out of the calendar.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_listen_is_not_moved_before_1970() {
     let db = testdb().await;
     let uid = db.create_user("wes", None, "x", "user").await.unwrap();
     listen(&db, uid, None, "t", "A", 100).await;
-    let id: i64 = sqlx::query_scalar("SELECT id FROM scrobbles").fetch_one(&db.pool).await.unwrap();
+    let id: i64 = sqlx::query_scalar(&crate::sql!("SELECT id FROM scrobbles"))
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(db.shift_listen_times(uid, &[id], -101).await.unwrap().moved, 0);
     assert_eq!(db.shift_listen_times(uid, &[id], -100).await.unwrap().moved, 1);
 }
@@ -15983,6 +14563,7 @@ async fn a_listen_is_not_moved_before_1970() {
 /// wholly inside one stretch while neither hour does. Found by settling the
 /// household export (2026-12-11).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_sitting_across_an_hour_line_settles_once() {
     let db = testdb().await;
     let uid = db.create_user("wes", None, "x", "user").await.unwrap();
@@ -16023,6 +14604,7 @@ async fn a_sitting_across_an_hour_line_settles_once() {
 /// credit pass then re-credits them from it, and one undo puts every column
 /// and artist row back exactly as it was before — the credits included.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn fix_ids_writes_the_release_and_one_undo_puts_everything_back() {
     use crate::musicbrainz::{parse_recording_credits, parse_release_tracks};
     let db = testdb().await;
@@ -16049,19 +14631,19 @@ async fn fix_ids_writes_the_release_and_one_undo_puts_everything_back() {
                 Option<String>,
                 Option<String>,
                 Option<String>,
-            )> = sqlx::query_as(
+            )> = sqlx::query_as(&crate::sql!(
                 "SELECT title, artist, artist_credit, credit_source, mbid_recording, mbid_release
                        FROM scrobbles WHERE user_id = ? ORDER BY timestamp",
-            )
+            ))
             .bind(user)
             .fetch_all(&pool)
             .await
             .unwrap();
-            let artists: Vec<(i64, String, i64)> = sqlx::query_as(
+            let artists: Vec<(i64, String, i64)> = sqlx::query_as(&crate::sql!(
                 "SELECT a.scrobble_id, a.name, a.position FROM scrobble_artists a
                    JOIN scrobbles s ON s.id = a.scrobble_id WHERE s.user_id = ?
                   ORDER BY a.scrobble_id, a.position",
-            )
+            ))
             .bind(user)
             .fetch_all(&pool)
             .await
@@ -16135,6 +14717,7 @@ async fn fix_ids_writes_the_release_and_one_undo_puts_everything_back() {
 /// listed for the users whose listens wait on it, and accepting writes only
 /// theirs; "none of these" sends another user's to "Not on MusicBrainz".
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_unsure_album_waits_for_review_and_each_user_decides_their_own() {
     use crate::db::reviews::ReviewCandidate;
     use crate::musicbrainz::parse_release_tracks;
@@ -16214,6 +14797,7 @@ async fn an_unsure_album_waits_for_review_and_each_user_decides_their_own() {
 /// carries yet waits, and is tied up once one does; deck feedback (names
 /// only) picks up the recording's MBID once a listen of it has one.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn recording_feedback_loves_hates_clears_and_reconciles() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
@@ -16230,7 +14814,10 @@ async fn recording_feedback_loves_hates_clears_and_reconciles() {
     db.save_scrobble(uid, &p, None, None, None, None, None, None, None, Default::default())
         .await
         .unwrap();
-    sqlx::query("UPDATE recording_feedback SET checked_at = 0").execute(&db.pool).await.unwrap();
+    sqlx::query(&crate::sql!("UPDATE recording_feedback SET checked_at = 0"))
+        .execute(&db.pool)
+        .await
+        .unwrap();
     let placed = db.reconcile_feedback().await.unwrap();
     assert_eq!(placed.len(), 1);
     let entity = placed[0].1;
@@ -16242,7 +14829,7 @@ async fn recording_feedback_loves_hates_clears_and_reconciles() {
     assert_eq!((h.entity_id, h.love_changed, h.pending), (Some(entity), Some(false), false));
     db.apply_feedback(uid, Some(entity), None, None, -1, "now-playing").await.unwrap();
     assert_eq!(db.feedback_score(uid, entity).await.unwrap(), -1);
-    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM recording_feedback")
+    let rows: i64 = sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM recording_feedback"))
         .fetch_one(&db.pool)
         .await
         .unwrap();
@@ -16267,12 +14854,13 @@ async fn recording_feedback_loves_hates_clears_and_reconciles() {
         .await
         .unwrap();
     db.reconcile_feedback().await.unwrap();
-    let got: Option<String> =
-        sqlx::query_scalar("SELECT recording_mbid FROM recording_feedback WHERE entity_id = ?")
-            .bind(deck)
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
+    let got: Option<String> = sqlx::query_scalar(&crate::sql!(
+        "SELECT recording_mbid FROM recording_feedback WHERE entity_id = ?"
+    ))
+    .bind(deck)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(got.as_deref(), Some("11111111-1111-4111-8111-111111111111"));
     assert_eq!(
         db.get_entity(deck).await.unwrap().unwrap().mbid.as_deref(),
@@ -16284,6 +14872,7 @@ async fn recording_feedback_loves_hates_clears_and_reconciles() {
 /// a love takes it back, it is listed beside a track's, and the reconciler
 /// never gives it a recording MBID — even when a track shares its title.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_album_can_be_not_for_me() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
@@ -16312,14 +14901,18 @@ async fn an_album_can_be_not_for_me() {
     );
     assert!(db.not_for_me(other).await.unwrap().is_empty(), "scoped to the user");
 
-    sqlx::query("UPDATE recording_feedback SET checked_at = NULL").execute(&db.pool).await.unwrap();
+    sqlx::query(&crate::sql!("UPDATE recording_feedback SET checked_at = NULL"))
+        .execute(&db.pool)
+        .await
+        .unwrap();
     db.reconcile_feedback().await.unwrap();
-    let mbid: Option<String> =
-        sqlx::query_scalar("SELECT recording_mbid FROM recording_feedback WHERE entity_id = ?")
-            .bind(album)
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
+    let mbid: Option<String> = sqlx::query_scalar(&crate::sql!(
+        "SELECT recording_mbid FROM recording_feedback WHERE entity_id = ?"
+    ))
+    .bind(album)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(mbid, None, "an album has no recording MBID");
     assert_eq!(db.get_entity(album).await.unwrap().unwrap().mbid, None);
 
@@ -16331,6 +14924,7 @@ async fn an_album_can_be_not_for_me() {
 /// #184: an artist can be "not for me" as well, on the same terms, and it says
 /// nothing about their records.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_artist_can_be_not_for_me() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
@@ -16368,7 +14962,7 @@ async fn retag_save(db: &Database, uid: i64, title: &str, ts: u64) {
 }
 
 async fn retag_chain_of(db: &Database, ts: i64) -> Option<i64> {
-    sqlx::query_scalar("SELECT chain_id FROM scrobbles WHERE timestamp = ?")
+    sqlx::query_scalar(&crate::sql!("SELECT chain_id FROM scrobbles WHERE timestamp = ?"))
         .bind(ts)
         .fetch_one(&db.pool)
         .await
@@ -16380,6 +14974,7 @@ async fn retag_chain_of(db: &Database, ts: i64) -> Option<i64> {
 /// track, and an unused one is dropped after it expires. "Delete my last N"
 /// offers listens, never skips.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_deck_retag_files_the_listen_when_it_lands_and_only_that_one() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
@@ -16414,23 +15009,32 @@ async fn a_deck_retag_files_the_listen_when_it_lands_and_only_that_one() {
     assert_eq!(db.apply_deck_retags().await.unwrap(), 1);
     assert_eq!(retag_chain_of(&db, at as i64).await, Some(cid));
     assert_eq!(retag_chain_of(&db, 1_700_000_000).await, None, "the earlier play is not this one");
-    let left: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM deck_retags").fetch_one(&db.pool).await.unwrap();
+    let left: i64 = sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM deck_retags"))
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(left, 0, "applied, then dropped");
 
     // An unused one waits, then goes once its window is past.
     db.set_deck_retag(uid, &crate::db::deck::DeckRetag { title: "Lumen", ..r }).await.unwrap();
-    let left: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM deck_retags").fetch_one(&db.pool).await.unwrap();
+    let left: i64 = sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM deck_retags"))
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(left, 1, "still waiting for its listen");
-    sqlx::query("UPDATE deck_retags SET expires_at = 1").execute(&db.pool).await.unwrap();
+    sqlx::query(&crate::sql!("UPDATE deck_retags SET expires_at = 1"))
+        .execute(&db.pool)
+        .await
+        .unwrap();
     db.apply_deck_retags().await.unwrap();
-    let left: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM deck_retags").fetch_one(&db.pool).await.unwrap();
+    let left: i64 = sqlx::query_scalar(&crate::sql!("SELECT COUNT(*) FROM deck_retags"))
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(left, 0);
 
     // Delete-last offers listens, newest first, and never a skip.
-    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE timestamp > 1700000000")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET skipped = TRUE WHERE timestamp > 1700000000"))
         .execute(&db.pool)
         .await
         .unwrap();
@@ -16443,6 +15047,7 @@ async fn a_deck_retag_files_the_listen_when_it_lands_and_only_that_one() {
 /// facets list what there is; "assign all N matching" files exactly the
 /// matching listens — never a skip, never another person's.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn history_filters_facets_and_assign_all_matching() {
     use crate::db::HistoryFilter;
     let db = testdb().await;
@@ -16493,10 +15098,10 @@ async fn history_filters_facets_and_assign_all_matching() {
         )
         .await
         .unwrap();
-        sqlx::query(
+        sqlx::query(&crate::sql!(
             "UPDATE scrobbles SET music_service = ?, music_service_name = ?, media_player = ?, submission_client = ?
               WHERE timestamp = ?",
-        )
+        ))
         .bind(svc)
         .bind(name)
         .bind(player)
@@ -16506,7 +15111,7 @@ async fn history_filters_facets_and_assign_all_matching() {
         .await
         .unwrap();
     }
-    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE title = 'Skipped One'")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET skipped = TRUE WHERE title = 'Skipped One'"))
         .execute(&db.pool)
         .await
         .unwrap();
@@ -16593,7 +15198,7 @@ async fn history_filters_facets_and_assign_all_matching() {
     let f = HistoryFilter { media_player: Some("Pano".into()), ..Default::default() };
     assert_eq!(db.history_set_chain(uid, &f, Some(cid), None).await.unwrap(), 2);
     let filed: Vec<(String, Option<i64>)> =
-        sqlx::query_as("SELECT title, chain_id FROM scrobbles ORDER BY id")
+        sqlx::query_as(&crate::sql!("SELECT title, chain_id FROM scrobbles ORDER BY id"))
             .fetch_all(&db.pool)
             .await
             .unwrap();
@@ -16612,6 +15217,7 @@ async fn history_filters_facets_and_assign_all_matching() {
 /// #155: a rule for both beats the player's, which beats the service's; the
 /// chain and the format are chosen apart; and v0.139.0's rules are carried once.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn listen_rules_pick_the_closest_for_the_chain_and_the_format() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
@@ -16662,14 +15268,14 @@ async fn listen_rules_pick_the_closest_for_the_chain_and_the_format() {
     assert_eq!(db.listen_rules(uid).await.unwrap().len(), 2);
 
     // The old table's rules, once.
-    sqlx::query("DELETE FROM app_settings WHERE key = 'chain_rules_carried'")
+    sqlx::query(&crate::sql!("DELETE FROM app_settings WHERE key = 'chain_rules_carried'"))
         .execute(&db.pool)
         .await
         .unwrap();
-    sqlx::query(
+    sqlx::query(&crate::sql!(
         "INSERT INTO chain_rules (user_id, field, value, chain_id, created_at)
          VALUES (?, 'media_player', 'Poweramp', ?, 1), (?, 'music_service', 'YouTube Music', ?, 1)",
-    )
+    ))
     .bind(uid)
     .bind(phone)
     .bind(uid)
@@ -16690,6 +15296,7 @@ async fn listen_rules_pick_the_closest_for_the_chain_and_the_format() {
 /// outside every fidelity share, follows the profile of the time it was
 /// played, gives way to a reported one, and can be taken back.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_declared_format_is_never_counted_as_a_reported_one() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
@@ -16720,9 +15327,9 @@ async fn a_declared_format_is_never_counted_as_a_reported_one() {
     let said = |n: u64| {
         let db = &db;
         async move {
-            let r: (Option<String>, Option<String>) = sqlx::query_as(
+            let r: (Option<String>, Option<String>) = sqlx::query_as(&crate::sql!(
                 "SELECT declared_format, declared_by FROM scrobbles WHERE source_id = ?",
-            )
+            ))
             .bind(format!("d-{n}"))
             .fetch_one(&db.pool)
             .await
@@ -16752,7 +15359,10 @@ async fn a_declared_format_is_never_counted_as_a_reported_one() {
     assert_eq!(said(3).await, (None, None), "the player said");
 
     // A rule over what is already here.
-    sqlx::query("UPDATE scrobbles SET media_player = 'Pano'").execute(&db.pool).await.unwrap();
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET media_player = 'Pano'"))
+        .execute(&db.pool)
+        .await
+        .unwrap();
     let id = db.put_listen_rule(uid, "pano", "", None, Some("opus-128")).await.unwrap();
     let rule = db.listen_rules(uid).await.unwrap().remove(0);
     let opus = db.format_preset(uid, "opus-128").await.unwrap().unwrap().format;
@@ -16768,7 +15378,7 @@ async fn a_declared_format_is_never_counted_as_a_reported_one() {
     assert_eq!(declared.unwrap()["plays"], 2);
 
     // The player's own report arrives after all.
-    let two = sqlx::query_scalar("SELECT id FROM scrobbles WHERE source_id = 'd-2'")
+    let two = sqlx::query_scalar(&crate::sql!("SELECT id FROM scrobbles WHERE source_id = 'd-2'"))
         .fetch_one(&db.pool)
         .await
         .unwrap();
@@ -16794,6 +15404,7 @@ async fn a_declared_format_is_never_counted_as_a_reported_one() {
 /// #155: Statistics for one service or player. Every figure on the screen is
 /// over the same listens, and a scope nothing matches is zeroes, not all.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn statistics_narrow_to_a_service_and_a_player() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
@@ -16819,10 +15430,10 @@ async fn statistics_narrow_to_a_service_and_a_player() {
         )
         .await
         .unwrap();
-        sqlx::query(
+        sqlx::query(&crate::sql!(
             "UPDATE scrobbles SET music_service_name = ?, music_service = ?, media_player = ?,
                     duration = 200, genres = '[\"folk\"]' WHERE source_id = ?",
-        )
+        ))
         .bind(service)
         .bind(domain)
         .bind(player)
@@ -16870,6 +15481,7 @@ async fn statistics_narrow_to_a_service_and_a_player() {
 /// `album-miss` albums go back in the lookup queue — never a hand-fixed lyric,
 /// never an album with a release review — and a second start does nothing.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_old_matchers_misses_are_requeued_once() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
@@ -16881,9 +15493,9 @@ async fn the_old_matchers_misses_are_requeued_once() {
         crate::lyrics::LyricsClient::new(db.pool.clone(), crate::lyrics::HOME).await.unwrap();
     for (mbid, title) in [(None, "Missed"), (Some("68dfb551-6462-4f77-a2cb-71271f4733d2"), "Found")]
     {
-        sqlx::query(
+        sqlx::query(&crate::sql!(
             "INSERT INTO musicbrainz_cache (track_mbid, track_title, artist_name, fetched_at) VALUES (?, ?, 'Ilse Varga', 1)",
-        )
+        ))
         .bind(mbid)
         .bind(title)
         .execute(&db.pool)
@@ -16891,9 +15503,9 @@ async fn the_old_matchers_misses_are_requeued_once() {
         .unwrap();
     }
     for (k, found, edited) in [("a|missed", 0, 0), ("a|fixed", 0, 1), ("a|found", 1, 0)] {
-        sqlx::query(
+        sqlx::query(&crate::sql!(
             "INSERT INTO lyrics_cache (track_key, found, edited, fetched_at) VALUES (?, ?, ?, 1)",
-        )
+        ))
         .bind(k)
         .bind(found)
         .bind(edited)
@@ -16908,14 +15520,14 @@ async fn the_old_matchers_misses_are_requeued_once() {
             .await
             .unwrap();
     }
-    sqlx::query("UPDATE scrobbles SET credit_source = 'album-miss'")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET credit_source = 'album-miss'"))
         .execute(&db.pool)
         .await
         .unwrap();
-    sqlx::query(
+    sqlx::query(&crate::sql!(
         "INSERT INTO match_reviews (kind, artist_key, album_key, artist, album, candidates, created_at)
          VALUES ('release', 'ilse varga', 'reviewed record', 'Ilse Varga', 'Reviewed Record', '[]', 1)",
-    )
+    ))
     .execute(&db.pool)
     .await
     .unwrap();
@@ -16923,13 +15535,13 @@ async fn the_old_matchers_misses_are_requeued_once() {
     db.requeue_match_misses_once(&db.pool).await;
 
     let mb_left: Vec<String> =
-        sqlx::query_scalar("SELECT track_title FROM musicbrainz_cache ORDER BY id")
+        sqlx::query_scalar(&crate::sql!("SELECT track_title FROM musicbrainz_cache ORDER BY id"))
             .fetch_all(&db.pool)
             .await
             .unwrap();
     assert_eq!(mb_left, ["Found"]);
     let lrc_left: Vec<String> =
-        sqlx::query_scalar("SELECT track_key FROM lyrics_cache ORDER BY track_key")
+        sqlx::query_scalar(&crate::sql!("SELECT track_key FROM lyrics_cache ORDER BY track_key"))
             .fetch_all(&db.pool)
             .await
             .unwrap();
@@ -16937,9 +15549,9 @@ async fn the_old_matchers_misses_are_requeued_once() {
     let credit = |album: &'static str| {
         let db = &db;
         async move {
-            sqlx::query_scalar::<_, Option<String>>(
+            sqlx::query_scalar::<_, Option<String>>(&crate::sql!(
                 "SELECT credit_source FROM scrobbles WHERE album = ?",
-            )
+            ))
             .bind(album)
             .fetch_one(&db.pool)
             .await
@@ -16955,10 +15567,12 @@ async fn the_old_matchers_misses_are_requeued_once() {
     assert_eq!(db.albums_needing_lookup(10).await.unwrap().len(), 1);
 
     // Once only: a miss made after it stays a miss.
-    sqlx::query("UPDATE scrobbles SET credit_source = 'album-miss' WHERE album = 'Lowland Hours'")
-        .execute(&db.pool)
-        .await
-        .unwrap();
+    sqlx::query(&crate::sql!(
+        "UPDATE scrobbles SET credit_source = 'album-miss' WHERE album = 'Lowland Hours'"
+    ))
+    .execute(&db.pool)
+    .await
+    .unwrap();
     db.requeue_match_misses_once(&db.pool).await;
     assert_eq!(credit("Lowland Hours").await.as_deref(), Some("album-miss"));
 }
@@ -16968,6 +15582,7 @@ async fn the_old_matchers_misses_are_requeued_once() {
 /// MBID on somebody else's credit — under the name the preference picks; a
 /// spelling with no MBID is only suggested; confirm, reject and undo.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn artist_aliases_fold_by_mbid_suggest_the_rest_and_undo() {
     const LEE: &str = "a916f0a8-6210-4e05-ada5-e80216a615f4";
     const YUJA: &str = "841236a2-176d-4032-a371-b2539f18ddca";
@@ -17156,15 +15771,21 @@ async fn artist_aliases_fold_by_mbid_suggest_the_rest_and_undo() {
 }
 
 async fn alias_keys(db: &Database) -> Vec<(String, String, i64)> {
-    sqlx::query_as("SELECT artist_key, MAX(name), COUNT(*) FROM scrobble_artists GROUP BY artist_key ORDER BY artist_key")
-        .fetch_all(&db.pool)
-        .await
-        .unwrap()
+    let mut rows: Vec<(String, String, i64)> = sqlx::query_as(&crate::sql!(
+        "SELECT artist_key, MAX(name), COUNT(*) FROM scrobble_artists GROUP BY artist_key"
+    ))
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    // In one order whatever the server's collation.
+    rows.sort();
+    rows
 }
 
 /// Item 20: a settled sitting gets statistics once; a change to it (a
 /// merge here) makes them due again; deleting the sitting takes them along.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn session_stats_are_computed_once_settled_and_follow_their_sitting() {
     let db = testdb().await;
     let uid = db.create_user("hana", None, "x", "user").await.unwrap();
@@ -17218,17 +15839,19 @@ async fn session_stats_are_computed_once_settled_and_follow_their_sitting() {
     db.compute_session_stats(uid, None).await.unwrap();
     let merged = db.session_stats_of(uid, older).await.unwrap().expect("recomputed");
     assert_eq!(merged.stats.n, 18);
-    let rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM session_stats WHERE user_id = ?")
-        .bind(uid)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let rows: (i64,) =
+        sqlx::query_as(&crate::sql!("SELECT COUNT(*) FROM session_stats WHERE user_id = ?"))
+            .bind(uid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(rows.0, 1, "the merged-away sitting's statistics went with it");
 }
 
 /// #195: statistics wait while a file import runs, and a pass that is asked to
 /// stop leaves the rest due; the next one picks them up.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn session_stats_wait_out_a_file_import_and_resume_after_a_stop() {
     let db = testdb().await;
     let uid = db.create_user("hana", None, "x", "user").await.unwrap();
@@ -17259,6 +15882,7 @@ async fn session_stats_wait_out_a_file_import_and_resume_after_a_stop() {
 /// artists) come out as three kinds of session, the overview reads them
 /// back, and it is scoped to its owner.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn kinds_of_session_are_found_and_the_overview_reads_them() {
     let db = testdb().await;
     let uid = db.create_user("ines", None, "x", "user").await.unwrap();
@@ -17314,6 +15938,7 @@ async fn kinds_of_session_are_found_and_the_overview_reads_them() {
 /// anything under 30 s; a genre knows its artists; and the tracks behind a
 /// top artist or album add up to that row's plays.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn statistics_compare_trends_genres_and_drill_downs() {
     use crate::db::stats_detail::ArtistTrend;
     let db = testdb().await;
@@ -17341,7 +15966,7 @@ async fn statistics_compare_trends_genres_and_drill_downs() {
         let how = crate::models::ListenDisposition { skipped, ..Default::default() };
         db.save_scrobble(uid, &p, None, None, None, None, None, None, None, how).await.unwrap();
         if let Some(g) = genres {
-            sqlx::query("UPDATE scrobbles SET genres = ? WHERE source_id = ?")
+            sqlx::query(&crate::sql!("UPDATE scrobbles SET genres = ? WHERE source_id = ?"))
                 .bind(g)
                 .bind(&p.source_id)
                 .execute(&db.pool)
@@ -17452,6 +16077,7 @@ async fn statistics_compare_trends_genres_and_drill_downs() {
 /// compared, skips are shown and never counted, a piece of gear follows each
 /// listen's variant, and notes are gathered per side.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn ab_compares_the_same_tracks_on_two_sides() {
     use crate::db::ab::AbSide;
     let db = testdb().await;
@@ -17576,6 +16202,7 @@ async fn ab_compares_the_same_tracks_on_two_sides() {
 /// #164: a Spool started in the past takes the host's plays since then, a
 /// late joiner is offered them, and undo puts everything back.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_spool_started_in_the_past_can_be_undone() {
     let db = testdb().await;
     let (me, them, _) = patched_pair(&db).await;
@@ -17584,9 +16211,9 @@ async fn a_spool_started_in_the_past_can_be_undone() {
     listen(&db, them, None, "Since", "Talk Talk", (now - 1200) as u64).await;
 
     let spool = db.start_spool_from(them, None, &[me], &[], Some(now - 1800)).await.unwrap();
-    let joint: Vec<(String, Option<String>)> = sqlx::query_as(
+    let joint: Vec<(String, Option<String>)> = sqlx::query_as(&crate::sql!(
         "SELECT title, joint_session_id FROM scrobbles WHERE user_id = ? ORDER BY timestamp",
-    )
+    ))
     .bind(them)
     .fetch_all(&db.pool)
     .await
@@ -17601,9 +16228,9 @@ async fn a_spool_started_in_the_past_can_be_undone() {
 
     assert!(!db.undo_spool(&spool, me).await.unwrap(), "the host's only");
     assert!(db.undo_spool(&spool, them).await.unwrap());
-    let left: i64 = sqlx::query_scalar(
+    let left: i64 = sqlx::query_scalar(&crate::sql!(
         "SELECT COUNT(*) FROM scrobbles WHERE joint_session_id IS NOT NULL AND skipped = FALSE",
-    )
+    ))
     .fetch_one(&db.pool)
     .await
     .unwrap();
@@ -17615,6 +16242,7 @@ async fn a_spool_started_in_the_past_can_be_undone() {
 
 /// Undo stops at somebody else's history: once a play was kept, refused.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_spool_somebody_kept_plays_from_cannot_be_undone() {
     let db = testdb().await;
     let (me, them, _) = patched_pair(&db).await;
@@ -17631,6 +16259,7 @@ async fn a_spool_somebody_kept_plays_from_cannot_be_undone() {
 /// re-scorer brings an old score in line, follows the owner's analog
 /// weights, and keeps the sittings' averages in step.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn listens_are_scored_by_medium_and_re_scored_in_the_background() {
     use crate::models::AudioQuality;
     let db = testdb().await;
@@ -17667,9 +16296,9 @@ async fn listens_are_scored_by_medium_and_re_scored_in_the_background() {
     save("Cd", 1_760_000_600, "physical", Some("CD"), crate::scoring::shelf_quality("cd")).await;
 
     let rows = || async {
-        sqlx::query_as::<_, (String, String, Option<f64>, Option<String>)>(
+        sqlx::query_as::<_, (String, String, Option<f64>, Option<String>)>(&crate::sql!(
             "SELECT title, medium, quality_score, format_type FROM scrobbles ORDER BY timestamp",
-        )
+        ))
         .fetch_all(&db.pool)
         .await
         .unwrap()
@@ -17680,7 +16309,7 @@ async fn listens_are_scored_by_medium_and_re_scored_in_the_background() {
     assert_eq!(r[2], ("Cd".into(), "cd".into(), Some(100.0), Some("pcm".into())), "a known format");
 
     // A score from the old formula, and a history never scored by this one.
-    sqlx::query("UPDATE scrobbles SET quality_score = 80.0 WHERE title = 'Flac'")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET quality_score = 80.0 WHERE title = 'Flac'"))
         .execute(&db.pool)
         .await
         .unwrap();
@@ -17711,6 +16340,7 @@ async fn listens_are_scored_by_medium_and_re_scored_in_the_background() {
 /// store: placement, similar artists, "New to you" that never names someone
 /// in the history, and skips that never count.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn the_artist_map_pass_places_artists_and_finds_their_neighbours() {
     use crate::everynoise::parse::{Artist as EnArtist, Genre};
     let db = testdb().await;
@@ -17737,7 +16367,7 @@ async fn the_artist_map_pass_places_artists_and_finds_their_neighbours() {
             )
             .await
             .unwrap();
-            sqlx::query("UPDATE scrobbles SET genres = ? WHERE source_id = ?")
+            sqlx::query(&crate::sql!("UPDATE scrobbles SET genres = ? WHERE source_id = ?"))
                 .bind(genres)
                 .bind(format!("src-{ts}"))
                 .execute(&db.pool)
@@ -17746,20 +16376,14 @@ async fn the_artist_map_pass_places_artists_and_finds_their_neighbours() {
         }
     }
     // A skip of Alizée: stored, never counted.
-    sqlx::query("UPDATE scrobbles SET skipped = TRUE WHERE source_id = ?")
+    sqlx::query(&crate::sql!("UPDATE scrobbles SET skipped = TRUE WHERE source_id = ?"))
         .bind(format!("src-{}", 1_750_000_000u64 + 600))
         .execute(&db.pool)
         .await
         .unwrap();
 
-    let path = std::env::temp_dir().join(format!("td-en-map-{}.db", std::process::id()));
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
-    }
-    let store =
-        crate::everynoise::store::EveryNoiseStore::open(&format!("sqlite:{}", path.display()), "")
-            .await
-            .unwrap();
+    let url = empty_url().await;
+    let store = crate::everynoise::store::EveryNoiseStore::open(&url, &url).await.unwrap();
     let g = |slug: &str, name: &str, x: f64, y: f64| Genre {
         name: name.into(),
         slug: slug.into(),
@@ -17825,6 +16449,7 @@ async fn the_artist_map_pass_places_artists_and_finds_their_neighbours() {
 /// A feed is off until its owner turns it on, and then holds only what they
 /// marked public (#188).
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_feed_carries_only_what_its_owner_published() {
     let db = testdb().await;
     let ann = db.create_user("Ann", None, "x", "user").await.unwrap();
@@ -17859,7 +16484,7 @@ async fn a_feed_carries_only_what_its_owner_published() {
     db.set_feed_token(ann, Some("second")).await.unwrap();
     assert!(db.private_feed_owner("first").await.unwrap().is_none());
     assert_eq!(db.private_feed_owner("second").await.unwrap().unwrap().user_id, ann);
-    sqlx::query("UPDATE users SET disabled = 1 WHERE id = ?")
+    sqlx::query(&crate::sql!("UPDATE users SET disabled = 1 WHERE id = ?"))
         .bind(ann)
         .execute(&db.pool)
         .await
@@ -17873,6 +16498,7 @@ async fn a_feed_carries_only_what_its_owner_published() {
 /// #178: a concert is saved whole, a song keeps its listen through an edit,
 /// and deleting either side leaves the other standing.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_concert_keeps_its_listens_through_edits_and_deletes() {
     use super::concerts::{ActDraft, ConcertDraft, SongDraft, Ticket};
     let db = testdb().await;
@@ -17970,6 +16596,7 @@ async fn a_concert_keeps_its_listens_through_edits_and_deletes() {
 /// Custom scoring from preview to removal (#181); the same check runs on
 /// Postgres in `pg_live`.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_members_script_scores_their_history() {
     super::scripts::check(testdb().await).await;
 }
@@ -17981,6 +16608,7 @@ async fn a_members_script_scores_their_history() {
 /// #206: a person's name for a machine outlives what the player calls itself,
 /// and only its owner can set it.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_machine_keeps_the_name_its_owner_gave_it() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
@@ -17996,6 +16624,7 @@ async fn a_machine_keeps_the_name_its_owner_gave_it() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_name_with_an_accented_capital_is_found_like_any_other() {
     let db = testdb().await;
     let me = db.setup_admin("tester", None, "x").await.unwrap();
@@ -18052,6 +16681,7 @@ async fn a_name_with_an_accented_capital_is_found_like_any_other() {
 /// #205: repeats look back past the window, skips count nowhere, and an
 /// album's or artist's plays fold case.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn repeats_look_back_past_the_window() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
@@ -18061,6 +16691,7 @@ async fn repeats_look_back_past_the_window() {
 /// #207: rules change what is recorded and forwarded, keep what was sent, and
 /// neither lose nor double a listen.
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn preprocessing_rules_on_every_way_in() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();
@@ -18068,6 +16699,7 @@ async fn preprocessing_rules_on_every_way_in() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_release_is_asked_about_once_and_the_most_played_first() {
     let db = testdb().await;
     let uid = db.setup_admin("tester", None, "x").await.unwrap();

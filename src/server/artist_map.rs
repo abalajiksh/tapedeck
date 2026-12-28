@@ -708,25 +708,16 @@ pub fn create_artist_map_router() -> Router<Arc<AppState>> {
         .route("/api/v1/artists/:id/similar", get(similar_artists))
 }
 
-#[cfg(all(test, not(feature = "postgres")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
     /// #184: your artists carry the portrait you see; an exemplar never does,
     /// even one whose name happens to have a picture here.
     #[tokio::test]
+    #[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
     async fn only_your_own_artists_carry_a_picture() {
-        let path = std::env::temp_dir().join(format!(
-            "td-artist-map-{}-{}.db",
-            std::process::id(),
-            rand::random::<u32>()
-        ));
-        let db = Database::new(
-            &format!("sqlite:{}", path.display()),
-            Arc::new(crate::crypto::SecretBox::test_key()),
-        )
-        .await
-        .unwrap();
+        let db = crate::db::testing::testdb().await;
         let uid = db.setup_admin("tester", None, "x").await.unwrap();
         for name in ["Low Water", "Fen Lantern"] {
             let id = db.artist_row_id(name).await.unwrap().unwrap();

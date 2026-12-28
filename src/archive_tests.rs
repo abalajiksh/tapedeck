@@ -9,13 +9,13 @@ struct Home {
 }
 
 impl Home {
-    fn new(name: &str) -> Self {
+    async fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("td-archive-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Self {
             place: Place {
-                url: format!("sqlite:{}", dir.join("scrobbles.db").display()),
+                url: crate::db::testing::empty_url().await,
                 cache: dir.join("tapedeck.db"),
                 genres: dir.join("everynoise.db"),
             },
@@ -118,8 +118,9 @@ async fn export_of(home: &Home, k: u8, secrets: bool) -> PathBuf {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn an_archive_without_secrets_holds_none_and_restores_the_rest() {
-    let old = Home::new("plain-old");
+    let old = Home::new("plain-old").await;
     let uid = lived_in(&old, key(7)).await;
     let archive = export_of(&old, 7, false).await;
     assert!(export(&old.place, &files(&old, None), &key(7), &archive, false)
@@ -138,7 +139,7 @@ async fn an_archive_without_secrets_holds_none_and_restores_the_rest() {
     }
     assert!(holds("Xtal"));
 
-    let new = Home::new("plain-new");
+    let new = Home::new("plain-new").await;
     let (m, _) = restore(&restore_to(&archive, &new, key(9))).await.unwrap();
     assert!(!m.secrets);
     let db = Database::new(&new.place.url, key(9)).await.unwrap();
@@ -172,11 +173,12 @@ async fn an_archive_without_secrets_holds_none_and_restores_the_rest() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn credentials_open_with_the_new_servers_key() {
-    let old = Home::new("sealed-old");
+    let old = Home::new("sealed-old").await;
     let uid = lived_in(&old, key(7)).await;
     let archive = export_of(&old, 7, true).await;
-    let new = Home::new("sealed-new");
+    let new = Home::new("sealed-new").await;
     restore(&restore_to(&archive, &new, key(9))).await.unwrap();
     let db = Database::new(&new.place.url, key(9)).await.unwrap();
     assert_eq!(
@@ -190,8 +192,9 @@ async fn credentials_open_with_the_new_servers_key() {
 }
 
 #[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
 async fn a_damaged_or_hostile_archive_writes_nothing() {
-    let old = Home::new("hostile-old");
+    let old = Home::new("hostile-old").await;
     lived_in(&old, key(7)).await;
     let archive = export_of(&old, 7, false).await;
     let rename = |to: &'static str| {
@@ -244,7 +247,7 @@ async fn a_damaged_or_hostile_archive_writes_nothing() {
         ),
     ];
     for (input, why) in cases {
-        let new = Home::new("hostile-new");
+        let new = Home::new("hostile-new").await;
         let e = restore(&restore_to(&input, &new, key(9))).await.unwrap_err();
         assert!(e.contains(why), "{}: {e}", input.display());
         assert_eq!(std::fs::read_dir(&new.dir).unwrap().count(), 0, "{} wrote", input.display());

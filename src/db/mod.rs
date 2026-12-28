@@ -1153,7 +1153,7 @@ pub type Db = sqlx::Sqlite;
 /// binding, and it leaves somewhere to put a per-site cache later without
 /// touching 578 call sites a second time.
 ///
-/// `migrate.rs` and `tests.rs` are the deliberate exceptions: both are
+/// `migrate.rs` and `sqlite_tests.rs` are the deliberate exceptions: both are
 /// SQLite-only by construction, so their queries can never reach Postgres.
 #[macro_export]
 macro_rules! sql {
@@ -4206,17 +4206,17 @@ pub use stats::{GraphRow, RangedStats};
 pub(crate) mod transfer;
 mod users;
 
-// These build a temp SQLite file and drive it through the real `Database`.
-// Under `--features postgres` that type is `Pool<Postgres>`, so they cannot run
-// without a live server and are compiled out rather than left to fail.
-//
-// **That is a real gap, not a tidy-up.** The Postgres build's data layer has no
-// test coverage at all today — 153 tests' worth. Pointing this module at a
-// throwaway Postgres schema (a `TAPEDECK_TEST_DATABASE_URL`, a schema per test,
-// dropped afterwards) is the work that closes it, and it should land before
-// anyone points a Postgres build at data they care about.
+// `tests` runs on both backends, each test in a database of its own
+// (`testing`); on Postgres that needs a server, see `scripts/test-postgres.sh`.
+// `pg_live` and `sqlite_tests` hold what can only be about one of them.
 #[cfg(all(test, feature = "postgres"))]
 mod pg_live;
 
-#[cfg(all(test, not(feature = "postgres")))]
+#[cfg(test)]
+pub(crate) mod testing;
+
+#[cfg(test)]
 mod tests;
+
+#[cfg(all(test, not(feature = "postgres")))]
+mod sqlite_tests;
