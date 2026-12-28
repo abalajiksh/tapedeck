@@ -173,10 +173,12 @@ async fn shape_of(pool: &Pool<Db>) -> BTreeSet<String> {
 async fn shape_of(pool: &Pool<Db>) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let cols: Vec<(String, String, String, bool, Option<String>)> = sqlx::query_as(&crate::sql!(
-        "SELECT c.relname::text, a.attname::text, format_type(a.atttypid, a.atttypmod),
+        "SELECT c.relname::text, a.attname::text,
+                format_type(a.atttypid, a.atttypmod) || COALESCE(' ' || l.collname, ''),
                 a.attnotnull, pg_get_expr(d.adbin, d.adrelid)
            FROM pg_class c
            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+           LEFT JOIN pg_collation l ON l.oid = a.attcollation
            LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
           WHERE c.relkind = 'r' AND c.relnamespace = current_schema()::regnamespace"
     ))
@@ -188,8 +190,9 @@ async fn shape_of(pool: &Pool<Db>) -> BTreeSet<String> {
             "bigint" => "int",
             "double precision" => "real",
             "boolean" => "bool",
-            "text" => "text",
-            // Anything else decodes differently from what a SQLite build reads.
+            // Sorted and folded as on SQLite.
+            "text C" => "text",
+            // Anything else reads or sorts differently from a SQLite build.
             other => other,
         };
         let dflt = dflt.filter(|d| !d.starts_with("nextval("));

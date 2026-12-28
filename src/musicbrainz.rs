@@ -549,9 +549,9 @@ impl MusicBrainzClient {
             crate::sql!(
                 r#"
                 SELECT * FROM musicbrainz_cache
-                WHERE LOWER(track_title) = LOWER($1)
-                  AND LOWER(artist_name) = LOWER($2)
-                  AND LOWER(album_name) = LOWER($3)
+                WHERE LOWER(track_title) = LOWER(?)
+                  AND LOWER(artist_name) = LOWER(?)
+                  AND LOWER(album_name) = LOWER(?)
                 ORDER BY fetched_at DESC
                 LIMIT 1
                 "#
@@ -560,8 +560,8 @@ impl MusicBrainzClient {
             crate::sql!(
                 r#"
                 SELECT * FROM musicbrainz_cache
-                WHERE LOWER(track_title) = LOWER($1)
-                  AND LOWER(artist_name) = LOWER($2)
+                WHERE LOWER(track_title) = LOWER(?)
+                  AND LOWER(artist_name) = LOWER(?)
                   AND album_name IS NULL
                 ORDER BY fetched_at DESC
                 LIMIT 1

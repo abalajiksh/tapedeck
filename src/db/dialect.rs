@@ -24,7 +24,7 @@
 //! | | SQLite | Postgres | why it is safe to automate |
 //! |---|---|---|---|
 //! | placeholders | `?` | `$1`, `$2`, … | positional either way; the tokeniser skips literals and comments |
-//! | `LIKE` | ASCII case-**insensitive** | case-**sensitive** — so `ILIKE` | reproduces SQLite's semantics. Postgres folds full Unicode, so it matches a superset, which for a search box is right |
+//! | `LIKE` | ASCII case-**insensitive** | case-**sensitive** — so `ILIKE` | reproduces SQLite's semantics, down to folding ASCII only (the columns are `COLLATE "C"`) |
 //! | `CHAR(n)` | the character function | `CHR(n)` | `CHAR(` never appears as a column type in this schema — checked — so there is nothing to mangle |
 //!
 //! # What it deliberately does **not** do
@@ -32,24 +32,20 @@
 //! These need a decision or a rewrite per site, not a textual substitution.
 //! Recorded here because each one fails *silently* if it is missed.
 //!
-//! * **`LOWER()` folds differently, and this is the sharp one.** SQLite's is
-//!   ASCII-only; Postgres's is Unicode-aware. 308 sites. Get it wrong and
-//!   `entity_key`, `artist_key`, `loveKey`, `crateKey`, the chart groupings and
-//!   the `fuzzy_exists` window all shift underneath a history written with the
-//!   other fold — hearts stop filling, `Cœur de pirate` splits into two chart
-//!   rows, and nothing errors. [`lower`] emits `LOWER(x COLLATE "C")` under
-//!   Postgres to reproduce SQLite byte for byte, because a *migrated* database
-//!   must keep answering the way it did. Verified on Postgres 16.15 by
-//!   `pg_live::nocase_lookups_and_sorts_answer_as_sqlite_does` (v0.132.1):
-//!   ASCII folds, `Ü` does not, and the sort matches SQLite's.
-//!
-//!   Worth knowing while you are in here: SQL and Rust already disagree on
-//!   SQLite. `Database::artist_key` uses Rust's `to_lowercase`, which is full
-//!   Unicode, while `LOWER()` beside it is ASCII-only. CLAUDE.md records this
-//!   for `library_refs_for_tracks`, which deliberately keys on the string
-//!   SQLite computed. Postgres would make the SQL side agree with the Rust
-//!   side — arguably more correct, and still a behaviour change, which is why
-//!   it is not being taken by accident.
+//! * **Text has an order and a case of its own.** SQLite compares bytes, and
+//!   its `LOWER()` and `LIKE` know the 26 ASCII letters. Postgres uses the
+//!   alphabet the database was created with, so charts broke ties and lists
+//!   sorted in another order, and `MAX(artist)` picked another spelling. Every
+//!   text column is `COLLATE "C"` here, which is SQLite's behaviour in all
+//!   three; `migrate::text_in_byte_order` changes the columns of older
+//!   databases. A parameter has no column to take the collation from, so
+//!   [`to_postgres`] gives it one inside a `LOWER()`, and the elements of a
+//!   JSON array the same. What stays: neither build folds `Ü`, while
+//!   `Database::artist_key` in Rust does.
+//! * **A missing value sorts first on SQLite and last on Postgres.** Write
+//!   `NULLS FIRST` after a nullable column in an ascending `ORDER BY`, which
+//!   both read the same (descending is the other way round). Not done by the
+//!   translator: on a column with an index it would keep Postgres off it.
 //! * **`printf('%012d', …)`** in `COVER_PICK` is SQLite's. Postgres wants
 //!   `lpad(x::text, 12, '0')`, which [`to_postgres`] now writes for that exact
 //!   shape (found by the v0.132.0 live checks). One site, and it decides
@@ -156,35 +152,6 @@ impl Dialect {
     }
 }
 
-/// ## `LOWER()` folds differently, and that is a *decided* difference
-///
-/// SQLite's `LOWER()` is ASCII-only; Postgres's folds full Unicode. 308 sites
-/// depend on it, and there is no translation that makes them identical without
-/// also rewriting the two expression indexes that mirror them —
-/// `idx_recommendations_target` (a **UNIQUE** index enforcing the Crate's
-/// dedup) and `idx_scrobbles_album_release`. An index built on `LOWER(x)` does
-/// not serve a query asking for `LOWER(x COLLATE "C")`, so a half-applied
-/// COLLATE would silently stop using both indexes *and* change what the unique
-/// constraint considers a duplicate.
-///
-/// So Postgres uses its **native** `LOWER` everywhere — queries and indexes
-/// alike, consistent with each other. The consequence, stated rather than
-/// discovered:
-///
-/// * On a **fresh** Postgres instance this is simply more correct, and it also
-///   makes the SQL side agree with the Rust side. `Database::artist_key` uses
-///   Rust's `to_lowercase`, which is full Unicode, sitting beside a SQL
-///   `LOWER()` that is not — SQLite already has two folds in play, which
-///   CLAUDE.md records for `library_refs_for_tracks`.
-/// * On a **migrated** database it can merge groups SQLite kept apart, but only
-///   where a name contains an *uppercase* non-ASCII letter. `Cœur de pirate`
-///   is unaffected — its `œ` is already lowercase — and the case that does
-///   differ, `CŒUR DE PIRATE`, is one the variant sanitiser exists to fold
-///   anyway.
-///
-/// **Not verified against real data.** Worth a count of affected rows before
-/// anyone migrates a history they care about.
-
 /// Rewrite a query written in SQLite's spelling into the active dialect.
 ///
 /// Under SQLite this is the identity and borrows, so it costs nothing.
@@ -206,7 +173,7 @@ pub fn rewrite(sql: &str) -> Cow<'_, str> {
 /// The mapping is small because the DDL is uniform. Measured across
 /// `schema.rs`: 232 `INTEGER`, 223 `TEXT`, 8 `BOOLEAN`, 4 `REAL`, 34
 /// `INTEGER PRIMARY KEY AUTOINCREMENT` all spelled identically, one
-/// `WITHOUT ROWID`, and nothing else that differs. `TEXT` and `BOOLEAN` are
+/// `WITHOUT ROWID`, and nothing else that differs. `BOOLEAN` is
 /// already the same word in both, the `CHECK` expressions are portable SQL
 /// (`IN` lists and `IS NULL`), the `BOOLEAN` defaults are `TRUE`/`FALSE`
 /// rather than `1`/`0` — which Postgres would reject — and there are no
@@ -307,7 +274,9 @@ const DDL_PHRASES: &[(&[&str], &str)] = &[
     // `String`, so it is `TEXT` here; the one place that walks one as JSON,
     // `json_each`, casts for itself. `migrate_postgres` converts databases
     // created before this (v0.132.0).
-    (&["JSON"], "TEXT"),
+    (&["JSON"], "TEXT COLLATE \"C\""),
+    // Sorted and folded as SQLite does; see the module docs.
+    (&["TEXT"], "TEXT COLLATE \"C\""),
 ];
 
 /// The tokeniser. Walks `sql` once, copying through string literals, quoted
@@ -320,6 +289,8 @@ fn to_postgres(sql: &str, mode: Mode) -> String {
     let b = sql.as_bytes();
     let (mut out, mut i, n) = (String::with_capacity(sql.len() + 16), 0usize, b.len());
     let mut next_auto = 0u32;
+    // For each open parenthesis, whether it is inside a `LOWER(`.
+    let mut lowered: Vec<bool> = Vec::new();
     while i < n {
         match b[i] {
             // '…' string literal; '' is an escaped quote and stays inside it.
@@ -388,6 +359,10 @@ fn to_postgres(sql: &str, mode: Mode) -> String {
                     out.push_str(&next_auto.to_string());
                     i += 1;
                 }
+                // Folded as the column it is compared with.
+                if lowered.last() == Some(&true) {
+                    out.push_str(" COLLATE \"C\"");
+                }
             }
             _ => {
                 if mode == Mode::Ddl {
@@ -417,9 +392,9 @@ fn to_postgres(sql: &str, mode: Mode) -> String {
                     continue;
                 }
                 if let Some((rest, column)) = json_array_at(sql, i) {
-                    out.push_str("json_array_elements_text(CAST(");
+                    out.push_str("LATERAL (SELECT value COLLATE \"C\" AS value FROM json_array_elements_text(CAST(");
                     out.push_str(column);
-                    out.push_str(" AS JSON))");
+                    out.push_str(" AS JSON)))");
                     i = rest;
                     continue;
                 }
@@ -431,6 +406,17 @@ fn to_postgres(sql: &str, mode: Mode) -> String {
                     continue;
                 }
                 let c = sql[i..].chars().next().unwrap();
+                match c {
+                    '(' => {
+                        let lower =
+                            i.checked_sub(5).is_some_and(|at| call_at(sql, at, "LOWER").is_some());
+                        lowered.push(lower || lowered.last() == Some(&true));
+                    }
+                    ')' => {
+                        lowered.pop();
+                    }
+                    _ => {}
+                }
                 out.push(c);
                 i += c.len_utf8();
             }
@@ -472,7 +458,7 @@ fn is_word_byte(c: u8) -> bool {
 fn word_at(sql: &str, i: usize, word: &str) -> Option<usize> {
     let b = sql.as_bytes();
     let end = i + word.len();
-    if end > b.len() || !sql[i..end].eq_ignore_ascii_case(word) {
+    if !sql.get(i..end).is_some_and(|w| w.eq_ignore_ascii_case(word)) {
         return None;
     }
     if i > 0 && is_word_byte(b[i - 1]) {
@@ -802,10 +788,29 @@ mod tests {
     }
 
     #[test]
+    fn a_parameter_inside_lower_folds_as_the_column_does() {
+        assert_eq!(
+            to_postgres("WHERE LOWER(TRIM(a)) = LOWER(TRIM(?)) AND b = ?", Mode::Query),
+            "WHERE LOWER(TRIM(a)) = LOWER(TRIM($1 COLLATE \"C\")) AND b = $2"
+        );
+        assert_eq!(
+            to_postgres(
+                "(? IS NULL OR lower(a) LIKE '%' || lower(?2) || '%') AND (c = ?)",
+                Mode::Query
+            ),
+            "($1 IS NULL OR lower(a) ILIKE '%' || lower($2 COLLATE \"C\") || '%') AND (c = $3)"
+        );
+        // Only a call of LOWER: not a name that ends in it, and not `$1`,
+        // which the MusicBrainz mirror's queries use, with indexes of its own.
+        assert_eq!(to_postgres("x_lower(?), é(?)", Mode::Query), "x_lower($1), é($2)");
+        assert_eq!(to_postgres("LOWER($1)", Mode::Query), "LOWER($1)");
+    }
+
+    #[test]
     fn a_json_column_is_text_on_postgres() {
         assert_eq!(
             to_postgres("components JSON NOT NULL DEFAULT '[]',", Mode::Ddl),
-            "components TEXT NOT NULL DEFAULT '[]',"
+            "components TEXT COLLATE \"C\" NOT NULL DEFAULT '[]',"
         );
         // Only the type word: a function name is not touched.
         assert_eq!(to_postgres("CHECK (json_valid(x))", Mode::Ddl), "CHECK (json_valid(x))");
@@ -815,7 +820,8 @@ mod tests {
     fn json_each_over_an_array_column_becomes_json_array_elements_text() {
         assert_eq!(
             to_postgres("SELECT g.value FROM t, json_each(t.genres) g WHERE x = ?", Mode::Query),
-            "SELECT g.value FROM t, json_array_elements_text(CAST(t.genres AS JSON)) g WHERE x = $1"
+            "SELECT g.value FROM t, LATERAL (SELECT value COLLATE \"C\" AS value \
+             FROM json_array_elements_text(CAST(t.genres AS JSON))) g WHERE x = $1"
         );
         // Not a plain column: left alone.
         assert_eq!(to_postgres("json_each('[1]')", Mode::Query), "json_each('[1]')");
@@ -879,10 +885,10 @@ mod tests {
         );
         // A SQLite storage hint with nothing to translate to.
         assert_eq!(to_postgres(") WITHOUT ROWID", Mode::Ddl), ") ");
-        // Already the same word in both, so untouched.
+        // Text sorts by its bytes, and BOOLEAN is the same word in both.
         assert_eq!(
             to_postgres("name TEXT NOT NULL, ok BOOLEAN DEFAULT FALSE", Mode::Ddl),
-            "name TEXT NOT NULL, ok BOOLEAN DEFAULT FALSE"
+            "name TEXT COLLATE \"C\" NOT NULL, ok BOOLEAN DEFAULT FALSE"
         );
     }
 
@@ -890,7 +896,7 @@ mod tests {
     fn ddl_mapping_never_touches_a_literal_or_a_comment() {
         assert_eq!(
             to_postgres("kind TEXT CHECK (kind IN ('INTEGER', 'REAL'))", Mode::Ddl),
-            "kind TEXT CHECK (kind IN ('INTEGER', 'REAL'))"
+            "kind TEXT COLLATE \"C\" CHECK (kind IN ('INTEGER', 'REAL'))"
         );
         assert_eq!(
             to_postgres("-- an INTEGER here is prose\n  n INTEGER", Mode::Ddl),
@@ -908,6 +914,7 @@ mod tests {
     fn the_schema_uses_no_word_the_translator_has_not_been_taught() {
         const KNOWN: &[&str] = &[
             // handled by DDL_PHRASES
+            "TEXT",
             "INTEGER",
             "REAL",
             "AUTOINCREMENT",
@@ -929,7 +936,6 @@ mod tests {
             "WITHOUT",
             "ROWID",
             // identical in both dialects
-            "TEXT",
             "BOOLEAN",
             "TRUE",
             "FALSE",

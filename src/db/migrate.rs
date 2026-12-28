@@ -333,6 +333,67 @@ impl Database {
                 .await?;
         }
 
+        // Last: every column added above is text in the server's own order.
+        self.text_in_byte_order().await
+    }
+
+    /// Text columns made before v0.144.0 sort and fold by the alphabet the
+    /// server was set up with. Give them SQLite's order (see `dialect`).
+    ///
+    /// No row is rewritten, but every index over text is built again. Only our
+    /// own tables: the schema may hold somebody else's. One transaction, so an
+    /// upgrade that is stopped halfway starts over.
+    #[cfg(feature = "postgres")]
+    async fn text_in_byte_order(&self) -> Result<(), sqlx::Error> {
+        let columns: Vec<(String, String)> = sqlx::query_as(
+            "SELECT c.relname::text, a.attname::text
+               FROM pg_class c
+               JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+               JOIN pg_collation l ON l.oid = a.attcollation
+              WHERE c.relkind = 'r' AND c.relnamespace = current_schema()::regnamespace
+                AND a.atttypid = 'text'::regtype AND l.collname <> 'C'
+              ORDER BY c.relname, a.attnum",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut tables: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for (table, column) in columns {
+            if super::transfer::table(&table).is_some() {
+                tables
+                    .entry(table)
+                    .or_default()
+                    .push(format!("ALTER COLUMN \"{column}\" TYPE TEXT COLLATE \"C\""));
+            }
+        }
+        if tables.is_empty() {
+            return Ok(());
+        }
+        info!(
+            "⚙️ Migrating: text in {} table(s) sorts as it does on SQLite. Their indexes are \
+             built again, which can take a minute on a long history...",
+            tables.len()
+        );
+        let mut tx = crate::db::begin_write(&self.pool).await?;
+        for (table, changes) in &tables {
+            sqlx::query(&format!("ALTER TABLE \"{table}\" {}", changes.join(", ")))
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        // A statement prepared before the change is refused after it ("cached
+        // plan must not change result type"), for as long as its connection
+        // lives.
+        let mut idle = Vec::new();
+        while let Some(mut conn) = self.pool.try_acquire() {
+            sqlx::Connection::clear_cached_statements(&mut *conn).await?;
+            idle.push(conn);
+        }
+        drop(idle);
+        // A changed column loses its statistics, and autovacuum gathers new
+        // ones only once enough rows have changed.
+        for table in tables.keys() {
+            sqlx::query(&format!("ANALYZE \"{table}\"")).execute(&self.pool).await?;
+        }
         Ok(())
     }
 

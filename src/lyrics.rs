@@ -408,9 +408,8 @@ impl LyricsClient {
         // NULL rather than backfilled to say so, since "we did not record it"
         // and "we know it was LRCLIB" are different claims and the reader can
         // say the first honestly.
-        let _ = sqlx::query(&crate::sql!("ALTER TABLE lyrics_cache ADD COLUMN source TEXT"))
-            .execute(&self.pool)
-            .await;
+        let _ =
+            crate::db::run_ddl(&self.pool, "ALTER TABLE lyrics_cache ADD COLUMN source TEXT").await;
         // And for *Other versions*. Before it, picking a record went through
         // `set_words`, which credited LRCLIB's words to "You"; `chosen` keeps a
         // pick safe from later fetches without that claim.
@@ -426,7 +425,7 @@ impl LyricsClient {
         // companion is what romanization is made from.
         for col in ["native_plain TEXT", "native_synced TEXT", "native_lrclib_id BIGINT"] {
             let stmt = format!("ALTER TABLE lyrics_cache ADD COLUMN {col}");
-            let _ = sqlx::query(&crate::sql!(&stmt)).execute(&self.pool).await;
+            let _ = crate::db::run_ddl(&self.pool, &stmt).await;
         }
         // It was INTEGER until v0.143.0, which is 32 bits on Postgres: read as
         // an i64 it failed, and every companion there went unused.
