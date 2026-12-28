@@ -735,6 +735,93 @@ mod tests {
         );
     }
 
+    /// Both builds do the same, except where this says otherwise.
+    ///
+    /// A `cfg(feature = "postgres")` is a second way of doing something, which
+    /// only one of the two builds ever runs. Each file that has any says how
+    /// many and why, so one more is a decision somebody wrote down. SQL that
+    /// only needs another spelling belongs in `dialect.rs`.
+    #[test]
+    fn every_backend_switch_is_listed_with_its_reason() {
+        const ANY: usize = usize::MAX;
+        const SWITCHES: &[(&str, usize, &str)] = &[
+            ("db/dialect.rs", ANY, "where one spelling is translated into the other"),
+            (
+                "db/migrate.rs",
+                ANY,
+                "each backend's upgrades and triggers; shape_tests compares the result",
+            ),
+            ("db/testing.rs", ANY, "an empty database for a test, on either"),
+            ("db/shape_tests.rs", ANY, "reads each backend's own catalogue to compare the two"),
+            ("db/mod.rs", 16, "the driver, its pool and options, planner statistics, test modules"),
+            ("db/listens.rs", 6, "a backup is VACUUM INTO on one and pg_dump on the other"),
+            ("db/physical.rs", 4, "the year or month of a listen: strftime, to_char"),
+            ("db/rediscovery.rs", 4, "the season and the hour of a listen: strftime, EXTRACT"),
+            ("db/radio.rs", 2, "reads the preset table's CHECK from the catalogue"),
+            (
+                "db/sessions.rs",
+                1,
+                "two servers can share a Postgres database, so settling takes a lock",
+            ),
+            ("db/transfer.rs", 4, "moving an instance: the target is this build's own kind"),
+            (
+                "db/transfer_tests.rs",
+                4,
+                "files made by hand; pg_live moves an instance into Postgres",
+            ),
+            ("db/tests.rs", 3, "a trigger's own language, and the query a rewrite replaced"),
+            ("enrich.rs", 1, "a test: the lyrics cache is a file of its own on SQLite"),
+            ("everynoise/store.rs", 2, "asks the catalogue whether a column is there"),
+            ("lyrics.rs", 1, "widens a column that was 32 bits on Postgres only"),
+            ("server/export.rs", 2, "the backup's file name and content type"),
+        ];
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = std::collections::BTreeMap::new();
+        let mut dirs = vec![src.clone()];
+        while let Some(dir) = dirs.pop() {
+            for e in std::fs::read_dir(dir).expect("read src/").flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&p).expect("read source");
+                    let n = text
+                        .lines()
+                        .filter(|l| l.contains("cfg") && l.contains("feature = \"postgres\""))
+                        // How a test says it needs a server.
+                        .filter(|l| !l.contains("cfg_attr(feature = \"postgres\", ignore"))
+                        .count();
+                    let name = p.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+                    if n > 0 && name != "db/guards.rs" {
+                        found.insert(name, n);
+                    }
+                }
+            }
+        }
+        let mut wrong = Vec::new();
+        for (file, n) in &found {
+            match SWITCHES.iter().find(|(f, ..)| f == file) {
+                None => wrong.push(format!("  {file}: {n}, and it is not listed")),
+                Some((_, listed, _)) if *listed != ANY && listed != n => {
+                    wrong.push(format!("  {file}: {n}, and {listed} listed"))
+                }
+                Some(_) => {}
+            }
+        }
+        for (file, _, why) in SWITCHES {
+            assert!(why.len() > 20, "{file} has no real reason");
+            if !found.contains_key(*file) {
+                wrong.push(format!("  {file}: none left, take it off the list"));
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "code that only one build runs, not as SWITCHES says. Can both do the same? If not, \
+             list it with the reason, and test it on both:\n{}",
+            wrong.join("\n")
+        );
+    }
+
     /// A folded column must be compared with something the **database** folded.
     ///
     /// `LOWER(TRIM(artist)) = ?` beside `.bind(artist.trim().to_lowercase())`
