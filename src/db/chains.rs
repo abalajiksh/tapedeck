@@ -424,7 +424,7 @@ impl Database {
             "INSERT INTO chain_bindings (user_id, identifier, interface, chain_id, last_seen, hits)
              VALUES (?, ?, ?, NULL, ?, 1)
              ON CONFLICT(user_id, identifier) DO UPDATE SET
-                hits = hits + 1, last_seen = excluded.last_seen,
+                hits = chain_bindings.hits + 1, last_seen = excluded.last_seen,
                 interface = COALESCE(excluded.interface, chain_bindings.interface)",
         ))
         .bind(user_id)
