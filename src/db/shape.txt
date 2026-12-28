@@ -1,0 +1,1471 @@
+activities index idx_activities_object object_ref
+activities index idx_activities_user_published user_id,published
+activities key id
+activities unique uuid
+activities.id int not null
+activities.kind text not null
+activities.object_ref text
+activities.object_type text
+activities.payload text not null
+activities.published int not null
+activities.user_id -> users.id on delete noaction
+activities.user_id int not null
+activities.uuid text not null
+activities.visibility text not null default private
+activity_deliveries index idx_activity_deliveries_pending state,attempts where state!='sent'
+activity_deliveries key activity_id,actor_id
+activity_deliveries.activity_id -> activities.id on delete noaction
+activity_deliveries.activity_id int not null
+activity_deliveries.actor_id -> remote_actors.id on delete noaction
+activity_deliveries.actor_id int not null
+activity_deliveries.attempts int not null default 0
+activity_deliveries.delivered_at int
+activity_deliveries.last_error text
+activity_deliveries.state text not null default pending
+actors key user_id
+actors unique uri
+actors.created_at int not null
+actors.frozen_at int
+actors.private_key text not null
+actors.public_key text not null
+actors.uri text not null
+actors.user_id -> users.id on delete noaction
+actors.user_id int not null
+app_settings key key
+app_settings.key text not null
+app_settings.updated_at int not null
+app_settings.value text not null
+artist_aliases allows 'active'
+artist_aliases allows 'musicbrainz'
+artist_aliases allows 'rejected'
+artist_aliases allows 'user'
+artist_aliases key user_id,alias_key
+artist_aliases.alias_key text not null
+artist_aliases.alias_name text not null
+artist_aliases.canonical_key text not null
+artist_aliases.canonical_name text not null
+artist_aliases.created_at int not null
+artist_aliases.mbid text
+artist_aliases.source text not null
+artist_aliases.status text not null default active
+artist_aliases.user_id -> users.id on delete cascade
+artist_aliases.user_id int not null
+artist_dates key mbid
+artist_dates.begin text
+artist_dates.country text
+artist_dates.end_date text
+artist_dates.ended int not null default 0
+artist_dates.gender text
+artist_dates.kind text
+artist_dates.mbid text not null
+artist_dates.name text not null
+artist_dates.updated_at int not null
+artist_map_nodes index idx_artist_map_nodes_plays user_id,plays
+artist_map_nodes key user_id,artist_key
+artist_map_nodes.artist_key text not null
+artist_map_nodes.genres text not null
+artist_map_nodes.name text not null
+artist_map_nodes.plays int not null
+artist_map_nodes.user_id int not null
+artist_map_nodes.x real not null
+artist_map_nodes.y real not null
+artist_map_state key user_id
+artist_map_state.artists int not null
+artist_map_state.computed_at int not null
+artist_map_state.fingerprint text not null
+artist_map_state.placed int not null
+artist_map_state.user_id int not null
+artist_names key mbid
+artist_names.asked int not null default 0
+artist_names.english text
+artist_names.mbid text not null
+artist_names.name text not null
+artist_names.sort_name text not null default 
+artist_names.spellings text not null default []
+artist_names.updated_at int not null
+artist_pictures allows 'portrait'
+artist_pictures allows 'wide'
+artist_pictures key user_id,artist_id,kind
+artist_pictures.artist_id -> artists.id on delete noaction
+artist_pictures.artist_id int not null
+artist_pictures.image_key text not null
+artist_pictures.kind text not null
+artist_pictures.provider text
+artist_pictures.source text not null
+artist_pictures.source_ref int
+artist_pictures.updated_at int not null
+artist_pictures.url text not null
+artist_pictures.user_id -> users.id on delete noaction
+artist_pictures.user_id int not null
+artist_similar key user_id,artist_key,other_key
+artist_similar.artist_key text not null
+artist_similar.in_history bool not null
+artist_similar.other_key text not null
+artist_similar.other_name text not null
+artist_similar.score real not null
+artist_similar.shared text not null
+artist_similar.source text not null default genre
+artist_similar.user_id int not null
+artist_similar.x real not null
+artist_similar.y real not null
+artists key id
+artists unique name_key
+artists.genres text
+artists.id int not null
+artists.image_retry_after int
+artists.image_url text
+artists.landscape_url text
+artists.mbid text
+artists.name text not null
+artists.name_key text not null
+artists.updated_at int not null default 0
+artwork_lookups key artist_key,release_key
+artwork_lookups.artist_key text not null
+artwork_lookups.caa_id int
+artwork_lookups.caa_release_mbid text
+artwork_lookups.deezer_after int
+artwork_lookups.musicbrainz_after int
+artwork_lookups.release_key text not null
+artwork_lookups.updated_at int not null
+artwork_lookups.url text
+bio_cache key entity_id
+bio_cache.attribution text
+bio_cache.bio text
+bio_cache.entity_id -> entities.id on delete noaction
+bio_cache.entity_id int not null
+bio_cache.fetched_at int not null
+bio_cache.provider text
+bio_cache.url text
+chain_bindings key id
+chain_bindings unique user_id,identifier
+chain_bindings.chain_id -> signal_chains.id on delete noaction
+chain_bindings.chain_id int
+chain_bindings.chain_variant_id -> chain_variants.id on delete noaction
+chain_bindings.chain_variant_id int
+chain_bindings.hits int not null default 0
+chain_bindings.id int not null
+chain_bindings.identifier text not null
+chain_bindings.interface text
+chain_bindings.last_seen int not null
+chain_bindings.user_id -> users.id on delete noaction
+chain_bindings.user_id int not null
+chain_fittings index idx_chain_fittings_lookup chain_id,since
+chain_fittings key id
+chain_fittings.chain_id -> signal_chains.id on delete noaction
+chain_fittings.chain_id int not null
+chain_fittings.created_at int not null
+chain_fittings.id int not null
+chain_fittings.since int not null
+chain_fittings.user_id -> users.id on delete noaction
+chain_fittings.user_id int not null
+chain_fittings.variant_id -> chain_variants.id on delete noaction
+chain_fittings.variant_id int
+chain_inbox_dismissed key id
+chain_inbox_dismissed unique user_id,key
+chain_inbox_dismissed.id int not null
+chain_inbox_dismissed.key text not null
+chain_inbox_dismissed.until int not null
+chain_inbox_dismissed.user_id -> users.id on delete noaction
+chain_inbox_dismissed.user_id int not null
+chain_rooms key id
+chain_rooms unique chain_id,room_id
+chain_rooms.chain_id -> signal_chains.id on delete noaction
+chain_rooms.chain_id int not null
+chain_rooms.id int not null
+chain_rooms.room_id -> rooms.id on delete noaction
+chain_rooms.room_id int not null
+chain_rooms.user_id -> users.id on delete noaction
+chain_rooms.user_id int not null
+chain_rules allows 'media_player'
+chain_rules allows 'music_service'
+chain_rules key id
+chain_rules unique user_id,field,value
+chain_rules.chain_id -> signal_chains.id on delete cascade
+chain_rules.chain_id int not null
+chain_rules.created_at int not null
+chain_rules.field text not null
+chain_rules.id int not null
+chain_rules.user_id -> users.id on delete cascade
+chain_rules.user_id int not null
+chain_rules.value text not null
+chain_variants key id
+chain_variants unique chain_id,name
+chain_variants unique index idx_chain_variants_uuid uuid
+chain_variants.auto bool not null default false
+chain_variants.chain_id -> signal_chains.id on delete noaction
+chain_variants.chain_id int not null
+chain_variants.created_at int not null
+chain_variants.id int not null
+chain_variants.name text not null
+chain_variants.overrides text not null default []
+chain_variants.user_id -> users.id on delete noaction
+chain_variants.user_id int not null
+chain_variants.uuid text
+concert_acts key concert_id,position
+concert_acts.concert_id -> concerts.id on delete noaction
+concert_acts.concert_id int not null
+concert_acts.name text not null
+concert_acts.position int not null
+concert_acts.role text not null default support
+concert_acts.starts text
+concert_songs index idx_concert_songs concert_id,act,position
+concert_songs index idx_concert_songs_listen scrobble_id
+concert_songs key id
+concert_songs.act int not null
+concert_songs.concert_id -> concerts.id on delete noaction
+concert_songs.concert_id int not null
+concert_songs.cover_of text
+concert_songs.encore int not null default 0
+concert_songs.id int not null
+concert_songs.position int not null
+concert_songs.scrobble_id -> scrobbles.id on delete setnull
+concert_songs.scrobble_id int
+concert_songs.tape int not null default 0
+concert_songs.title text not null
+concerts index idx_concerts_user user_id,starts_at
+concerts key id
+concerts unique uuid
+concerts.city text
+concerts.country text
+concerts.created_at int not null
+concerts.date text not null
+concerts.doors text
+concerts.id int not null
+concerts.kind text not null default show
+concerts.mbid_event text
+concerts.notes text
+concerts.plan text not null default going
+concerts.setlistfm_url text
+concerts.starts_at int not null
+concerts.ticket text
+concerts.ticket_file text
+concerts.title text
+concerts.tz text not null
+concerts.updated_at int not null
+concerts.user_id -> users.id on delete noaction
+concerts.user_id int not null
+concerts.uuid text not null
+concerts.venue text
+custom_scores key user_id,kind,key
+custom_scores.badge text
+custom_scores.item_updated int not null default 0
+custom_scores.key text not null
+custom_scores.kind text not null
+custom_scores.reason text
+custom_scores.score real
+custom_scores.user_id -> users.id on delete noaction
+custom_scores.user_id int not null
+custom_scores.version text not null
+deck_retags key user_id
+deck_retags.artist text not null
+deck_retags.chain_id -> signal_chains.id on delete cascade
+deck_retags.chain_id int not null
+deck_retags.chain_variant_id int
+deck_retags.expires_at int not null
+deck_retags.since int not null
+deck_retags.title text not null
+deck_retags.user_id -> users.id on delete cascade
+deck_retags.user_id int not null
+device_bindings key id
+device_bindings unique user_id,equipment_id,identifier
+device_bindings.chain_id -> signal_chains.id on delete noaction
+device_bindings.chain_id int
+device_bindings.chain_variant_id -> chain_variants.id on delete noaction
+device_bindings.chain_variant_id int
+device_bindings.equipment_id -> equipment.id on delete noaction
+device_bindings.equipment_id int not null
+device_bindings.hits int not null default 0
+device_bindings.id int not null
+device_bindings.identifier text not null
+device_bindings.interface text
+device_bindings.last_seen int not null
+device_bindings.user_id -> users.id on delete noaction
+device_bindings.user_id int not null
+devices key id
+devices unique user_id,machine_id
+devices.custom_name text
+devices.default_chain_id -> signal_chains.id on delete noaction
+devices.default_chain_id int
+devices.device_type text
+devices.equipment_id int
+devices.first_seen int not null
+devices.id int not null
+devices.last_seen int not null
+devices.machine_id text not null
+devices.name text
+devices.platform text
+devices.product text
+devices.total_listens int default 0
+devices.user_id -> users.id on delete noaction
+devices.user_id int not null
+entities index idx_entities_match match_key
+entities index idx_entities_mbid kind,mbid
+entities key id
+entities unique entity_key
+entities.artist_name text not null default 
+entities.created_at int not null
+entities.entity_key text not null
+entities.id int not null
+entities.image_url text
+entities.kind text not null
+entities.match_key text
+entities.mbid text
+entities.name text not null
+entity_aliases index idx_entity_aliases_lookup alias_kind,value
+entity_aliases key id
+entity_aliases unique entity_id,alias_kind,value
+entity_aliases.alias_kind text not null
+entity_aliases.entity_id -> entities.id on delete noaction
+entity_aliases.entity_id int not null
+entity_aliases.id int not null
+entity_aliases.value text not null
+equipment key id
+equipment unique index idx_equipment_uuid uuid
+equipment unique user_id,name
+equipment.aliases text
+equipment.brand text
+equipment.due_back int
+equipment.first_used int
+equipment.id int not null
+equipment.last_used int
+equipment.left_at int
+equipment.model text
+equipment.name text not null
+equipment.notes text
+equipment.purchased_at int
+equipment.status text
+equipment.total_hours real default 0
+equipment.type text not null
+equipment.user_id -> users.id on delete noaction
+equipment.user_id int not null
+equipment.uuid text
+facet_overrides key id
+facet_overrides unique user_id,target_kind,target_key,facet
+facet_overrides.created_at int not null
+facet_overrides.facet int not null
+facet_overrides.id int not null
+facet_overrides.target_key text not null
+facet_overrides.target_kind text not null
+facet_overrides.user_id -> users.id on delete noaction
+facet_overrides.user_id int not null
+facet_overrides.value int not null
+format_presets key id
+format_presets.bit_depth int
+format_presets.bitrate int
+format_presets.codec text not null
+format_presets.created_at int not null
+format_presets.id int not null
+format_presets.name text not null
+format_presets.sample_rate int
+format_presets.user_id -> users.id on delete cascade
+format_presets.user_id int not null
+genre_artists index idx_en_artists_norm norm_name
+genre_artists key genre_slug,name
+genre_artists.color text not null
+genre_artists.font_size real not null
+genre_artists.genre_slug text not null
+genre_artists.name text not null
+genre_artists.norm_name text not null
+genre_artists.spotify_id text
+genre_artists.x real not null
+genre_artists.y real not null
+genre_edges key genre_slug,related_slug,relation
+genre_edges.genre_slug text not null
+genre_edges.position int not null
+genre_edges.related_slug text not null
+genre_edges.relation text not null
+genres index idx_en_genres_key name_key
+genres index idx_en_genres_loose loose_key
+genres key slug
+genres.color text not null
+genres.example_title text
+genres.font_size real not null
+genres.loose_key text not null default 
+genres.name text not null
+genres.name_key text not null
+genres.preview_track_id text
+genres.scraped_at int not null
+genres.slug text not null
+genres.x real not null
+genres.y real not null
+import_jobs key id
+import_jobs.created_at int not null
+import_jobs.fetched int not null
+import_jobs.id int not null
+import_jobs.imported int not null
+import_jobs.source text not null
+import_jobs.state text not null
+import_jobs.status text not null
+import_jobs.user_id -> users.id on delete noaction
+import_jobs.user_id int not null
+import_unnamed key id
+import_unnamed unique user_id,source,title_key,album_key
+import_unnamed.album text
+import_unnamed.album_key text not null default 
+import_unnamed.asked_at int
+import_unnamed.candidates text not null default []
+import_unnamed.created_at int not null
+import_unnamed.dismissed bool not null default false
+import_unnamed.duration_secs int
+import_unnamed.id int not null
+import_unnamed.plays text not null
+import_unnamed.source text not null
+import_unnamed.title text not null
+import_unnamed.title_key text not null
+import_unnamed.user_id -> users.id on delete cascade
+import_unnamed.user_id int not null
+inbox_activities index idx_inbox_activities_user user_id,received_at
+inbox_activities key id
+inbox_activities unique activity_uri
+inbox_activities.activity_uri text not null
+inbox_activities.actor_id -> remote_actors.id on delete noaction
+inbox_activities.actor_id int not null
+inbox_activities.id int not null
+inbox_activities.kind text
+inbox_activities.object_ref text
+inbox_activities.payload text not null
+inbox_activities.received_at int not null
+inbox_activities.state text not null default pending
+inbox_activities.user_id -> users.id on delete noaction
+inbox_activities.user_id int not null
+library_ratings index idx_library_ratings_key user_id,entity_key
+library_ratings index idx_library_ratings_match user_id,match_key where match_keyisnotnull
+library_ratings key id
+library_ratings unique user_id,source_id,kind,remote_id
+library_ratings.album text
+library_ratings.artist text not null default 
+library_ratings.entity_key text not null
+library_ratings.fetched_at int not null
+library_ratings.id int not null
+library_ratings.kind text not null
+library_ratings.match_key text
+library_ratings.mbid text
+library_ratings.name text not null default 
+library_ratings.rated_at int
+library_ratings.rating real
+library_ratings.remote_id text not null
+library_ratings.scale_max real not null
+library_ratings.source_id -> user_sources.id on delete noaction
+library_ratings.source_id int not null
+library_ratings.source_kind text not null
+library_ratings.starred int not null default 0
+library_ratings.user_id -> users.id on delete noaction
+library_ratings.user_id int not null
+listen_reviews key scrobble_id
+listen_reviews.created_at int not null
+listen_reviews.forwards bool not null
+listen_reviews.rule text
+listen_reviews.scrobble_id -> scrobbles.id on delete cascade
+listen_reviews.scrobble_id int not null
+listen_reviews.user_id -> users.id on delete cascade
+listen_reviews.user_id int not null
+listen_rules allows ''
+listen_rules key id
+listen_rules unique user_id,media_player,music_service
+listen_rules.chain_id -> signal_chains.id on delete setnull
+listen_rules.chain_id int
+listen_rules.created_at int not null
+listen_rules.id int not null
+listen_rules.media_player text not null default 
+listen_rules.music_service text not null default 
+listen_rules.preset text
+listen_rules.user_id -> users.id on delete cascade
+listen_rules.user_id int not null
+listening_profile_spans index idx_profile_spans_user user_id,started_at
+listening_profile_spans key id
+listening_profile_spans.ended_at int
+listening_profile_spans.id int not null
+listening_profile_spans.profile_id -> listening_profiles.id on delete cascade
+listening_profile_spans.profile_id int not null
+listening_profile_spans.started_at int not null
+listening_profile_spans.user_id -> users.id on delete cascade
+listening_profile_spans.user_id int not null
+listening_profiles key id
+listening_profiles.created_at int not null
+listening_profiles.id int not null
+listening_profiles.name text not null
+listening_profiles.preset text not null
+listening_profiles.user_id -> users.id on delete cascade
+listening_profiles.user_id int not null
+loves key id
+loves unique user_id,entity_id
+loves.created_at int not null
+loves.entity_id -> entities.id on delete noaction
+loves.entity_id int not null
+loves.id int not null
+loves.source text
+loves.user_id -> users.id on delete noaction
+loves.user_id int not null
+lyrics_cache key track_key
+lyrics_cache.chosen int not null default 0
+lyrics_cache.edited int not null default 0
+lyrics_cache.fetched_at int not null
+lyrics_cache.found int not null
+lyrics_cache.instrumental int not null default 0
+lyrics_cache.language text
+lyrics_cache.library_user_id int
+lyrics_cache.lrclib_id int
+lyrics_cache.native_lrclib_id int
+lyrics_cache.native_plain text
+lyrics_cache.native_synced text
+lyrics_cache.plain text
+lyrics_cache.source text
+lyrics_cache.synced text
+lyrics_cache.track_key text not null
+lyrics_personal key user_id,track_key
+lyrics_personal.fetched_at int not null
+lyrics_personal.kind text not null
+lyrics_personal.language text
+lyrics_personal.plain text
+lyrics_personal.source text
+lyrics_personal.synced text
+lyrics_personal.track_key text not null
+lyrics_personal.user_id int not null
+lyrics_romanized key track_key,options
+lyrics_romanized.created_at int not null
+lyrics_romanized.lines text not null
+lyrics_romanized.options text not null
+lyrics_romanized.source_hash text not null
+lyrics_romanized.track_key text not null
+lyrics_romanized.version int not null
+match_review_dismissals key review_id,user_id
+match_review_dismissals.created_at int not null
+match_review_dismissals.review_id -> match_reviews.id on delete cascade
+match_review_dismissals.review_id int not null
+match_review_dismissals.user_id -> users.id on delete cascade
+match_review_dismissals.user_id int not null
+match_reviews allows 'recording'
+match_reviews allows 'release'
+match_reviews key id
+match_reviews unique kind,artist_key,album_key,title_key
+match_reviews.album text
+match_reviews.album_key text not null default 
+match_reviews.artist text not null
+match_reviews.artist_key text not null
+match_reviews.candidates text not null
+match_reviews.created_at int not null
+match_reviews.id int not null
+match_reviews.kind text not null
+match_reviews.title text
+match_reviews.title_key text not null default 
+mb_artist_cache key artist_mbid
+mb_artist_cache.artist_mbid text not null
+mb_artist_cache.fetched_at int not null
+mb_artist_cache.info text not null
+mb_credit_cache key recording_mbid
+mb_credit_cache.credits text not null
+mb_credit_cache.fetched_at int not null
+mb_credit_cache.recording_mbid text not null
+mb_facts_cache key kind,mbid
+mb_facts_cache.body text not null
+mb_facts_cache.fetched_at int not null
+mb_facts_cache.kind text not null
+mb_facts_cache.mbid text not null
+mb_isrc_cache key recording_mbid
+mb_isrc_cache.fetched_at int not null
+mb_isrc_cache.isrcs text
+mb_isrc_cache.recording_mbid text not null
+mb_language_cache key recording_mbid
+mb_language_cache.fetched_at int not null
+mb_language_cache.language text
+mb_language_cache.recording_mbid text not null
+mb_release_cache key release_mbid
+mb_release_cache.fetched_at int not null
+mb_release_cache.info text not null
+mb_release_cache.release_mbid text not null
+mbid_edits index idx_mbid_edits_batch user_id,batch
+mbid_edits key id
+mbid_edits.after text not null
+mbid_edits.batch text not null
+mbid_edits.before text not null
+mbid_edits.created_at int not null
+mbid_edits.id int not null
+mbid_edits.label text not null
+mbid_edits.scrobble_id -> scrobbles.id on delete cascade
+mbid_edits.scrobble_id int not null
+mbid_edits.undone_at int
+mbid_edits.user_id -> users.id on delete cascade
+mbid_edits.user_id int not null
+mcp_audit index idx_mcp_audit_user_at user_id,atdesc
+mcp_audit key id
+mcp_audit.args text
+mcp_audit.at int not null
+mcp_audit.connection_id -> mcp_connections.id on delete noaction
+mcp_audit.connection_id int
+mcp_audit.id int not null
+mcp_audit.method text not null
+mcp_audit.ms int
+mcp_audit.ok int not null
+mcp_audit.rows_returned int
+mcp_audit.tool text
+mcp_audit.user_id int not null
+mcp_connections index idx_mcp_connections_user user_id
+mcp_connections key id
+mcp_connections unique refresh_hash
+mcp_connections unique token_hash
+mcp_connections.client_id text
+mcp_connections.created_at int not null
+mcp_connections.expires_at int
+mcp_connections.id int not null
+mcp_connections.last_used_at int
+mcp_connections.name text not null
+mcp_connections.refresh_hash text
+mcp_connections.revoked_at int
+mcp_connections.scopes text not null default 
+mcp_connections.token_hash text not null
+mcp_connections.user_id -> users.id on delete noaction
+mcp_connections.user_id int not null
+musicbrainz_cache index idx_mb_cache_lookup track_title,artist_name,album_name
+musicbrainz_cache index idx_mb_cache_mbid track_mbid,artist_mbid
+musicbrainz_cache key id
+musicbrainz_cache unique track_title,artist_name,album_name
+musicbrainz_cache.album_mbid text
+musicbrainz_cache.album_name text
+musicbrainz_cache.artist_mbid text
+musicbrainz_cache.artist_name text not null
+musicbrainz_cache.caa_id int
+musicbrainz_cache.caa_release_mbid text
+musicbrainz_cache.fetched_at int not null
+musicbrainz_cache.genres text
+musicbrainz_cache.id int not null
+musicbrainz_cache.release_date text
+musicbrainz_cache.track_mbid text
+musicbrainz_cache.track_title text not null
+note_revisions index idx_note_revisions_note note_id,created_at
+note_revisions key id
+note_revisions unique index idx_note_revisions_uuid uuid
+note_revisions.body_md text not null
+note_revisions.created_at int not null
+note_revisions.id int not null
+note_revisions.note_id -> notes.id on delete noaction
+note_revisions.note_id int not null
+note_revisions.uuid text
+notes key id
+notes unique index idx_notes_user_entity user_id,entity_id where entity_idisnotnull
+notes unique index idx_notes_user_line user_id,line_key where line_keyisnotnull
+notes unique index idx_notes_user_period user_id,period_key where period_keyisnotnull
+notes unique index idx_notes_user_scrobble user_id,scrobble_id where scrobble_idisnotnull
+notes unique index idx_notes_uuid uuid
+notes.body_md text not null
+notes.created_at int not null
+notes.entity_id -> entities.id on delete noaction
+notes.entity_id int
+notes.id int not null
+notes.line_key text
+notes.line_label text
+notes.period_key text
+notes.scrobble_id -> scrobbles.id on delete noaction
+notes.scrobble_id int
+notes.updated_at int not null
+notes.user_id -> users.id on delete noaction
+notes.user_id int not null
+notes.uuid text
+notes.visibility text not null default private
+oauth_clients key client_id
+oauth_clients.client_id text not null
+oauth_clients.client_name text not null default 
+oauth_clients.created_at int not null
+oauth_clients.grant_types text not null default [authorization_code]
+oauth_clients.redirect_uris text not null default []
+oauth_clients.registered_by_url int not null default 0
+oauth_clients.secret_hash text
+oauth_codes key code_hash
+oauth_codes.client_id text not null
+oauth_codes.code_challenge text not null
+oauth_codes.code_challenge_method text not null default s256
+oauth_codes.code_hash text not null
+oauth_codes.created_at int not null
+oauth_codes.expires_at int not null
+oauth_codes.redirect_uri text not null
+oauth_codes.resource text
+oauth_codes.scopes text not null default 
+oauth_codes.user_id -> users.id on delete noaction
+oauth_codes.user_id int not null
+oidc_states key state_hash
+oidc_states.browser_hash text not null
+oidc_states.created_at int not null
+oidc_states.expires_at int not null
+oidc_states.link_user_id -> users.id on delete cascade
+oidc_states.link_user_id int
+oidc_states.nonce text not null
+oidc_states.pkce_verifier text not null
+oidc_states.redirect_to text not null
+oidc_states.redirect_uri text not null
+oidc_states.state_hash text not null
+pairing_requests key id
+pairing_requests unique device_code_hash
+pairing_requests unique user_code
+pairing_requests.approved_at int
+pairing_requests.client_name text not null
+pairing_requests.created_at int not null
+pairing_requests.default_chain_id -> signal_chains.id on delete noaction
+pairing_requests.default_chain_id int
+pairing_requests.device_code_hash text not null
+pairing_requests.expires_at int not null
+pairing_requests.id int not null
+pairing_requests.scopes text not null default submit
+pairing_requests.token text
+pairing_requests.user_code text not null
+pairing_requests.user_id -> users.id on delete noaction
+pairing_requests.user_id int
+patches key id
+patches unique index idx_patches_local_pair follower_user_id,target_user_id where follower_user_idisnotnullandtarget_user_idisnotnull
+patches unique index idx_patches_remote_in follower_actor_id,target_user_id where follower_actor_idisnotnullandtarget_user_idisnotnull
+patches unique index idx_patches_remote_out follower_user_id,target_actor_id where follower_user_idisnotnullandtarget_actor_idisnotnull
+patches unique uuid
+patches.created_at int not null
+patches.follower_actor_id -> remote_actors.id on delete noaction
+patches.follower_actor_id int
+patches.follower_user_id -> users.id on delete noaction
+patches.follower_user_id int
+patches.id int not null
+patches.state text not null default pending
+patches.target_actor_id -> remote_actors.id on delete noaction
+patches.target_actor_id int
+patches.target_user_id -> users.id on delete noaction
+patches.target_user_id int
+patches.updated_at int not null
+patches.uuid text not null
+physical_images index idx_physical_images_release release_id,position
+physical_images key id
+physical_images unique index idx_physical_images_remote release_id,provider,remote_id where remote_idisnotnull
+physical_images unique index idx_physical_images_uuid uuid
+physical_images.added_at int not null
+physical_images.bytes int
+physical_images.caption text
+physical_images.file_path text
+physical_images.id int not null
+physical_images.kind text not null default other
+physical_images.mime text
+physical_images.position int not null default 0
+physical_images.provider text not null
+physical_images.release_id -> physical_releases.id on delete noaction
+physical_images.release_id int not null
+physical_images.remote_id text
+physical_images.thumb_url text
+physical_images.url text
+physical_images.user_id -> users.id on delete noaction
+physical_images.user_id int not null
+physical_images.uuid text
+physical_plays key id
+physical_plays unique index idx_physical_plays_uuid uuid
+physical_plays.chain_id -> signal_chains.id on delete noaction
+physical_plays.chain_id int
+physical_plays.chain_variant_id -> chain_variants.id on delete noaction
+physical_plays.chain_variant_id int
+physical_plays.duration_secs int not null default 0
+physical_plays.equipment_id -> equipment.id on delete noaction
+physical_plays.equipment_id int
+physical_plays.id int not null
+physical_plays.played_at int not null
+physical_plays.recorded_at int
+physical_plays.release_id -> physical_releases.id on delete noaction
+physical_plays.release_id int not null
+physical_plays.side text not null
+physical_plays.track_count int not null default 0
+physical_plays.user_id -> users.id on delete noaction
+physical_plays.user_id int not null
+physical_plays.uuid text
+physical_releases allows 'cassette'
+physical_releases allows 'cd'
+physical_releases allows 'sacd'
+physical_releases allows 'vinyl'
+physical_releases key id
+physical_releases unique index idx_physical_releases_uuid uuid
+physical_releases.acquired_as text
+physical_releases.acquired_from text
+physical_releases.added_at int not null
+physical_releases.artist text not null
+physical_releases.artwork_url text
+physical_releases.barcode text
+physical_releases.catalog_number text
+physical_releases.chain_id -> signal_chains.id on delete noaction
+physical_releases.chain_id int
+physical_releases.chain_variant_id -> chain_variants.id on delete noaction
+physical_releases.chain_variant_id int
+physical_releases.country text
+physical_releases.discogs_id text
+physical_releases.edition text
+physical_releases.equipment_id -> equipment.id on delete noaction
+physical_releases.equipment_id int
+physical_releases.id int not null
+physical_releases.kind text not null
+physical_releases.label text
+physical_releases.location text
+physical_releases.mbid_release text
+physical_releases.notes text
+physical_releases.parked_secs int
+physical_releases.parked_side text
+physical_releases.purchased_at int
+physical_releases.tape_minutes int
+physical_releases.title text not null
+physical_releases.tracks text not null default []
+physical_releases.user_id -> users.id on delete noaction
+physical_releases.user_id int not null
+physical_releases.uuid text
+physical_releases.year int
+physical_spins key user_id
+physical_spins.chain_id -> signal_chains.id on delete noaction
+physical_spins.chain_id int
+physical_spins.equipment_id -> equipment.id on delete noaction
+physical_spins.equipment_id int
+physical_spins.outcomes text not null default []
+physical_spins.paused_at int
+physical_spins.paused_total int not null default 0
+physical_spins.release_id -> physical_releases.id on delete noaction
+physical_spins.release_id int not null
+physical_spins.side text not null
+physical_spins.start_secs int not null default 0
+physical_spins.started_at int not null
+physical_spins.updated_at int not null
+physical_spins.user_id -> users.id on delete noaction
+physical_spins.user_id int not null
+playlist_library_matches key user_id,source_id,library_id,artist_key,title_key
+playlist_library_matches.artist_key text not null
+playlist_library_matches.library_id text not null
+playlist_library_matches.origin text not null default auto
+playlist_library_matches.remote_id text not null
+playlist_library_matches.remote_label text
+playlist_library_matches.resolved_at int not null
+playlist_library_matches.source_id int not null
+playlist_library_matches.title_key text not null
+playlist_library_matches.user_id -> users.id on delete noaction
+playlist_library_matches.user_id int not null
+playlist_matches key user_id,source_id,artist_key,title_key
+playlist_matches.artist_key text not null
+playlist_matches.library_id text
+playlist_matches.origin text not null default auto
+playlist_matches.remote_id text not null
+playlist_matches.remote_label text
+playlist_matches.resolved_at int not null
+playlist_matches.source_id int not null
+playlist_matches.title_key text not null
+playlist_matches.user_id -> users.id on delete noaction
+playlist_matches.user_id int not null
+playlist_tracks index idx_playlist_tracks_playlist playlist_id,position
+playlist_tracks key id
+playlist_tracks.album text
+playlist_tracks.artist text not null
+playlist_tracks.id int not null
+playlist_tracks.note text
+playlist_tracks.playlist_id -> playlists.id on delete noaction
+playlist_tracks.playlist_id int not null
+playlist_tracks.position int not null
+playlist_tracks.title text not null
+playlists key id
+playlists unique index idx_playlists_idempotency user_id,idempotency_key where idempotency_keyisnotnull
+playlists.connection_id -> mcp_connections.id on delete noaction
+playlists.connection_id int
+playlists.created_at int not null
+playlists.description text
+playlists.id int not null
+playlists.idempotency_key text
+playlists.name text not null
+playlists.origin text not null default user
+playlists.pushed_at int
+playlists.pushed_to text
+playlists.updated_at int not null
+playlists.user_id -> users.id on delete noaction
+playlists.user_id int not null
+plex_settings key id
+plex_settings.devices_allow text not null default 
+plex_settings.devices_block text not null default 
+plex_settings.enabled int not null default 0
+plex_settings.id int not null
+plex_settings.libraries_allow text not null default 
+plex_settings.libraries_block text not null default 
+plex_settings.token text not null default 
+plex_settings.updated_at int not null default 0
+plex_settings.url text not null default 
+plex_settings.users_allow text not null default 
+plex_settings.users_block text not null default 
+preprocessing_rules key user_id
+preprocessing_rules.rules text not null
+preprocessing_rules.updated_at int not null
+preprocessing_rules.user_id -> users.id on delete cascade
+preprocessing_rules.user_id int not null
+pushed_playlists key user_id,source_id,name_key
+pushed_playlists.name_key text not null
+pushed_playlists.pushed_at int not null
+pushed_playlists.remote_id text not null
+pushed_playlists.source_id int not null
+pushed_playlists.user_id -> users.id on delete noaction
+pushed_playlists.user_id int not null
+radar_artists key mbid
+radar_artists.checked_at int
+radar_artists.events text
+radar_artists.mbid text not null
+radar_artists.name text not null
+radar_artists.releases text
+radar_artists.tried_at int
+radar_items key user_id,mbid
+radar_items.acted_at int not null
+radar_items.mbid text not null
+radar_items.state text not null
+radar_items.until text
+radar_items.user_id -> users.id on delete noaction
+radar_items.user_id int not null
+radar_prefs key user_id
+radar_prefs.prefs text not null
+radar_prefs.tracked_at int not null default 0
+radar_prefs.user_id -> users.id on delete noaction
+radar_prefs.user_id int not null
+radar_tracked key user_id,artist_mbid
+radar_tracked.artist_mbid text not null
+radar_tracked.name text not null
+radar_tracked.user_id -> users.id on delete noaction
+radar_tracked.user_id int not null
+radar_tracked.why text not null
+radio_air_log allows 'break'
+radio_air_log allows 'guess'
+radio_air_log allows 'other'
+radio_air_log allows 'track'
+radio_air_log index idx_radio_air_log_user user_id,started_atdesc
+radio_air_log key id
+radio_air_log.artist text
+radio_air_log.band text not null
+radio_air_log.ended_at int
+radio_air_log.id int not null
+radio_air_log.kind text not null
+radio_air_log.mbid_recording text
+radio_air_log.raw text not null
+radio_air_log.session_id -> radio_sessions.id on delete noaction
+radio_air_log.session_id int not null
+radio_air_log.source text not null
+radio_air_log.source_id text
+radio_air_log.started_at int not null
+radio_air_log.station_id text not null
+radio_air_log.station_name text not null
+radio_air_log.status text not null
+radio_air_log.title text
+radio_air_log.user_id -> users.id on delete noaction
+radio_air_log.user_id int not null
+radio_presets allows 'dab'
+radio_presets allows 'fm'
+radio_presets allows 'web'
+radio_presets key id
+radio_presets unique index idx_radio_presets_station user_id,station_id,band
+radio_presets.band text not null
+radio_presets.city text
+radio_presets.created_at int not null
+radio_presets.dial text
+radio_presets.homepage text
+radio_presets.id int not null
+radio_presets.logo text
+radio_presets.name text not null
+radio_presets.position int not null
+radio_presets.receiver_url text
+radio_presets.rules text
+radio_presets.short_name text
+radio_presets.station_id text not null
+radio_presets.stream_url text
+radio_presets.user_id -> users.id on delete noaction
+radio_presets.user_id int not null
+radio_sessions index idx_radio_sessions_user user_id,started_atdesc
+radio_sessions key id
+radio_sessions.band text not null
+radio_sessions.broadcast text
+radio_sessions.chain_id int
+radio_sessions.city text
+radio_sessions.dial text
+radio_sessions.end_reason text
+radio_sessions.ended_at int
+radio_sessions.id int not null
+radio_sessions.started_at int not null
+radio_sessions.station_id text not null
+radio_sessions.station_name text not null
+radio_sessions.user_id -> users.id on delete noaction
+radio_sessions.user_id int not null
+recommendations allows 'acquired'
+recommendations allows 'album'
+recommendations allows 'artist'
+recommendations allows 'dismissed'
+recommendations allows 'open'
+recommendations allows 'track'
+recommendations index idx_recommendations_user user_id,status,created_atdesc
+recommendations key id
+recommendations unique index idx_recommendations_target user_id,kind,lowertrimartist,lowertrimcoalescename,''
+recommendations.acted_at int
+recommendations.artist text not null
+recommendations.because text
+recommendations.connection_id -> mcp_connections.id on delete noaction
+recommendations.connection_id int
+recommendations.created_at int not null
+recommendations.from_user_id -> users.id on delete noaction
+recommendations.from_user_id int
+recommendations.id int not null
+recommendations.kind text not null
+recommendations.mbid text
+recommendations.name text
+recommendations.origin text not null default user
+recommendations.reason text
+recommendations.status text not null default open
+recommendations.user_id -> users.id on delete noaction
+recommendations.user_id int not null
+recording_facts index idx_recording_facts_piece piece_key
+recording_facts key fact_key
+recording_facts.composed_year int
+recording_facts.composer_mbid text
+recording_facts.composer_name text
+recording_facts.evidence text not null default []
+recording_facts.facets int not null default 0
+recording_facts.fact_key text not null
+recording_facts.form text
+recording_facts.leaf_key text
+recording_facts.movement text
+recording_facts.part_count int
+recording_facts.piece_key text not null
+recording_facts.piece_title text not null
+recording_facts.updated_at int not null
+recording_facts.version int not null
+recording_feedback index idx_recording_feedback_user user_id,entity_id
+recording_feedback key id
+recording_feedback.checked_at int
+recording_feedback.created_at int not null
+recording_feedback.entity_id -> entities.id on delete setnull
+recording_feedback.entity_id int
+recording_feedback.id int not null
+recording_feedback.recording_mbid text
+recording_feedback.recording_msid text
+recording_feedback.score int not null
+recording_feedback.source text not null
+recording_feedback.user_id -> users.id on delete cascade
+recording_feedback.user_id int not null
+recording_performers key fact_key,artist_key,role
+recording_performers.artist_key text not null
+recording_performers.country text
+recording_performers.fact_key text not null
+recording_performers.inferred int not null default 0
+recording_performers.instrument text
+recording_performers.mbid text
+recording_performers.name text not null
+recording_performers.role text not null
+release_facts key mbid
+release_facts.group_mbid text
+release_facts.mbid text not null
+release_facts.released text
+release_facts.title text not null
+release_facts.tracks int
+release_facts.updated_at int not null
+release_labels key release_mbid,label_mbid
+release_labels.label_mbid text not null
+release_labels.name text not null
+release_labels.position int not null
+release_labels.release_mbid -> release_facts.mbid on delete cascade
+release_labels.release_mbid text not null
+remote_actors key id
+remote_actors unique uri
+remote_actors.fetched_at int not null
+remote_actors.handle text
+remote_actors.icon_url text
+remote_actors.id int not null
+remote_actors.inbox text not null
+remote_actors.name text
+remote_actors.public_key text
+remote_actors.shared_inbox text
+remote_actors.uri text not null
+rooms key id
+rooms unique index idx_rooms_uuid uuid
+rooms unique user_id,name
+rooms.created_at int not null
+rooms.icon text
+rooms.id int not null
+rooms.kind text not null default room
+rooms.name text not null
+rooms.sort int not null default 0
+rooms.user_id -> users.id on delete noaction
+rooms.user_id int not null
+rooms.uuid text
+scoring_versions key user_id
+scoring_versions.updated_at int
+scoring_versions.user_id int not null
+scoring_versions.version int not null
+scraped_pages key slug
+scraped_pages.artists int not null
+scraped_pages.scraped_at int not null
+scraped_pages.slug text not null
+scrobble_artists index idx_scrobble_artists_key artist_key,scrobble_id
+scrobble_artists key scrobble_id,artist_key
+scrobble_artists.artist_key text not null
+scrobble_artists.mbid text
+scrobble_artists.name text not null
+scrobble_artists.position int not null default 0
+scrobble_artists.scrobble_id -> scrobbles.id on delete noaction
+scrobble_artists.scrobble_id int not null
+scrobbles index idx_scrobbles_album_release user_id,lowertrimcoalescealbum_filed_under,artist,lowertrimalbum,mbid_release where mbid_releaseisnotnullandtrimmbid_release!=''
+scrobbles index idx_scrobbles_facets_version facets_version
+scrobbles index idx_scrobbles_fact_key fact_key where fact_keyisnotnull
+scrobbles index idx_scrobbles_joint joint_session_id where joint_session_idisnotnull
+scrobbles index idx_scrobbles_release mbid_release where skipped=falseandmbid_releaseisnotnull
+scrobbles index idx_scrobbles_session session_id where session_idisnotnull
+scrobbles index idx_scrobbles_user_artist user_id,artist
+scrobbles index idx_scrobbles_user_time user_id,timestamp
+scrobbles key id
+scrobbles unique user_id,source_id,source_name
+scrobbles.additional_info text
+scrobbles.album text
+scrobbles.album_artist text
+scrobbles.album_filed_under text
+scrobbles.artist text not null
+scrobbles.artist_credit text
+scrobbles.artist_display text
+scrobbles.artwork_url text
+scrobbles.bit_depth int
+scrobbles.bitrate int
+scrobbles.caa_id int
+scrobbles.caa_release_mbid text
+scrobbles.chain_id -> signal_chains.id on delete noaction
+scrobbles.chain_id int
+scrobbles.chain_source text
+scrobbles.chain_variant_id -> chain_variants.id on delete noaction
+scrobbles.chain_variant_id int
+scrobbles.channels int
+scrobbles.codec text
+scrobbles.company text
+scrobbles.container text
+scrobbles.credit_source text
+scrobbles.custom_badge text
+scrobbles.custom_reason text
+scrobbles.custom_score real
+scrobbles.custom_version text
+scrobbles.declared_by text
+scrobbles.declared_format text
+scrobbles.delivered_sinks text not null default []
+scrobbles.delivery_bit_depth int
+scrobbles.delivery_bitrate int
+scrobbles.delivery_codec text
+scrobbles.delivery_sample_rate int
+scrobbles.device_id -> devices.id on delete noaction
+scrobbles.device_id int
+scrobbles.dsd_multiplier int
+scrobbles.dsd_rate int
+scrobbles.dsd_to_pcm_converted bool
+scrobbles.duration int
+scrobbles.facets int not null default 0
+scrobbles.facets_version int not null default 0
+scrobbles.fact_key text
+scrobbles.format_type text
+scrobbles.genres text
+scrobbles.id int not null
+scrobbles.is_lossless bool
+scrobbles.is_shuffle bool
+scrobbles.is_transcoded bool
+scrobbles.isrc text
+scrobbles.joint_session_id text
+scrobbles.language text
+scrobbles.language_source text
+scrobbles.listened_ms int
+scrobbles.listening_context text
+scrobbles.mbid_album_artist text
+scrobbles.mbid_artist text
+scrobbles.mbid_recording text
+scrobbles.mbid_release text
+scrobbles.mbid_release_group text
+scrobbles.mbid_release_track text
+scrobbles.mbid_work text
+scrobbles.media_player text
+scrobbles.media_player_version text
+scrobbles.medium text not null default digital
+scrobbles.music_service text
+scrobbles.music_service_name text
+scrobbles.origin_url text
+scrobbles.output_identifier text
+scrobbles.previous_artist_credit text
+scrobbles.quality_score real
+scrobbles.queue_source text
+scrobbles.refused_sinks text
+scrobbles.release_year int
+scrobbles.sample_rate int
+scrobbles.sent_album text
+scrobbles.sent_artist text
+scrobbles.sent_title text
+scrobbles.session_id -> sessions.id on delete noaction
+scrobbles.session_id int
+scrobbles.skipped bool not null default false
+scrobbles.source_id text not null
+scrobbles.source_name text not null
+scrobbles.source_quality text
+scrobbles.source_ref int
+scrobbles.spotify_track_id text
+scrobbles.status text not null default pending
+scrobbles.submission_client text
+scrobbles.submission_client_version text
+scrobbles.timestamp int not null
+scrobbles.timestamp_original int
+scrobbles.title text not null
+scrobbles.token_id int
+scrobbles.track_number int
+scrobbles.transcode_reason text
+scrobbles.user_id int not null default 1
+session_cluster_runs key user_id
+session_cluster_runs.ran_at int not null
+session_cluster_runs.sessions int not null
+session_cluster_runs.silhouette real
+session_cluster_runs.user_id -> users.id on delete cascade
+session_cluster_runs.user_id int not null
+session_clusters key user_id,cluster_id
+session_clusters.centroid text not null
+session_clusters.cluster_id int not null
+session_clusters.first_seen int not null
+session_clusters.label text not null
+session_clusters.size int not null
+session_clusters.user_id -> users.id on delete cascade
+session_clusters.user_id int not null
+session_dirty key user_id,hour
+session_dirty.hour int not null
+session_dirty.seq int not null default 1
+session_dirty.user_id int not null
+session_edges allows 'cut'
+session_edges allows 'join'
+session_edges key scrobble_id
+session_edges.created_at int
+session_edges.kind text not null
+session_edges.scrobble_id int not null
+session_edges.user_id int not null
+session_grouping key user_id
+session_grouping.updated_at int
+session_grouping.user_id int not null
+session_grouping.version int not null
+session_hygiene allows 'duplicate_catalogue'
+session_hygiene allows 'split_artist'
+session_hygiene allows 'suspect_version'
+session_hygiene allows 'unmatched'
+session_hygiene key session_id,kind,subject
+session_hygiene.kind text not null
+session_hygiene.resolved_at int
+session_hygiene.session_id -> sessions.id on delete cascade
+session_hygiene.session_id int not null
+session_hygiene.subject text not null
+session_stats allows 'album'
+session_stats allows 'artist'
+session_stats allows 'loop'
+session_stats allows 'mix'
+session_stats allows 'mixed'
+session_stats allows 'partial'
+session_stats index idx_session_stats_user user_id,started_at
+session_stats key session_id
+session_stats.album_mode text
+session_stats.anchor_count int
+session_stats.cluster_id int
+session_stats.computed_at int not null
+session_stats.continuity real
+session_stats.deep_cut_index real
+session_stats.eff_artist real
+session_stats.feature_vec text
+session_stats.first_listen_share real
+session_stats.headlines text not null
+session_stats.hour_typicality real
+session_stats.mode text
+session_stats.n int not null
+session_stats.play_time_s int
+session_stats.session_id -> sessions.id on delete cascade
+session_stats.session_id int not null
+session_stats.session_updated_at int not null default 0
+session_stats.skip_rate real
+session_stats.started_at int not null
+session_stats.stats text not null
+session_stats.stats_version int not null
+session_stats.typicality_a real
+session_stats.user_id int not null
+session_stats.wall_time_s int not null
+sessions key id
+sessions.avg_quality_score real
+sessions.chain_id -> signal_chains.id on delete noaction
+sessions.chain_id int
+sessions.clients text
+sessions.device_id -> devices.id on delete noaction
+sessions.device_id int
+sessions.ended_at int
+sessions.id int not null
+sessions.listening_context text default unknown
+sessions.notes text
+sessions.skip_count int default 0
+sessions.started_at int not null
+sessions.title text
+sessions.token_id -> tokens.id on delete noaction
+sessions.token_id int
+sessions.total_duration int default 0
+sessions.track_count int default 0
+sessions.updated_at int
+sessions.user_id -> users.id on delete noaction
+sessions.user_id int not null
+sessions.uuid text
+shared_sessions index idx_shared_sessions_inbox to_user_id,created_at
+shared_sessions key id
+shared_sessions unique index idx_shared_sessions_local from_user_id,session_uuid,to_user_id where to_user_idisnotnull
+shared_sessions unique uuid
+shared_sessions.created_at int not null
+shared_sessions.from_user_id -> users.id on delete noaction
+shared_sessions.from_user_id int not null
+shared_sessions.id int not null
+shared_sessions.note text
+shared_sessions.seen_at int
+shared_sessions.session_uuid text not null
+shared_sessions.to_actor_id -> remote_actors.id on delete noaction
+shared_sessions.to_actor_id int
+shared_sessions.to_user_id -> users.id on delete noaction
+shared_sessions.to_user_id int
+shared_sessions.uuid text not null
+signal_chains key id
+signal_chains unique index idx_signal_chains_uuid uuid
+signal_chains unique user_id,name
+signal_chains.components text not null default []
+signal_chains.created_at int not null
+signal_chains.description text
+signal_chains.icon text
+signal_chains.id int not null
+signal_chains.is_active bool default true
+signal_chains.kind text not null default own
+signal_chains.listening_context text not null default unknown
+signal_chains.name text not null
+signal_chains.shared bool not null default false
+signal_chains.total_hours real default 0
+signal_chains.user_id -> users.id on delete noaction
+signal_chains.user_id int not null
+signal_chains.uuid text
+spool_captures index idx_spool_captures_pending user_id,state,played_at
+spool_captures key id
+spool_captures unique user_id,spool_id,played_at,title
+spool_captures.album text
+spool_captures.artist text not null
+spool_captures.company text
+spool_captures.duration int
+spool_captures.from_user_id -> users.id on delete noaction
+spool_captures.from_user_id int not null
+spool_captures.id int not null
+spool_captures.original_played_at int
+spool_captures.played_at int not null
+spool_captures.settled_at int
+spool_captures.spool_id -> spools.id on delete noaction
+spool_captures.spool_id int not null
+spool_captures.state text not null default pending
+spool_captures.title text not null
+spool_captures.user_id -> users.id on delete noaction
+spool_captures.user_id int not null
+spool_members index idx_spool_members_user user_id
+spool_members key spool_id,user_id
+spool_members.joined_at int
+spool_members.present_from int
+spool_members.present_until int
+spool_members.spool_id -> spools.id on delete noaction
+spool_members.spool_id int not null
+spool_members.state text not null default invited
+spool_members.user_id -> users.id on delete noaction
+spool_members.user_id int not null
+spools key id
+spools unique index idx_spools_one_per_sitting host_user_id,session_uuid where session_uuidisnotnull
+spools unique index idx_spools_one_running host_user_id where ended_atisnull
+spools unique uuid
+spools.ended_at int
+spools.guests text
+spools.host_user_id -> users.id on delete noaction
+spools.host_user_id int not null
+spools.id int not null
+spools.notes text
+spools.session_uuid text
+spools.started_at int not null
+spools.title text
+spools.uuid text not null
+tokens key id
+tokens unique token_hash
+tokens.created_at int not null
+tokens.default_chain_id -> signal_chains.id on delete noaction
+tokens.default_chain_id int
+tokens.equipment_id int
+tokens.expires_at int
+tokens.id int not null
+tokens.imports_are_live bool default false
+tokens.last_used_at int
+tokens.name text not null
+tokens.scopes text default submit
+tokens.source_ref int
+tokens.token_hash text not null
+tokens.user_id -> users.id on delete noaction
+tokens.user_id int not null
+user_connections key user_id,service
+user_connections.connected_at int not null
+user_connections.connected_username text
+user_connections.credentials text not null
+user_connections.service text not null
+user_connections.user_id -> users.id on delete noaction
+user_connections.user_id int not null
+user_identities index idx_user_identities_user user_id
+user_identities key id
+user_identities unique provider_type,provider_id,external_subject
+user_identities.created_at int not null
+user_identities.email_verified int not null default 0
+user_identities.external_email text
+user_identities.external_subject text not null
+user_identities.external_username text
+user_identities.id int not null
+user_identities.last_login_at int
+user_identities.provider_id text not null
+user_identities.provider_type text not null
+user_identities.user_id -> users.id on delete cascade
+user_identities.user_id int not null
+user_scripts key user_id
+user_scripts.api_version int not null
+user_scripts.done text
+user_scripts.drifting int not null default 0
+user_scripts.failures int not null default 0
+user_scripts.kind text not null default scoring
+user_scripts.last_error text
+user_scripts.run int not null default 0
+user_scripts.run_on text
+user_scripts.scores text not null default 
+user_scripts.seen int not null default 0
+user_scripts.source text not null
+user_scripts.status text not null default active
+user_scripts.updated_at int not null
+user_scripts.user_id -> users.id on delete noaction
+user_scripts.user_id int not null
+user_scripts.version text not null
+user_sources key id
+user_sources.credentials text not null default 
+user_sources.enabled int not null default 1
+user_sources.id int not null
+user_sources.kind text not null
+user_sources.label text not null default 
+user_sources.last_error text
+user_sources.last_polled_at int
+user_sources.options text not null default {}
+user_sources.poll_interval_secs int
+user_sources.remote_account text
+user_sources.updated_at int not null default 0
+user_sources.url text not null default 
+user_sources.user_id -> users.id on delete noaction
+user_sources.user_id int not null
+users key id
+users unique username
+users.avatar_url text
+users.bio text
+users.created_at int not null
+users.credit_primary text not null default performer
+users.disabled int not null default 0
+users.display_name text
+users.federation_enabled int not null default 0
+users.feed_include_private int not null default 0
+users.feed_streams text
+users.feed_token_created_at int
+users.feed_token_hash text
+users.forward_spool_listens int not null default 0
+users.id int not null
+users.password_hash text not null
+users.public_now_playing int not null default 0
+users.public_np_fields text
+users.role text not null default user
+users.scripting_allowed int not null default 0
+users.settings text default {}
+users.share_all_with_patched int not null default 0
+users.spool_chain_id int
+users.username text not null
+web_sessions key id
+web_sessions unique session_hash
+web_sessions.created_at int not null
+web_sessions.expires_at int not null
+web_sessions.id int not null
+web_sessions.id_token text
+web_sessions.last_active_at int not null
+web_sessions.session_hash text not null
+web_sessions.user_id -> users.id on delete noaction
+web_sessions.user_id int not null

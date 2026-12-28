@@ -4218,5 +4218,8 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod shape_tests;
+
 #[cfg(all(test, not(feature = "postgres")))]
 mod sqlite_tests;

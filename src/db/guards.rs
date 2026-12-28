@@ -340,6 +340,7 @@ fn db_sources() -> Vec<(PathBuf, String)> {
                 Some("guards.rs")
                     | Some("tests.rs")
                     | Some("sqlite_tests.rs")
+                    | Some("shape_tests.rs")
                     | Some("pg_live.rs")
             )
         {
