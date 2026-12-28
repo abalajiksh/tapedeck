@@ -30,7 +30,7 @@ pub struct WindowQuery {
     /// `all`, the default; or one calendar period: a year (`2025`), a month
     /// (`2026-08`) or an ISO week (`2026-W31`), in your timezone.
     #[param(
-        pattern = "^(d7|last30|this_year|all|[0-9]{4}|[0-9]{4}-(0[1-9]|1[0-2])|[0-9]{4}-W[0-9]{2})$",
+        pattern = "^(d7|last30|this_year|all|[0-9]{4}|[0-9]{4}-(0[1-9]|1[0-2])|[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3]))$",
         default = "all"
     )]
     pub range: Option<String>,
@@ -457,11 +457,12 @@ pub async fn stats_tapes(
 pub struct AboutQuery {
     #[param(pattern = "^(artist|album|track|genre|label)$")]
     pub kind: String,
-    /// The artist, album, track or genre; any case.
+    /// The artist, album, track or genre; any case. Needed for all but a label.
     pub name: Option<String>,
     /// Whose album or track it is, as `artist` names it in every other answer.
+    /// Needed for those two.
     pub artist: Option<String>,
-    /// A label's MusicBrainz ID, which it goes by.
+    /// A label's MusicBrainz ID, which it goes by. Needed for a label.
     pub mbid: Option<String>,
 }
 
@@ -582,7 +583,11 @@ pub async fn stats_ranking(
         Some("hours") => true,
         Some(_) => return super::bad_input("by must be plays or hours"),
     };
-    let page = (q.offset.unwrap_or(0), q.limit.unwrap_or(100).clamp(1, 200));
+    let limit = match super::bounded("limit", q.limit.map(|n| n as i64), 100, 1..=200) {
+        Ok(n) => n as usize,
+        Err(e) => return super::bad_input(e),
+    };
+    let page = (q.offset.unwrap_or(0), limit);
     let releases = match state.db.release_issues().await {
         Ok(r) => r,
         Err(e) => return super::read_failed(YOURS, &e).into_response(),

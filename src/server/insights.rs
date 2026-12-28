@@ -1803,7 +1803,11 @@ pub async fn lens_playlist(
 pub struct CompositionQuery {
     /// `year` (default, the last 365 days), `all`, or a window as
     /// `/api/v1/stats/overview` takes it: `d7`, `last30`, `this_year`, a year,
-    /// a month or a week *(the windows since v0.144)*.
+    /// a month or a week *(the windows since v0.144)*. Anything else is a 400.
+    #[param(
+        pattern = "^(year|d7|last30|this_year|all|[0-9]{4}|[0-9]{4}-(0[1-9]|1[0-2])|[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3]))$",
+        default = "year"
+    )]
     pub range: Option<String>,
 }
 
