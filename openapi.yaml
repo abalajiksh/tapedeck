@@ -47199,6 +47199,7 @@ components:
         - albums
         - artists
         - all_time
+        - rank_before
         - this_year
         - share
         - again
@@ -47260,6 +47261,9 @@ components:
           all_time:
             $ref: '#/components/schemas/StatisticsStanding'
             description: Over everything.
+          rank_before:
+            $ref: '#/components/schemas/StatisticsRankBefore'
+            description: Where `all_time.rank` was.
           this_year:
             $ref: '#/components/schemas/StatisticsStanding'
             description: Since 1 January.
@@ -47490,6 +47494,58 @@ components:
           description: 'The window''s plays by hour: seven rows of 24, Monday first.'
           example:
           - - 21
+    StatisticsClimb:
+      allOf:
+      - $ref: '#/components/schemas/StatisticsItem'
+      - type: object
+        required:
+        - rank
+        - previous
+        - gained
+        - plays
+        properties:
+          rank:
+            type: integer
+            format: int64
+            description: |-
+              All-time place by plays when the window ended, or now. The same plays
+              are the same place.
+            example: 12
+          previous:
+            type: integer
+            format: int64
+            description: The same when it began.
+            example: 20
+          gained:
+            type: integer
+            format: int64
+            description: Places between the two.
+            example: 8
+          plays:
+            type: integer
+            format: int64
+            description: Plays in the window.
+            example: 128
+    StatisticsClimbers:
+      type: object
+      required:
+      - range
+      - top
+      properties:
+        range:
+          type: string
+          description: |-
+            The window this is about, as `range` names it: the one asked for, or
+            the current month (`2026-08`) for all time, which has no start to
+            climb from.
+          example: 2026-08
+        top:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatisticsClimb'
+          description: |-
+            The ten artists who gained most places, most first. Only artists
+            already played before the window, with at least 5 plays in it.
     StatisticsCloser:
       type: object
       description: One fact from each of the other tabs.
@@ -48300,6 +48356,7 @@ components:
       - genres
       - rising
       - falling
+      - climbers
       - rhythm
       - fresh
       - library
@@ -48353,6 +48410,9 @@ components:
           items:
             $ref: '#/components/schemas/StatisticsTrend'
           description: Artists with fewer, by how many fewer.
+        climbers:
+          $ref: '#/components/schemas/StatisticsClimbers'
+          description: Who moved up most in the all-time ranking.
         rhythm:
           $ref: '#/components/schemas/StatisticsRhythm'
         fresh:
@@ -48419,6 +48479,24 @@ components:
             description: Over the listens with a known length, one decimal place.
             example: 12.5
       description: An item and how much it was played.
+    StatisticsRankBefore:
+      type: object
+      description: All-time places as they were. `null` when it had not been played yet.
+      properties:
+        month:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When this month began, in your timezone.
+          example: 20
+        year:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When this year began.
+          example: 34
     StatisticsRanked:
       type: object
       description: |-

@@ -6,7 +6,7 @@ use crate::db::WindowExtras;
 use crate::rhythm::{self, BusiestWeek, DayPlays, Days, Streak};
 
 /// Fewer plays than this in both stretches is not a trend.
-const TREND_FLOOR: i64 = 5;
+pub(super) const TREND_FLOOR: i64 = 5;
 /// Under half a minute is an interlude or a cut file, not a short song.
 const SHORTEST_SECS: i64 = 30;
 const TOP: usize = 5;
@@ -36,6 +36,8 @@ pub struct Overview {
     pub rising: Vec<Trend>,
     /// Artists with fewer, by how many fewer.
     pub falling: Vec<Trend>,
+    /// Who moved up most in the all-time ranking.
+    pub climbers: Climbers,
     pub rhythm: Rhythm,
     pub fresh: Fresh,
     pub library: Library,
@@ -290,6 +292,7 @@ pub fn overview(h: &History, w: &Window, extras: &WindowExtras) -> Overview {
         genres: sound::named(h, &genres[..genres.len().min(TOP)]),
         rising,
         falling,
+        climbers: climbers(h, w),
         rhythm: Rhythm {
             per_day: (tally.plays as f64 / span * 10.0).round() / 10.0,
             busiest_day: played
