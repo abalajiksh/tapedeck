@@ -382,7 +382,7 @@ impl Database {
                    FROM scrobbles s
                    LEFT JOIN signal_chains c ON c.id = s.chain_id
                   WHERE s.user_id = ? AND s.skipped = TRUE
-                  ORDER BY s.timestamp DESC
+                  ORDER BY s.timestamp DESC, s.id DESC
                   LIMIT ? OFFSET ?",
         ))
         .bind(user_id)
@@ -403,7 +403,7 @@ impl Database {
         let neighbours: Vec<(i64, String, String)> = sqlx::query_as(&crate::sql!(
             "SELECT timestamp, title, artist FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE AND timestamp BETWEEN ? AND ?
-              ORDER BY timestamp ASC"
+              ORDER BY timestamp ASC, id"
         ))
         .bind(user_id)
         .bind(oldest)
@@ -458,7 +458,7 @@ impl Database {
             "SELECT MAX(title) AS title, MAX(artist) AS artist, COUNT(*) AS n FROM scrobbles
               WHERE user_id = ? AND skipped = TRUE
               GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
-              ORDER BY n DESC, title ASC
+              ORDER BY n DESC, title ASC, LOWER(TRIM(title)), LOWER(TRIM(artist))
               LIMIT ?"
         ))
         .bind(user_id)
@@ -517,7 +517,7 @@ impl Database {
             "SELECT submission_client, MIN(timestamp) AS first_at FROM scrobbles
               WHERE session_id = ? AND skipped = FALSE AND submission_client IS NOT NULL
                 AND submission_client <> ''
-              GROUP BY submission_client ORDER BY first_at"
+              GROUP BY submission_client ORDER BY first_at, submission_client"
         ))
         .bind(session_id)
         .fetch_all(&mut *conn)
@@ -991,7 +991,7 @@ impl Database {
                ) sv ON sv.session_id = s.id
                LEFT JOIN chain_variants v ON v.id = sv.chain_variant_id
               WHERE s.user_id = ? AND s.track_count > 0
-              ORDER BY s.started_at DESC LIMIT ? OFFSET ?",
+              ORDER BY s.started_at DESC, s.id DESC LIMIT ? OFFSET ?",
         ))
         .bind(user_id)
         .bind(limit)
@@ -1060,7 +1060,7 @@ impl Database {
     ) -> Result<Vec<ScrobbleRecord>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
             "SELECT * FROM scrobbles WHERE user_id = ? AND session_id = ?
-             ORDER BY timestamp ASC"
+             ORDER BY timestamp ASC, id"
         ))
         .bind(user_id)
         .bind(session_id)
@@ -1464,7 +1464,7 @@ impl Database {
         sqlx::query_as(&crate::sql!(
             "SELECT * FROM notes
               WHERE user_id = ? AND line_key LIKE ? ESCAPE '\\'
-              ORDER BY updated_at DESC"
+              ORDER BY updated_at DESC, id DESC"
         ))
         .bind(user_id)
         .bind(format!("{escaped}%"))
@@ -1483,7 +1483,7 @@ impl Database {
         sqlx::query_as(&crate::sql!(
             "SELECT * FROM notes
               WHERE user_id = ? AND line_key IS NOT NULL
-              ORDER BY updated_at DESC LIMIT ?"
+              ORDER BY updated_at DESC, id DESC LIMIT ?"
         ))
         .bind(user_id)
         .bind(limit)
@@ -1500,7 +1500,7 @@ impl Database {
         sqlx::query_as(&crate::sql!(
             "SELECT * FROM notes
               WHERE user_id = ? AND (body_md LIKE '%[[line:%' OR body_md LIKE '%[[quote:%')
-              ORDER BY updated_at DESC"
+              ORDER BY updated_at DESC, id DESC"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -1816,7 +1816,7 @@ impl Database {
             sqlx::query_as(&crate::sql!(
                 "SELECT e.id, e.kind, e.name, e.artist_name, e.mbid, e.created_at, l.created_at
              FROM loves l JOIN entities e ON e.id = l.entity_id
-             WHERE l.user_id = ? ORDER BY l.created_at DESC"
+             WHERE l.user_id = ? ORDER BY l.created_at DESC, l.id DESC"
             ))
             .bind(user_id)
             .fetch_all(&self.pool)

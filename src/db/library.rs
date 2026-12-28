@@ -124,7 +124,7 @@ impl Database {
                          WHERE user_id = ?1 AND skipped = FALSE
                            AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?2))) s2
                     ON s2.title_key = t.title_key AND s2.latest = 1
-             ORDER BY t.plays DESC, t.track_number ASC"
+             ORDER BY t.plays DESC, t.track_number ASC NULLS FIRST, t.title_key"
         ))
         .bind(user_id)
         .bind(artist)
@@ -150,7 +150,7 @@ impl Database {
              WHERE s.user_id = ? AND s.skipped = FALSE
                AND LOWER(TRIM(COALESCE(s.album_filed_under, s.artist))) = LOWER(TRIM(?)) AND LOWER(TRIM(s.album)) = LOWER(TRIM(?))
              GROUP BY sa.artist_key
-             ORDER BY MAX(CASE WHEN sa.artist_key = ? THEN 1 ELSE 0 END) DESC, plays DESC
+             ORDER BY MAX(CASE WHEN sa.artist_key = ? THEN 1 ELSE 0 END) DESC, plays DESC, sa.artist_key
              LIMIT ?"
         ))
         .bind(user_id)
@@ -180,7 +180,7 @@ impl Database {
                AND album IS NOT NULL AND TRIM(album) != ''
                AND (? IS NULL OR LOWER(TRIM(album)) != LOWER(TRIM(?)))
              GROUP BY LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist)))
-             ORDER BY plays DESC LIMIT ?"
+             ORDER BY plays DESC, LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist))) LIMIT ?"
         )))
         .bind(user_id)
         .bind(artist.trim().to_lowercase())
@@ -213,7 +213,7 @@ impl Database {
                         s.album, s.track_number
                    FROM scrobbles s
                   WHERE s.user_id = ? AND s.skipped = FALSE
-                  ORDER BY s.timestamp DESC LIMIT ?"
+                  ORDER BY s.timestamp DESC, s.id DESC LIMIT ?"
             )))
             .bind(&key)
             .bind(user_id)
@@ -287,7 +287,7 @@ impl Database {
                FROM scrobble_artists sa
                JOIN scrobbles s ON s.id = sa.scrobble_id
               WHERE s.user_id = ? AND s.skipped = FALSE
-              GROUP BY sa.artist_key ORDER BY plays DESC"
+              GROUP BY sa.artist_key ORDER BY plays DESC, sa.artist_key"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -327,7 +327,7 @@ impl Database {
              FROM scrobbles s
              WHERE user_id = ? AND skipped = FALSE AND {CREDITS_ARTIST}
              GROUP BY LOWER(TRIM(title))
-             ORDER BY plays DESC LIMIT ?"
+             ORDER BY plays DESC, LOWER(TRIM(title)) LIMIT ?"
         )))
         .bind(user_id)
         .bind(artist.trim().to_lowercase())
@@ -495,7 +495,7 @@ impl Database {
              WHERE user_id = ? AND skipped = FALSE
                AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?)) AND LOWER(TRIM(album)) = LOWER(TRIM(?))
                AND (artwork_url IS NOT NULL AND artwork_url != '' OR caa_id > 0)
-             ORDER BY timestamp DESC LIMIT 1"
+             ORDER BY timestamp DESC, id DESC LIMIT 1"
         ))
         .bind(user_id)
         .bind(artist)
@@ -535,7 +535,7 @@ impl Database {
                 AND LOWER(TRIM(COALESCE(album_filed_under, artist))) = LOWER(TRIM(?))
                 AND TRIM(COALESCE(album, '')) != ''
               GROUP BY LOWER(TRIM(album))
-              ORDER BY COUNT(*) DESC, MAX(timestamp) DESC LIMIT 1"
+              ORDER BY COUNT(*) DESC, MAX(timestamp) DESC, LOWER(TRIM(album)) LIMIT 1"
         ))
         .bind(user_id)
         .bind(artist)

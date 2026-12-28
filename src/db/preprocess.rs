@@ -214,7 +214,7 @@ impl Database {
                             album_artist, source_name, submission_client, media_player,
                             music_service_name
                        FROM scrobbles WHERE user_id = ? AND skipped = FALSE
-                      ORDER BY timestamp DESC LIMIT ?) recent
+                      ORDER BY timestamp DESC, id DESC LIMIT ?) recent
               GROUP BY title, artist, album, artist_credit, album_artist, source_name,
                        submission_client, media_player, music_service_name
               ORDER BY plays DESC, title, artist"

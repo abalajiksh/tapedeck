@@ -972,7 +972,7 @@ impl Database {
     }
     pub async fn get_pending_scrobbles(&self) -> Result<Vec<PendingScrobble>, sqlx::Error> {
         let records: Vec<ScrobbleRecord> = sqlx::query_as::<_, ScrobbleRecord>(&crate::sql!(
-            "SELECT * FROM scrobbles WHERE status = 'pending' ORDER BY timestamp ASC",
+            "SELECT * FROM scrobbles WHERE status = 'pending' ORDER BY timestamp ASC, id",
         ))
         .fetch_all(&self.pool)
         .await?;
@@ -1325,7 +1325,7 @@ impl Database {
             "SELECT MAX(sa.name) AS artist, COUNT(*) AS plays
              FROM scrobble_artists sa JOIN scrobbles s ON s.id = sa.scrobble_id
              WHERE s.user_id = ? AND s.skipped = FALSE AND sa.artist_key LIKE '%' || ? || '%'
-             GROUP BY sa.artist_key ORDER BY plays DESC LIMIT ?"
+             GROUP BY sa.artist_key ORDER BY plays DESC, sa.artist_key LIMIT ?"
         ))
         .bind(user_id)
         .bind(&needle)
@@ -1345,7 +1345,7 @@ impl Database {
                     OR id IN (SELECT scrobble_id FROM scrobble_artists
                                WHERE artist_key LIKE '%' || ? || '%'))
              GROUP BY LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist)))
-             ORDER BY plays DESC LIMIT ?"
+             ORDER BY plays DESC, LOWER(TRIM(album)), LOWER(TRIM(COALESCE(album_filed_under, artist))) LIMIT ?"
         ))
         .bind(user_id)
         .bind(q.trim())
@@ -1371,7 +1371,7 @@ impl Database {
                         OR LOWER(title) LIKE '%' || ? || '%'
                         OR id IN (SELECT scrobble_id FROM scrobble_artists
                                    WHERE artist_key LIKE '%' || ? || '%'))
-                 GROUP BY LOWER(title), LOWER(artist) ORDER BY plays DESC LIMIT ?"
+                 GROUP BY LOWER(title), LOWER(artist) ORDER BY plays DESC, LOWER(title), LOWER(artist) LIMIT ?"
             ))
             .bind(user_id)
             .bind(q.trim())
@@ -1540,7 +1540,7 @@ impl Database {
                FROM scrobbles
               WHERE user_id = ? AND skipped = FALSE
               GROUP BY LOWER(TRIM(artist)), LOWER(TRIM(title))
-              ORDER BY plays DESC"
+              ORDER BY plays DESC, LOWER(TRIM(artist)), LOWER(TRIM(title))"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)

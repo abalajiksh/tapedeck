@@ -565,7 +565,7 @@ impl Database {
             "SELECT p.uuid, p.state, p.created_at, {}
                FROM patches p JOIN users u ON u.id = p.follower_user_id
               WHERE p.target_user_id = ?
-              ORDER BY p.state = 'pending' DESC, p.created_at DESC",
+              ORDER BY p.state = 'pending' DESC, p.created_at DESC, p.id DESC",
             Self::PATCH_PEER_COLUMNS
         )))
         .bind(user_id)
@@ -676,7 +676,7 @@ impl Database {
                      LOWER(COALESCE(s.album, '')) LIKE ? ESCAPE '\\' OR
                      LOWER(u.username) LIKE ? ESCAPE '\\' OR
                      LOWER(COALESCE(u.display_name, '')) LIKE ? ESCAPE '\\')
-              ORDER BY s.timestamp DESC
+              ORDER BY s.timestamp DESC, s.id DESC
               LIMIT ?",
             Self::SHARED_FORMAT
         )))
@@ -800,7 +800,7 @@ impl Database {
                {} AND (?2 IS NULL OR s.timestamp >= ?2) \
                 AND sa.artist_key {NOT_VARIOUS} \
             GROUP BY sa.artist_key \
-            ORDER BY plays DESC LIMIT ?3",
+            ORDER BY plays DESC, sa.artist_key LIMIT ?3",
             super::dialect::group_concat_distinct("u.username"),
             Self::PATCH_VISIBLE_CREDITS
         )))
@@ -885,7 +885,7 @@ impl Database {
                 AND (u.share_all_with_patched = 1 OR c.shared = TRUE)
                 AND sa.artist_key {NOT_VARIOUS}
               GROUP BY sa.artist_key
-              ORDER BY COUNT(*) DESC"
+              ORDER BY COUNT(*) DESC, sa.artist_key"
         )))
         .bind(id)
         .fetch_all(&self.pool)
@@ -981,7 +981,7 @@ impl Database {
                     '' AS overlap
                FROM users u
               WHERE u.id <> ? AND u.disabled = 0
-              ORDER BY u.created_at DESC",
+              ORDER BY u.created_at DESC, u.id DESC",
         ))
         .bind(user_id)
         .bind(user_id)
@@ -996,7 +996,7 @@ impl Database {
                JOIN signal_chains c ON c.id = s.chain_id AND c.shared = TRUE
               WHERE s.skipped = FALSE
               GROUP BY s.user_id, sa.artist_key
-              ORDER BY plays DESC",
+              ORDER BY plays DESC, s.user_id, sa.artist_key",
         ))
         .fetch_all(&self.pool)
         .await?;
@@ -1083,7 +1083,7 @@ impl Database {
                     NULL AS genre \
                {SHARED_CREDITS} AND s.timestamp >= ? \
                 AND sa.artist_key {NOT_VARIOUS} \
-            GROUP BY sa.artist_key ORDER BY plays DESC LIMIT 8"
+            GROUP BY sa.artist_key ORDER BY plays DESC, sa.artist_key LIMIT 8"
         )))
         .bind(since)
         .fetch_all(&self.pool)
@@ -1216,7 +1216,7 @@ impl Database {
                FROM recommendations r
                JOIN users u ON u.id = r.from_user_id
               WHERE r.user_id = ? AND r.from_user_id IS NOT NULL
-              ORDER BY r.status = 'open' DESC, r.created_at DESC"
+              ORDER BY r.status = 'open' DESC, r.created_at DESC, r.id DESC"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -1581,7 +1581,7 @@ impl Database {
                 AND s.user_id IN (
                       SELECT user_id FROM spool_members
                        WHERE spool_id = ? AND state IN ('joined', 'left'))
-              ORDER BY s.timestamp"
+              ORDER BY s.timestamp, s.id"
             ))
             .bind(uuid)
             .bind(user_id)
@@ -1984,7 +1984,7 @@ impl Database {
                JOIN users u ON u.id = s.user_id
                LEFT JOIN signal_chains c ON c.id = s.chain_id
               WHERE s.joint_session_id = ? AND s.skipped = FALSE
-              ORDER BY s.timestamp",
+              ORDER BY s.timestamp, s.id",
             Self::SITTING_VISIBLE
         )))
         .bind(user_id)
@@ -2768,7 +2768,7 @@ impl Database {
                 "SELECT s.title, s.artist, s.album, s.duration, s.timestamp
                FROM scrobbles s
               WHERE s.session_id = ? AND s.skipped = FALSE
-              ORDER BY s.timestamp"
+              ORDER BY s.timestamp, s.id"
             ))
             .bind(session_id)
             .fetch_all(&mut *tx)
@@ -2887,7 +2887,7 @@ impl Database {
                 AND LOWER(TRIM(s.artist)) = LOWER(TRIM(?2))
                 AND s.user_id <> ?1
                 AND u.disabled = 0
-              GROUP BY u.id ORDER BY plays DESC LIMIT 12",
+              GROUP BY u.id ORDER BY plays DESC, u.id LIMIT 12",
         ))
         .bind(user_id)
         .bind(artist)
@@ -2901,7 +2901,7 @@ impl Database {
             "SELECT c.name, COUNT(*) AS plays
                FROM scrobbles s JOIN signal_chains c ON c.id = s.chain_id
               WHERE s.user_id = ? AND s.skipped = FALSE AND LOWER(TRIM(s.artist)) = LOWER(TRIM(?))
-              GROUP BY c.id ORDER BY plays DESC LIMIT 6"
+              GROUP BY c.id ORDER BY plays DESC, c.id LIMIT 6"
         ))
         .bind(user_id)
         .bind(artist)
@@ -3037,7 +3037,7 @@ impl Database {
                JOIN users u ON u.id = ss.from_user_id
                LEFT JOIN sessions se ON se.uuid = ss.session_uuid
               WHERE ss.to_user_id = ?
-              ORDER BY ss.created_at DESC"
+              ORDER BY ss.created_at DESC, ss.id DESC"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -3062,7 +3062,7 @@ impl Database {
                JOIN users u ON u.id = ss.to_user_id
                LEFT JOIN sessions se ON se.uuid = ss.session_uuid
               WHERE ss.from_user_id = ?
-              ORDER BY ss.created_at DESC"
+              ORDER BY ss.created_at DESC, ss.id DESC"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -3163,7 +3163,7 @@ impl Database {
                LEFT JOIN signal_chains c ON c.id = s.chain_id
               WHERE s.session_id = ? AND s.skipped = FALSE
                 AND (u.share_all_with_patched = 1 OR c.shared = TRUE)
-              ORDER BY s.timestamp",
+              ORDER BY s.timestamp, s.id",
             Self::SHARED_FORMAT
         )))
         .bind(session_id)

@@ -16781,3 +16781,52 @@ async fn a_release_is_asked_about_once_and_the_most_played_first() {
     assert_eq!(known["b"], issue);
     assert_eq!(known["a"], Default::default());
 }
+
+/// Equal counts come in one order, and text in one order: the bytes', where
+/// `Z` is before `a` and `Å` after both. Neither depends on the server's
+/// alphabet, nor on which listen came first.
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "needs TAPEDECK_TEST_POSTGRES_URL")]
+async fn text_and_ties_come_in_one_order_on_both_builds() {
+    let db = testdb().await;
+    let uid = db.setup_admin("tester", None, "x").await.unwrap();
+    let names = ["beta", "Ångström", "_x", "Zed", "Ünal", "ünal", "Б", "a b", "ab"];
+    for (i, name) in names.iter().enumerate() {
+        save_live(&db, uid, &play(name, "One", 1_700_000_000 + i as u64 * 1000)).await;
+    }
+    sqlx::query(&crate::sql!(
+        "UPDATE scrobbles SET genres = '[\"Zouk\",\"ambient\",\"Ébène\",\"ébène\"]' WHERE user_id = ?"
+    ))
+    .bind(uid)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    let sorted: Vec<String> = sqlx::query_scalar(&crate::sql!(
+        "SELECT title FROM scrobbles WHERE user_id = ? AND skipped = FALSE ORDER BY title"
+    ))
+    .bind(uid)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(sorted, ["Zed", "_x", "a b", "ab", "beta", "Ångström", "Ünal", "ünal", "Б"]);
+
+    // A parameter folds as the column does: the 26 letters, and no `Ü`.
+    for (asked, n) in [("ZED", 1), ("Ünal", 1), ("ünal", 1), ("ÜNAL", 1), ("б", 0)] {
+        let found: i64 = sqlx::query_scalar(&crate::sql!(
+            "SELECT COUNT(*) FROM scrobbles
+              WHERE user_id = ? AND skipped = FALSE AND LOWER(TRIM(title)) = LOWER(TRIM(?))"
+        ))
+        .bind(uid)
+        .bind(asked)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(found, n, "{asked}");
+    }
+
+    // The elements of a JSON array too, and the tie goes by the folded name.
+    let genres = db.genre_play_counts(uid, None, &Default::default()).await.unwrap();
+    let genres: Vec<&str> = genres.iter().map(|g| g.0.as_str()).collect();
+    assert_eq!(genres, ["ambient", "Zouk", "Ébène", "ébène"]);
+}

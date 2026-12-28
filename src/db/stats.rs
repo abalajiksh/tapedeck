@@ -487,7 +487,7 @@ impl Database {
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
                 AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
-             GROUP BY tier ORDER BY c DESC"
+             GROUP BY tier ORDER BY c DESC, tier"
         )))
         .bind(user_id)
         .bind(after)
@@ -554,7 +554,7 @@ impl Database {
                 AND (? IS NULL OR COALESCE(s.music_service_name, s.music_service) = ?)
                 AND (? IS NULL OR s.media_player = ?)
                 AND COALESCE(?, s.medium) = s.medium AND COALESCE(?, '') <> s.medium AND s.genres IS NOT NULL
-              GROUP BY LOWER(g.value) ORDER BY c DESC LIMIT 12"
+              GROUP BY LOWER(g.value) ORDER BY c DESC, LOWER(g.value) LIMIT 12"
         ))
         .bind(user_id)
         .bind(after)
@@ -591,7 +591,7 @@ impl Database {
                 AND (? IS NULL OR media_player = ?)
                 AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
                AND language IS NOT NULL
-             GROUP BY language ORDER BY c DESC LIMIT 12"
+             GROUP BY language ORDER BY c DESC, language LIMIT 12"
         ))
         .bind(user_id)
         .bind(after)
@@ -777,7 +777,7 @@ impl Database {
                 AND (? IS NULL OR COALESCE(music_service_name, music_service) = ?)
                 AND (? IS NULL OR media_player = ?)
                 AND COALESCE(?, medium) = medium AND COALESCE(?, '') <> medium
-              ORDER BY timestamp DESC LIMIT ?"
+              ORDER BY timestamp DESC, id DESC LIMIT ?"
         ))
         .bind(user_id)
         .bind(&src.music_service)

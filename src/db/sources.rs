@@ -475,7 +475,7 @@ impl Database {
     }
     pub async fn list_imports(&self, user_id: i64) -> Result<Vec<ImportHistoryRow>, sqlx::Error> {
         sqlx::query_as(&crate::sql!(
-            "SELECT * FROM import_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50",
+            "SELECT * FROM import_jobs WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 50",
         ))
         .bind(user_id)
         .fetch_all(&self.pool)

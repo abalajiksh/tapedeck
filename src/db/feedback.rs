@@ -67,7 +67,7 @@ impl Database {
         let listen: Option<(String, String)> = sqlx::query_as(&crate::sql!(
             "SELECT title, artist FROM scrobbles
               WHERE user_id = ? AND LOWER(mbid_recording) = ?
-              ORDER BY timestamp DESC LIMIT 1"
+              ORDER BY timestamp DESC, id DESC LIMIT 1"
         ))
         .bind(user_id)
         .bind(&mbid)
@@ -282,7 +282,7 @@ impl Database {
             "SELECT mbid_recording FROM scrobbles
               WHERE user_id = ? AND artist = ? AND LOWER(title) = LOWER(?)
                 AND mbid_recording IS NOT NULL AND mbid_recording != ''
-              ORDER BY timestamp DESC LIMIT 1"
+              ORDER BY timestamp DESC, id DESC LIMIT 1"
         ))
         .bind(user_id)
         .bind(&e.artist_name)

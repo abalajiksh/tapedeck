@@ -250,7 +250,7 @@ impl Database {
     pub async fn shelf_artist_names(&self, user_id: i64) -> Result<Vec<String>, sqlx::Error> {
         sqlx::query_scalar(&crate::sql!(
             "SELECT MAX(artist) FROM physical_releases WHERE user_id = ?
-              GROUP BY LOWER(TRIM(artist)) ORDER BY COUNT(*) DESC, MAX(artist)"
+              GROUP BY LOWER(TRIM(artist)) ORDER BY COUNT(*) DESC, MAX(artist), LOWER(TRIM(artist))"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)

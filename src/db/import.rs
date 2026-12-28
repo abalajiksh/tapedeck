@@ -272,7 +272,7 @@ impl Database {
         user_id: i64,
     ) -> Result<Vec<ScrobbleRecord>, sqlx::Error> {
         sqlx::query_as::<_, ScrobbleRecord>(&crate::sql!(
-            "SELECT * FROM scrobbles WHERE user_id = ? ORDER BY timestamp DESC",
+            "SELECT * FROM scrobbles WHERE user_id = ? ORDER BY timestamp DESC, id DESC",
         ))
         .bind(user_id)
         .fetch_all(&self.pool)

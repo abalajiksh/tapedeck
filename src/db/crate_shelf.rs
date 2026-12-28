@@ -126,7 +126,7 @@ impl Database {
             "SELECT r.id, r.kind, r.artist, r.name, r.mbid, r.reason, r.because,
                     r.origin, r.status, r.created_at, r.acted_at
              FROM recommendations r
-             WHERE r.user_id = ? ORDER BY r.created_at DESC",
+             WHERE r.user_id = ? ORDER BY r.created_at DESC, r.id DESC",
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -356,7 +356,7 @@ impl Database {
                     p.pushed_at, p.pushed_to, c.name AS connection_name,
                     (SELECT COUNT(*) FROM playlist_tracks t WHERE t.playlist_id = p.id) AS tracks
              FROM playlists p LEFT JOIN mcp_connections c ON c.id = p.connection_id
-             WHERE p.user_id = ? ORDER BY p.updated_at DESC",
+             WHERE p.user_id = ? ORDER BY p.updated_at DESC, p.id DESC",
         ))
         .bind(user_id)
         .fetch_all(&self.pool)

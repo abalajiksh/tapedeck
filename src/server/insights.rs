@@ -423,7 +423,10 @@ fn share_list(map: HashMap<String, (i64, i64, HashSet<String>)>, limit: usize) -
             count: (!who.is_empty()).then_some(who.len() as i64),
         })
         .collect();
-    v.sort_by(|a, b| b.seconds.cmp(&a.seconds).then(b.plays.cmp(&a.plays)));
+    v.sort_by(|a, b| {
+        let by_time = b.seconds.cmp(&a.seconds).then(b.plays.cmp(&a.plays));
+        by_time.then_with(|| a.name.cmp(&b.name))
+    });
     v.truncate(limit);
     v
 }
@@ -603,7 +606,11 @@ fn fold_stats(
         .filter(|r| r.composers > 1)
         .collect();
     range.sort_by(|a, b| {
-        b.composers.cmp(&a.composers).then(b.pieces.cmp(&a.pieces)).then(b.plays.cmp(&a.plays))
+        b.composers
+            .cmp(&a.composers)
+            .then(b.pieces.cmp(&a.pieces))
+            .then(b.plays.cmp(&a.plays))
+            .then_with(|| a.key.cmp(&b.key))
     });
     range.truncate(10);
     let mut performer_countries = share_list(performer_countries, 12);

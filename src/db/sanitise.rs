@@ -28,7 +28,7 @@ impl Database {
                 AND LOWER(TRIM(album)) = LOWER(TRIM(?))
                 AND mbid_release IS NOT NULL AND TRIM(mbid_release) != ''
               GROUP BY mbid_release
-              ORDER BY COUNT(*) DESC
+              ORDER BY COUNT(*) DESC, mbid_release
               LIMIT 1"
         ))
         .bind(user_id)
@@ -54,7 +54,8 @@ impl Database {
               WHERE user_id = ? AND skipped = FALSE
                 AND album IS NOT NULL AND TRIM(album) != ''
               GROUP BY LOWER(TRIM(COALESCE(album_filed_under, artist))), LOWER(TRIM(album)), mbid_release
-              ORDER BY n DESC"
+              ORDER BY n DESC, LOWER(TRIM(COALESCE(album_filed_under, artist))), LOWER(TRIM(album)),
+                       mbid_release NULLS FIRST"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -91,12 +92,15 @@ impl Database {
         let mut out: Vec<MixedAlbum> =
             groups.into_values().filter(|g| g.candidates.len() > 1).collect();
         for g in &mut out {
-            g.candidates.sort_by(|a, b| b.plays.cmp(&a.plays));
+            g.candidates.sort_by(|a, b| b.plays.cmp(&a.plays).then_with(|| a.mbid.cmp(&b.mbid)));
             g.variants = g.candidates.len() as i64;
             g.winner = g.candidates.first().map(|c| c.mbid.clone());
             g.winner_plays = g.candidates.first().map_or(0, |c| c.plays);
         }
-        out.sort_by(|a, b| b.plays.cmp(&a.plays));
+        out.sort_by(|a, b| {
+            let by = |g: &MixedAlbum| (g.artist.to_lowercase(), g.album.to_lowercase());
+            b.plays.cmp(&a.plays).then_with(|| by(a).cmp(&by(b)))
+        });
         Ok(out)
     }
     /// Force every listen of each album onto a single release MBID, given as
@@ -226,7 +230,7 @@ impl Database {
         let rows: Vec<(String, i64)> = sqlx::query_as(&crate::sql!(
             "SELECT MAX(artist), COUNT(*) AS plays FROM scrobbles
              WHERE user_id = ? AND skipped = FALSE
-             GROUP BY LOWER(TRIM(artist)) ORDER BY plays DESC"
+             GROUP BY LOWER(TRIM(artist)) ORDER BY plays DESC, LOWER(TRIM(artist))"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -268,7 +272,7 @@ impl Database {
         let rows: Vec<(String, i64)> = sqlx::query_as(&crate::sql!(
             "SELECT artist, COUNT(*) AS plays FROM scrobbles
              WHERE user_id = ? AND skipped = FALSE
-             GROUP BY artist ORDER BY plays DESC"
+             GROUP BY artist ORDER BY plays DESC, artist"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -304,7 +308,10 @@ impl Database {
             .collect();
         // The ones that actually split a play count first; cosmetic ones last.
         out.sort_by(|a, b| {
-            a.case_only.cmp(&b.case_only).then(b.primary_plays.cmp(&a.primary_plays))
+            a.case_only
+                .cmp(&b.case_only)
+                .then(b.primary_plays.cmp(&a.primary_plays))
+                .then_with(|| a.primary.cmp(&b.primary))
         });
         Ok(out)
     }
@@ -473,7 +480,7 @@ impl Database {
         let rows: Vec<(String, Option<String>, i64)> = sqlx::query_as(&crate::sql!(
             "SELECT artist, artist_credit, COUNT(*) AS plays FROM scrobbles
              WHERE user_id = ? AND skipped = FALSE
-             GROUP BY artist, artist_credit ORDER BY plays DESC"
+             GROUP BY artist, artist_credit ORDER BY plays DESC, artist, artist_credit NULLS FIRST"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -795,7 +802,7 @@ pub(crate) async fn steps_agree_case(db: &Database, uid: i64) {
     type Stored = (String, Option<String>, Option<String>, Option<String>);
     let stored: Vec<Stored> = sqlx::query_as(&crate::sql!(
         "SELECT artist, artist_credit, artist_display, previous_artist_credit
-           FROM scrobbles WHERE skipped = FALSE ORDER BY timestamp"
+           FROM scrobbles WHERE skipped = FALSE ORDER BY timestamp, id"
     ))
     .fetch_all(&db.pool)
     .await

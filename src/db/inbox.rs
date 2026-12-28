@@ -310,7 +310,7 @@ impl Database {
                     b.chain_id, b.chain_variant_id, b.last_seen, b.hits
                FROM device_bindings b JOIN equipment e ON e.id = b.equipment_id
               WHERE b.user_id = ?
-              ORDER BY e.name, b.chain_id IS NOT NULL, b.last_seen DESC"
+              ORDER BY e.name, b.chain_id IS NOT NULL, b.last_seen DESC, b.id DESC"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -478,7 +478,8 @@ impl Database {
                     -- A concert has no chain to ask about.
                     AND medium <> 'live'
                   GROUP BY device_id, token_id, output_identifier, source_name
-                  ORDER BY COUNT(*) DESC"
+                  ORDER BY COUNT(*) DESC, device_id NULLS FIRST, token_id NULLS FIRST,
+                           output_identifier NULLS FIRST, source_name"
         ))
         .bind(user_id)
         .bind(since)

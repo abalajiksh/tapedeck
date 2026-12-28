@@ -179,7 +179,7 @@ impl Database {
                     ), 0) AS REAL) / 3600.0 AS total_hours
                FROM chain_variants v
               WHERE v.user_id = ?
-              ORDER BY v.chain_id, v.name",
+              ORDER BY v.chain_id, v.name, v.id",
         ))
         .bind(user_id)
         .fetch_all(&self.pool)

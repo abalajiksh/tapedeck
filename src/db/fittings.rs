@@ -849,7 +849,7 @@ impl Database {
     pub async fn mood_setups(&self, user_id: i64) -> Result<Vec<InboxSetup>, sqlx::Error> {
         let named: Vec<(i64, i64, String, String)> = sqlx::query_as(&crate::sql!(
             "SELECT id, chain_id, name, overrides FROM chain_variants
-              WHERE user_id = ? AND auto = FALSE ORDER BY chain_id, name"
+              WHERE user_id = ? AND auto = FALSE ORDER BY chain_id, name, id"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)

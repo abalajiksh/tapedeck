@@ -86,7 +86,7 @@ impl Database {
     }
     pub async fn get_chains(&self, user_id: i64) -> Result<Vec<SignalChain>, sqlx::Error> {
         let rows: Vec<ChainRow> = sqlx::query_as(&crate::sql!(&format!(
-            "SELECT {} FROM signal_chains s WHERE s.user_id = ? ORDER BY s.name ASC",
+            "SELECT {} FROM signal_chains s WHERE s.user_id = ? ORDER BY s.name ASC, s.id",
             Self::CHAIN_COLUMNS
         )))
         .bind(user_id)

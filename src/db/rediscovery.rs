@@ -326,7 +326,7 @@ impl Database {
               WHERE user_id = ? AND skipped = FALSE
               GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
              HAVING COUNT(*) >= 3 AND MAX(timestamp) < ?
-              ORDER BY COUNT(*) DESC, MAX(timestamp) ASC
+              ORDER BY COUNT(*) DESC, MAX(timestamp) ASC, LOWER(TRIM(title)), LOWER(TRIM(artist))
               LIMIT ?"
         )))
         .bind(user_id)
@@ -393,7 +393,7 @@ impl Database {
                       ON p.k_title = LOWER(TRIM(e.name))
                      AND p.k_artist = LOWER(TRIM(e.artist_name))
               WHERE l.user_id = ? AND e.kind = 'recording'
-              ORDER BY plays ASC, l.created_at DESC
+              ORDER BY plays ASC, l.created_at DESC, l.entity_id
               LIMIT ?"
         )))
         .bind(user_id)
@@ -423,7 +423,7 @@ impl Database {
               WHERE user_id = ? AND skipped = FALSE
               GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
              HAVING COUNT(*) = 1 AND MAX(timestamp) < ?
-              ORDER BY MAX(timestamp) DESC
+              ORDER BY MAX(timestamp) DESC, LOWER(TRIM(title)), LOWER(TRIM(artist))
               LIMIT ?"
         )))
         .bind(user_id)
@@ -453,7 +453,7 @@ impl Database {
               WHERE user_id = ? AND skipped = FALSE
                 AND {SEASON}
               GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
-              ORDER BY COUNT(*) DESC
+              ORDER BY COUNT(*) DESC, LOWER(TRIM(title)), LOWER(TRIM(artist))
               LIMIT ?"
         )))
         .bind(user_id)
@@ -486,7 +486,7 @@ impl Database {
                 AND COALESCE(
                       (SELECT MAX(p.played_at) FROM physical_plays p WHERE p.release_id = r.id), 0
                     ) < ?
-              ORDER BY last_played ASC NULLS FIRST, r.added_at ASC
+              ORDER BY last_played ASC NULLS FIRST, r.added_at ASC, r.id
               LIMIT ?"
         ))
         .bind(user_id)
@@ -519,7 +519,7 @@ impl Database {
                       CASE WHEN {HOUR_SHIFTED} >= 0 AND {HOUR_SHIFTED} < 5
                            THEN 1 ELSE 0 END
                     ) * 1.0 / COUNT(*) >= 0.7
-              ORDER BY COUNT(*) DESC
+              ORDER BY COUNT(*) DESC, LOWER(TRIM(title)), LOWER(TRIM(artist))
               LIMIT ?"
         )))
         .bind(user_id)
@@ -551,7 +551,7 @@ impl Database {
                 AND album IS NOT NULL AND TRIM(album) != ''
               GROUP BY LOWER(TRIM(title)), LOWER(TRIM(artist))
              HAVING COUNT(*) >= 3
-              ORDER BY COUNT(*) DESC
+              ORDER BY COUNT(*) DESC, LOWER(TRIM(title)), LOWER(TRIM(artist))
               LIMIT ?"
         )))
         .bind(user_id)
@@ -855,7 +855,7 @@ impl Database {
                 AND (a.image_url IS NULL)
                 AND (a.image_retry_after IS NULL OR a.image_retry_after <= ?)
               GROUP BY sa.artist_key
-              ORDER BY COUNT(*) DESC
+              ORDER BY COUNT(*) DESC, sa.artist_key
               LIMIT ?"
         )))
         .bind(user_id)
