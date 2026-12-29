@@ -58,6 +58,18 @@ pub struct Standing {
     pub of: i64,
 }
 
+/// All-time places as they were. `null` when it had not been played yet.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[schema(as = StatisticsRankBefore)]
+pub struct RankBefore {
+    /// When this month began, in your timezone.
+    #[schema(example = 20)]
+    pub month: Option<i64>,
+    /// When this year began.
+    #[schema(example = 34)]
+    pub year: Option<i64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[schema(as = StatisticsPlaced)]
 pub struct Placed {
@@ -119,6 +131,8 @@ pub struct About {
     pub artists: i64,
     /// Over everything.
     pub all_time: Standing,
+    /// Where `all_time.rank` was.
+    pub rank_before: RankBefore,
     /// Since 1 January.
     pub this_year: Standing,
     /// Its share of the plays of its kind, out of 100. A listen is a play of
@@ -374,6 +388,12 @@ pub fn about(h: &History, subject: Subject, want: &Named, releases: &Releases) -
     placed.sort_by_key(|p| p.place);
 
     let this_year = Window::parse(Some("this_year"), h.now, h.tz)?;
+    let month = crate::analytics::local(h.now, h.tz).format("%Y-%m").to_string();
+    let this_month = Window::parse(Some(&month), h.now, h.tz)?;
+    let rank_at_start = |w: &Window| {
+        let s = standing(&of.tally(h.between(None, w.start)), id);
+        (s.rank > 0).then_some(s.rank)
+    };
     let mut counts = Tally {
         plays: 0,
         secs: 0,
@@ -415,6 +435,10 @@ pub fn about(h: &History, subject: Subject, want: &Named, releases: &Releases) -
         albums: album_count,
         artists: artists.len() as i64,
         all_time: standing(&tally, id),
+        rank_before: RankBefore {
+            month: rank_at_start(&this_month),
+            year: rank_at_start(&this_year),
+        },
         this_year: standing(&of.tally(h.within(&this_year)), id),
         share: (tally[id as usize].0 as f64 * 1000.0 / everything.max(1) as f64).round() / 10.0,
         again: months.iter().map(|m| m.1).sum(),
@@ -546,6 +570,33 @@ mod tests {
         let t = about(&h, Subject::Track, &want("x", "B"), &none).unwrap();
         assert_eq!((t.all_time.plays, t.again), (2, 1));
         assert!(about(&h, Subject::Track, &want("x", ""), &none).is_none());
+    }
+
+    #[test]
+    fn a_place_is_held_against_the_start_of_the_month_and_of_the_year() {
+        // Now is 5 March 2026: A led until B passed it in February; C is new
+        // this month, and D since January.
+        let now = T0 + 59 * DAY;
+        let mut rows = Vec::new();
+        for (days, artist, n) in
+            [(-30, "A", 5), (-29, "B", 3), (10, "D", 1), (40, "B", 4), (57, "D", 7), (58, "C", 2)]
+        {
+            rows.extend((0..n).map(|i| row(T0 + days * DAY + i, artist, "x", None)));
+        }
+        let h = history(rows, now);
+        for (name, rank, month, year) in [
+            ("A", 3, Some(2), Some(1)),
+            ("B", 2, Some(1), Some(2)),
+            ("C", 4, None, None),
+            ("D", 1, Some(3), None),
+        ] {
+            let a = about(&h, Subject::Artist, &want(name, ""), &Releases::new()).unwrap();
+            assert_eq!(
+                (a.all_time.rank, a.rank_before),
+                (rank, RankBefore { month, year }),
+                "{name}"
+            );
+        }
     }
 
     #[test]

@@ -20,6 +20,7 @@
 	import Figures from '#lib/components/about/Figures.svelte';
 	import LookUp from '#lib/components/about/LookUp.svelte';
 	import Marks from '#lib/components/about/Marks.svelte';
+	import Moved from '#lib/components/about/Moved.svelte';
 	import PlaysOver from '#lib/components/about/PlaysOver.svelte';
 	import Rank from '#lib/components/about/Rank.svelte';
 	import RepeatRate from '#lib/components/about/RepeatRate.svelte';
@@ -281,7 +282,7 @@
 
 		<div style="flex:1;min-width:260px;">
 			<h1 class="h-display name">{artist.name} {#if a}<Marks {a} kind="artist" />{/if}</h1>
-			<p class="place">{#if a}<Rank {a} kind="artist" />{:else}&nbsp;{/if}</p>
+			<p class="place">{#if a}<Rank {a} kind="artist" /> <Moved {a} />{:else}&nbsp;{/if}</p>
 			{#if a?.genres.length}
 				<div class="s-chips genres">{#each a.genres as g}<a class="s-chip" href={genreHref(g)}>{g}</a>{/each}</div>
 			{/if}
@@ -497,7 +498,7 @@
 
 <style>
 	.name { font-size: 44px; margin: 0; line-height: 1.08; overflow-wrap: anywhere; }
-	.place { margin: 6px 0 14px; }
+	.place { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; min-height: 34px; margin: 4px 0 12px; }
 	.genres { margin-bottom: 14px; }
 	.rest { height: 56px; }
 	.live { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; padding: 14px 20px; margin: -12px 0 24px; font-size: 14px; }

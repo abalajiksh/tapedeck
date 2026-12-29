@@ -44,6 +44,12 @@ export interface StatReached extends StatItem { play: number; at: number }
 export interface StatTrend extends StatItem { plays: number; previous: number; change_pct: number | null }
 export interface StatRanked { by_plays: StatPlayed[]; by_hours: StatPlayed[] }
 export interface StatStreak { days: number; from: string; to: string }
+export interface StatClimb extends StatItem { rank: number; previous: number; gained: number; plays: number }
+export interface StatClimbers {
+	/** The window asked for, or this month for all time. */
+	range: string;
+	top: StatClimb[];
+}
 export interface StatsOverview {
 	totals: StatTotals;
 	previous: StatTotals | null;
@@ -56,6 +62,7 @@ export interface StatsOverview {
 	genres: StatNamed[];
 	rising: StatTrend[];
 	falling: StatTrend[];
+	climbers: StatClimbers;
 	rhythm: {
 		per_day: number;
 		busiest_day: { day: string; plays: number } | null;
@@ -231,6 +238,9 @@ export interface StatAbout extends StatItem {
 	albums: number;
 	artists: number;
 	all_time: StatStanding;
+	/** Where `all_time.rank` was when this month and this year began; null
+	 *  when it had not been played yet. */
+	rank_before: { month: number | null; year: number | null };
 	this_year: StatStanding;
 	/** Of the plays of its kind, out of 100. */
 	share: number;

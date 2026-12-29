@@ -27,6 +27,8 @@ mod about;
 pub use about::{about, ranking, About, Named as Wanted, Ranking, Subject};
 mod calendar;
 pub use calendar::{calendar, day, Calendar, Day, Reached};
+mod climbers;
+pub use climbers::{climbers, Climbers};
 mod discovery;
 pub use discovery::{discovery, Discovery};
 mod eras;

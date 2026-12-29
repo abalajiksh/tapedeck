@@ -175,6 +175,30 @@
 				</section>
 			{/if}
 
+			{#if d.climbers.top.length}
+				<section class="s-sec">
+					<div class="s-head"><div>
+						<h2>Biggest climbers</h2>
+						<p class="s-mu">Who gained the most places in your all-time ranking {windowPhrase(d.climbers.range)}. Artists with fewer than five plays in that time are left out.</p>
+					</div></div>
+					<div class="s-scroll climbers">
+						<table class="s-table">
+							<thead><tr><th>Artist</th><th class="n">Before</th><th class="n">After</th><th class="n">Places gained</th></tr></thead>
+							<tbody>
+								{#each d.climbers.top as c}
+									<tr>
+										<th scope="row" class="who"><Name item={c} kind="artist" /></th>
+										<td class="n s-mu">#{n(c.previous)}</td>
+										<td class="n">#{n(c.rank)}</td>
+										<td class="n s-b s-up">+{n(c.gained)}</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				</section>
+			{/if}
+
 			{@const r = d.rhythm}
 			{@const f = d.fresh}
 			{@const l = d.library}
@@ -248,6 +272,8 @@
 	.hours { margin: 0 0 8px; }
 	.fig { flex: none; text-align: right; }
 	.who { max-width: 190px; }
+	.climbers { max-width: 720px; }
+	.climbers .who { max-width: 340px; }
 	.s-table .n { padding-left: 8px; }
 	.more { gap: 20px; align-items: baseline; }
 	.closer { border-block: 1px solid var(--td-border); }
@@ -256,6 +282,6 @@
 	@media (max-width: 800px) {
 		.totals { gap: 18px 34px; }
 		.more a { width: 96px; }
-		.who { max-width: 130px; }
+		.who, .climbers .who { max-width: 130px; }
 	}
 </style>
